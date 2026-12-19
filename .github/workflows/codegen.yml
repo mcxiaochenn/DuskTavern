@@ -174,15 +174,32 @@ jobs:
           GRADLE_VER="$(echo "$DIST_URL" | sed -E 's/.*gradle-([0-9]+\.[0-9]+(\.[0-9]+)?)-(all|bin)\.zip.*/\1/')"
           DIST_TYPE="$(echo "$DIST_URL" | sed -E 's/.*gradle-[0-9]+\.[0-9]+(\.[0-9]+)?-(all|bin)\.zip.*/\2/')"
 
+          read_wrapper_ver() {
+            python3 - "$1" <<'PY'
+          import re, sys, zipfile
+          jar_path = sys.argv[1]
+          with zipfile.ZipFile(jar_path) as zf:
+              names = set(zf.namelist())
+              if "META-INF/MANIFEST.MF" in names:
+                  manifest = zf.read("META-INF/MANIFEST.MF").decode("utf-8", "replace")
+                  m = re.search(r"^Implementation-Version:\s*(\S+)", manifest, re.M)
+                  if m:
+                      print(m.group(1))
+                      raise SystemExit(0)
+              for name in sorted(names):
+                  if name.endswith("build-receipt.properties"):
+                      receipt = zf.read(name).decode("utf-8", "replace")
+                      m = re.search(r"^versionNumber\s*=\s*(\S+)", receipt, re.M)
+                      if m:
+                          print(m.group(1))
+                          raise SystemExit(0)
+          print("")
+          PY
+          }
+
           CURRENT_VER=""
           if [ -f "$WRAPPER_JAR" ]; then
-            CURRENT_VER="$(python3 -c '
-          import re, zipfile
-          with zipfile.ZipFile("app/android/gradle/wrapper/gradle-wrapper.jar") as zf:
-              manifest = zf.read("META-INF/MANIFEST.MF").decode("utf-8", "replace")
-          m = re.search(r"^Implementation-Version:\s*(\S+)", manifest, re.M)
-          print(m.group(1) if m else "")
-          ')"
+            CURRENT_VER="$(read_wrapper_ver "$WRAPPER_JAR")"
           fi
 
           if [ ! -f "$GRADLEW" ] || [ ! -f "$GRADLEW_BAT" ] || [ "$CURRENT_VER" != "$GRADLE_VER" ]; then
@@ -246,18 +263,23 @@ jobs:
           test -s "$WRAPPER_JAR"
           test -s "$WRAPPER_PROPS"
 
-          VERIFIED_VER="$(python3 -c '
-          import re, zipfile
-          with zipfile.ZipFile("app/android/gradle/wrapper/gradle-wrapper.jar") as zf:
-              manifest = zf.read("META-INF/MANIFEST.MF").decode("utf-8", "replace")
-          m = re.search(r"^Implementation-Version:\s*(\S+)", manifest, re.M)
-          print(m.group(1) if m else "")
-          ')"
+          VERIFIED_VER="$(read_wrapper_ver "$WRAPPER_JAR")"
+          if [ -z "$VERIFIED_VER" ]; then
+            echo "Diagnostic: gradle-wrapper.jar entries and MANIFEST.MF:"
+            python3 - "$WRAPPER_JAR" <<'PY'
+          import sys, zipfile
+          with zipfile.ZipFile(sys.argv[1]) as zf:
+              for n in sorted(zf.namelist()):
+                  if n.endswith(".properties") or n.endswith("MANIFEST.MF"):
+                      print(f"--- {n} ---")
+                      print(zf.read(n).decode("utf-8", "replace"))
+          PY
+          fi
           if [ "$VERIFIED_VER" != "$GRADLE_VER" ]; then
             echo "ERROR: Verified wrapper version '$VERIFIED_VER' != expected '$GRADLE_VER'"
             exit 1
           fi
-          echo "Verified Gradle wrapper jar Implementation-Version=${VERIFIED_VER}"
+          echo "Verified Gradle wrapper jar version=${VERIFIED_VER}"
 
       - name: Lock initial Flutter dependencies and generate pubspec.lock
         working-directory: app
