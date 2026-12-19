@@ -9,7 +9,7 @@ import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 import 'types.dart';
 
 // These functions are ignored because they are not marked as `pub`: `build_status`, `cancel_job_in`, `current_timestamp_ms`, `get_core_status_in`, `global_state`, `init_core_in`, `lock_error`, `new`
-// These types are ignored because they are neither used by any `pub` functions nor (for structs and enums) marked `#[frb(unignore)]`: `CoreSession`, `JobGuard`
+// These types are ignored because they are neither used by any `pub` functions nor (for structs and enums) marked `#[frb(unignore)]`: `CoreSession`, `CoreState`, `JobGuard`
 // These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`, `drop`, `fmt`
 
 /// Initializes the Rust core runtime idempotently.
@@ -37,9 +37,3 @@ Stream<CoreHeartbeat> heartbeatStream({
 /// Returns `Ok(true)` if the job was found and cancelled, or `Ok(false)` if not active.
 Future<bool> cancelJob({required String jobId}) =>
     RustLib.instance.api.crateApiLifecycleCancelJob(jobId: jobId);
-
-// Rust type: RustOpaqueMoi<flutter_rust_bridge::for_generated::RustAutoOpaqueInner<CoreState>>
-abstract class CoreState implements RustOpaqueInterface {
-  static Future<CoreState> default_() =>
-      RustLib.instance.api.crateApiLifecycleCoreStateDefault();
-}
