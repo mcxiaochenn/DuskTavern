@@ -196,13 +196,22 @@ jobs:
             fi
             printf '%s  %s\n' "$EXPECTED_BIN" "$RUNNER_TEMP/gradle.zip" | sha256sum -c -
             unzip -q "$RUNNER_TEMP/gradle.zip" -d "$RUNNER_TEMP/gradle-dist"
+            WRAPPER_TMP="$RUNNER_TEMP/wrapper-gen"
+            rm -rf "$WRAPPER_TMP"
+            mkdir -p "$WRAPPER_TMP"
+            : > "$WRAPPER_TMP/settings.gradle.kts"
             "$RUNNER_TEMP/gradle-dist/gradle-${GRADLE_VER}/bin/gradle" \
-              -p app/android \
+              -p "$WRAPPER_TMP" \
               wrapper \
               --gradle-version "$GRADLE_VER" \
               --distribution-type "$DIST_TYPE" \
               --no-daemon
-            rm -rf "$RUNNER_TEMP/gradle.zip" "$RUNNER_TEMP/gradle.zip.sha256" "$RUNNER_TEMP/gradle-dist"
+            mkdir -p app/android/gradle/wrapper
+            cp "$WRAPPER_TMP/gradlew" "$GRADLEW"
+            cp "$WRAPPER_TMP/gradlew.bat" "$GRADLEW_BAT"
+            cp "$WRAPPER_TMP/gradle/wrapper/gradle-wrapper.jar" "$WRAPPER_JAR"
+            cp "$WRAPPER_TMP/gradle/wrapper/gradle-wrapper.properties" "$WRAPPER_PROPS"
+            rm -rf "$RUNNER_TEMP/gradle.zip" "$RUNNER_TEMP/gradle.zip.sha256" "$RUNNER_TEMP/gradle-dist" "$WRAPPER_TMP"
           else
             echo "Gradle wrapper already matches version ${GRADLE_VER}."
           fi

@@ -337,12 +337,24 @@ function diagnoseRejectedLicense(rawText) {
 }
 
 function splitLicenseSections(rawText) {
-  const sections = rawText
-    .replace(/\r\n/g, '\n')
-    .split(/\n[ \t]*[=\-_]{4,}[ \t]*\n/)
+  const normalized = rawText.replace(/\r\n/g, '\n');
+  const byRule = normalized
+    .split(/\n[ \t]*[=\-_]{3,}[ \t]*\n/)
     .map((s) => s.trim())
     .filter(Boolean);
-  return sections.length > 0 ? sections : [rawText.trim()];
+  if (byRule.length > 1) {
+    return byRule;
+  }
+  return [normalized.trim()];
+}
+
+function splitByCopyrightBoundary(rawText) {
+  const sections = rawText
+    .replace(/\r\n/g, '\n')
+    .split(/\n[ \t]*\n(?=[ \t]*(?:portions )?copyright\b)/i)
+    .map((s) => s.trim())
+    .filter(Boolean);
+  return sections.length > 1 ? sections : null;
 }
 
 function isExplicitDualOrHeader(rawText) {
@@ -434,6 +446,28 @@ export function classifyLicenseFile(rawText, fileLabel = 'LICENSE') {
           reason: diag
             ? `${fileLabel} section ${idx + 1}: ${diag}`
             : `${fileLabel} section ${idx + 1} does not strictly match any allowlisted SPDX template`,
+        };
+      }
+      matched.push(secId);
+    }
+    return { ok: true, licenses: [...new Set(matched)], reason: fileLabel };
+  }
+
+  // 3b. Concatenated multi-license file separated by blank line + new Copyright line (strict AND)
+  const copyrightSections = splitByCopyrightBoundary(trimmed);
+  if (copyrightSections) {
+    const matched = [];
+    for (let idx = 0; idx < copyrightSections.length; idx += 1) {
+      const sec = copyrightSections[idx];
+      const secId = matchExactSingleLicense(sec);
+      if (!secId) {
+        const diag = diagnoseRejectedLicense(sec);
+        return {
+          ok: false,
+          licenses: [],
+          reason: diag
+            ? `${fileLabel} block ${idx + 1}: ${diag}`
+            : `${fileLabel} block ${idx + 1} does not strictly match any allowlisted SPDX template`,
         };
       }
       matched.push(secId);

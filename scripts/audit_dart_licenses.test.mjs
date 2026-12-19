@@ -196,8 +196,23 @@ test('rejects forbidden, restricted, and unknown licenses', () => {
 });
 
 test('enforces AND semantics for multi-section files and OR only with explicit dual-license preamble', () => {
-  const andPass = `${MIT_TEXT}\n\n-----\n\n${BSD_3_CLAUSE_TEXT}`;
-  assert.equal(classifyLicenseFile(andPass).ok, true);
+  const andPass = `${MIT_TEXT}\n\n===\n\n${BSD_3_CLAUSE_TEXT}`;
+  assert.deepEqual(classifyLicenseFile(andPass), {
+    ok: true,
+    licenses: ['MIT', 'BSD-3-Clause'],
+    reason: 'LICENSE',
+  });
+
+  // Concatenated without rule separator (e.g. vector_math 2.1.4: BSD-3-Clause + Zlib)
+  const concatPass = `${BSD_3_CLAUSE_TEXT}\n\nCopyright (C) 2013 Example Author\n\n${ZLIB_TEXT}`;
+  assert.deepEqual(classifyLicenseFile(concatPass), {
+    ok: true,
+    licenses: ['BSD-3-Clause', 'Zlib'],
+    reason: 'LICENSE',
+  });
+
+  const concatFail = `${BSD_3_CLAUSE_TEXT}\n\n${BSD_4_CLAUSE_TEXT}`;
+  assert.equal(classifyLicenseFile(concatFail).ok, false);
 
   const andFail = `${MIT_TEXT}\n\n-----\n\n${BSD_4_CLAUSE_TEXT}`;
   assert.equal(classifyLicenseFile(andFail).ok, false);
