@@ -1,5 +1,5 @@
 # cargo-deny configuration for DuskTavern (MIT Clean-Room policy)
-# Schema aligned with cargo-deny 0.17.x (v2) and AGENTS.md §2 / docs/ARCHITECTURE.md §6.1.
+# Schema aligned with cargo-deny v2 (0.22.x) and AGENTS.md §2 / docs/ARCHITECTURE.md §6.1.
 
 [advisories]
 version = 2
