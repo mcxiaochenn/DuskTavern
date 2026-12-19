@@ -2,10 +2,11 @@ import 'dart:io';
 
 import 'package:dusk_tavern/src/rust/api/lifecycle.dart';
 import 'package:dusk_tavern/src/rust/api/types.dart';
+import 'package:dusk_tavern/src/rust/domain/common.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:path_provider/path_provider.dart';
 
-/// Current application version passed into `dusk_core` during initialization.
+/// Current application version aligned with `pubspec.yaml` (`0.1.0+1`) and `dusk_core`.
 const String kAppVersion = '0.1.0';
 
 /// Hand-written Riverpod 3.x notifier managing the Rust core lifecycle status.
@@ -39,3 +40,45 @@ final coreStatusProvider =
     AsyncNotifierProvider<CoreStatusNotifier, CoreStatus>(
       CoreStatusNotifier.new,
     );
+
+/// Safe wrapper around FRB-generated [heartbeatStream].
+///
+/// Validates inputs synchronously before invoking native code because FRB
+/// v2.11.1 `StreamSink` bindings discard outer task `Future` errors via
+/// `unawaited(...)`.
+///
+/// - [maxTicks] == `0` streams continuously until cancelled or disconnected.
+/// - [maxTicks] > `0` completes cleanly after emitting [maxTicks] events.
+Stream<CoreHeartbeat> watchHeartbeat({
+  required int intervalMs,
+  int maxTicks = 0,
+  Stream<CoreHeartbeat> Function({
+    required BigInt intervalMs,
+    required int maxTicks,
+  })?
+  streamFactory,
+}) {
+  if (intervalMs <= 0) {
+    return Stream<CoreHeartbeat>.error(
+      const DuskError(
+        code: DuskErrorCode.invalidInput,
+        messageKey: 'error.heartbeat.invalid_interval',
+        detail: 'intervalMs must be greater than 0',
+        retryable: false,
+      ),
+    );
+  }
+  if (maxTicks < 0) {
+    return Stream<CoreHeartbeat>.error(
+      const DuskError(
+        code: DuskErrorCode.invalidInput,
+        messageKey: 'error.heartbeat.invalid_max_ticks',
+        detail: 'maxTicks must be greater than or equal to 0',
+        retryable: false,
+      ),
+    );
+  }
+
+  final factory = streamFactory ?? heartbeatStream;
+  return factory(intervalMs: BigInt.from(intervalMs), maxTicks: maxTicks);
+}
