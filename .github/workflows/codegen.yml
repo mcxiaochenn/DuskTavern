@@ -351,6 +351,17 @@ jobs:
         run: |
           set -euo pipefail
           flutter pub get
+          FRB_RS="../rust/dusk_core/src/frb_generated.rs"
+          if [ ! -f "$FRB_RS" ]; then
+            cat <<'RS' > "$FRB_RS"
+          pub struct StreamSink<T>(core::marker::PhantomData<T>);
+          impl<T> StreamSink<T> {
+              pub fn add(&self, _value: T) -> Result<(), ()> {
+                  Ok(())
+              }
+          }
+          RS
+          fi
           flutter_rust_bridge_codegen generate
           cargo metadata --format-version 1 --manifest-path ../rust/Cargo.toml > /dev/null
 
