@@ -11,7 +11,7 @@
  *
  * Restricted / Forbidden (hard-blocked):
  *   MPL-2.0, GPL, AGPL, LGPL, SSPL, BUSL, BSD-4-Clause, MIT-0, JSON,
- *   any license with appended custom terms, or unknown/missing LICENSE.
+ *   any license with appended or injected custom terms, or unknown/missing LICENSE.
  *
  * Usage:
  *   node scripts/audit_dart_licenses.mjs \
@@ -58,6 +58,30 @@ const APACHE_2_0_BODY = "apache license version 2.0, january 2004 http://www.apa
 // Official SPDX CC0-1.0 Universal normalized body.
 const CC0_1_0_BODY = "creative commons legal code cc0 1.0 universal creative commons corporation is not a law firm and does not provide legal services. distribution of this document does not create an attorney-client relationship. creative commons provides this information on an \"as-is\" basis. creative commons makes no warranties regarding the use of this document or the information or works provided hereunder, and disclaims liability for damages resulting from the use of this document or the information or works provided hereunder. statement of purpose the laws of most jurisdictions throughout the world automatically confer exclusive copyright and related rights (defined below) upon the creator and subsequent owner(s) (each and all, an \"owner\") of an original work of authorship and/or a database (each, a \"work\"). certain owners wish to permanently relinquish those rights to a work for the purpose of contributing to a commons of creative, cultural and scientific works (\"commons\") that the public can reliably and without fear of later claims of infringement build upon, modify, incorporate in other works, reuse and redistribute as freely as possible in any form whatsoever and for any purposes, including without limitation commercial purposes. these owners may contribute to the commons to promote the ideal of a free culture and the further production of creative, cultural and scientific works, or to gain reputation or greater distribution for their work in part through the use and efforts of others. for these and/or other purposes and motivations, and without any expectation of additional consideration or compensation, the person associating cc0 with a work (the \"affirmer\"), to the extent that he or she is an owner of copyright and related rights in the work, voluntarily elects to apply cc0 to the work and publicly distribute the work under its terms, with knowledge of his or her copyright and related rights in the work and the meaning and intended legal effect of cc0 on those rights. 1. copyright and related rights. a work made available under cc0 may be protected by copyright and related or neighboring rights (\"copyright and related rights\"). copyright and related rights include, but are not limited to, the following: i. the right to reproduce, adapt, distribute, perform, display, communicate, and translate a work; ii. moral rights retained by the original author(s) and/or performer(s); iii. publicity and privacy rights pertaining to a person's image or likeness depicted in a work; iv. rights protecting against unfair competition in regards to a work, subject to the limitations in paragraph 4(a), below; v. rights protecting the extraction, dissemination, use and reuse of data in a work; vi. database rights (such as those arising under directive 96/9/ec of the european parliament and of the council of 11 march 1996 on the legal protection of databases, and under any national implementation thereof, including any amended or successor version of such directive); and vii. other similar, equivalent or corresponding rights throughout the world based on applicable law or treaty, and any national implementations thereof. 2. waiver. to the greatest extent permitted by, but not in contravention of, applicable law, affirmer hereby overtly, fully, permanently, irrevocably and unconditionally waives, abandons, and surrenders all of affirmer's copyright and related rights and associated claims and causes of action, whether now known or unknown (including existing as well as future claims and causes of action), in the work (i) in all territories worldwide, (ii) for the maximum duration provided by applicable law or treaty (including future time extensions), (iii) in any current or future medium and for any number of copies, and (iv) for any purpose whatsoever, including without limitation commercial, advertising or promotional purposes (the \"waiver\"). affirmer makes the waiver for the benefit of each member of the public at large and to the detriment of affirmer's heirs and successors, fully intending that such waiver shall not be subject to revocation, rescission, cancellation, termination, or any other legal or equitable action to disrupt the quiet enjoyment of the work by the public as contemplated by affirmer's express statement of purpose. 3. public license fallback. should any part of the waiver for any reason be judged legally invalid or ineffective under applicable law, then the waiver shall be preserved to the maximum extent permitted taking into account affirmer's express statement of purpose. in addition, to the extent the waiver is so judged affirmer hereby grants to each affected person a royalty-free, non transferable, non sublicensable, non exclusive, irrevocable and unconditional license to exercise affirmer's copyright and related rights in the work (i) in all territories worldwide, (ii) for the maximum duration provided by applicable law or treaty (including future time extensions), (iii) in any current or future medium and for any number of copies, and (iv) for any purpose whatsoever, including without limitation commercial, advertising or promotional purposes (the \"license\"). the license shall be deemed effective as of the date cc0 was applied by affirmer to the work. should any part of the license for any reason be judged legally invalid or ineffective under applicable law, such partial invalidity or ineffectiveness shall not invalidate the remainder of the license, and in such case affirmer hereby affirms that he or she will not (i) exercise any of his or her remaining copyright and related rights in the work or (ii) assert any associated claims and causes of action with respect to the work, in either case contrary to affirmer's express statement of purpose. 4. limitations and disclaimers. a. no trademark or patent rights held by affirmer are waived, abandoned, surrendered, licensed or otherwise affected by this document. b. affirmer offers the work as-is and makes no representations or warranties of any kind concerning the work, express, implied, statutory or otherwise, including without limitation warranties of title, merchantability, fitness for a particular purpose, non infringement, or the absence of latent or other defects, accuracy, or the present or absence of errors, whether or not discoverable, all to the greatest extent permissible under applicable law. c. affirmer disclaims responsibility for clearing rights of other persons that may apply to the work or any use thereof, including without limitation any person's copyright and related rights in the work. further, affirmer disclaims responsibility for obtaining any necessary consents, permissions or other rights required for any use of the work. d. affirmer understands and acknowledges that creative commons is not a party to this document and has no duty or obligation with respect to this cc0 or use of the work.";
 
+// Terms that must never appear inside a copyright line, heading, or holder placeholder.
+const FORBIDDEN_CLAUSE_WORD_RE =
+  /\b(?:prohibit(?:ed|s|ing)?|restrict(?:ed|ion|ions|s)?|commercial|non-?commercial|royalt(?:y|ies)|fee|fees|must|shall|shall not|only|unless|except|require(?:d|s|ment)?|forbidden|not allowed|permission|grant(?:ed|s)?|agree(?:d|s|ment)?|warrant(?:y|ies)?|liabilit(?:y|ies)|liable|distribute|redistribute|modify|modifications?|sublicense|patent|trademark|good,\s*not\s*evil|advertising|acknowledg(?:e)?ment|subject to|terms|conditions|license[ds]?|licensed|copyleft|gpl|agpl|lgpl|mpl|sspl|busl)\b/i;
+
+// Safe holder-name token pattern: forbids ; : ! ? = and keeps names concise.
+const HOLDER_EXPR = "[a-z0-9 ,&'()/\\-+@<>._\\[\\]]{1,120}?";
+
+function hasForbiddenClauseText(str) {
+  if (!str) return false;
+  if (/[;:!?=]/.test(str)) return true;
+  if (FORBIDDEN_CLAUSE_WORD_RE.test(str)) return true;
+  // Reject multi-sentence injections like "Google Inc. Commercial use prohibited."
+  // Allow common legal abbreviations (Inc., Ltd., Co., Corp., LLC., S.A., St., Dr.).
+  const withoutAbbrevs = str
+    .replace(/\b(inc|ltd|co|corp|llc|llp|plc|gmbh|s\.a|s\.r\.l|p\.c|st|jr|sr|dr|mr|ms|no|v)\./gi, '$1')
+    .replace(/\ball rights reserved\.?/gi, '')
+    .trim();
+  // Any sentence-ending period followed by more text indicates an extra sentence.
+  if (/\.\s+[a-z0-9]/i.test(withoutAbbrevs)) {
+    return true;
+  }
+  return false;
+}
+
 function normalizeForMatch(raw) {
   return raw
     .replace(/\r\n/g, '\n')
@@ -71,8 +95,44 @@ function normalizeForMatch(raw) {
     .toLowerCase();
 }
 
+function isStrictCopyrightLine(trimmed) {
+  // Exact SPDX-License-Identifier matching only allowlisted IDs
+  const spdxMatch = trimmed.match(/^spdx-license-identifier:\s*([a-z0-9.+-]+)$/i);
+  if (spdxMatch) {
+    return ALLOWED_LICENSES.has(spdxMatch[1]);
+  }
+  if (/^all rights reserved\.?$/i.test(trimmed)) {
+    return true;
+  }
+  if (/^(?:portions )?(?:copyright|\(c\)|©)\b/i.test(trimmed)) {
+    // Strip standard prefix, year(s), punctuation, and check remainder is purely a holder name
+    const afterPrefix = trimmed
+      .replace(/^(?:portions )?(?:copyright|\(c\)|©)\s*(?:\(c\)|©)?\s*/i, '')
+      .replace(/^by\s+/i, '')
+      .replace(/all rights reserved\.?$/i, '')
+      .trim();
+    if (!afterPrefix || afterPrefix.length > 200) {
+      return false;
+    }
+    return !hasForbiddenClauseText(afterPrefix);
+  }
+  return false;
+}
+
+function isStrictCopyrightContinuation(prevTrimmed, trimmed) {
+  if (!/^(?:portions )?(?:copyright|\(c\)|©)\b/i.test(prevTrimmed)) {
+    return false;
+  }
+  if (trimmed.length > 120) {
+    return false;
+  }
+  return !hasForbiddenClauseText(trimmed);
+}
+
 /**
- * Strips leading copyright notice lines (never touches license clauses).
+ * Strips ONLY strictly validated leading copyright notice lines.
+ * Any copyright line carrying extra clauses (e.g. "Copyright ... Commercial use prohibited.")
+ * is LEFT INTACT so the anchored template match rejects it.
  */
 function stripLeadingCopyright(text) {
   const lines = text.replace(/\r\n/g, '\n').split('\n');
@@ -84,28 +144,16 @@ function stripLeadingCopyright(text) {
       i += 1;
       continue;
     }
-    if (
-      /^copyright\b/i.test(trimmed) ||
-      /^\(c\)\s*\d{4}/i.test(trimmed) ||
-      /^©\s*\d{4}/.test(trimmed) ||
-      /^all rights reserved\.?$/i.test(trimmed) ||
-      /^portions copyright\b/i.test(trimmed) ||
-      /^spdx-license-identifier:/i.test(trimmed)
-    ) {
+    if (isStrictCopyrightLine(trimmed)) {
       i += 1;
       continue;
     }
-    // Continuation of multi-line copyright holder (e.g. "Google Inc.")
-    if (
-      i > 0 &&
-      /^copyright\b|^\(c\)|^©/i.test(lines[i - 1].trim()) &&
-      trimmed.length <= 120 &&
-      !/permission|redistribution|apache license|boost software|unicode license|this is free|creative commons|zlib|provided/i.test(
-        trimmed,
-      )
-    ) {
-      i += 1;
-      continue;
+    if (i > 0) {
+      const prevTrimmed = lines[i - 1].trim().replace(/^[#*\s]+|[#*\s]+$/g, '');
+      if (prevTrimmed && isStrictCopyrightLine(prevTrimmed) && isStrictCopyrightContinuation(prevTrimmed, trimmed)) {
+        i += 1;
+        continue;
+      }
     }
     break;
   }
@@ -113,25 +161,35 @@ function stripLeadingCopyright(text) {
   return lines.slice(i).join('\n');
 }
 
-function stripOptionalHeading(normText, headingPatterns) {
-  for (const re of headingPatterns) {
-    const next = normText.replace(re, '').trim();
-    if (next !== normText) {
-      return next;
+/**
+ * Validates that a captured holder placeholder contains only a plausible entity name
+ * with zero injected clauses, punctuation separators, or restriction keywords.
+ */
+function validateHolderCaptures(match) {
+  if (!match || !match.groups) return false;
+  for (const val of Object.values(match.groups)) {
+    if (typeof val !== 'string' || hasForbiddenClauseText(val)) {
+      return false;
     }
   }
-  return normText;
+  return true;
 }
 
-// Anchored exact SPDX templates (^...$ over entire normalized block).
-const MIT_RE =
-  /^permission is hereby granted, free of charge, to any person obtaining a copy of (?:this software and associated documentation files|this source file) \(the "(?:software|materials)"\), to deal in the (?:software|materials) without restriction, including without limitation(?: on)? the rights to use, copy, modify, merge, publish, distribute, sublicense, and\/or sell copies of the (?:software|materials),? and to permit persons to whom the (?:software|materials) is furnished to do so, subject to the following conditions: the above copyright notice and this permission notice(?: \(including the next paragraph\))? shall be included in all copies or substantial portions of the (?:software|materials)\. the (?:software is|materials are) provided "as is", without warranty of any kind, express or implied, including but not limited to the warranties of merchantability, fitness for a particular purpose and noninfringement\. in no event shall .{1,240}? be liable for any claim, damages or other liability, whether in an action of contract, tort or otherwise, arising from, out of or in connection with the (?:software|materials) or the use or other dealings in the (?:software|materials)\.$/;
+/**
+ * Anchored exact SPDX templates (^...$ over entire normalized block).
+ * Named capture groups (?<h1...>) are additionally checked by validateHolderCaptures().
+ */
+const MIT_RE = new RegExp(
+  `^permission is hereby granted, free of charge, to any person obtaining a copy of (?:this software and associated documentation files|this source file) \\(the "(?:software|materials)"\\), to deal in the (?:software|materials) without restriction, including without limitation(?: on)? the rights to use, copy, modify, merge, publish, distribute, sublicense, and\\/or sell copies of the (?:software|materials),? and to permit persons to whom the (?:software|materials) is furnished to do so, subject to the following conditions: the above copyright notice and this permission notice(?: \\(including the next paragraph\\))? shall be included in all copies or substantial portions of the (?:software|materials)\\. the (?:software is|materials are) provided "as is", without warranty of any kind, express or implied, including but not limited to the warranties of merchantability, fitness for a particular purpose and noninfringement\\. in no event shall (?<h1>${HOLDER_EXPR}) be liable for any claim, damages or other liability, whether in an action of contract, tort or otherwise, arising from, out of or in connection with the (?:software|materials) or the use or other dealings in the (?:software|materials)\\.$`,
+);
 
-const BSD_2_CLAUSE_RE =
-  /^redistribution and use in source and binary forms, with or without modification, are permitted provided that the following conditions are met: (?:1\.|\*|-) ?redistributions of source code must retain the above copyright notice, this list of conditions and the following disclaimer\. (?:2\.|\*|-) ?redistributions in binary form must reproduce the above copyright notice, this list of conditions and the following disclaimer in the documentation and\/or other materials provided with the distribution\. this(?: software)? is provided by .{1,240}? "as is" and any express(?:ed)? or implied warranties, including, but not limited to, the implied warranties of merchantability and fitness for a particular purpose are disclaimed\. in no event shall .{1,240}? be liable for any direct, indirect, incidental, special, exemplary, or consequential damages \(including, but not limited to, procurement of substitute goods or services; loss of use, data, or profits; or business interruption\) however caused and on any theory of liability, whether in contract, strict liability, or tort \(including negligence or otherwise\) arising in any way out of the use of this(?: software)?, even if advised of the possibility of such damage\.$/;
+const BSD_2_CLAUSE_RE = new RegExp(
+  `^redistribution and use in source and binary forms, with or without modification, are permitted provided that the following conditions are met: (?:1\\.|\\*|-) ?redistributions of source code must retain the above copyright notice, this list of conditions and the following disclaimer\\. (?:2\\.|\\*|-) ?redistributions in binary form must reproduce the above copyright notice, this list of conditions and the following disclaimer in the documentation and\\/or other materials provided with the distribution\\. this(?: software)? is provided by (?<h1>${HOLDER_EXPR}) "as is" and any express(?:ed)? or implied warranties, including, but not limited to, the implied warranties of merchantability and fitness for a particular purpose are disclaimed\\. in no event shall (?<h2>${HOLDER_EXPR}) be liable for any direct, indirect, incidental, special, exemplary, or consequential damages \\(including, but not limited to, procurement of substitute goods or services; loss of use, data, or profits; or business interruption\\) however caused and on any theory of liability, whether in contract, strict liability, or tort \\(including negligence or otherwise\\) arising in any way out of the use of this(?: software)?, even if advised of the possibility of such damage\\.$`,
+);
 
-const BSD_3_CLAUSE_RE =
-  /^redistribution and use in source and binary forms(?: of the theme)?, with or without modification, (?:are|is) permitted provided that the following conditions are met: (?:1\.|\*|-) ?redistributions of (?:source code|works) must retain the (?:above|original) copyright notice, this list of conditions and the following disclaimer\. (?:2\.|\*|-) ?redistributions in binary form must reproduce the (?:above|original) copyright notice, this list of conditions and the following disclaimer in the documentation and\/or other materials provided with the distribution\. (?:3\.|\*|-) ?neither the name(?:s)? of .{1,240}? nor the names of (?:its|their) contributors may be used to endorse or promote products derived from this software without specific prior written permission\. this(?: software)? is provided by .{1,240}? "as is" and any express(?:ed)? or implied warranties, including, but not limited to, the implied warranties of merchantability and fitness for a particular purpose are disclaimed\. in no event shall .{1,240}? be liable for any direct, indirect, incidental, special, exemplary, or consequential damages \(including, but not limited to, procurement of substitute goods or services; loss of use, data, or profits; or business interruption\) however caused and on any theory of liability, whether in contract, strict liability, or tort \(including negligence or otherwise\) arising in any way out of the use of this(?: software)?, even if advised of the possibility of such damage\.$/;
+const BSD_3_CLAUSE_RE = new RegExp(
+  `^redistribution and use in source and binary forms(?: of the theme)?, with or without modification, (?:are|is) permitted provided that the following conditions are met: (?:1\\.|\\*|-) ?redistributions of (?:source code|works) must retain the (?:above|original) copyright notice, this list of conditions and the following disclaimer\\. (?:2\\.|\\*|-) ?redistributions in binary form must reproduce the (?:above|original) copyright notice, this list of conditions and the following disclaimer in the documentation and\\/or other materials provided with the distribution\\. (?:3\\.|\\*|-) ?neither the name(?:s)? of (?<h1>${HOLDER_EXPR}) nor the names of (?:its|their) contributors may be used to endorse or promote products derived from this software without specific prior written permission\\. this(?: software)? is provided by (?<h2>${HOLDER_EXPR}) "as is" and any express(?:ed)? or implied warranties, including, but not limited to, the implied warranties of merchantability and fitness for a particular purpose are disclaimed\\. in no event shall (?<h3>${HOLDER_EXPR}) be liable for any direct, indirect, incidental, special, exemplary, or consequential damages \\(including, but not limited to, procurement of substitute goods or services; loss of use, data, or profits; or business interruption\\) however caused and on any theory of liability, whether in contract, strict liability, or tort \\(including negligence or otherwise\\) arising in any way out of the use of this(?: software)?, even if advised of the possibility of such damage\\.$`,
+);
 
 const ISC_RE =
   /^permission to use, copy, modify, and\/or distribute this software for any purpose with or without fee is hereby granted, provided that the above copyright notice and this permission notice appear in all copies\. the software is provided "as is" and the author disclaims all warranties with regard to this software including all implied warranties of merchantability and fitness\. in no event shall the author be liable for any special, direct, indirect, or consequential damages or any damages whatsoever resulting from loss of use, data or profits, whether in an action of contract, negligence or other tortious action, arising out of or in connection with the use or performance of this software\.$/;
@@ -148,130 +206,144 @@ const UNLICENSE_RE =
 const UNICODE_3_0_RE =
   /^(?:notice to user: carefully read the following legal agreement\. by downloading, installing, copying or otherwise using data files, and\/or software, you unequivocally accept, and agree to be bound by, all of the terms and conditions of this agreement\. if you do not agree, do not download, install, copy, distribute or use the data files or software\. )?permission is hereby granted, free of charge, to any person obtaining a copy of data files and any associated documentation \(the "data files"\) or software and any associated documentation \(the "software"\) to deal in the data files or software without restriction, including without limitation the rights to use, copy, modify, merge, publish, distribute, and\/or sell copies of the data files or software, and to permit persons to whom the data files or software are furnished to do so, provided that either \(a\) this copyright and permission notice appear with all copies of the data files or software, or \(b\) this copyright and permission notice appear in associated documentation\. the data files and software are provided "as is", without warranty of any kind, express or implied, including but not limited to the warranties of merchantability, fitness for a particular purpose and noninfringement of third party rights\. in no event shall the copyright holder or holders included in this notice be liable for any claim, or any special indirect or consequential damages, or any damages whatsoever resulting from loss of use, data or profits, whether in an action of contract, negligence or other tortious action, arising out of or in connection with the use or performance of the data files or software\. except as contained in this notice, the name of a copyright holder shall not be used in advertising or otherwise to promote the sale, use or other dealings in these data files or software without prior written authorization of the copyright holder\.$/;
 
-const APACHE_APPENDIX_RE =
-  /^appendix: how to apply the apache license to your work\. to apply the apache license to your work, attach the following boilerplate notice, with the fields enclosed by brackets "\[\]" replaced with your own identifying information\. \(don't include the brackets!\) the text should be enclosed in the appropriate comment syntax for the file format\. we also recommend that a file or class name and description of purpose be included on the same "printed page" as the copyright notice for easier identification within third-party archives\. copyright .{1,240}? licensed under the apache license, version 2\.0 \(the "license"\); you may not use this file except in compliance with the license\. you may obtain a copy of the license at http:\/\/www\.apache\.org\/licenses\/license-2\.0 unless required by applicable law or agreed to in writing, software distributed under the license is distributed on an "as is" basis, without warranties or conditions of any kind, either express or implied\. see the license for the specific language governing permissions and limitations under the license\.$/;
+const APACHE_APPENDIX_RE = new RegExp(
+  `^appendix: how to apply the apache license to your work\\. to apply the apache license to your work, attach the following boilerplate notice, with the fields enclosed by brackets "\\[\\]" replaced with your own identifying information\\. \\(don't include the brackets!\\) the text should be enclosed in the appropriate comment syntax for the file format\\. we also recommend that a file or class name and description of purpose be included on the same "printed page" as the copyright notice for easier identification within third-party archives\\. copyright (?<h1>${HOLDER_EXPR}) licensed under the apache license, version 2\\.0 \\(the "license"\\); you may not use this file except in compliance with the license\\. you may obtain a copy of the license at http:\\/\\/www\\.apache\\.org\\/licenses\\/license-2\\.0 unless required by applicable law or agreed to in writing, software distributed under the license is distributed on an "as is" basis, without warranties or conditions of any kind, either express or implied\\. see the license for the specific language governing permissions and limitations under the license\\.$`,
+);
 
 const APACHE_SHORT_REF_RE =
   /^licensed under the apache license, version 2\.0 \(the "license"\); you may not use this file except in compliance with the license\. you may obtain a copy of the license at http:\/\/www\.apache\.org\/licenses\/license-2\.0 unless required by applicable law or agreed to in writing, software distributed under the license is distributed on an "as is" basis, without warranties or conditions of any kind, either express or implied\. see the license for the specific language governing permissions and limitations under the license\.$/;
+
+// Exact whole-line heading patterns (^...$ — NEVER prefix-only!).
+const HEADING_PATTERNS = {
+  MIT: /^(?:the )?mit license(?: \(mit\))?$/,
+  'BSD-2-Clause':
+    /^(?:the )?(?:bsd[ -]2-clause(?: "simplified")?(?: license)?|simplified bsd license)$/,
+  'BSD-3-Clause':
+    /^(?:the )?(?:bsd[ -]3-clause(?: "new" or "revised")?(?: license)?|new bsd license|revised bsd license)$/,
+  ISC: /^isc license(?: \(isc\))?$/,
+  Zlib: /^(?:the )?zlib(?:\/libpng)? license$/,
+  'BSL-1.0': /^boost software license\s*-\s*version 1\.0(?:\s*-\s*august 17th, 2003)?$/,
+  Unlicense: /^(?:the )?unlicense$/,
+  'Unicode-3.0':
+    /^(?:unicode license v3(?: copyright and permission notice)?|unicode, inc\. license agreement - data files and software)$/,
+};
+
+/**
+ * Strips ONLY an exact whole-line standard heading (plus strictly validated
+ * copyright lines) before or after it. Any extra text on the heading line
+ * (e.g. "MIT License - Commercial use is strictly prohibited") is NOT stripped.
+ */
+function stripExactHeadingAndCopyright(rawBlock, exactHeadingRe) {
+  const lines = rawBlock.replace(/\r\n/g, '\n').split('\n');
+  let i = 0;
+  let headingConsumed = false;
+
+  while (i < lines.length) {
+    const cleaned = lines[i].trim().replace(/^[#*\s]+|[#*\s]+$/g, '');
+    if (!cleaned) {
+      i += 1;
+      continue;
+    }
+    if (!headingConsumed && exactHeadingRe) {
+      // Prefer two-non-empty-line exact heading match (e.g. "UNICODE LICENSE V3\n\nCOPYRIGHT AND PERMISSION NOTICE")
+      let nextIdx = i + 1;
+      while (nextIdx < lines.length && !lines[nextIdx].trim()) {
+        nextIdx += 1;
+      }
+      if (nextIdx < lines.length) {
+        const nextCleaned = lines[nextIdx].trim().replace(/^[#*\s]+|[#*\s]+$/g, '');
+        if (nextCleaned && exactHeadingRe.test(normalizeForMatch(`${cleaned} ${nextCleaned}`))) {
+          headingConsumed = true;
+          i = nextIdx + 1;
+          continue;
+        }
+      }
+      // Single-line exact heading match
+      if (exactHeadingRe.test(normalizeForMatch(cleaned))) {
+        headingConsumed = true;
+        i += 1;
+        continue;
+      }
+    }
+    if (isStrictCopyrightLine(cleaned)) {
+      i += 1;
+      while (i < lines.length) {
+        const nextCleaned = lines[i].trim().replace(/^[#*\s]+|[#*\s]+$/g, '');
+        if (!nextCleaned) break;
+        if (isStrictCopyrightLine(nextCleaned)) {
+          i += 1;
+          continue;
+        }
+        if (isStrictCopyrightContinuation(cleaned, nextCleaned)) {
+          i += 1;
+          continue;
+        }
+        break;
+      }
+      continue;
+    }
+    break;
+  }
+
+  return normalizeForMatch(lines.slice(i).join('\n'));
+}
+
+function matchWithHolderCheck(re, body) {
+  const m = body.match(re);
+  if (!m) return false;
+  if (!m.groups) return true;
+  return validateHolderCaptures(m);
+}
 
 /**
  * Matches a single normalized license block strictly against the SPDX allowlist.
  * Returns the exact SPDX identifier, or null if it does not strictly match.
  */
 function matchExactSingleLicense(rawBlock) {
-  const withoutCopyright = stripLeadingCopyright(rawBlock);
-  const norm = normalizeForMatch(withoutCopyright).replace(/^(?:[#*]+\s+)+/, '');
-
-  if (!norm) {
-    return null;
+  if (matchWithHolderCheck(MIT_RE, stripExactHeadingAndCopyright(rawBlock, HEADING_PATTERNS.MIT))) {
+    return 'MIT';
+  }
+  if (
+    matchWithHolderCheck(
+      BSD_2_CLAUSE_RE,
+      stripExactHeadingAndCopyright(rawBlock, HEADING_PATTERNS['BSD-2-Clause']),
+    )
+  ) {
+    return 'BSD-2-Clause';
+  }
+  if (
+    matchWithHolderCheck(
+      BSD_3_CLAUSE_RE,
+      stripExactHeadingAndCopyright(rawBlock, HEADING_PATTERNS['BSD-3-Clause']),
+    )
+  ) {
+    return 'BSD-3-Clause';
+  }
+  if (ISC_RE.test(stripExactHeadingAndCopyright(rawBlock, HEADING_PATTERNS.ISC))) {
+    return 'ISC';
+  }
+  if (ZLIB_RE.test(stripExactHeadingAndCopyright(rawBlock, HEADING_PATTERNS.Zlib))) {
+    return 'Zlib';
+  }
+  if (BSL_1_0_RE.test(stripExactHeadingAndCopyright(rawBlock, HEADING_PATTERNS['BSL-1.0']))) {
+    return 'BSL-1.0';
+  }
+  if (UNLICENSE_RE.test(stripExactHeadingAndCopyright(rawBlock, HEADING_PATTERNS.Unlicense))) {
+    return 'Unlicense';
+  }
+  if (
+    UNICODE_3_0_RE.test(stripExactHeadingAndCopyright(rawBlock, HEADING_PATTERNS['Unicode-3.0']))
+  ) {
+    return 'Unicode-3.0';
   }
 
-  // Helper: strip optional heading BEFORE copyright line as well (e.g. "MIT License\n\nCopyright ...").
-  function bodyAfterHeadingAndCopyright(headingPatterns) {
-    const rawNorm = normalizeForMatch(rawBlock).replace(/^(?:[#*]+\s+)+/, '');
-    for (const re of headingPatterns) {
-      const m = rawNorm.match(re);
-      if (m) {
-        const afterHeading = rawBlock.replace(/^\s*(?:[#*]+\s+)*/, '');
-        const lines = afterHeading.replace(/\r\n/g, '\n').split('\n');
-        // Drop first 1-2 heading lines if their combined normalized text matches re
-        for (let drop = 1; drop <= Math.min(3, lines.length); drop += 1) {
-          const headNorm = normalizeForMatch(lines.slice(0, drop).join(' '));
-          if (re.test(`${headNorm} `)) {
-            const rest = stripLeadingCopyright(lines.slice(drop).join('\n'));
-            return normalizeForMatch(rest);
-          }
-        }
-      }
-    }
-    return stripOptionalHeading(norm, headingPatterns);
-  }
-
-  // MIT (optional standard heading)
-  {
-    const body = bodyAfterHeadingAndCopyright([/^(?:the )?mit license(?: \(mit\))?\s+/]);
-    if (MIT_RE.test(body)) {
-      return 'MIT';
-    }
-  }
-
-  // BSD-2-Clause
-  {
-    const body = bodyAfterHeadingAndCopyright([
-      /^bsd[ -]2-clause(?: "simplified")?(?: license)?\s+/,
-      /^the bsd 2-clause license\s+/,
-      /^simplified bsd license\s+/,
-    ]);
-    if (BSD_2_CLAUSE_RE.test(body)) {
-      return 'BSD-2-Clause';
-    }
-  }
-
-  // BSD-3-Clause
-  {
-    const body = bodyAfterHeadingAndCopyright([
-      /^bsd[ -]3-clause(?: "new" or "revised")?(?: license)?\s+/,
-      /^the bsd 3-clause license\s+/,
-      /^new bsd license\s+/,
-      /^revised bsd license\s+/,
-    ]);
-    if (BSD_3_CLAUSE_RE.test(body)) {
-      return 'BSD-3-Clause';
-    }
-  }
-
-  // ISC
-  {
-    const body = bodyAfterHeadingAndCopyright([/^isc license(?: \(isc\))?\s+/]);
-    if (ISC_RE.test(body)) {
-      return 'ISC';
-    }
-  }
-
-  // Zlib
-  {
-    const body = bodyAfterHeadingAndCopyright([/^(?:the )?zlib(?:\/libpng)? license\s+/]);
-    if (ZLIB_RE.test(body)) {
-      return 'Zlib';
-    }
-  }
-
-  // BSL-1.0
-  {
-    const body = bodyAfterHeadingAndCopyright([
-      /^boost software license\s*-\s*version 1\.0\s*-\s*august 17th, 2003\s+/,
-      /^boost software license\s*-\s*version 1\.0\s+/,
-    ]);
-    if (BSL_1_0_RE.test(body)) {
-      return 'BSL-1.0';
-    }
-  }
-
-  // Unlicense
-  {
-    const body = bodyAfterHeadingAndCopyright([/^(?:the )?unlicense\s+/]);
-    if (UNLICENSE_RE.test(body)) {
-      return 'Unlicense';
-    }
-  }
-
-  // Unicode-3.0
-  {
-    const body = bodyAfterHeadingAndCopyright([
-      /^unicode license v3(?: copyright and permission notice)?\s+/,
-      /^unicode, inc\. license agreement - data files and software\s+/,
-    ]);
-    if (UNICODE_3_0_RE.test(body)) {
-      return 'Unicode-3.0';
-    }
-  }
-
-  // Apache-2.0 (exact full text with optional standard appendix, or exact short notice)
-  {
+  // Apache-2.0 (exact full text with optional standard appendix, or exact short boilerplate)
+  const norm = normalizeForMatch(stripLeadingCopyright(rawBlock));
+  if (norm) {
     const endMarker = 'end of terms and conditions';
     if (norm.startsWith(APACHE_2_0_BODY)) {
       const remainder = norm.slice(APACHE_2_0_BODY.length).trim();
-      if (!remainder || APACHE_APPENDIX_RE.test(remainder)) {
+      if (!remainder || matchWithHolderCheck(APACHE_APPENDIX_RE, remainder)) {
         return 'Apache-2.0';
       }
       return null;
@@ -283,7 +355,7 @@ function matchExactSingleLicense(rawBlock) {
     if (endIdx !== -1) {
       const head = norm.slice(0, endIdx + endMarker.length);
       const tail = norm.slice(endIdx + endMarker.length).trim();
-      if (head === APACHE_2_0_BODY && (!tail || APACHE_APPENDIX_RE.test(tail))) {
+      if (head === APACHE_2_0_BODY && (!tail || matchWithHolderCheck(APACHE_APPENDIX_RE, tail))) {
         return 'Apache-2.0';
       }
     }

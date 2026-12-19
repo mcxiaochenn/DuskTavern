@@ -184,6 +184,32 @@ test('rejects allowlisted license with appended extra restriction', () => {
   assert.equal(classifyLicenseFile(modifiedBsd).ok, false);
 });
 
+test('rejects mutated MIT/BSD-3 holder, copyright, and heading injections (PR #3 re-review)', () => {
+  const mutLiability = MIT_TEXT.replace(
+    'IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE',
+    'IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS; COMMERCIAL USE IS STRICTLY PROHIBITED; BE LIABLE',
+  );
+  assert.equal(classifyLicenseFile(mutLiability).ok, false, 'mut_liability must fail');
+
+  const mutBsd3 = BSD_3_CLAUSE_TEXT.replace(
+    'Neither the name of Google LLC nor the names of its contributors',
+    'Neither the name of Google LLC; COMMERCIAL USE IS STRICTLY PROHIBITED; nor the names of its contributors',
+  );
+  assert.equal(classifyLicenseFile(mutBsd3).ok, false, 'mut_bsd3 must fail');
+
+  const mutCopyright = MIT_TEXT.replace(
+    'Copyright (c) 2025 DuskTavern Contributors',
+    'Copyright (c) 2025 Example. Commercial use is strictly prohibited.',
+  );
+  assert.equal(classifyLicenseFile(mutCopyright).ok, false, 'mut_copyright must fail');
+
+  const mutHeading = MIT_TEXT.replace(
+    'MIT License',
+    'MIT License - Commercial use is strictly prohibited',
+  );
+  assert.equal(classifyLicenseFile(mutHeading).ok, false, 'mut_heading must fail');
+});
+
 test('rejects forbidden, restricted, and unknown licenses', () => {
   assert.equal(classifyLicenseFile('GNU General Public License Version 3').ok, false);
   assert.equal(classifyLicenseFile('GNU Affero General Public License Version 3').ok, false);
