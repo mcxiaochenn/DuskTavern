@@ -22,7 +22,7 @@
 | | 时效状态（Sticky / Cooldown / Delay）与概率触发 | ❌ | ✅ | ✅ |
 | **宏系统 (Macros)** | 核心身份与内容宏（`{{char}}` / `{{user}}` / `{{persona}}` 等） | ✅ | ✅ | ✅ |
 | | 时间、随机与骰子宏（`{{time}}` / `{{random::}}` / `{{roll:}}`） | ✅ | ✅ | ✅ |
-| | 会话级/全局状态变量宏（`{{setvar}}` / `{{getvar}}` 等） | ❌ | ✅ | ✅ |
+| | 会话级/全局状态变量宏（`{{setvar}}` / `{{getvar}}` 等） | ❌ | ❌ | ✅ |
 | **正则管线 (Regex)** | 作用域正则（用户输入 / AI 输出 / 仅展示 / 仅提示词 / 深度范围） | ❌ | ✅ | ✅ |
 | **预设与提示词** | 标准 Prompt 块顺序组装与基础采样参数 | ✅ | ✅ | ✅ |
 | | 可视化 Prompt Manager 拖拽编排与外部预设 JSON 导入导出 | ⏳ 基础导入 | ✅ | ✅ |
@@ -39,9 +39,12 @@
 - **读取优先级**：扫描 PNG 全部 `tEXt` chunk（后续兼容 `iTXt` UTF-8 兜底）：
   1. 若存在关键词 `ccv3`，优先将其 Base64（UTF-8）内容解码为 V3 JSON。
   2. 否则查找关键词 `chara`，将其 Base64（UTF-8）内容解码为 V2 JSON（若为无 `spec` 包裹的早期 V1 扁平字段，自动平滑提升映射至内部统一结构）。
-- **导出策略**：
-  - 默认以 V3 格式同时写入 `ccv3` chunk，并提供「兼容写入 V2 `chara` 双块」开关（默认开启），确保导出的 PNG 角色卡在仅支持 V2 的旧客户端中同样可读。
+- **导出策略（PNG 双块与 V2 投影规则）**：
+  - `ccv3` chunk 写入完整 Character Card V3 JSON（`spec: "chara_card_v3"`, `spec_version: "3.0"`）。
+  - 提供「兼容写入 V2 `chara` 回填块（backfill）」选项（默认开启）：写入 `chara` 时**必须输出严格合法的 Character Card V2 投影 JSON（`spec: "chara_card_v2"`, `spec_version: "2.0"`），严禁把原始 V3 JSON 直接塞入 `chara`**。
+  - **V3 → V2 投影降级说明与用户警告**：V2 规范不支持多资产数组（`assets`，仅保留主头像图）、`nickname`、`group_only_greetings`、`creation_date` / `modification_date` 及 V3 专属世界书装饰器（decorators）。当卡片包含上述非空字段并启用双块导出时，导出面板必须向用户展示非阻断降级清单警告（提示旧版 V2 客户端读取 `chara` 时将丢失这些字段，而 V3 客户端读取 `ccv3` 无损）。若卡片高度依赖 V3 专属语义无法有意义投影（或用户关闭 V2 回填开关），则**省略 `chara` chunk，仅写入 `ccv3`**。
   - 若原卡包含嵌入的 `character_book`（世界书），导入时自动提取为关联的独立 `WorldInfo` 实体并记录绑定关系，导出时重新内嵌回 `character_book`。
+- **Fixture 测试要求**：Rust 核心层必须维护 V2 单块、V3 单块、V3+V2 双块及含未知 `extensions` 的 PNG/JSON fixture 单元测试集，验证：(1) 导入优先级 `ccv3 > chara`；(2) 双块导出后 V2 解析器读 `chara` 合法且 V3 解析器读 `ccv3` 无损；(3) V3 专属字段触发精确降级警告；(4) 未知 `extensions` 往返字节语义零丢失。
 
 ### 2.2 `.charx` 容器规范（v0.2 完整实现）
 - 本质为标准 ZIP 归档，根目录含 `card.json`（符合 V3 Schema）与 `assets/` 资源目录。
@@ -66,7 +69,7 @@
      - `and_all`：次级词全部命中。
      - `not_any`：次级词均不得命中。
      - `not_all`：次级词不得全部命中。
-   - 支持 `case_sensitive`（区分大小写）、`match_whole_words`（全词边界，对英文使用词边界，对 CJK 字符按精确子串匹配）与正则模式 `/pattern/flags`（由 Rust 线性时间 `regex` 引擎执行，天然免疫 ReDoS 灾难回溯）。
+   - 支持 `case_sensitive`（区分大小写）、`match_whole_words`（全词边界，对英文使用词边界，对 CJK 字符按精确子串匹配）与正则模式 `/pattern/flags`（执行引擎与安全预算遵循 §5 双路径正则策略，防止不支持语法被静默忽略或 ReDoS 卡死）。
 
 ### 3.2 递归扫描与防环保护（v0.2）
 - 启用 `recursive_scanning` 时，已命中条目（且未标记 `prevent_recursion`）的正文内容将被追加至下一轮扫描缓冲区，尝试触发其他未标记 `exclude_recursion` 的条目。
@@ -105,7 +108,7 @@
 | `{{random::a::b::c}}` | 从 `::` 分隔候选中等概率随机选一项 |
 | `{{roll:NdM}}` / `{{roll:d20}}` | 标准桌游骰子表达式求值（支持 `1d20+3`） |
 
-### 4.2 v0.2 变量宏
+### 4.2 v0.3 变量宏
 - 会话局部变量：`{{setvar::name::val}}`、`{{getvar::name}}`、`{{addvar::name::delta}}`、`{{incvar::name}}`、`{{decvar::name}}`（状态持久化于当前消息节点 `extra.vars` 中，切分支时自动回溯变量状态）。
 
 ---
@@ -119,7 +122,12 @@
   - 两者均关闭时，直接转换写入后的消息内容。
 - **深度范围**：支持 `min_depth` / `max_depth`，允许仅对最近 N 轮或历史较早消息生效。
 - **范围层级**：支持全局正则与角色卡绑定正则（按固定顺序执行：全局 -> 角色级）。
-- **安全约束**：底层全部使用 Rust `regex` 有限状态机引擎（或显式设限回溯步数的安全模式），杜绝恶意正则卡死移动端界面。
+- **正则引擎兼容策略与安全预算**：
+  - **禁止把 Rust `regex` 单独宣称为完整 ST 正则兼容**：Rust 标准 `regex` 虽保证线性时间，但不支持社区卡常用的前瞻/后顾（look-around `(?=...)` / `(?<!...)`）与反向引用（backreference `\1`）。
+  - **双路径 + 硬预算执行**：
+    1. **快速路径**：不含 look-around / backreference 的正则优先使用 Rust `regex`（线性有限状态机、零回溯开销）。
+    2. **JS 扩展兼容路径**：含 look-around 或 backreference 的脚本交由宽松协议回溯引擎（`fancy-regex`，MIT）执行，并强制施加**硬步数预算（如 `backtrack_limit = 100_000`）与单脚本执行超时/输入长度上限**。
+  - **不支持或超限的显式拒绝与告警**：若正则使用了引擎无法支持的 JS 专属特性，或在运行时触及步数/耗时上限，必须安全中止该条脚本、**严禁静默降级或错误匹配**，同时返回结构化诊断告警（`RegexUnsupported` / `RegexBudgetExceeded`）并在正则/世界书调试检查器中向用户明确标红提示。
 
 ---
 

@@ -36,19 +36,20 @@
 | `glass.topHighlight` | `rgba(210, 255, 244, 0.14)` | 玻璃容器顶部 `0.5px` 内高光描边 |
 | `border.subtle` | `rgba(165, 214, 198, 0.10)` | 分隔线、静态卡片细描边 |
 | `border.strong` | `rgba(165, 214, 198, 0.22)` | 聚焦态边框、交互控件外框 |
-| `text.primary` | `#EAF6F1` | 正文、标题、核心可读内容（对比度 > 13:1） |
-| `text.secondary` | `#9AB5AC` | 副标题、时间戳、辅助说明（对比度 > 7:1） |
-| `text.muted` | `#627D74` | 占位符、禁用文案、次级元数据 |
-| `text.onPrimary` | `#041510` | 位于 `#13C097` 主按钮上的文字与图标 |
+| `text.primary` | `#EAF6F1` | 正文、标题、核心可读内容（最差底面 `elevated3` 11.69:1；`base` 16.91:1 / `canvas` 17.91:1） |
+| `text.secondary` | `#A4BEB5` | 副标题、时间戳、辅助说明（最差底面 `elevated3` 6.55:1；`base` 9.47:1） |
+| `text.muted` | `#85A097` | 占位符、禁用文案、次级元数据（最差底面 `elevated3` 4.61:1；`elevated1` 6.12:1 / `base` 6.67:1） |
+| `text.onPrimary` | `#041510` | 位于 `#13C097` 主按钮上的文字与图标（8.05:1） |
 
 ### 2.2 浅色模式 Token（Light Default）
 
 | Token 名称 | 色值 | 用途说明 |
 | :--- | :--- | :--- |
-| `brand.primary` | `#008D63` | 主强调色：主按钮、发送按钮、选中态 |
-| `brand.primaryDeep` | `#00694B` | 深强调色：按压态、链接文字、高对比度图标 |
-| `brand.secondary` | `#2AA682` | 次强调色：柔和青绿装饰与辅助标签 |
-| `brand.tintSubtle` | `rgba(0, 141, 99, 0.10)` | 选中态底色、标签浅底 |
+| `brand.primary` | `#007E58` | 主强调色：主按钮、发送按钮、选中态（配 `#FFFFFF` 5.09:1；配 `base` 4.79:1 / `canvas` 4.56:1） |
+| `brand.primaryHover` | `#00724F` | 桌面端悬停 / 高亮反馈态（配 `#FFFFFF` 5.97:1；配 `canvas` 5.35:1） |
+| `brand.primaryDeep` | `#00694B` | 深强调色：按压态、链接文字、高对比度图标（配 `#FFFFFF` 6.73:1；配 `canvas` 6.04:1） |
+| `brand.secondary` | `#147B5E` | 次强调色：柔和青绿装饰与辅助标签（配白底 5.22:1；配 `base` 4.91:1 / `canvas` 4.68:1） |
+| `brand.tintSubtle` | `rgba(0, 126, 88, 0.10)` | 选中态底色、标签浅底 |
 | `surface.canvas` | `#EAF5F0` | 最底层应用画布背景 |
 | `surface.base` | `#F2FAF6` | 主阅读区域与侧栏底面 |
 | `surface.elevated1` | `#FFFFFF` | 卡片、角色消息气泡、设置分组底面 |
@@ -59,19 +60,41 @@
 | `glass.topHighlight` | `rgba(255, 255, 255, 0.85)` | 玻璃容器顶部 `0.5px` 内高光描边 |
 | `border.subtle` | `rgba(11, 20, 17, 0.08)` | 常规分割线与描边 |
 | `border.strong` | `rgba(11, 20, 17, 0.16)` | 聚焦边框与按钮描边 |
-| `text.primary` | `#0B1411` | 主文字、正文、标题（对比度 > 14:1） |
-| `text.secondary` | `#3D564E` | 副标题、时间戳、辅助文案（对比度 > 6.5:1） |
-| `text.muted` | `#6A827A` | 占位符与禁用状态 |
-| `text.onPrimary` | `#FFFFFF` | 位于 `#008D63` 主按钮上的文字与图标 |
+| `text.primary` | `#0B1411` | 主文字、正文、标题（最差底面 `elevated3` 14.76:1；`canvas` 16.77:1 / `elevated1` 18.61:1） |
+| `text.secondary` | `#3D564E` | 副标题、时间戳、辅助文案（最差底面 `elevated3` 6.27:1；`canvas` 7.13:1 / `elevated1` 7.91:1） |
+| `text.muted` | `#516961` | 占位符、禁用文案、次级元数据（最差底面 `elevated3` 4.67:1；`canvas` 5.31:1 / `elevated1` 5.93:1） |
+| `text.onPrimary` | `#FFFFFF` | 位于 `#007E58` 主按钮上的文字与图标（5.09:1） |
 
 ### 2.3 语义状态色（双模式协调）
 
 | 语义角色 | 深色模式前景色 / 底色 | 浅色模式前景色 / 底色 | 典型场景 |
 | :--- | :--- | :--- | :--- |
-| `semantic.success` | `#34D399` / `rgba(52, 211, 153, 0.14)` | `#057A55` / `rgba(5, 122, 85, 0.10)` | 同步完成、导入校验通过 |
-| `semantic.warning` | `#FBBF24` / `rgba(251, 191, 36, 0.14)` | `#B45309` / `rgba(180, 83, 9, 0.10)` | 同步冲突提醒、接近 Token 上限 |
-| `semantic.danger` | `#F87171` / `rgba(248, 113, 113, 0.15)` | `#DC2626` / `rgba(220, 38, 38, 0.10)` | 删除确认、API 鉴权失败、错误提示 |
-| `semantic.info` | `#38BDF8` / `rgba(56, 189, 248, 0.14)` | `#0284C7` / `rgba(2, 132, 199, 0.10)` | 世界书命中提示、流式生成状态 |
+| `semantic.success` | `#34D399` / `rgba(52, 211, 153, 0.14)` | `#046C4B` / `rgba(4, 108, 75, 0.10)` | 同步完成、导入校验通过 |
+| `semantic.warning` | `#FBBF24` / `rgba(251, 191, 36, 0.14)` | `#A14A07` / `rgba(161, 74, 7, 0.10)` | 同步冲突提醒、接近 Token 上限 |
+| `semantic.danger` | `#F87171` / `rgba(248, 113, 113, 0.15)` | `#C81E1E` / `rgba(200, 30, 30, 0.10)` | 删除确认、API 鉴权失败、错误提示 |
+| `semantic.info` | `#38BDF8` / `rgba(56, 189, 248, 0.14)` | `#0369A1` / `rgba(3, 105, 161, 0.10)` | 世界书命中提示、流式生成状态 |
+
+### 2.4 WCAG 2.1 AA 对比度核验基线（普通文字 >= 4.5:1）
+
+以下为按 WCAG 2.1 相对亮度公式实测的关键前背景配对（含最差层级底面 `elevated3` 与浅色语义 10% tint 合成底面）：
+
+| 模式与配对 | 前景 / 背景 | 实测对比度 | 判定 |
+| :--- | :--- | :---: | :---: |
+| 深色 `text.primary` / `elevated3`（最差底面） | `#EAF6F1` / `#1E362D` | `11.69:1` | ✅ AA/AAA |
+| 深色 `text.secondary` / `elevated3`（最差底面） | `#A4BEB5` / `#1E362D` | `6.55:1` | ✅ AA |
+| 深色 `text.muted` / `elevated3`（最差底面） | `#85A097` / `#1E362D` | `4.61:1` | ✅ AA |
+| 深色 `text.onPrimary` / `brand.primary` | `#041510` / `#13C097` | `8.05:1` | ✅ AA/AAA |
+| 深色 `semantic.danger` / `elevated3`（四语义最严） | `#F87171` / `#1E362D` | `4.68:1` | ✅ AA |
+| 浅色 `text.primary` / `elevated3`（最差底面） | `#0B1411` / `#D5E9E0` | `14.76:1` | ✅ AA/AAA |
+| 浅色 `text.secondary` / `elevated3`（最差底面） | `#3D564E` / `#D5E9E0` | `6.27:1` | ✅ AA |
+| 浅色 `text.muted` / `elevated3`（最差底面） | `#516961` / `#D5E9E0` | `4.67:1` | ✅ AA |
+| 浅色 `text.onPrimary` / `brand.primary` | `#FFFFFF` / `#007E58` | `5.09:1` | ✅ AA |
+| 浅色 `text.onPrimary` / `brand.primaryHover` | `#FFFFFF` / `#00724F` | `5.97:1` | ✅ AA |
+| 浅色 `brand.secondary` / `elevated1`（白底） | `#147B5E` / `#FFFFFF` | `5.22:1` | ✅ AA |
+| 浅色 `semantic.success` / `base`（及 10% tint） | `#046C4B` / `#F2FAF6` | `6.08:1` (`5.26:1`) | ✅ AA |
+| 浅色 `semantic.warning` / `base`（及 10% tint） | `#A14A07` / `#F2FAF6` | `5.65:1` (`4.89:1`) | ✅ AA |
+| 浅色 `semantic.danger` / `base`（及 10% tint） | `#C81E1E` / `#F2FAF6` | `5.40:1` (`4.59:1`) | ✅ AA |
+| 浅色 `semantic.info` / `base`（及 10% tint） | `#0369A1` / `#F2FAF6` | `5.59:1` (`4.86:1`) | ✅ AA |
 
 ---
 
@@ -117,17 +140,17 @@ Flutter 中统一通过自定义封装组件基于 `ContinuousRectangleBorder` �
 
 ### 5.1 玻璃材质层级（`DuskGlassSurface`）
 所有毛玻璃效果必须统一经由 `DuskGlassSurface` 组件渲染，包含 4 个视觉要素：
-1. **高斯模糊**：`ImageFilter.blur(sigmaX: r, sigmaY: r)`，范围严格限定 `8px–20px`。
+1. **高斯模糊**：`ImageFilter.blur(sigmaX: r, sigmaY: r)`，半径随 §5.2 视觉材质档位分级：**完整模式（`full`）`8px–20px`**、**均衡模式（`balanced`）`6px–12px`**、**低开销模式（`lowOverhead`）彻底跳过 `BackdropFilter`**。
 2. **轻度饱和度提升**：在支持的高质量模式下，叠加约 `1.15x` 饱和度滤镜矩阵，避免深色背景模糊后发灰发脏。
 3. **顶部 `0.5px` 内高光描边**：容器顶部边缘绘制 `0.5px` 的 `glass.topHighlight` 亮线，配合四边 `border.subtle` 细描边，模拟真实玻璃折光倒角。
 4. **柔和环境阴影**：深色模式采用低透明度扩散阴影（`rgba(0, 0, 0, 0.36)`, blur `20px`, offset `y: 8px`）；浅色模式采用极轻青灰阴影（`rgba(5, 28, 20, 0.08)`, blur `18px`, offset `y: 6px`）。
 
-| 材质档位 | 模糊半径 (`sigma`) | 典型应用容器 |
-| :--- | :--- | :--- |
-| `GlassTier.none` | `0px`（禁用模糊） | **所有长列表消息气泡**、角色库网格项、普通表单项 |
-| `GlassTier.subtle` | `8px` | 悬浮小徽章（Token 浮窗、跳转到底部胶囊按钮） |
-| `GlassTier.standard` | `14px` | 顶部导航栏、底部对话输入坞、悬浮胶囊导航栏、设置浮层卡片 |
-| `GlassTier.heavy` | `20px` | 底部弹出抽屉（Bottom Sheet）、侧边抽屉、全局弹窗、状态面板 |
+| 材质档位 | `full` 模糊半径 (`sigma`) | `balanced` 模糊半径 (`sigma`) | 典型应用容器 |
+| :--- | :---: | :---: | :--- |
+| `GlassTier.none` | `0px`（禁用模糊） | `0px`（禁用模糊） | **所有长列表消息气泡**、角色库网格项、普通表单项 |
+| `GlassTier.subtle` | `8px` | `6px` | 悬浮小徽章（Token 浮窗、跳转到底部胶囊按钮） |
+| `GlassTier.standard` | `14px` | `9px` | 顶部导航栏、底部对话输入坞、悬浮胶囊导航栏、设置浮层卡片 |
+| `GlassTier.heavy` | `20px` | `12px` | 底部弹出抽屉（Bottom Sheet）、侧边抽屉、全局弹窗、状态面板 |
 
 ### 5.2 移动端性能护栏（强制执行）
 为保证 Android 中端机在 90Hz / 120Hz 高刷屏下长对话滑动不掉帧、不发烫，必须严格遵守以下 4 条工程红线：
@@ -137,7 +160,7 @@ Flutter 中统一通过自定义封装组件基于 `ContinuousRectangleBorder` �
 3. **重绘隔离**：所有 `DuskGlassSurface` 必须包裹精确裁剪路径（`ClipPath`）与 `RepaintBoundary`，防止模糊计算向上扩散导致整屏重绘。
 4. **设置内 3 档画质降级开关**（`Appearance -> Glass Quality`）：
    - **`full`（完整暮光玻璃）**：启用标准 `8px–20px` 高斯模糊 + 轻度饱和度提升 + 内高光描边（桌面端与旗舰安卓默认）。
-   - **`balanced`（均衡模式）**：模糊半径减半（`6px–12px`），关闭饱和度矩阵滤镜，保留内高光与阴影。
+   - **`balanced`（均衡模式）**：模糊半径按档位缩减至 `6px–12px`（`subtle 6px / standard 9px / heavy 12px`），关闭饱和度矩阵滤镜，保留内高光与阴影。
    - **`lowOverhead`（低开销 / 关闭动态模糊）**：**完全跳过 `BackdropFilter` Widget 节点**，降级为高不透明度微透色底面（深色 `rgba(14, 27, 22, 0.94)` / 浅色 `rgba(246, 252, 249, 0.95)`）+ 清晰的 `0.5px` 顶部高光描边与柔和阴影。同时响应系统「减弱透明度 / 减弱动态效果」无障碍设置时自动回退至该档位。
 
 ---

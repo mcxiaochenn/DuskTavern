@@ -84,11 +84,11 @@ doc/api/
 *.freezed.dart.bak
 
 # --- Android ---
-**/android/gradle-wrapper.jar
+# Convention (Round 2): Track Flutter-generated Gradle Wrapper files (gradlew, gradlew.bat,
+# gradle-wrapper.jar, gradle-wrapper.properties) in git, and remove the matching ignore lines
+# from Flutter's default app/android/.gitignore so CI and direct `./gradlew` use the pinned version.
 **/android/.gradle/
 **/android/captures/
-**/android/gradlew
-**/android/gradlew.bat
 **/android/local.properties
 **/android/**/GeneratedPluginRegistrant.java
 **/android/app/debug/

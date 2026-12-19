@@ -18,7 +18,9 @@
 <data_root>/
 ├── vault/                                  # [参与多端同步] 唯一业务真相源
 │   ├── meta/
-│   │   └── vault.json                      # 仓库元信息（格式版本、vault_id、E2EE 信封头）
+│   │   ├── vault.json                      # 仓库元信息（格式版本、vault_id、gc_epoch、E2EE 信封头）
+│   │   └── devices/
+│   │       └── <device_id>.json            # 活跃设备已确认同步位点（ack_hlc / gc_epoch）
 │   ├── characters/
 │   │   └── <uuidv7>.json                   # 单角色卡独立文件
 │   ├── personas/
@@ -42,7 +44,8 @@
 │       └── <entity_type>_<uuid>.conflict.<device_short>.<ts>.json
 └── local/                                  # [永不同步] 本机索引、缓存与同步游标
     ├── index.db                            # 可重建 SQLite + FTS5 索引数据库
-    ├── sync_state.json                     # 上次同步基线快照（路径 -> hash / etag / hlc）
+    ├── sync_state.json                     # 上次同步基线快照（仅远端写入确认后原子更新）
+    ├── view_state.json                     # 本机视图偏好覆盖（active_leaf_msg_id / active_swipe）
     ├── device.json                         # 本机唯一 device_id（UUIDv4）与设备别名
     ├── thumbnails/                         # 移动端压缩头像缩略图缓存
     └── logs/                               # 脱敏后的滚动运行日志
@@ -76,10 +79,36 @@
 ```
 
 - **`id`**：采用 **UUIDv7**（内置毫秒级时间戳前缀，天然按创建时间有序且全球唯一）。
-- **`hlc`**：格式 `<wall_ms:13位>-<logical_counter:4位零填充>-<device_short:8位>`。按字典序比较即可得到全序关系，消除多端系统时钟轻微偏移导致的排序错乱。
+- **`hlc`**：格式 `<wall_ms:13位十进制>-<logical_counter:4位零填充十进制>-<device_short:8位小写十六进制>`，按字典序比较即得确定性全序。
 - **`rev`**：单实体递增整数版本号，每次修改 +1。
-- **`content_hash`**：对规范化业务载荷（不含易变传输头）计算的 `SHA-256`，用于零误判变更检测。
-- **软删除与墓碑回收**：删除实体时不直接物理删文件，而是置 `deleted: true`、`deleted_at` 并更新 `hlc`/`rev`，同步至各端后再由可配置 GC 窗口（默认 30 天）统一清理墓碑，防止离线设备重新把已删数据“复活”。
+- **`content_hash`**：按 §2.3 规范对业务载荷计算的 `SHA-256`，用于零误判变更检测。
+
+### 2.2 HLC 更新、时钟漂移与安全墓碑 GC
+1. **HLC 状态机规则**（设本机当前状态 `(l_prev, c_prev)`，物理时钟 `now_ms`，允许最大漂移 `MAX_CLOCK_DRIFT_MS = 60_000`）：
+   - **本地写入 / Send**：`l_new = max(l_prev, now_ms)`；若 `l_new == l_prev` 则 `c_new = c_prev + 1`，否则 `c_new = 0`。
+   - **远端合并 / Receive**（收到 `(l_r, c_r)`）：先检验漂移，若 `l_r > now_ms + MAX_CLOCK_DRIFT_MS`，拒绝将其推进至本机时钟并记录告警/隔离（防止单端异常时钟污染全局 HLC）；合法范围内令 `l_new = max(l_prev, l_r, now_ms)`：
+     - `l_new == l_prev == l_r` → `c_new = max(c_prev, c_r) + 1`
+     - `l_new == l_prev` → `c_new = c_prev + 1`
+     - `l_new == l_r` → `c_new = c_r + 1`
+     - 其余情况 → `c_new = 0`
+   - **Counter 溢出处理**：`logical_counter` 取值 `0000–9999`；若达到 `9999` 再递增且 `l_new + 1 <= now_ms + MAX_CLOCK_DRIFT_MS`，则进位为 `(l_new + 1, 0)`，否则短暂停顿等待物理毫秒前进或返回 `ClockOverflow` 错误。
+   - **`device_short` 派生与碰撞 Tie-Breaker**：`device_short = hex(SHA-256(device_id))[0..8]`（小写，`device_id` 取自 `local/device.json` 的 UUIDv4）。若两个不同设备在相同 `(wall_ms, counter)` 上罕见发生 `device_short` 碰撞，依次以完整 `device_id` 字典序、再以 `content_hash` 字典序作为确定性 tie-breaker。
+2. **软删除与基于确认位点的墓碑 GC**：
+   - 删除实体时不直接物理删除文件，而是置 `deleted: true`、`deleted_at` 并更新 `hlc`/`rev`。
+   - **严禁仅凭 30 天墙钟超时直接清理墓碑**（否则长期离线设备重连会把已删实体重新推送复活）。
+   - 各活跃设备每次同步完成后更新 `vault/meta/devices/<device_id>.json` 中的 `ack_hlc` 与 `gc_epoch`。仅当同时满足 **(a) `now - deleted_at >= retention_days`（默认 30 天）** 且 **(b) 所有活跃设备 `ack_hlc > tombstone.hlc`** 时才可物理清理该墓碑。
+   - 对超过失联阈值（或用户手动剔除）的陈旧设备，清理前必须递增 `vault/meta/vault.json` 中的 `gc_epoch`；若旧设备后续重连检测到本地 `gc_epoch < remote.gc_epoch`，必须被拦截执行**全量状态对账（Full Reconcile）**，禁止直接盲推本地旧实体。
+
+### 2.3 `content_hash` 规范化与 Golden Vectors
+1. **规范化算法**：严格遵循 **RFC 8785（JCS, JSON Canonicalization Scheme）** 对参与哈希的 JSON 对象做键名按 UTF-16 码元字典序排序、无多余空白、标准数字表示的 UTF-8 字节序列化，再计算 `SHA-256` 并格式化为 `sha256:<64位小写十六进制>`。
+2. **Unicode 策略**：严格保留原始合法 UTF-8 码点，**不在哈希计算阶段执行隐式 NFC / NFD 归一化**，确保社区角色卡与世界书文本往返一致。
+3. **参与与排除字段**：
+   - **排除字段**：易变传输/版本头（`rev`、`hlc`、`updated_at`、`content_hash`）、本机视图偏好（`active_leaf_msg_id`、`active_swipe`）以及派生摘要字段（`message_count`、`last_message_preview`）。
+   - **普通实体参与对象**：`{ "schema_version", "id", "deleted", "data": <不含视图偏好与派生字段的业务对象> }`。
+   - **消息行参与对象**：`{ "schema_version", "id", "parent_id", "deleted", "role", "speaker_id", "speaker_name", "swipes", "extra" }`。
+4. **Golden Vectors 测试契约**：Rust 核心实现与单元测试必须共享同一份标准测试向量文件 `rust/dusk_core/tests/fixtures/content_hash_vectors.json`（覆盖嵌套对象、中文 UTF-8、数字/布尔/null、排除字段变更不改哈希等场景）。规范内置基线向量示例：
+   - 规范化字节串（UTF-8）：`{"data":{"description":"暮光酒馆守夜人","name":"艾琳"},"deleted":false,"id":"0195a3b0-7c4e-7000-8a1b-4c5d6e7f8091","schema_version":1}`
+   - 期望哈希：`sha256:d0d68c4041c8518a28ef03e69df76415a23717d963073c59def308b9b6e7a980`
 
 ---
 
@@ -279,6 +308,10 @@
 }
 ```
 
+> **视图偏好与派生字段边界**：
+> - `active_leaf_msg_id`（位于 `meta.json`）与 `active_swipe`（位于消息节点）属于**本机视图偏好**，**不参与 `content_hash` 且移出共享内容冲突域**（同步时仅作非冲突 LWW 视图偏好，本机优先持久化至 `local/view_state.json`，切换阅读位置或候选回复绝不触发数据冲突）。
+> - `message_count` 与 `last_message_preview` 为**派生摘要字段**，不参与 `content_hash`，每次加载或合并后必须由 `messages.jsonl` 确定性重算。
+
 **`messages.jsonl`**：每行一个自包含消息节点，支持树形分支（`parent_id`）与多候选回复（`swipes`）：
 ```json
 {"schema_version":1,"id":"0195a3b9-...","parent_id":"0195a3b8-...","rev":2,"hlc":"1766106544999-0000-a1b2c3d4","created_at":"2026-12-19T01:15:00.000Z","updated_at":"2026-12-19T01:15:10.000Z","content_hash":"sha256:...","deleted":false,"role":"assistant","speaker_id":"0195a3b0-...","speaker_name":"艾琳","active_swipe":1,"swipes":[{"swipe_id":"sw-1","content":"...","reasoning":null,"model":"gpt-4.1","token_count":182,"created_at":"2026-12-19T01:15:00.000Z"},{"swipe_id":"sw-2","content":"...","reasoning":"...","model":"gpt-4.1","token_count":205,"created_at":"2026-12-19T01:15:10.000Z"}],"extra":{}}
@@ -313,26 +346,35 @@ SQLite 仅保存查询投影与全文检索（FTS5）表：
 
 ## 5. 多端增量同步引擎协议
 
-### 5.1 统一后端抽象（`SyncBackend` Trait）
+### 5.1 统一后端抽象（`SyncBackend` Trait）与条件写（CAS）契约
 ```rust
 #[async_trait]
 pub trait SyncBackend: Send + Sync {
     async fn list(&self, prefix: &str) -> Result<Vec<RemoteObjectMeta>, DuskError>;
     async fn head(&self, path: &str) -> Result<Option<RemoteObjectMeta>, DuskError>;
     async fn get(&self, path: &str) -> Result<Vec<u8>, DuskError>;
+    /// expected_etag == None       => 仅创建语义 (If-None-Match: *)
+    /// expected_etag == Some(etag) => 条件更新语义 (If-Match: <etag>)
     async fn put(&self, path: &str, bytes: Vec<u8>, expected_etag: Option<&str>) -> Result<RemoteObjectMeta, DuskError>;
-    async fn delete(&self, path: &str) -> Result<(), DuskError>;
+    /// expected_etag == Some(etag) => 条件删除语义 (If-Match: <etag>)
+    async fn delete(&self, path: &str, expected_etag: Option<&str>) -> Result<(), DuskError>;
 }
 ```
+- **条件写与并发冲突重试（CAS）**：
+  - 任何覆盖远端已有对象的 `put` 或 `delete` 必须携带基线 `expected_etag`；新建对象必须携带 `expected_etag = None`（`If-None-Match: *`）。
+  - 若服务端返回 **`412 Precondition Failed`** 或 **`409 Conflict`**，同步引擎**必须中止当前写入、严禁推进 `local/sync_state.json`**，立即重新 Pull 远端最新对象、重放三方合并后以新 `etag` 重试（默认最多 3 次并配合退避；超限则返回 `SyncConflict` 提示用户）。
+  - **`local/sync_state.json` 提交铁律**：仅在远端写入返回确认成功（HTTP `2xx` 且获取/核验新 `ETag`）后，才允许原子更新对应路径的本地同步基线。
 
 ### 5.2 首期后端适配与工程注意事项
 1. **WebDAV**（NAS / 坚果云 / Alist / Nextcloud）：
    - 适配 **坚果云（Nutstore）** 等公共 WebDAV 服务的 QPS 限流（默认并发 `<= 2`，遇到 `429` / `503` 执行指数退避 + Jitter）。
    - 采用浅层目录列举（`PROPFIND Depth: 1`）遍历固定子目录，避免部分服务端禁用 `Depth: infinity`。
-   - 对不严格返回强 `ETag` 的 WebDAV 服务，通过远端轻量清单 `vault/meta/sync_index.json`（或按文件 `content_hash` 比对）完成增量判定。
+   - **弱 ETag / 无条件写能力的显式降级**：接入 WebDAV 时执行能力探测（是否支持强 `ETag` 与 `If-Match` / `If-None-Match`）。若服务端不支持条件写或仅返回弱 ETag，**严禁将共享可变的 `sync_index.json` 当作并发保护**，必须显式降级为以下安全模式之一并在设置页告知用户：
+     - **版本化不可变清单 / 每设备追加日志**：各设备只写自身不可变增量对象（如 `vault/meta/manifests/manifest.<hlc>.<device_short>.json` 或 `vault/meta/devices/<device_id>.log.jsonl`），拉取时合并所有设备清单，规避原地覆盖竞态；或
+     - **单写端模式（Single-Writer）**：其余设备设为只读拉取端。
 2. **S3 兼容存储**（AWS S3 / Cloudflare R2 / MinIO / 阿里云 OSS）：
    - 原生 AWS SigV4 签名，支持 Path-Style 与 Virtual-Host-Style 端点切换。
-   - 利用 `ListObjectsV2` 分页拉取前缀清单与 `ETag`，二进制 `blobs/` 命中已存在即跳过上传（天然去重）。
+   - 利用 `ListObjectsV2` 分页拉取前缀清单与强 `ETag`，配合 `If-None-Match: *` / `If-Match` 执行 CAS 条件写；不可变 `blobs/` 命中已存在即跳过上传（天然去重）。
 
 ### 5.3 双向增量同步流程（三方比对）
 
@@ -350,22 +392,26 @@ sequenceDiagram
     Planner->>Remote: 4. 先 Pull 缺失的不可变 blobs/
     Planner->>Remote: 5. Pull 远端新增或更新的实体与聊天 JSONL
     Planner->>Local: 6. 执行非破坏性合并（冲突写入 conflicts/ 或新增分支）
-    Planner->>Remote: 7. 先 Push 本地新增 blobs/，再 Push 实体与聊天文件
-    Planner->>Local: 8. 原子更新 local/sync_state.json
+    Planner->>Remote: 7. 条件 Push (CAS: If-None-Match/If-Match)：先 blobs/ 后实体；412/409 则回退第 5 步重放合并
+    Planner->>Local: 8. 仅在远端写入确认成功 (2xx) 后原子更新 local/sync_state.json 与设备 ack_hlc
     Planner->>Index: 9. 仅对变更文件执行 SQLite 增量重索引
 ```
 
-### 5.4 非破坏性冲突解决策略
+### 5.4 非破坏性冲突解决策略与 Chat 合并顺序
 当同一路径在 **上次同步基线（Base）之后同时在本地与远端发生修改** 时，触发冲突处理，**严禁静默覆盖**：
-1. **普通实体文件（Character / Persona / WorldInfo / Preset / Chat meta）**：
+1. **普通实体文件（Character / Persona / WorldInfo / Preset）**：
    - 若两方 `content_hash` 相同，视为收敛无冲突。
    - 若内容不同：保留 HLC 较大者作为主文件路径生效，将另一方完整写入 `vault/conflicts/<type>_<id>.conflict.<device_short>.<ts>.json`，写入 `idx_conflicts` 并在 UI「冲突中心」展示差异对比与一键选用/保留双份操作。
-2. **聊天记录文件（`messages.jsonl`）**：
-   - 双端并发修改同一会话的 `messages.jsonl` 时，**优先由 Rust 同步引擎按每行记录的 `UUIDv7`（`id` / `message_id`）+ `HLC` 执行行级自动合并（Line-Level Auto-Merge）**，避免日常跨端续聊频繁产生整文件 `.conflict` 副本：
+2. **会话文件组（`messages.jsonl` 与 `meta.json` 严格按顺序协同合并）**：
+   为避免出现“消息合并成功，但 `meta.json` 冲突导致统计、预览或当前分支选坏”，每个会话（含群聊）必须严格按以下 **4 步固定顺序** 合并：
+   - **Step 1 — `messages.jsonl` 行级自动合并**：双端并发修改时，**优先由 Rust 同步引擎按每行记录的 `UUIDv7`（`id` / `message_id`）+ `HLC` 执行行级自动合并（Line-Level Auto-Merge）**，避免日常跨端续聊频繁产生整文件 `.conflict` 副本：
      - **新增与不同 `message_id`**：按 `UUIDv7` 唯一标识合并并按 `HLC` 确定性排序，无损保留全部消息行。
      - **同一 `parent_id` 并发续写**：双端各自追加的不同 `message_id` 回复自动作为平级分支节点保留在消息树中，用户可自由切换分支。
-     - **仅同一条 `message_id` 内容分叉时保留分支或候选回复**：当双端修改了相同的 `message_id` 且 `content_hash` 不一致时，保留 `HLC` 较新版本为当前生效内容，将另一端分叉内容自动追加为该消息的候选回复（写入 `swipes[]` 并标注 `conflict_origin`）或独立分支节点，并在 UI 给出轻量提示，确保一字不丢。
+     - **仅同一条 `message_id` 内容分叉时保留分支或候选回复**：当双端修改了相同的 `message_id` 且 `content_hash` 不一致时，保留 `HLC` 较新版本为当前生效内容，将另一端分叉内容自动追加为该消息的候选回复（写入 `swipes[]` 并标注 `conflict_origin`）或独立分支节点，并在 UI 给出轻量提示，确保一字不丢。`active_swipe` 作为本机 LWW 视图偏好不触发内容冲突，越界时自动钳位至有效索引。
      - **极端兜底**：仅当远端/本地某侧 `messages.jsonl` 出现无法解析的截断或语法损坏时，才将异常原文件归档至 `vault/conflicts/` 防止数据丢失。
+   - **Step 2 — `meta.json` 非派生配置字段合并**：仅对会话业务配置字段（`title`、`character_id`、`persona_id`、`preset_id`、`extra_world_info_ids`、`author_note`、群聊 `members`/`activation_strategy`）执行 `content_hash` 比较；仅当这些非派生配置双端分叉时才按普通实体规则保留冲突副本。
+   - **Step 3 — 重算派生摘要字段**：无论 `meta.json` 是否发生配置冲突，`message_count`、`last_message_preview` 及活跃消息时间均必须基于 Step 1 合并后的 `messages.jsonl` **确定性重新计算**并写回，严禁直接沿用陈旧或冲突侧的派生值。
+   - **Step 4 — 确定默认活跃分支（`active_leaf_msg_id`）**：优先保留本机 `local/view_state.json` 记录的 `active_leaf_msg_id`（前提是该节点在合并消息树中存在且 `deleted == false`）；若该节点缺失或已软删除，则自动回退到合并消息树中 **`HLC` 最大的未删除叶节点**（空会话则为 `null`）。
 
 ---
 

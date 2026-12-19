@@ -11,8 +11,8 @@
 3. **同步优先，索引派生**：业务真相源为独立实体文件（`vault/`）与内容寻址二进制块（`blobs/`），SQLite（`local/index.db`）严格定位为可重建的本地查询与搜索缓存。
 4. **应用标识与核心选型**：
    - 应用包名 / Application ID：`top.mcxiaochen.dusktavern`
-   - Flutter 状态管理：`Riverpod`（MIT）
-   - Flutter 路由：`go_router`（BSD-3-Clause）
+   - Flutter 状态管理：`Riverpod 3.x`（MIT，手写 `Notifier` / `AsyncNotifier`，禁用 `riverpod_generator`）
+   - Flutter 路由：`go_router`（BSD-3-Clause，所有页面跳转统一走 `go_router`，禁止混用 `Navigator.push`）
    - Rust-Dart 桥接：`flutter_rust_bridge` v2（MIT）
    - 开源协议：MIT Clean-Room（依赖白名单由 CI 强门禁校验）
 
@@ -246,9 +246,15 @@ pub struct DuskError {
 
 ### 6.1 持续集成工作流（`.github/workflows/ci.yml`）
 每次 Push / PR 自动并行执行 4 项门禁：
-1. **License & Clean-Room Gate（强阻断）**：
-   - Rust：`cargo deny check licenses advisories bans`（白名单仅放行 MIT / Apache-2.0 / BSD / ISC / Zlib / Unicode-3.0；检测到 GPL / AGPL 立即失败）。
-   - Flutter/Dart：运行仓库内置许可证审计脚本解析 `pubspec.lock` 与各包 `LICENSE`，检测到黑名单或未知许可证立即失败。
+1. **License & Clean-Room Gate（强阻断，严格对齐 `AGENTS.md` §2）**：
+   - **自动放行白名单**：`MIT`、`Apache-2.0`、`BSD-2-Clause`、`BSD-3-Clause`、`ISC`、`Zlib`、`BSL-1.0`、`CC0-1.0`、`Unlicense`、`Unicode-3.0`。
+   - **受限协议与例外登记**：`MPL-2.0` 不在自动放行列表中；仅在确无宽松替代品且保持文件级隔离（不将 MPL 源码混入本项目 MIT 文件）时经维护者人工审批放行。批准后须在 `rust/deny.toml` 的 `[[licenses.exceptions]]`（Rust）或仓库 Dart 许可审计白名单配置中显式登记包名、版本约束、隔离说明与审批 PR 链接。
+   - **绝对禁止（CI 硬阻断）**：任何版本的 `GPL-*`、`AGPL-*`、`SSPL-*`、`BUSL-*`、静态链接 `LGPL-*` 及无明确许可证的依赖。
+   - **SPDX 复合表达式判定规则**：
+     - `A OR B`（多协议可选）：至少一个分支命中自动放行清单（或已登记审批例外）即通过，项目默认选用最宽松分支（如 `MIT OR Apache-2.0`、`Apache-2.0 OR GPL-3.0` 选用 `Apache-2.0`）。
+     - `A AND B`（合取必须同时履行）：**全部**分支均须命中自动放行清单或已登记审批例外方可通过。
+     - `A WITH Exception`（附加例外条款，如 `Apache-2.0 WITH LLVM-exception`）：仅当基础许可证 `A` 在放行清单内且该例外不引入传染性 Copyleft 义务时放行，并在 `deny.toml` / 审计脚本中显式列举允许的例外标识。
+   - **执行工具**：Rust 端运行 `cargo deny check licenses advisories bans`；Flutter/Dart 端运行仓库内置许可证审计脚本解析 `pubspec.lock` 与各包 `LICENSE`，发现未放行、黑名单或无法识别许可证立即阻断合并。
 2. **Rust Core Check**：`cargo fmt --check`、`cargo clippy --all-targets -- -D warnings`、`cargo test --workspace`。
 3. **Flutter App Check**：`dart format --output=none --set-exit-if-changed .`、`flutter analyze`、`flutter test`。
 4. **Build Smoke Test**：验证 Linux x64 / Android arm64 编译链路畅通。

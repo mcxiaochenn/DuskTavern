@@ -49,7 +49,7 @@
    - 本地文件级实体存储（`vault/`）、二进制内容寻址（`blobs/`）、可重建 SQLite 索引（`local/index.db`）以及 WebDAV / S3 双向增量同步引擎。
 2. **Flutter 界面层（`app/`）独占职责**：
    - Dusklight Glass 视觉渲染、动画、手势、响应式布局、主题切换与国际化。
-   - 状态编排（Riverpod）与路由管理（`go_router`），消费 Rust 暴露的强类型异步 API 与 `Stream`。
+   - 状态编排锁定 **Riverpod 3.x**，统一手写 `Notifier` / `AsyncNotifier`，**禁用 `riverpod_generator`**；路由管理统一走 **`go_router`**，所有页面跳转必须经由 `go_router`（`context.go` / `context.push`），**禁止混用 `Navigator.push`**（标准模态弹窗 / BottomSheet 例外）；消费 Rust 暴露的强类型异步 API 与 `Stream`。
    - 平台原生集成（系统文件选择器、剪贴板、分享、平台安全存储读写凭据）。
    - **严禁**在 Dart 层实现角色卡二进制解析、世界书匹配引擎、Prompt 组装逻辑、SQLite 业务表或直连 LLM / WebDAV / S3 网络请求。
 3. **FFI 边界铁律**：
@@ -67,7 +67,7 @@
    - 全应用圆角统一使用连续圆角（Squircle / `ContinuousRectangleBorder`，标准分级 `12px / 18px / 24px / 28px`）与胶囊形（Pill）导航/操作栏。
 2. **毛玻璃（Frosted Glass）性能铁律（Android 高刷护栏）**：
    - **绝对禁止**在 `ListView` / `SliverList` 长对话消息流中对每条消息气泡逐个包裹 `BackdropFilter`！消息气泡只能使用轻量的半透明或纯色表面与描边。
-   - `BackdropFilter`（模糊半径 `8px–20px`）**仅允许**用于固定结构容器：顶部导航栏、底部输入停靠栏、悬浮胶囊栏、抽屉、弹窗、设置/状态浮层卡片。
+   - `BackdropFilter` **仅允许**用于固定结构容器：顶部导航栏、底部输入停靠栏、悬浮胶囊栏、抽屉、弹窗、设置/状态浮层卡片；模糊半径严格按画质档位分级：完整玻璃模式 `8px–20px`、均衡模式 `6px–12px`、低开销模式彻底跳过 `BackdropFilter` 渲染节点。
    - 每个模糊容器必须配合精确裁剪与 `RepaintBoundary`，同屏活跃模糊层严格控制在 2–3 层以内。
    - 所有玻璃组件必须接入全局「视觉材质等级（完整玻璃 / 均衡 / 低开销关闭动态模糊）」配置；开启低开销模式时须彻底跳过 `BackdropFilter` 渲染节点，确保安卓中端机稳定高刷。
 
