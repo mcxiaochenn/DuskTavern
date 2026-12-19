@@ -1,11 +1,6 @@
 name: Cloud Codegen
 
 on:
-  push:
-    branches:
-      - ci/r2-2-codegen-and-flutter-init
-    paths:
-      - .github/workflows/codegen.yml
   workflow_dispatch:
     inputs:
       mode:
@@ -32,7 +27,7 @@ env:
 jobs:
   init-flutter-scaffold:
     name: Init Flutter Scaffold
-    if: inputs.mode == 'init_flutter_scaffold' || github.event_name == 'push'
+    if: inputs.mode == 'init_flutter_scaffold'
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
