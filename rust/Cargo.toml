@@ -1,0 +1,14 @@
+[workspace]
+resolver = "2"
+members = ["dusk_core"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+repository = "https://github.com/mcxiaochenn/DuskTavern"
+rust-version = "1.85"
+
+[workspace.dependencies]
+serde = { version = "1.0", features = ["derive"] }
+thiserror = "2.0"
