@@ -1,0 +1,48 @@
+# cargo-deny configuration for DuskTavern (MIT Clean-Room policy)
+# Schema aligned with cargo-deny v2 (0.22.x) and AGENTS.md §2 / docs/ARCHITECTURE.md §6.1.
+
+[advisories]
+version = 2
+yanked = "warn"
+ignore = []
+
+[licenses]
+version = 2
+# Automatic allowlist strictly aligned with AGENTS.md §2.
+allow = [
+  "MIT",
+  "Apache-2.0",
+  "BSD-2-Clause",
+  "BSD-3-Clause",
+  "ISC",
+  "Zlib",
+  "BSL-1.0",
+  "CC0-1.0",
+  "Unlicense",
+  "Unicode-3.0",
+]
+confidence-threshold = 0.8
+unused-allowed-license = "allow"
+
+# Approved exceptions (e.g., manually approved MPL-2.0 crates) must ONLY use
+# valid cargo-deny keys (`name`, `allow`). Do NOT add custom keys such as
+# `reason` or `pr_url` here — put approval context in TOML `#` comments and
+# record it in docs/LICENSE_EXCEPTIONS.md.
+# Leave unset when there are no exceptions; do NOT add `exceptions = []`
+# because it conflicts with TOML array-of-tables syntax (`[[licenses.exceptions]]`).
+#
+# Example:
+# [[licenses.exceptions]]
+# # Approved in PR #<num>; file-level isolation verified.
+# name = "example-crate"
+# allow = ["MPL-2.0"]
+
+[licenses.private]
+ignore = false
+
+[bans]
+multiple-versions = "warn"
+wildcards = "deny"
+highlight = "all"
+deny = []
+skip = []
