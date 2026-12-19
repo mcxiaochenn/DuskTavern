@@ -86,6 +86,8 @@ const KNOWN_COPYRIGHT_ENTITIES = new Set([
   'unicode, inc.',
   'dart team',
   'flutter team',
+  // Verified MIT author handle for flutter_rust_bridge 2.11.1 (reviewed in PR #4).
+  'fzyzcjy',
   '<owner>',
   '<copyright holder>',
   '<copyright holders>',

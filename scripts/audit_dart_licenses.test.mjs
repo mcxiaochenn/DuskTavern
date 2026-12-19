@@ -245,6 +245,16 @@ test('handles Dart BSD-3-Clause with no blank line after copyright notice', () =
   assert.deepEqual(res.licenses, ['BSD-3-Clause']);
 });
 
+test('allows explicitly reviewed lowercase handle fzyzcjy in MIT LICENSE', () => {
+  const frbMit = MIT_TEXT.replace(
+    'Copyright (c) 2025 DuskTavern Contributors',
+    'Copyright (c) 2021 fzyzcjy',
+  );
+  const res = classifyLicenseFile(frbMit, 'LICENSE');
+  assert.equal(res.ok, true, res.reason);
+  assert.deepEqual(res.licenses, ['MIT']);
+});
+
 test('rejects forbidden, restricted, and unknown licenses', () => {
   assert.equal(classifyLicenseFile('GNU General Public License Version 3').ok, false);
   assert.equal(classifyLicenseFile('GNU Affero General Public License Version 3').ok, false);

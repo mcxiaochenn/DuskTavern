@@ -21,7 +21,7 @@ struct CoreSession {
     app_version: String,
 }
 
-#[derive(Default)]
+#[flutter_rust_bridge::frb(ignore)]
 struct CoreState {
     session: Mutex<Option<CoreSession>>,
     jobs: Mutex<HashMap<String, CancellationToken>>,
@@ -29,7 +29,10 @@ struct CoreState {
 
 impl CoreState {
     fn new() -> Self {
-        Self::default()
+        Self {
+            session: Mutex::new(None),
+            jobs: Mutex::new(HashMap::new()),
+        }
     }
 }
 
