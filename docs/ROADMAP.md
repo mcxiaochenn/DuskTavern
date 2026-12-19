@@ -1,0 +1,124 @@
+# DuskTavern 分阶段路线图与交付标准（Roadmap）
+
+本文档规划 **DuskTavern（暮光酒馆）** 从仓库奠基到多端稳定发布的分阶段里程碑，明确每阶段的核心目标、可量化验收标准（Acceptance Criteria）以及 **GitHub Actions CI/CD** 自动化构建产物矩阵。
+
+---
+
+## 阶段总览
+
+| 阶段 | 代号 / 主题 | 核心目标 | 状态 |
+| :--- | :--- | :--- | :---: |
+| **Round 1** | 治理与规范奠基 | 初始化仓库、MIT 净室红线、架构/视觉/存储同步/ST 兼容文档定稿 | ✅ 进行中（本轮交付） |
+| **Round 2** | 工程脚手架与 CI 基线 | Flutter + Rust FRB v2 空壳跑通、Dusklight 主题体系、CI 门禁与多端冒烟构建 | ⏭️ 下一轮 |
+| **v0.1** | 单人本地畅玩 MVP | Android 优先可用：角色卡 V2/V3 导入、世界书基础、宏、三厂商 SSE、本地文件库+索引 | 📅 规划中 |
+| **v0.2** | 多端同步、基础群聊与深度兼容 | WebDAV / S3 双向增量同步 + 冲突中心、基础双角色/群聊调度、CharX、递归世界书、正则管线、Prompt 编排 | 📅 规划中 |
+| **v0.3** | 高阶群聊、E2EE 与全平台打磨 | 群聊高阶模式、可选客户端 E2EE、变量宏、多语言、高刷性能基准与 macOS/iOS CI 扩展 | 📅 规划中 |
+
+---
+
+## Round 1：治理与架构文档奠基（当前阶段）
+
+### 交付范围
+- 初始化 Git 仓库（`main` 分支）与根目录规范文件（`LICENSE`、`README.md`、`AGENTS.md`、`.gitignore`、`.editorconfig`）。
+- 完成 5 份核心工程与协议文档（`ARCHITECTURE.md`、`DESIGN_SYSTEM.md`、`DATA_AND_SYNC_SPEC.md`、`ST_COMPAT_SPEC.md`、`ROADMAP.md`）。
+
+### 验收标准
+- [x] 严格零业务源码、零构建命令，所有架构选型（`top.mcxiaochen.dusktavern`、`Riverpod + go_router`、FRB v2、E2EE 信封预留）获项目负责人确认。
+- [x] MIT 净室开发红线与依赖白名单写入 `AGENTS.md`。
+
+---
+
+## Round 2：工程脚手架与 CI 自动化基线
+
+### 交付范围
+1. 初始化 Rust Workspace（`rust/Cargo.toml`、`rust/deny.toml`、`rust/dusk_core/`）与 Flutter 应用（`app/`，包名 `top.mcxiaochen.dusktavern`）。
+2. 打通 `flutter_rust_bridge` v2 最小异步调用与 `StreamSink` 心跳演示。
+3. 落地 Dusklight Glass 基础 Design System（深/浅双主题 Token、`DuskRadius.squircle`、`DuskGlassSurface` 含 3 档画质降级切换）与 `go_router` 响应式导航骨架。
+4. 建立 `.github/workflows/ci.yml` 与 `.github/workflows/release.yml` 初始流水线。
+
+### 验收标准
+- [ ] GitHub Actions `ci.yml` 全绿通过：Rust `cargo-deny` 许可审计 + Dart 许可审计零 GPL/AGPL 违规。
+- [ ] Rust `cargo fmt` / `clippy` / `test` 与 Flutter `format` / `analyze` / `test` 全部通过。
+- [ ] CI 自动产出可安装运行的空壳产物：Android arm64 Debug/Release APK、Windows x64 ZIP、Linux x64 tar.gz。
+
+---
+
+## Milestone v0.1：单人本地畅玩 MVP
+
+### 核心功能
+- **核心引擎（Rust）**：
+  - 本地 `vault/` 原子文件读写、`blobs/` 内容寻址存储与可重建 SQLite FTS5 索引（`local/index.db`）。
+  - PNG `tEXt`（V2 `chara` / V3 `ccv3`）与 JSON 角色卡导入导出，无损保留未知 `extensions`。
+  - 基础世界书引擎（常驻、主/次关键词、大小写/全词、扫描深度、优先级排序与 Token 预算）。
+  - 核心宏展开器（`{{char}}`、`{{user}}`、`{{persona}}`、`{{time}}`、`{{random::}}`、`{{roll:}}` 等）。
+  - OpenAI 兼容 / Google Gemini / Anthropic Claude 三大原生 SSE 流式客户端 + 随时中断取消。
+- **界面层（Flutter — Dusklight Glass）**：
+  - 角色库网格/列表、标签与全文搜索、一键导入 PNG/JSON 角色卡。
+  - User 人设与基础 API 配置（API Key 仅存系统安全存储）。
+  - 沉浸式对话舞台：流式 Markdown 渲染、Swipe 候选回复、编辑/删除/重新生成、分支切换、作者注释。
+  - 外观设置：深/浅模式切换 + 毛玻璃 3 档画质降级开关（完整 / 均衡 / 低开销）。
+
+### 验收标准
+- [ ] 从 0 导入真实社区 PNG V2/V3 角色卡并导出后，`extensions` 字段字节级语义无丢失（单元测试覆盖）。
+- [ ] 手动删除 `local/index.db` 后重启应用，可在无损状态下自动从 `vault/` 完整重建全部角色、世界书与对话索引。
+- [ ] Android 中端机开启 500+ 条长对话快速滑动：低开销模式下帧率稳定贴近屏幕刷新率，无逐气泡 `BackdropFilter` 违例。
+- [ ] OpenAI 兼容 / Gemini / Claude 均能正常流式输出并在生成途中立即中止连接。
+- [ ] GitHub Actions 自动产出 `v0.1.0` Release（Android arm64 APK + Windows x64 + Linux x64 + `SHA256SUMS.txt`）。
+
+---
+
+## Milestone v0.2：多端增量同步、基础群聊与深度 ST 兼容
+
+### 核心功能
+- **多端增量同步引擎（Rust + UI）**：
+  - 落地 `SyncBackend` 的 **WebDAV**（含坚果云限流退避与 NAS/Alist 适配）与 **S3 兼容存储**（R2 / MinIO / OSS / AWS S3）双向增量同步。
+  - 三方比对增量规划、不可变 `blobs/` 去重传输、`messages.jsonl` 按 `UUIDv7 + HLC` 行级自动合并（仅同 `message_id` 内容分叉时保留为分支或候选回复，避免频繁生成整文件 `.conflict`）。
+  - 同步设置页、实时进度流展示与「冲突中心」可视化差异处理界面。
+- **基础双角色与群聊调度（与同步同阶段交付）**：
+  - 支持双角色及多角色群聊创建、成员顺序调整、启用/静音开关与发言倾向（`talkativeness`）配置。
+  - 落地 `natural`（自然提及/权重）、`list`（列表轮询）与 `manual`（手动点名）三种基础发言调度引擎及 `swap` 单视角提示词拼装。
+- **深度 SillyTavern 生态兼容**：
+  - `.charx`（ZIP + `card.json` + `assets/`）完整导入导出（含路径穿越与 Zip Bomb 防护）。
+  - 世界书正则关键词、多级递归扫描与时效状态（`sticky` / `cooldown` / `delay`）。
+  - 完整作用域正则管线（用户输入 / AI 输出 / 仅展示 / 仅提示词 / 深度范围）。
+  - 可视化 Prompt Manager（块顺序拖拽与启用控制）与外部预设 JSON 导入导出。
+- **桌面端效率增强**：
+  - 完整三栏工作台布局 + 右侧实时检查器（命中世界书条目、Token 分布、最终 Prompt 预览）。
+
+### 验收标准
+- [ ] Android 与 Windows/Linux 双端同时离线续写或编辑同一会话后联网同步：`messages.jsonl` 按 `UUIDv7 + HLC` 自动完成行级合并，不产生冗余整文件 `.conflict`；同 `message_id` 分叉完整保留为分支/候选回复，冲突中心可正确裁决普通实体冲突。
+- [ ] 双角色及 3~4 人群聊场景下，自然提及触发、列表轮询、手动点名与静音跳过行为严格符合 `ST_COMPAT_SPEC.md` 定义，且群聊会话可跨端增量同步。
+- [ ] 针对坚果云 / MinIO / Cloudflare R2 完成端到端同步集成测试，增量修改单条消息时不重复上传未变更的头像与历史聊天文件。
+- [ ] `.charx` 导入与世界书递归/时效/正则管线均具备独立净室单元测试套件（覆盖边界与防环逻辑）。
+
+---
+
+## Milestone v0.3：高阶群聊、可选 E2EE 与全平台打磨
+
+### 核心功能
+- **群聊高阶增强**：
+  - 补齐 `join` 联合设定拼装模式、角色卡 `group_only_greetings` 群聊专属首句支持与更丰富的群聊轮次/回复控制。
+- **客户端端到端加密（E2EE）**：
+  - 激活 `DATA_AND_SYNC_SPEC.md` 预留的 `envelope_version: 1`（`Argon2id` + `XChaCha20-Poly1305`），支持一键开启同步内容全链路加密。
+- **进阶扩展与体验打磨**：
+  - 会话级/全局状态变量宏（`{{setvar}}` / `{{getvar}}` / `{{addvar}}`）与分支变量回溯。
+  - 完整中英双语国际化（`zh-CN` / `en-US`）与无障碍审查（WCAG AA / Reduced Motion）。
+  - 中端安卓真机性能剖析与内存占用专项优化。
+  - 扩展 GitHub Actions 支持 macOS（Universal / arm64）与 iOS（未签名 IPA 供自签测试）CI 构建。
+
+### 验收标准
+- [ ] 启用 E2EE 后，云端 WebDAV / S3 侧任意拉取的文件均为不可读密文信封，跨端输入正确主口令可完整还原同步。
+- [ ] 群聊 `join` 模式与群聊专属开场白运行正常，变量宏在分支切换时能准确回溯状态。
+- [ ] 全平台 CI 构建矩阵稳定绿灯，发布正式版变更日志与迁移指南。
+
+---
+
+## GitHub Actions CI 产物规划矩阵
+
+| 目标平台 | Runner 环境 | 架构 / 产物格式 | 引入阶段 |
+| :--- | :--- | :--- | :---: |
+| **许可证与静态门禁** | `ubuntu-latest` | `cargo-deny` + Dart 许可审计 + `clippy` + `flutter analyze` + 单测 | Round 2 |
+| **Android（优先）** | `ubuntu-latest` | `arm64-v8a` APK（主推）/ AAB（发布可选） | Round 2 |
+| **Windows 桌面** | `windows-latest` | `x86_64` 便携 ZIP（v0.2 增补安装器） | Round 2 |
+| **Linux 桌面** | `ubuntu-latest` | `x86_64` `tar.gz`（v0.2 增补 AppImage） | Round 2 |
+| **macOS / iOS** | `macos-latest` | macOS `.dmg` / iOS 归档（社区自签） | v0.3 |

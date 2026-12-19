@@ -1,0 +1,132 @@
+# ==============================================================================
+# DuskTavern .gitignore
+# Covers Flutter, Dart, Rust, Android, Windows, Linux, macOS, IDEs, and local data
+# ==============================================================================
+
+# --- OS & File System ---
+.DS_Store
+.AppleDouble
+.LSOverride
+Thumbs.db
+ehthumbs.db
+Desktop.ini
+$RECYCLE.BIN/
+*.lnk
+*~
+
+# --- IDEs & Editors ---
+.idea/
+*.iml
+*.ipr
+*.iws
+.vscode/*
+!.vscode/extensions.json
+!.vscode/settings.json.example
+*.swp
+*.swo
+*.swn
+.fleet/
+.zed/
+
+# --- Logs & Temporary Files ---
+*.log
+*.tmp
+*.temp
+*.bak
+*.orig
+crash_dumps/
+
+# --- Secrets & Environment ---
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.p12
+*.jks
+*.keystore
+key.properties
+local.properties
+google-services.json
+GoogleService-Info.plist
+
+# --- Local Runtime Data & Test Vaults ---
+/local_vault/
+/test_vault/
+*.sqlite
+*.sqlite3
+*.db
+*.db-shm
+*.db-wal
+
+# --- Rust / Cargo ---
+**/target/
+**/*.rs.bk
+*.pdb
+Cargo.lock.bak
+# Note: Workspace Cargo.lock for binary/app crates should be tracked once created.
+
+# --- Flutter / Dart ---
+.dart_tool/
+.packages
+.pub-cache/
+.pub/
+**/build/
+**/.flutter-plugins
+**/.flutter-plugins-dependencies
+**/.metadata
+**/app.dill
+**/app.*.symbols
+**/app.*.map.json
+coverage/
+doc/api/
+*.g.dart.bak
+*.freezed.dart.bak
+
+# --- Android ---
+**/android/gradle-wrapper.jar
+**/android/.gradle/
+**/android/captures/
+**/android/gradlew
+**/android/gradlew.bat
+**/android/local.properties
+**/android/**/GeneratedPluginRegistrant.java
+**/android/app/debug/
+**/android/app/profile/
+**/android/app/release/
+*.apk
+*.ap_
+*.aab
+*.dex
+*.class
+*.hprof
+
+# --- Linux Desktop ---
+**/linux/flutter/ephemeral/
+
+# --- Windows Desktop ---
+**/windows/flutter/ephemeral/
+*.exe
+*.msix
+*.msi
+
+# --- macOS / iOS (Reserved for future milestones) ---
+**/macos/Flutter/ephemeral/
+**/macos/Pods/
+**/ios/Flutter/ephemeral/
+**/ios/Pods/
+**/ios/.symlinks/
+**/ios/Flutter/App.framework
+**/ios/Flutter/Flutter.framework
+**/ios/Flutter/Flutter.podspec
+**/ios/Flutter/Generated.xcconfig
+**/ios/Flutter/app.flx
+**/ios/Flutter/app.zip
+**/ios/Flutter/flutter_assets/
+**/ios/Flutter/flutter_export_environment.sh
+**/ios/ServiceDefinitions.json
+**/ios/Runner/GeneratedPluginRegistrant.*
+*.ipa
+*.xcworkspace/xcuserdata/
+*.xcodeproj/xcuserdata/
+*.xcodeproj/project.xcworkspace/xcuserdata/

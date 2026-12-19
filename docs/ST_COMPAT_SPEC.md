@@ -1,0 +1,153 @@
+# DuskTavern SillyTavern 公开数据格式兼容规范
+
+本文档基于 **公开数据格式规范**（Character Card V2 / V3、CharX 公开容器规范、通用 Lorebook JSON 结构及各模型厂商公开 API 文档），以 **MIT Clean-Room（净室实现）** 原则定义 DuskTavern 的数据导入/导出兼容范围与 `v0.1` / `v0.2` / `v0.3` 分阶段交付边界。
+
+> [!IMPORTANT]
+> 本规范涉及的所有编解码器、触发引擎、宏展开器与正则管线均按公开标准独立设计实现，**严禁**参考或搬运任何 GPL / AGPL 项目的源码实现。
+
+---
+
+## 1. 分阶段兼容总览矩阵
+
+| 能力域 | 子项 | v0.1 (MVP) | v0.2 (同步/基础群聊/兼容) | v0.3 (高阶群聊与完善) |
+| :--- | :--- | :---: | :---: | :---: |
+| **角色卡格式** | PNG `tEXt` chunk（V2 `chara` / V3 `ccv3`）导入导出 | ✅ | ✅ | ✅ |
+| | 原始 JSON（V2 / V3）导入导出 | ✅ | ✅ | ✅ |
+| | `.charx`（ZIP + `card.json` + `assets/`）导入导出 | ⏳ 预留结构 | ✅ | ✅ |
+| | 未知 `extensions` 字段无损往返保留 | ✅ | ✅ | ✅ |
+| **世界书 (World Info)** | 常驻（Constant）与主关键词触发 | ✅ | ✅ | ✅ |
+| | 次级关键词逻辑（`AND_ANY`/`AND_ALL`/`NOT_ANY`/`NOT_ALL`） | ✅ | ✅ | ✅ |
+| | 大小写敏感、全词匹配、扫描深度、优先级排序、Token 预算 | ✅ | ✅ | ✅ |
+| | 正则关键词 `/pattern/flags`、多级递归扫描与防循环保护 | ⏳ 基础开关 | ✅ | ✅ |
+| | 时效状态（Sticky / Cooldown / Delay）与概率触发 | ❌ | ✅ | ✅ |
+| **宏系统 (Macros)** | 核心身份与内容宏（`{{char}}` / `{{user}}` / `{{persona}}` 等） | ✅ | ✅ | ✅ |
+| | 时间、随机与骰子宏（`{{time}}` / `{{random::}}` / `{{roll:}}`） | ✅ | ✅ | ✅ |
+| | 会话级/全局状态变量宏（`{{setvar}}` / `{{getvar}}` 等） | ❌ | ✅ | ✅ |
+| **正则管线 (Regex)** | 作用域正则（用户输入 / AI 输出 / 仅展示 / 仅提示词 / 深度范围） | ❌ | ✅ | ✅ |
+| **预设与提示词** | 标准 Prompt 块顺序组装与基础采样参数 | ✅ | ✅ | ✅ |
+| | 可视化 Prompt Manager 拖拽编排与外部预设 JSON 导入导出 | ⏳ 基础导入 | ✅ | ✅ |
+| **对话与群聊** | 单角色对话、Swipe 候选回复、树形分支、作者注释（Author's Note） | ✅ | ✅ | ✅ |
+| | 基础双角色与群聊调度（自然顺序 / 列表轮询 / 手动点名 / 发言倾向 / 静音 / `swap`） | ❌ | ✅ | ✅ |
+| | 群聊高阶模式（`join` 联合设定拼装 / `group_only_greetings` 群聊首句） | ❌ | ⏳ 预留字段 | ✅ |
+
+---
+
+## 2. 角色卡兼容规范（V2 / V3 / CharX）
+
+### 2.1 PNG 元数据块读写规则
+依据公开 PNG 规范与 Character Card V2 / V3 规范：
+- **读取优先级**：扫描 PNG 全部 `tEXt` chunk（后续兼容 `iTXt` UTF-8 兜底）：
+  1. 若存在关键词 `ccv3`，优先将其 Base64（UTF-8）内容解码为 V3 JSON。
+  2. 否则查找关键词 `chara`，将其 Base64（UTF-8）内容解码为 V2 JSON（若为无 `spec` 包裹的早期 V1 扁平字段，自动平滑提升映射至内部统一结构）。
+- **导出策略**：
+  - 默认以 V3 格式同时写入 `ccv3` chunk，并提供「兼容写入 V2 `chara` 双块」开关（默认开启），确保导出的 PNG 角色卡在仅支持 V2 的旧客户端中同样可读。
+  - 若原卡包含嵌入的 `character_book`（世界书），导入时自动提取为关联的独立 `WorldInfo` 实体并记录绑定关系，导出时重新内嵌回 `character_book`。
+
+### 2.2 `.charx` 容器规范（v0.2 完整实现）
+- 本质为标准 ZIP 归档，根目录含 `card.json`（符合 V3 Schema）与 `assets/` 资源目录。
+- 导入时解析 `card.json` 中的 `assets` 数组，将图片/图标/背景等二进制资源流式哈希后去重写入 `vault/blobs/`；拒绝任何路径穿越（`../`）与超出解压体积上限（防 Zip Bomb）的恶意压缩包。
+- 导出时从 `vault/blobs/` 按需回填 `assets/` 并打包为标准 `.charx`。
+
+### 2.3 未知字段无损保留（Round-Trip Preservation）
+- 所有未在核心结构中显式建模的字段（尤其是 `data.extensions` 下任意社区扩展命名空间），必须完整序列化并保存在 `Character.data.extensions` 中。
+- 往返导出（导入 -> 编辑描述 -> 重新导出）不得静默抹除这些扩展键。
+
+---
+
+## 3. 世界书引擎（World Info / Lorebook）
+
+### 3.1 匹配与触发规则
+1. **常驻条目（`constant == true`）**：无需关键词匹配，直接进入候选集。
+2. **扫描缓冲构建**：从当前对话末尾向上取 `scan_depth` 条消息（可配置是否同时纳入角色描述、人设、场景与作者注释）。
+3. **关键词匹配**：
+   - 主关键词列表 `keys` 命中任意一项（OR）即通过主条件。
+   - 若启用次级关键词 `secondary_keys`，按 `selective_logic` 判定：
+     - `and_any`：次级词命中至少 1 项。
+     - `and_all`：次级词全部命中。
+     - `not_any`：次级词均不得命中。
+     - `not_all`：次级词不得全部命中。
+   - 支持 `case_sensitive`（区分大小写）、`match_whole_words`（全词边界，对英文使用词边界，对 CJK 字符按精确子串匹配）与正则模式 `/pattern/flags`（由 Rust 线性时间 `regex` 引擎执行，天然免疫 ReDoS 灾难回溯）。
+
+### 3.2 递归扫描与防环保护（v0.2）
+- 启用 `recursive_scanning` 时，已命中条目（且未标记 `prevent_recursion`）的正文内容将被追加至下一轮扫描缓冲区，尝试触发其他未标记 `exclude_recursion` 的条目。
+- 强制受 `max_recursion_steps`（默认 3，硬上限 10）与已激活条目集合去重保护，杜绝无限循环。
+
+### 3.3 优先级排序、插入位置与 Token 预算
+- **排序**：候选条目按 `order`（插入顺序）与 `priority` 确定优先级；预算紧张时优先保留常驻与高优先级条目，超出 `token_budget` 的低优先级条目被裁剪，并在调试检查器中向用户清晰标明“因预算被跳过”。
+- **插入位置**：
+  - `before_char` / `after_char`：插入角色设定块之前/之后。
+  - `before_an` / `after_an`：插入作者注释之前/之后。
+  - `at_depth`：按指定 `depth`（距最新消息倒数层数）与指定 `role`（`system` / `user` / `assistant`）精准注入对话历史中。
+
+### 3.4 时效状态（v0.2）
+- **`sticky`**：条目触发后在后续 N 轮对话内强制保持激活。
+- **`cooldown`**：条目触发并结束 Sticky 后进入 N 轮冷却期，冷却期内不再触发。
+- **`delay`**：仅当会话有效消息数达到 N 条后才允许触发。
+- 时效状态按会话上下文计算，保证切换分支（Branch）或回退消息时状态确定性可重放。
+
+---
+
+## 4. 宏系统（Macro Pipeline）
+
+宏展开采用单次确定性解析器（Rust `engine/macro_engine.rs`），支持注释剥离与嵌套保护：
+
+### 4.1 v0.1 核心宏清单
+| 宏语法 | 展开结果 |
+| :--- | :--- |
+| `{{char}}` | 当前活跃角色名称（群聊中为当前发言角色名） |
+| `{{user}}` | 当前选中 User 人设名称 |
+| `{{persona}}` | 当前 User 人设完整描述 |
+| `{{description}}` / `{{personality}}` / `{{scenario}}` | 当前角色对应字段内容 |
+| `{{lastMessage}}` / `{{lastUserMessage}}` / `{{lastCharMessage}}` | 最近一条 / 最近用户 / 最近角色消息文本 |
+| `{{time}}` / `{{date}}` / `{{weekday}}` | 本地当前时间、日期、星期 |
+| `{{newline}}` / `{{trim}}` | 换行符 / 去除相邻多余空白 |
+| `{{// ...}}` | 注释宏，展开为空字符串（不消耗发送给模型的 Token） |
+| `{{random::a::b::c}}` | 从 `::` 分隔候选中等概率随机选一项 |
+| `{{roll:NdM}}` / `{{roll:d20}}` | 标准桌游骰子表达式求值（支持 `1d20+3`） |
+
+### 4.2 v0.2 变量宏
+- 会话局部变量：`{{setvar::name::val}}`、`{{getvar::name}}`、`{{addvar::name::delta}}`、`{{incvar::name}}`、`{{decvar::name}}`（状态持久化于当前消息节点 `extra.vars` 中，切分支时自动回溯变量状态）。
+
+---
+
+## 5. 正则处理管线（Regex Pipeline — v0.2）
+
+- **作用域（Placement）**：`user_input`（用户输入）、`ai_output`（AI 回复）、`world_info`（世界书注入内容）。
+- **双轨隔离标志**：
+  - `display_only`（仅影响 UI 渲染展示，如美化状态栏、折叠思考标签，不污染存入 `messages.jsonl` 的原始文本与后续上下文）。
+  - `prompt_only`（仅影响发送给 LLM 的组装文本，不改变界面展示）。
+  - 两者均关闭时，直接转换写入后的消息内容。
+- **深度范围**：支持 `min_depth` / `max_depth`，允许仅对最近 N 轮或历史较早消息生效。
+- **范围层级**：支持全局正则与角色卡绑定正则（按固定顺序执行：全局 -> 角色级）。
+- **安全约束**：底层全部使用 Rust `regex` 有限状态机引擎（或显式设限回溯步数的安全模式），杜绝恶意正则卡死移动端界面。
+
+---
+
+## 6. 提示词组装与多厂商 LLM 适配
+
+### 6.1 组装管线顺序
+1. 收集上下文块：System Prompt、WorldInfo（`before_char` / `after_char` / `at_depth`）、Persona、Character（Description / Personality / Scenario）、Dialogue Examples、Author's Note、Chat History、Post-History Instructions。
+2. 对文本块执行宏展开与 `prompt_only` 正则处理。
+3. 依据 `max_context_tokens - max_response_tokens` 计算可用历史预算，从最新消息向旧消息回溯保留，优先完整保留系统设定与高优先级世界书，超出预算的最早对话消息按轮次优雅裁剪。
+
+### 6.2 多厂商协议适配（v0.1 全支持 SSE 流式）
+| 能力 | OpenAI 兼容 API | Anthropic Claude Messages API | Google Gemini REST API |
+| :--- | :--- | :--- | :--- |
+| 协议格式 | `/v1/chat/completions` (`stream: true`) | `/v1/messages` (`stream: true`) | `:streamGenerateContent?alt=sse` |
+| System Prompt | `role: "system"` 消息列表 | 合并顶层 `system` 字段 | 合并 `systemInstruction` 字段 |
+| 角色交替归一化 | 支持相邻同角色，可选自动合并 | 强制合并相邻同角色，确保首条为 `user` | 映射 `assistant -> model`，相邻同角色合并 |
+| 思考过程（Reasoning） | 解析 `reasoning_content` / `<think>` 标签 | 解析 `thinking` content block | 解析 thought part |
+| 采样参数降级 | 透传标准参数，未知扩展按厂商白名单过滤 | 映射 `max_tokens`/`temperature`/`top_p`/`top_k` | 映射 `generationConfig` |
+
+---
+
+## 7. 双角色与群聊调度规范（v0.2 基础落地 / v0.3 高阶完善）
+
+- **基础发言调度模式（v0.2）**：
+  - `natural`（自然触发）：优先检测最新消息中提及的角色名/别名，若均未提及则按成员 `talkativeness` 权重加权随机抽取。
+  - `list`（列表轮询）：严格按成员顺序依次发言，跳过 `muted` 或 `enabled == false` 成员。
+  - `manual`（手动点名）：完全由用户点击指定角色头像触发回复。
+- **角色提示词拼装策略**：
+  - `swap` 模式（v0.2）：生成某成员回复时以该成员为主视角，将其余在场成员简介以精简背景块注入。
+  - `join` 模式（v0.3）：合并全部活跃群成员的核心设定块，确保群体互动一致性。
+- **群聊首句（v0.3）**：支持使用角色卡中的 `group_only_greetings` 或自定义群聊开场白。
