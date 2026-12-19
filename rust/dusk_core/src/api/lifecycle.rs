@@ -96,11 +96,7 @@ fn init_core_in(state: &CoreState, config: CoreInitConfig) -> Result<CoreStatus,
     }
 
     let mut session_guard = state.session.lock().map_err(|_| lock_error("session"))?;
-    let active_jobs = state
-        .jobs
-        .lock()
-        .map_err(|_| lock_error("jobs"))?
-        .len();
+    let active_jobs = state.jobs.lock().map_err(|_| lock_error("jobs"))?.len();
 
     if let Some(existing) = session_guard.as_ref() {
         return Ok(build_status(Some(existing), active_jobs));
@@ -132,11 +128,7 @@ fn init_core_in(state: &CoreState, config: CoreInitConfig) -> Result<CoreStatus,
 
 fn get_core_status_in(state: &CoreState) -> Result<CoreStatus, DuskError> {
     let session_guard = state.session.lock().map_err(|_| lock_error("session"))?;
-    let active_jobs = state
-        .jobs
-        .lock()
-        .map_err(|_| lock_error("jobs"))?
-        .len();
+    let active_jobs = state.jobs.lock().map_err(|_| lock_error("jobs"))?.len();
     Ok(build_status(session_guard.as_ref(), active_jobs))
 }
 
@@ -269,8 +261,8 @@ mod tests {
     #[test]
     fn init_core_is_idempotent() {
         let state = CoreState::new();
-        let first = init_core_in(&state, sample_config("device-alpha"))
-            .expect("first init should succeed");
+        let first =
+            init_core_in(&state, sample_config("device-alpha")).expect("first init should succeed");
         assert!(first.initialized);
         assert_eq!(first.device_id, "device-alpha");
 
