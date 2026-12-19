@@ -1,5 +1,4 @@
 rust_input: crate::api
 rust_root: ../rust/dusk_core
 dart_output: lib/src/rust
-rust_output: ../rust/dusk_core/src/frb_generated.rs
 stop_on_error: true
