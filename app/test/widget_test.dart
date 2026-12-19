@@ -90,16 +90,8 @@ void main() {
         expect(intervalMs, BigInt.from(50));
         expect(maxTicks, 2);
         return Stream.fromIterable([
-          CoreHeartbeat(
-            jobId: 'job-1',
-            seq: BigInt.one,
-            timestampMs: 1000,
-          ),
-          CoreHeartbeat(
-            jobId: 'job-1',
-            seq: BigInt.from(2),
-            timestampMs: 1050,
-          ),
+          CoreHeartbeat(jobId: 'j1', seq: BigInt.one, timestampMs: 1000),
+          CoreHeartbeat(jobId: 'j1', seq: BigInt.from(2), timestampMs: 1050),
         ]);
       },
     );

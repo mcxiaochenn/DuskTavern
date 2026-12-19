@@ -485,8 +485,8 @@ mod tests {
         assert!(first.initialized);
         assert_eq!(first.device_id, "device-alpha");
 
-        let second =
-            init_core_in(&state, tmp.config("device-beta")).expect("second init must be idempotent");
+        let second = init_core_in(&state, tmp.config("device-beta"))
+            .expect("second init must be idempotent");
         assert!(second.initialized);
         assert_eq!(second.device_id, "device-alpha");
     }
@@ -547,7 +547,8 @@ mod tests {
         fs::write(&device_file, b"{corrupted").expect("write corrupted device.json");
 
         let state = CoreState::new();
-        let err = init_core_in(&state, tmp.config("")).expect_err("corrupted device.json must fail");
+        let err =
+            init_core_in(&state, tmp.config("")).expect_err("corrupted device.json must fail");
         assert_eq!(err.code, DuskErrorCode::FormatCorrupted);
         assert_eq!(
             fs::read_to_string(&device_file).expect("read back file"),
