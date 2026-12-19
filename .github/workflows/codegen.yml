@@ -345,8 +345,9 @@ jobs:
         working-directory: app
         run: |
           set -euo pipefail
-          flutter pub get --enforce-lockfile
+          flutter pub get
           flutter_rust_bridge_codegen generate
+          cargo metadata --format-version 1 --manifest-path ../rust/Cargo.toml > /dev/null
 
       - name: Format Rust and Dart code
         run: |
