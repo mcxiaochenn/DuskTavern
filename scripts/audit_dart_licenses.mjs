@@ -123,6 +123,13 @@ function isStrictCopyrightContinuation(prevTrimmed, trimmed) {
   if (!/^(?:portions )?(?:copyright|\(c\)|©)\b/i.test(prevTrimmed)) {
     return false;
   }
+  // A complete copyright line ending with "All rights reserved." or a sentence period never continues onto the next line.
+  if (/all rights reserved\.?$/i.test(prevTrimmed)) {
+    return false;
+  }
+  if (/^(?:redistribution|permission|apache license|boost software|unicode license|this is free|creative commons|this software|the software|mit license|isc license|zlib|notice to user|in no event|terms and conditions)/i.test(trimmed)) {
+    return false;
+  }
   if (trimmed.length > 120) {
     return false;
   }

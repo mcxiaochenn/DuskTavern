@@ -210,6 +210,13 @@ test('rejects mutated MIT/BSD-3 holder, copyright, and heading injections (PR #3
   assert.equal(classifyLicenseFile(mutHeading).ok, false, 'mut_heading must fail');
 });
 
+test('handles Dart BSD-3-Clause with no blank line after copyright notice', () => {
+  const compactBsd3 = `Copyright 2017, the Dart project authors. All rights reserved.\n${BSD_3_CLAUSE_TEXT.split('\n\n').slice(1).join('\n\n')}`;
+  const res = classifyLicenseFile(compactBsd3, 'LICENSE');
+  assert.equal(res.ok, true, res.reason);
+  assert.deepEqual(res.licenses, ['BSD-3-Clause']);
+});
+
 test('rejects forbidden, restricted, and unknown licenses', () => {
   assert.equal(classifyLicenseFile('GNU General Public License Version 3').ok, false);
   assert.equal(classifyLicenseFile('GNU Affero General Public License Version 3').ok, false);
