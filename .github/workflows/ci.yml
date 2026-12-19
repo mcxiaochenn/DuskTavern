@@ -27,10 +27,10 @@ jobs:
       - name: Setup Rust 1.85.0
         uses: dtolnay/rust-toolchain@1.85.0
 
-      - name: Install cargo-deny 0.17.2
+      - name: Install cargo-deny 0.17.0
         uses: taiki-e/install-action@v2
         with:
-          tool: cargo-deny@0.17.2
+          tool: cargo-deny@0.17.0
 
       - name: Check licenses, advisories, and bans
         run: cargo deny --manifest-path rust/Cargo.toml check licenses advisories bans
