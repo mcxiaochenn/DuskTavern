@@ -20,6 +20,9 @@ jobs:
   rust-license-gate:
     name: Rust License & Advisory Gate
     runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: rust
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -33,11 +36,14 @@ jobs:
           tool: cargo-deny@0.22.3
 
       - name: Check licenses, advisories, and bans
-        run: cargo deny --manifest-path rust/Cargo.toml check licenses advisories bans
+        run: cargo deny check licenses advisories bans
 
   rust-check:
     name: Rust Format, Clippy & Test
     runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: rust
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -46,6 +52,7 @@ jobs:
         uses: dtolnay/rust-toolchain@1.85.0
         with:
           components: rustfmt, clippy
+          targets: aarch64-linux-android
 
       - name: Cache Cargo artifacts
         uses: Swatinem/rust-cache@v2
@@ -53,10 +60,18 @@ jobs:
           workspaces: "rust -> target"
 
       - name: Check formatting
-        run: cargo fmt --manifest-path rust/Cargo.toml --check
+        run: cargo fmt --check
 
       - name: Run clippy
-        run: cargo clippy --manifest-path rust/Cargo.toml --all-targets -- -D warnings
+        run: cargo clippy --all-targets -- -D warnings
 
       - name: Run unit tests
-        run: cargo test --manifest-path rust/Cargo.toml --workspace
+        run: cargo test --workspace
+
+      - name: Upload generated Cargo.lock (temporary)
+        uses: actions/upload-artifact@v4
+        with:
+          name: rust-cargo-lock
+          path: rust/Cargo.lock
+          if-no-files-found: error
+          retention-days: 1

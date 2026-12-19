@@ -98,31 +98,51 @@ mod tests {
         assert_eq!(a, b);
     }
 
+    fn canonical_error_code_name(code: DuskErrorCode) -> &'static str {
+        match code {
+            DuskErrorCode::InvalidInput => "InvalidInput",
+            DuskErrorCode::NotFound => "NotFound",
+            DuskErrorCode::FormatUnsupported => "FormatUnsupported",
+            DuskErrorCode::FormatCorrupted => "FormatCorrupted",
+            DuskErrorCode::IoFailure => "IoFailure",
+            DuskErrorCode::IndexCorrupted => "IndexCorrupted",
+            DuskErrorCode::NetworkTimeout => "NetworkTimeout",
+            DuskErrorCode::NetworkUnreachable => "NetworkUnreachable",
+            DuskErrorCode::AuthFailed => "AuthFailed",
+            DuskErrorCode::RateLimited => "RateLimited",
+            DuskErrorCode::ProviderError => "ProviderError",
+            DuskErrorCode::SyncConflict => "SyncConflict",
+            DuskErrorCode::RegexUnsupported => "RegexUnsupported",
+            DuskErrorCode::RegexBudgetExceeded => "RegexBudgetExceeded",
+            DuskErrorCode::Cancelled => "Cancelled",
+            DuskErrorCode::InternalError => "InternalError",
+        }
+    }
+
     #[test]
-    fn dusk_error_code_variants_are_distinct() {
-        let codes = [
-            DuskErrorCode::InvalidInput,
-            DuskErrorCode::NotFound,
-            DuskErrorCode::FormatUnsupported,
-            DuskErrorCode::FormatCorrupted,
-            DuskErrorCode::IoFailure,
-            DuskErrorCode::IndexCorrupted,
-            DuskErrorCode::NetworkTimeout,
-            DuskErrorCode::NetworkUnreachable,
-            DuskErrorCode::AuthFailed,
-            DuskErrorCode::RateLimited,
-            DuskErrorCode::ProviderError,
-            DuskErrorCode::SyncConflict,
-            DuskErrorCode::RegexUnsupported,
-            DuskErrorCode::RegexBudgetExceeded,
-            DuskErrorCode::Cancelled,
-            DuskErrorCode::InternalError,
+    fn dusk_error_code_matches_architecture_contract() {
+        let expected = [
+            (DuskErrorCode::InvalidInput, "InvalidInput"),
+            (DuskErrorCode::NotFound, "NotFound"),
+            (DuskErrorCode::FormatUnsupported, "FormatUnsupported"),
+            (DuskErrorCode::FormatCorrupted, "FormatCorrupted"),
+            (DuskErrorCode::IoFailure, "IoFailure"),
+            (DuskErrorCode::IndexCorrupted, "IndexCorrupted"),
+            (DuskErrorCode::NetworkTimeout, "NetworkTimeout"),
+            (DuskErrorCode::NetworkUnreachable, "NetworkUnreachable"),
+            (DuskErrorCode::AuthFailed, "AuthFailed"),
+            (DuskErrorCode::RateLimited, "RateLimited"),
+            (DuskErrorCode::ProviderError, "ProviderError"),
+            (DuskErrorCode::SyncConflict, "SyncConflict"),
+            (DuskErrorCode::RegexUnsupported, "RegexUnsupported"),
+            (DuskErrorCode::RegexBudgetExceeded, "RegexBudgetExceeded"),
+            (DuskErrorCode::Cancelled, "Cancelled"),
+            (DuskErrorCode::InternalError, "InternalError"),
         ];
 
-        for (i, left) in codes.iter().enumerate() {
-            for right in &codes[i + 1..] {
-                assert_ne!(left, right);
-            }
+        assert_eq!(expected.len(), 16);
+        for (code, name) in expected {
+            assert_eq!(canonical_error_code_name(code), name);
         }
     }
 }

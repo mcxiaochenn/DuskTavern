@@ -28,13 +28,14 @@ unused-allowed-license = "allow"
 # valid cargo-deny keys (`name`, `allow`). Do NOT add custom keys such as
 # `reason` or `pr_url` here — put approval context in TOML `#` comments and
 # record it in docs/LICENSE_EXCEPTIONS.md.
+# Leave unset when there are no exceptions; do NOT add `exceptions = []`
+# because it conflicts with TOML array-of-tables syntax (`[[licenses.exceptions]]`).
 #
 # Example:
 # [[licenses.exceptions]]
 # # Approved in PR #<num>; file-level isolation verified.
 # name = "example-crate"
 # allow = ["MPL-2.0"]
-exceptions = []
 
 [licenses.private]
 ignore = false
