@@ -36,7 +36,7 @@ jobs:
           tool: cargo-deny@0.22.3
 
       - name: Check licenses, advisories, and bans
-        run: cargo deny check licenses advisories bans
+        run: cargo deny --locked check licenses advisories bans
 
   rust-check:
     name: Rust Format, Clippy & Test
@@ -63,15 +63,7 @@ jobs:
         run: cargo fmt --check
 
       - name: Run clippy
-        run: cargo clippy --all-targets -- -D warnings
+        run: cargo clippy --locked --all-targets -- -D warnings
 
       - name: Run unit tests
-        run: cargo test --workspace
-
-      - name: Upload generated Cargo.lock (temporary)
-        uses: actions/upload-artifact@v4
-        with:
-          name: rust-cargo-lock
-          path: rust/Cargo.lock
-          if-no-files-found: error
-          retention-days: 1
+        run: cargo test --locked --workspace
