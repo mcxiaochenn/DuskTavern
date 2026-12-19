@@ -210,6 +210,34 @@ test('rejects mutated MIT/BSD-3 holder, copyright, and heading injections (PR #3
   assert.equal(classifyLicenseFile(mutHeading).ok, false, 'mut_heading must fail');
 });
 
+test('rejects plain natural-language restrictions without blacklisted keywords (PR #3 round-3)', () => {
+  const plainRestrictionMit = MIT_TEXT.replace(
+    'IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE',
+    'IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS AND YOU MAY NOT USE THIS SOFTWARE FOR MILITARY PURPOSES BE LIABLE',
+  );
+  assert.equal(
+    classifyLicenseFile(plainRestrictionMit).ok,
+    false,
+    'plain_restriction_mit must fail',
+  );
+
+  const plainRestrictionBsd3 = BSD_3_CLAUSE_TEXT.replace(
+    'Neither the name of Google LLC nor the names of its contributors',
+    'Neither the name of the copyright holder AND YOU MAY NOT SELL THIS SOFTWARE nor the names of its contributors',
+  );
+  assert.equal(
+    classifyLicenseFile(plainRestrictionBsd3).ok,
+    false,
+    'plain_restriction_bsd3 must fail',
+  );
+
+  const plainCopyright = MIT_TEXT.replace(
+    'Copyright (c) 2025 DuskTavern Contributors',
+    'Copyright (c) 2025 Example you may not use this for military purposes',
+  );
+  assert.equal(classifyLicenseFile(plainCopyright).ok, false, 'plain_copyright must fail');
+});
+
 test('handles Dart BSD-3-Clause with no blank line after copyright notice', () => {
   const compactBsd3 = `Copyright 2017, the Dart project authors. All rights reserved.\n${BSD_3_CLAUSE_TEXT.split('\n\n').slice(1).join('\n\n')}`;
   const res = classifyLicenseFile(compactBsd3, 'LICENSE');
