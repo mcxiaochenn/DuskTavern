@@ -20,7 +20,7 @@
 │   ├── meta/
 │   │   ├── vault.json                      # 仓库元信息（格式版本、vault_id、gc_epoch、E2EE 信封头）
 │   │   └── devices/
-│   │       └── <device_id>.json            # 活跃设备已确认同步位点（ack_hlc / gc_epoch）
+│   │       └── <device_id>.json            # 活跃设备确认记录（gc_epoch / applied_generations / last_seen_at）
 │   ├── characters/
 │   │   └── <uuidv7>.json                   # 单角色卡独立文件
 │   ├── personas/
@@ -93,11 +93,15 @@
      - 其余情况 → `c_new = 0`
    - **Counter 溢出处理**：`logical_counter` 取值 `0000–9999`；若达到 `9999` 再递增且 `l_new + 1 <= now_ms + MAX_CLOCK_DRIFT_MS`，则进位为 `(l_new + 1, 0)`，否则短暂停顿等待物理毫秒前进或返回 `ClockOverflow` 错误。
    - **`device_short` 派生与碰撞 Tie-Breaker**：`device_short = hex(SHA-256(device_id))[0..8]`（小写，`device_id` 取自 `local/device.json` 的 UUIDv4）。若两个不同设备在相同 `(wall_ms, counter)` 上罕见发生 `device_short` 碰撞，依次以完整 `device_id` 字典序、再以 `content_hash` 字典序作为确定性 tie-breaker。
-2. **软删除与基于确认位点的墓碑 GC**：
-   - 删除实体时不直接物理删除文件，而是置 `deleted: true`、`deleted_at` 并更新 `hlc`/`rev`。
-   - **严禁仅凭 30 天墙钟超时直接清理墓碑**（否则长期离线设备重连会把已删实体重新推送复活）。
-   - 各活跃设备每次同步完成后更新 `vault/meta/devices/<device_id>.json` 中的 `ack_hlc` 与 `gc_epoch`。仅当同时满足 **(a) `now - deleted_at >= retention_days`（默认 30 天）** 且 **(b) 所有活跃设备 `ack_hlc > tombstone.hlc`** 时才可物理清理该墓碑。
-   - 对超过失联阈值（或用户手动剔除）的陈旧设备，清理前必须递增 `vault/meta/vault.json` 中的 `gc_epoch`；若旧设备后续重连检测到本地 `gc_epoch < remote.gc_epoch`，必须被拦截执行**全量状态对账（Full Reconcile）**，禁止直接盲推本地旧实体。
+2. **软删除与无墙钟依赖的安全墓碑 GC**：
+   - 删除实体时不直接物理删除文件，而是置 `deleted: true`、`deleted_at`，更新 `hlc`/`rev`，并在产生该墓碑的设备单调序号空间中绑定当前 `gc_epoch` 与单调递增值 `device_seq`（或显式记录不可变墓碑标识 `tombstone_id = <entity_type>:<id>@<rev>`）。
+   - **严禁仅凭 30 天墙钟超时清理墓碑，也严禁使用 `ack_hlc > tombstone.hlc` 作为墓碑已确认凭据**：HLC 内含物理时钟分量（允许最大 60 秒漂移），快时钟设备某次同步后记录的 HLC 可能大于另一端十秒后才创建但该设备从未见过的墓碑；若据此回收，旧设备重连时将把旧副本重新推回复活。
+   - **与墙钟无关的显式确认协议**：各设备仅在完整拉取并本地应用远端变更后，更新 `vault/meta/devices/<device_id>.json`，记录：
+     - `gc_epoch`：本机最近完成对账的 epoch；
+     - `applied_generations`：映射 `{ "<peer_device_id>": <applied_seq> }`（各远端设备已完整应用的单调 generation / op-log offset，完全不依赖墙钟；或并行维护显式 `acked_tombstone_ids` 集合）；
+     - `last_seen_at`：最近成功同步的 ISO-8601 心跳时间（**仅用于活跃设备存活判定，绝不作为墓碑投递确认凭据**）。
+   - **物理清理前置条件**：某墓碑（由设备 `D` 在 `gc_epoch` 下以序号 `seq` 产生）仅当同时满足 **(a) 保留期已满 `now - deleted_at >= retention_days`（默认 30 天）** 且 **(b) 全部活跃设备均满足 `applied_generations[D] >= seq`（或已显式确认该 `tombstone_id`）** 时，才允许物理删除墓碑文件。
+   - **活跃设备 TTL 与失联设备隔离**：设备满足 `now - last_seen_at <= device_inactive_ttl_days`（默认 `90` 天，配置硬约束须 `>= retention_days`）且未被用户在设置中手动剔除时视为活跃设备。对于超过失联阈值或被手动剔除的设备，在执行物理 GC 清理前必须先将其移出活跃设备列表并递增 `vault/meta/vault.json` 中的 `gc_epoch`（`gc_epoch += 1`）；若该旧设备日后重新上线并检测到本地 `gc_epoch < remote.gc_epoch`，同步引擎必须拦截常规推送并强制执行**全量状态对账（Full Reconcile）**，严禁盲推本地旧实体。
 
 ### 2.3 `content_hash` 规范化与 Golden Vectors
 1. **规范化算法**：严格遵循 **RFC 8785（JCS, JSON Canonicalization Scheme）** 对参与哈希的 JSON 对象做键名按 UTF-16 码元字典序排序、无多余空白、标准数字表示的 UTF-8 字节序列化，再计算 `SHA-256` 并格式化为 `sha256:<64位小写十六进制>`。
@@ -372,9 +376,11 @@ pub trait SyncBackend: Send + Sync {
    - **弱 ETag / 无条件写能力的显式降级**：接入 WebDAV 时执行能力探测（是否支持强 `ETag` 与 `If-Match` / `If-None-Match`）。若服务端不支持条件写或仅返回弱 ETag，**严禁将共享可变的 `sync_index.json` 当作并发保护**，必须显式降级为以下安全模式之一并在设置页告知用户：
      - **版本化不可变清单 / 每设备追加日志**：各设备只写自身不可变增量对象（如 `vault/meta/manifests/manifest.<hlc>.<device_short>.json` 或 `vault/meta/devices/<device_id>.log.jsonl`），拉取时合并所有设备清单，规避原地覆盖竞态；或
      - **单写端模式（Single-Writer）**：其余设备设为只读拉取端。
-2. **S3 兼容存储**（AWS S3 / Cloudflare R2 / MinIO / 阿里云 OSS）：
-   - 原生 AWS SigV4 签名，支持 Path-Style 与 Virtual-Host-Style 端点切换。
-   - 利用 `ListObjectsV2` 分页拉取前缀清单与强 `ETag`，配合 `If-None-Match: *` / `If-Match` 执行 CAS 条件写；不可变 `blobs/` 命中已存在即跳过上传（天然去重）。
+2. **S3 兼容存储**（AWS S3 / Cloudflare R2 / MinIO / 阿里云 OSS 等）：
+   - 原生 AWS SigV4 签名，支持 Path-Style 与 Virtual-Host-Style 端点切换；利用 `ListObjectsV2` 分页拉取前缀清单，不可变 `blobs/` 命中已存在即跳过上传（天然去重）。
+   - **强制 CAS 能力探测与显式降级**：S3 兼容仅代表 API 形状兼容，不保证各厂商的条件写语义一致（例如阿里云 OSS 对 `PutObject` 传入 `If-Match` / `If-None-Match` 条件头会返回 `400` / 未实现错误）。因此所有 S3 兼容后端在首次配置与建立会话前**必须对探测对象执行能力探测**，实测强 `ETag`、`If-None-Match: *` 与 `If-Match` 是否真实可用：
+     - **探测通过**：启用原生 CAS 条件写（`If-None-Match: *` / `If-Match`）与 412/409 重放重试。
+     - **探测失败**：**严禁假装支持无条件 CAS**，必须显式降级并复用与 WebDAV 相同的安全降级模式（版本化不可变清单 / 每设备追加日志，或单写端模式），同时在设置页向用户清晰提示当前后端已运行于降级同步模式。
 
 ### 5.3 双向增量同步流程（三方比对）
 
@@ -393,7 +399,7 @@ sequenceDiagram
     Planner->>Remote: 5. Pull 远端新增或更新的实体与聊天 JSONL
     Planner->>Local: 6. 执行非破坏性合并（冲突写入 conflicts/ 或新增分支）
     Planner->>Remote: 7. 条件 Push (CAS: If-None-Match/If-Match)：先 blobs/ 后实体；412/409 则回退第 5 步重放合并
-    Planner->>Local: 8. 仅在远端写入确认成功 (2xx) 后原子更新 local/sync_state.json 与设备 ack_hlc
+    Planner->>Local: 8. 仅在远端写入确认成功 (2xx) 后原子更新 local/sync_state.json 与设备 applied_generations / last_seen_at
     Planner->>Index: 9. 仅对变更文件执行 SQLite 增量重索引
 ```
 
@@ -410,7 +416,7 @@ sequenceDiagram
      - **仅同一条 `message_id` 内容分叉时保留分支或候选回复**：当双端修改了相同的 `message_id` 且 `content_hash` 不一致时，保留 `HLC` 较新版本为当前生效内容，将另一端分叉内容自动追加为该消息的候选回复（写入 `swipes[]` 并标注 `conflict_origin`）或独立分支节点，并在 UI 给出轻量提示，确保一字不丢。`active_swipe` 作为本机 LWW 视图偏好不触发内容冲突，越界时自动钳位至有效索引。
      - **极端兜底**：仅当远端/本地某侧 `messages.jsonl` 出现无法解析的截断或语法损坏时，才将异常原文件归档至 `vault/conflicts/` 防止数据丢失。
    - **Step 2 — `meta.json` 非派生配置字段合并**：仅对会话业务配置字段（`title`、`character_id`、`persona_id`、`preset_id`、`extra_world_info_ids`、`author_note`、群聊 `members`/`activation_strategy`）执行 `content_hash` 比较；仅当这些非派生配置双端分叉时才按普通实体规则保留冲突副本。
-   - **Step 3 — 重算派生摘要字段**：无论 `meta.json` 是否发生配置冲突，`message_count`、`last_message_preview` 及活跃消息时间均必须基于 Step 1 合并后的 `messages.jsonl` **确定性重新计算**并写回，严禁直接沿用陈旧或冲突侧的派生值。
+   - **Step 3 — 重算派生摘要字段**：无论 `meta.json` 是否发生配置冲突，`message_count` 与 `last_message_preview` 均必须基于 Step 1 合并后的 `messages.jsonl` **确定性重新计算**并写回（同时按需更新已有实体头字段 `updated_at`），严禁直接沿用陈旧或冲突侧的派生值。
    - **Step 4 — 确定默认活跃分支（`active_leaf_msg_id`）**：优先保留本机 `local/view_state.json` 记录的 `active_leaf_msg_id`（前提是该节点在合并消息树中存在且 `deleted == false`）；若该节点缺失或已软删除，则自动回退到合并消息树中 **`HLC` 最大的未删除叶节点**（空会话则为 `null`）。
 
 ---
@@ -423,6 +429,7 @@ sequenceDiagram
 {
   "vault_format_version": 1,
   "vault_id": "0195a3af-...",
+  "gc_epoch": 1,
   "encryption": {
     "enabled": false,
     "envelope_version": 0,
@@ -433,6 +440,7 @@ sequenceDiagram
   }
 }
 ```
+> **注**：`gc_epoch` 为无符号 64 位整数（`u64`，新建 Vault 默认值为 `1`），仅在剔除或隔离失联设备并准备物理清理其未确认墓碑前单调递增（`+1`）。
 
 当未来开启 `envelope_version: 1` 时：
 - 远端存储对象仅保存加密信封（`magic("DSKE1") || nonce(24B) || ciphertext || poly1305_tag(16B)`），主密钥由用户口令经 `Argon2id` 在本地派生并存于系统安全存储，WebDAV / S3 服务端全程无法窥探对话内容与角色设定。

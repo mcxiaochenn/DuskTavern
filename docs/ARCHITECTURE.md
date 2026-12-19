@@ -208,6 +208,8 @@ pub enum DuskErrorCode {
     RateLimited,
     ProviderError,
     SyncConflict,
+    RegexUnsupported,
+    RegexBudgetExceeded,
     Cancelled,
     InternalError,
 }
@@ -219,6 +221,7 @@ pub struct DuskError {
     pub retryable: bool,            // UI 据此决定是否展示"重试"按钮
 }
 ```
+> **注**：正则管线或世界书扫描遇到单条脚本不兼容/超预算时（见 [ST_COMPAT_SPEC.md](./ST_COMPAT_SPEC.md) §5），非致命场景将其作为诊断列表条目返回，仍复用 `DuskErrorCode::RegexUnsupported` / `DuskErrorCode::RegexBudgetExceeded` 分类并在脱敏后的 `detail` 中附带脚本 ID 与超限/不支持原因，确保 FFI 错误模型与兼容规范 1:1 对齐。
 
 ### 4.4 日志与脱敏
 - Rust 使用 `tracing` 输出结构化日志，通过独立缓冲/文件落盘至 `local/logs/`（滚动保留最近若干份）。
@@ -248,7 +251,7 @@ pub struct DuskError {
 每次 Push / PR 自动并行执行 4 项门禁：
 1. **License & Clean-Room Gate（强阻断，严格对齐 `AGENTS.md` §2）**：
    - **自动放行白名单**：`MIT`、`Apache-2.0`、`BSD-2-Clause`、`BSD-3-Clause`、`ISC`、`Zlib`、`BSL-1.0`、`CC0-1.0`、`Unlicense`、`Unicode-3.0`。
-   - **受限协议与例外登记**：`MPL-2.0` 不在自动放行列表中；仅在确无宽松替代品且保持文件级隔离（不将 MPL 源码混入本项目 MIT 文件）时经维护者人工审批放行。批准后须在 `rust/deny.toml` 的 `[[licenses.exceptions]]`（Rust）或仓库 Dart 许可审计白名单配置中显式登记包名、版本约束、隔离说明与审批 PR 链接。
+   - **受限协议与例外登记**：`MPL-2.0` 不在自动放行列表中；仅在确无宽松替代品且保持文件级隔离（不将 MPL 源码混入本项目 MIT 文件）时经维护者人工审批放行。批准后须在 `rust/deny.toml` 的 `[[licenses.exceptions]]`（**严格仅写 `cargo-deny` 合法字段：包名/版本约束 `name` 与 `allow = ["MPL-2.0"]`，禁止写入未知自定义键以免 TOML 反序列化失败**）或仓库 Dart 许可审计白名单配置中登记；对应的隔离说明与维护者审批 PR 链接须写在 `rust/deny.toml` 同条目相邻注释中，并同步记录至独立审计台账（如 `docs/LICENSE_EXCEPTIONS.md`）。
    - **绝对禁止（CI 硬阻断）**：任何版本的 `GPL-*`、`AGPL-*`、`SSPL-*`、`BUSL-*`、静态链接 `LGPL-*` 及无明确许可证的依赖。
    - **SPDX 复合表达式判定规则**：
      - `A OR B`（多协议可选）：至少一个分支命中自动放行清单（或已登记审批例外）即通过，项目默认选用最宽松分支（如 `MIT OR Apache-2.0`、`Apache-2.0 OR GPL-3.0` 选用 `Apache-2.0`）。

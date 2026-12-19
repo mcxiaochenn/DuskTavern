@@ -47,7 +47,7 @@
 | :--- | :--- | :--- |
 | `brand.primary` | `#007E58` | 主强调色：主按钮、发送按钮、选中态（配 `#FFFFFF` 5.09:1；配 `base` 4.79:1 / `canvas` 4.56:1） |
 | `brand.primaryHover` | `#00724F` | 桌面端悬停 / 高亮反馈态（配 `#FFFFFF` 5.97:1；配 `canvas` 5.35:1） |
-| `brand.primaryDeep` | `#00694B` | 深强调色：按压态、链接文字、高对比度图标（配 `#FFFFFF` 6.73:1；配 `canvas` 6.04:1） |
+| `brand.primaryDeep` | `#00694B` | 深强调色：按压态、链接文字、高对比度图标（配 `#FFFFFF` 6.73:1；配 `canvas` 6.03:1） |
 | `brand.secondary` | `#147B5E` | 次强调色：柔和青绿装饰与辅助标签（配白底 5.22:1；配 `base` 4.91:1 / `canvas` 4.68:1） |
 | `brand.tintSubtle` | `rgba(0, 126, 88, 0.10)` | 选中态底色、标签浅底 |
 | `surface.canvas` | `#EAF5F0` | 最底层应用画布背景 |
@@ -60,8 +60,8 @@
 | `glass.topHighlight` | `rgba(255, 255, 255, 0.85)` | 玻璃容器顶部 `0.5px` 内高光描边 |
 | `border.subtle` | `rgba(11, 20, 17, 0.08)` | 常规分割线与描边 |
 | `border.strong` | `rgba(11, 20, 17, 0.16)` | 聚焦边框与按钮描边 |
-| `text.primary` | `#0B1411` | 主文字、正文、标题（最差底面 `elevated3` 14.76:1；`canvas` 16.77:1 / `elevated1` 18.61:1） |
-| `text.secondary` | `#3D564E` | 副标题、时间戳、辅助文案（最差底面 `elevated3` 6.27:1；`canvas` 7.13:1 / `elevated1` 7.91:1） |
+| `text.primary` | `#0B1411` | 主文字、正文、标题（最差底面 `elevated3` 14.76:1；`canvas` 16.77:1 / `elevated1` 18.71:1） |
+| `text.secondary` | `#3D564E` | 副标题、时间戳、辅助文案（最差底面 `elevated3` 6.27:1；`canvas` 7.13:1 / `elevated1` 7.96:1） |
 | `text.muted` | `#516961` | 占位符、禁用文案、次级元数据（最差底面 `elevated3` 4.67:1；`canvas` 5.31:1 / `elevated1` 5.93:1） |
 | `text.onPrimary` | `#FFFFFF` | 位于 `#007E58` 主按钮上的文字与图标（5.09:1） |
 
