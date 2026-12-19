@@ -174,36 +174,19 @@ jobs:
           GRADLE_VER="$(echo "$DIST_URL" | sed -E 's/.*gradle-([0-9]+\.[0-9]+(\.[0-9]+)?)-(all|bin)\.zip.*/\1/')"
           DIST_TYPE="$(echo "$DIST_URL" | sed -E 's/.*gradle-[0-9]+\.[0-9]+(\.[0-9]+)?-(all|bin)\.zip.*/\2/')"
 
-          read_wrapper_ver() {
-            python3 - "$1" <<'PY'
-          import re, sys, zipfile
-          jar_path = sys.argv[1]
-          with zipfile.ZipFile(jar_path) as zf:
-              names = set(zf.namelist())
-              if "META-INF/MANIFEST.MF" in names:
-                  manifest = zf.read("META-INF/MANIFEST.MF").decode("utf-8", "replace")
-                  m = re.search(r"^Implementation-Version:\s*(\S+)", manifest, re.M)
-                  if m:
-                      print(m.group(1))
-                      raise SystemExit(0)
-              for name in sorted(names):
-                  if name.endswith("build-receipt.properties"):
-                      receipt = zf.read(name).decode("utf-8", "replace")
-                      m = re.search(r"^versionNumber\s*=\s*(\S+)", receipt, re.M)
-                      if m:
-                          print(m.group(1))
-                          raise SystemExit(0)
-          print("")
-          PY
-          }
-
-          CURRENT_VER=""
-          if [ -f "$WRAPPER_JAR" ]; then
-            CURRENT_VER="$(read_wrapper_ver "$WRAPPER_JAR")"
+          EXPECTED_JAR_SHA="$(curl -fsSL "https://services.gradle.org/distributions/gradle-${GRADLE_VER}-wrapper.jar.sha256" | tr -d '[:space:]')"
+          if [[ ! "$EXPECTED_JAR_SHA" =~ ^[0-9a-fA-F]{64}$ ]]; then
+            echo "ERROR: Invalid official wrapper jar SHA256: $EXPECTED_JAR_SHA"
+            exit 1
           fi
 
-          if [ ! -f "$GRADLEW" ] || [ ! -f "$GRADLEW_BAT" ] || [ "$CURRENT_VER" != "$GRADLE_VER" ]; then
-            echo "Regenerating Gradle wrapper: current=${CURRENT_VER:-missing} target=${GRADLE_VER} (${DIST_TYPE})"
+          CURRENT_JAR_SHA=""
+          if [ -f "$WRAPPER_JAR" ]; then
+            CURRENT_JAR_SHA="$(sha256sum "$WRAPPER_JAR" | awk '{print $1}')"
+          fi
+
+          if [ ! -f "$GRADLEW" ] || [ ! -f "$GRADLEW_BAT" ] || [ "$CURRENT_JAR_SHA" != "$EXPECTED_JAR_SHA" ]; then
+            echo "Regenerating Gradle wrapper for version ${GRADLE_VER} (${DIST_TYPE}); jar sha mismatch (${CURRENT_JAR_SHA:-missing} != ${EXPECTED_JAR_SHA})"
             curl -fsSL "https://services.gradle.org/distributions/gradle-${GRADLE_VER}-bin.zip" -o "$RUNNER_TEMP/gradle.zip"
             curl -fsSL "https://services.gradle.org/distributions/gradle-${GRADLE_VER}-bin.zip.sha256" -o "$RUNNER_TEMP/gradle.zip.sha256"
             EXPECTED_BIN="$(tr -d '[:space:]' < "$RUNNER_TEMP/gradle.zip.sha256")"
@@ -230,7 +213,7 @@ jobs:
             cp "$WRAPPER_TMP/gradle/wrapper/gradle-wrapper.properties" "$WRAPPER_PROPS"
             rm -rf "$RUNNER_TEMP/gradle.zip" "$RUNNER_TEMP/gradle.zip.sha256" "$RUNNER_TEMP/gradle-dist" "$WRAPPER_TMP"
           else
-            echo "Gradle wrapper already matches version ${GRADLE_VER}."
+            echo "Gradle wrapper jar already matches official ${GRADLE_VER} SHA256."
           fi
 
           # Pin official distributionSha256Sum in gradle-wrapper.properties
@@ -263,23 +246,8 @@ jobs:
           test -s "$WRAPPER_JAR"
           test -s "$WRAPPER_PROPS"
 
-          VERIFIED_VER="$(read_wrapper_ver "$WRAPPER_JAR")"
-          if [ -z "$VERIFIED_VER" ]; then
-            echo "Diagnostic: gradle-wrapper.jar entries and MANIFEST.MF:"
-            python3 - "$WRAPPER_JAR" <<'PY'
-          import sys, zipfile
-          with zipfile.ZipFile(sys.argv[1]) as zf:
-              for n in sorted(zf.namelist()):
-                  if n.endswith(".properties") or n.endswith("MANIFEST.MF"):
-                      print(f"--- {n} ---")
-                      print(zf.read(n).decode("utf-8", "replace"))
-          PY
-          fi
-          if [ "$VERIFIED_VER" != "$GRADLE_VER" ]; then
-            echo "ERROR: Verified wrapper version '$VERIFIED_VER' != expected '$GRADLE_VER'"
-            exit 1
-          fi
-          echo "Verified Gradle wrapper jar version=${VERIFIED_VER}"
+          printf '%s  %s\n' "$EXPECTED_JAR_SHA" "$WRAPPER_JAR" | sha256sum -c -
+          echo "Verified official Gradle ${GRADLE_VER} wrapper jar SHA256."
 
       - name: Lock initial Flutter dependencies and generate pubspec.lock
         working-directory: app
