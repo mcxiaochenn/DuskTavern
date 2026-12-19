@@ -2,14 +2,16 @@
 /**
  * Zero-dependency Dart/Flutter dependency license auditor for DuskTavern.
  *
- * Strictly enforces AGENTS.md §2 & docs/ARCHITECTURE.md §6.1:
- *   Allowed (auto-pass):
- *     MIT, Apache-2.0, BSD-2-Clause, BSD-3-Clause, ISC,
- *     Zlib, BSL-1.0, CC0-1.0, Unlicense, Unicode-3.0
- *   Restricted (blocked unless explicitly approved):
- *     MPL-2.0
- *   Forbidden (always hard-blocked):
- *     GPL, AGPL, SSPL, BUSL, LGPL, or unknown/missing LICENSE
+ * Strictly enforces AGENTS.md §2 & docs/ARCHITECTURE.md §6.1 using anchored
+ * SPDX standard-template matching (no loose keyword heuristics).
+ *
+ * Allowed (auto-pass):
+ *   MIT, Apache-2.0, BSD-2-Clause, BSD-3-Clause, ISC,
+ *   Zlib, BSL-1.0, CC0-1.0, Unlicense, Unicode-3.0
+ *
+ * Restricted / Forbidden (hard-blocked):
+ *   MPL-2.0, GPL, AGPL, LGPL, SSPL, BUSL, BSD-4-Clause, MIT-0, JSON,
+ *   any license with appended custom terms, or unknown/missing LICENSE.
  *
  * Usage:
  *   node scripts/audit_dart_licenses.mjs \
@@ -17,15 +19,16 @@
  *     --pub-cache ~/.pub-cache
  *
  * Exit codes:
- *   0 = all packages pass the allowlist
- *   1 = forbidden/restricted/unknown license or missing metadata
+ *   0 = all packages pass the strict allowlist
+ *   1 = forbidden/restricted/unknown/modified license or missing metadata
  */
 
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 
-const ALLOWED_LICENSES = new Set([
+export const ALLOWED_LICENSES = new Set([
   'MIT',
   'Apache-2.0',
   'BSD-2-Clause',
@@ -48,6 +51,406 @@ const KNOWN_FLUTTER_SDK_PACKAGES = new Set([
   'integration_test',
   'sky_engine',
 ]);
+
+// Official SPDX Apache-2.0 normalized body (through "END OF TERMS AND CONDITIONS").
+const APACHE_2_0_BODY = "apache license version 2.0, january 2004 http://www.apache.org/licenses/ terms and conditions for use, reproduction, and distribution 1. definitions. \"license\" shall mean the terms and conditions for use, reproduction, and distribution as defined by sections 1 through 9 of this document. \"licensor\" shall mean the copyright owner or entity authorized by the copyright owner that is granting the license. \"legal entity\" shall mean the union of the acting entity and all other entities that control, are controlled by, or are under common control with that entity. for the purposes of this definition, \"control\" means (i) the power, direct or indirect, to cause the direction or management of such entity, whether by contract or otherwise, or (ii) ownership of fifty percent (50%) or more of the outstanding shares, or (iii) beneficial ownership of such entity. \"you\" (or \"your\") shall mean an individual or legal entity exercising permissions granted by this license. \"source\" form shall mean the preferred form for making modifications, including but not limited to software source code, documentation source, and configuration files. \"object\" form shall mean any form resulting from mechanical transformation or translation of a source form, including but not limited to compiled object code, generated documentation, and conversions to other media types. \"work\" shall mean the work of authorship, whether in source or object form, made available under the license, as indicated by a copyright notice that is included in or attached to the work (an example is provided in the appendix below). \"derivative works\" shall mean any work, whether in source or object form, that is based on (or derived from) the work and for which the editorial revisions, annotations, elaborations, or other modifications represent, as a whole, an original work of authorship. for the purposes of this license, derivative works shall not include works that remain separable from, or merely link (or bind by name) to the interfaces of, the work and derivative works thereof. \"contribution\" shall mean any work of authorship, including the original version of the work and any modifications or additions to that work or derivative works thereof, that is intentionally submitted to licensor for inclusion in the work by the copyright owner or by an individual or legal entity authorized to submit on behalf of the copyright owner. for the purposes of this definition, \"submitted\" means any form of electronic, verbal, or written communication sent to the licensor or its representatives, including but not limited to communication on electronic mailing lists, source code control systems, and issue tracking systems that are managed by, or on behalf of, the licensor for the purpose of discussing and improving the work, but excluding communication that is conspicuously marked or otherwise designated in writing by the copyright owner as \"not a contribution.\" \"contributor\" shall mean licensor and any individual or legal entity on behalf of whom a contribution has been received by licensor and subsequently incorporated within the work. 2. grant of copyright license. subject to the terms and conditions of this license, each contributor hereby grants to you a perpetual, worldwide, non-exclusive, no-charge, royalty-free, irrevocable copyright license to reproduce, prepare derivative works of, publicly display, publicly perform, sublicense, and distribute the work and such derivative works in source or object form. 3. grant of patent license. subject to the terms and conditions of this license, each contributor hereby grants to you a perpetual, worldwide, non-exclusive, no-charge, royalty-free, irrevocable (except as stated in this section) patent license to make, have made, use, offer to sell, sell, import, and otherwise transfer the work, where such license applies only to those patent claims licensable by such contributor that are necessarily infringed by their contribution(s) alone or by combination of their contribution(s) with the work to which such contribution(s) was submitted. if you institute patent litigation against any entity (including a cross-claim or counterclaim in a lawsuit) alleging that the work or a contribution incorporated within the work constitutes direct or contributory patent infringement, then any patent licenses granted to you under this license for that work shall terminate as of the date such litigation is filed. 4. redistribution. you may reproduce and distribute copies of the work or derivative works thereof in any medium, with or without modifications, and in source or object form, provided that you meet the following conditions: (a) you must give any other recipients of the work or derivative works a copy of this license; and (b) you must cause any modified files to carry prominent notices stating that you changed the files; and (c) you must retain, in the source form of any derivative works that you distribute, all copyright, patent, trademark, and attribution notices from the source form of the work, excluding those notices that do not pertain to any part of the derivative works; and (d) if the work includes a \"notice\" text file as part of its distribution, then any derivative works that you distribute must include a readable copy of the attribution notices contained within such notice file, excluding those notices that do not pertain to any part of the derivative works, in at least one of the following places: within a notice text file distributed as part of the derivative works; within the source form or documentation, if provided along with the derivative works; or, within a display generated by the derivative works, if and wherever such third-party notices normally appear. the contents of the notice file are for informational purposes only and do not modify the license. you may add your own attribution notices within derivative works that you distribute, alongside or as an addendum to the notice text from the work, provided that such additional attribution notices cannot be construed as modifying the license. you may add your own copyright statement to your modifications and may provide additional or different license terms and conditions for use, reproduction, or distribution of your modifications, or for any such derivative works as a whole, provided your use, reproduction, and distribution of the work otherwise complies with the conditions stated in this license. 5. submission of contributions. unless you explicitly state otherwise, any contribution intentionally submitted for inclusion in the work by you to the licensor shall be under the terms and conditions of this license, without any additional terms or conditions. notwithstanding the above, nothing herein shall supersede or modify the terms of any separate license agreement you may have executed with licensor regarding such contributions. 6. trademarks. this license does not grant permission to use the trade names, trademarks, service marks, or product names of the licensor, except as required for reasonable and customary use in describing the origin of the work and reproducing the content of the notice file. 7. disclaimer of warranty. unless required by applicable law or agreed to in writing, licensor provides the work (and each contributor provides its contributions) on an \"as is\" basis, without warranties or conditions of any kind, either express or implied, including, without limitation, any warranties or conditions of title, non-infringement, merchantability, or fitness for a particular purpose. you are solely responsible for determining the appropriateness of using or redistributing the work and assume any risks associated with your exercise of permissions under this license. 8. limitation of liability. in no event and under no legal theory, whether in tort (including negligence), contract, or otherwise, unless required by applicable law (such as deliberate and grossly negligent acts) or agreed to in writing, shall any contributor be liable to you for damages, including any direct, indirect, special, incidental, or consequential damages of any character arising as a result of this license or out of the use or inability to use the work (including but not limited to damages for loss of goodwill, work stoppage, computer failure or malfunction, or any and all other commercial damages or losses), even if such contributor has been advised of the possibility of such damages. 9. accepting warranty or additional liability. while redistributing the work or derivative works thereof, you may choose to offer, and charge a fee for, acceptance of support, warranty, indemnity, or other liability obligations and/or rights consistent with this license. however, in accepting such obligations, you may act only on your own behalf and on your sole responsibility, not on behalf of any other contributor, and only if you agree to indemnify, defend, and hold each contributor harmless for any liability incurred by, or claims asserted against, such contributor by reason of your accepting any such warranty or additional liability. end of terms and conditions";
+
+// Official SPDX CC0-1.0 Universal normalized body.
+const CC0_1_0_BODY = "creative commons legal code cc0 1.0 universal creative commons corporation is not a law firm and does not provide legal services. distribution of this document does not create an attorney-client relationship. creative commons provides this information on an \"as-is\" basis. creative commons makes no warranties regarding the use of this document or the information or works provided hereunder, and disclaims liability for damages resulting from the use of this document or the information or works provided hereunder. statement of purpose the laws of most jurisdictions throughout the world automatically confer exclusive copyright and related rights (defined below) upon the creator and subsequent owner(s) (each and all, an \"owner\") of an original work of authorship and/or a database (each, a \"work\"). certain owners wish to permanently relinquish those rights to a work for the purpose of contributing to a commons of creative, cultural and scientific works (\"commons\") that the public can reliably and without fear of later claims of infringement build upon, modify, incorporate in other works, reuse and redistribute as freely as possible in any form whatsoever and for any purposes, including without limitation commercial purposes. these owners may contribute to the commons to promote the ideal of a free culture and the further production of creative, cultural and scientific works, or to gain reputation or greater distribution for their work in part through the use and efforts of others. for these and/or other purposes and motivations, and without any expectation of additional consideration or compensation, the person associating cc0 with a work (the \"affirmer\"), to the extent that he or she is an owner of copyright and related rights in the work, voluntarily elects to apply cc0 to the work and publicly distribute the work under its terms, with knowledge of his or her copyright and related rights in the work and the meaning and intended legal effect of cc0 on those rights. 1. copyright and related rights. a work made available under cc0 may be protected by copyright and related or neighboring rights (\"copyright and related rights\"). copyright and related rights include, but are not limited to, the following: i. the right to reproduce, adapt, distribute, perform, display, communicate, and translate a work; ii. moral rights retained by the original author(s) and/or performer(s); iii. publicity and privacy rights pertaining to a person's image or likeness depicted in a work; iv. rights protecting against unfair competition in regards to a work, subject to the limitations in paragraph 4(a), below; v. rights protecting the extraction, dissemination, use and reuse of data in a work; vi. database rights (such as those arising under directive 96/9/ec of the european parliament and of the council of 11 march 1996 on the legal protection of databases, and under any national implementation thereof, including any amended or successor version of such directive); and vii. other similar, equivalent or corresponding rights throughout the world based on applicable law or treaty, and any national implementations thereof. 2. waiver. to the greatest extent permitted by, but not in contravention of, applicable law, affirmer hereby overtly, fully, permanently, irrevocably and unconditionally waives, abandons, and surrenders all of affirmer's copyright and related rights and associated claims and causes of action, whether now known or unknown (including existing as well as future claims and causes of action), in the work (i) in all territories worldwide, (ii) for the maximum duration provided by applicable law or treaty (including future time extensions), (iii) in any current or future medium and for any number of copies, and (iv) for any purpose whatsoever, including without limitation commercial, advertising or promotional purposes (the \"waiver\"). affirmer makes the waiver for the benefit of each member of the public at large and to the detriment of affirmer's heirs and successors, fully intending that such waiver shall not be subject to revocation, rescission, cancellation, termination, or any other legal or equitable action to disrupt the quiet enjoyment of the work by the public as contemplated by affirmer's express statement of purpose. 3. public license fallback. should any part of the waiver for any reason be judged legally invalid or ineffective under applicable law, then the waiver shall be preserved to the maximum extent permitted taking into account affirmer's express statement of purpose. in addition, to the extent the waiver is so judged affirmer hereby grants to each affected person a royalty-free, non transferable, non sublicensable, non exclusive, irrevocable and unconditional license to exercise affirmer's copyright and related rights in the work (i) in all territories worldwide, (ii) for the maximum duration provided by applicable law or treaty (including future time extensions), (iii) in any current or future medium and for any number of copies, and (iv) for any purpose whatsoever, including without limitation commercial, advertising or promotional purposes (the \"license\"). the license shall be deemed effective as of the date cc0 was applied by affirmer to the work. should any part of the license for any reason be judged legally invalid or ineffective under applicable law, such partial invalidity or ineffectiveness shall not invalidate the remainder of the license, and in such case affirmer hereby affirms that he or she will not (i) exercise any of his or her remaining copyright and related rights in the work or (ii) assert any associated claims and causes of action with respect to the work, in either case contrary to affirmer's express statement of purpose. 4. limitations and disclaimers. a. no trademark or patent rights held by affirmer are waived, abandoned, surrendered, licensed or otherwise affected by this document. b. affirmer offers the work as-is and makes no representations or warranties of any kind concerning the work, express, implied, statutory or otherwise, including without limitation warranties of title, merchantability, fitness for a particular purpose, non infringement, or the absence of latent or other defects, accuracy, or the present or absence of errors, whether or not discoverable, all to the greatest extent permissible under applicable law. c. affirmer disclaims responsibility for clearing rights of other persons that may apply to the work or any use thereof, including without limitation any person's copyright and related rights in the work. further, affirmer disclaims responsibility for obtaining any necessary consents, permissions or other rights required for any use of the work. d. affirmer understands and acknowledges that creative commons is not a party to this document and has no duty or obligation with respect to this cc0 or use of the work.";
+
+function normalizeForMatch(raw) {
+  return raw
+    .replace(/\r\n/g, '\n')
+    .replace(/[\u2018\u2019]/g, "'")
+    .replace(/[\u201C\u201D]/g, '"')
+    .replace(/[\u2013\u2014]/g, '-')
+    .replace(/\u00A0/g, ' ')
+    .replace(/\bhttps:\/\//gi, 'http://')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .toLowerCase();
+}
+
+/**
+ * Strips leading copyright notice lines (never touches license clauses).
+ */
+function stripLeadingCopyright(text) {
+  const lines = text.replace(/\r\n/g, '\n').split('\n');
+  let i = 0;
+
+  while (i < lines.length) {
+    const trimmed = lines[i].trim().replace(/^[#*\s]+|[#*\s]+$/g, '');
+    if (!trimmed) {
+      i += 1;
+      continue;
+    }
+    if (
+      /^copyright\b/i.test(trimmed) ||
+      /^\(c\)\s*\d{4}/i.test(trimmed) ||
+      /^©\s*\d{4}/.test(trimmed) ||
+      /^all rights reserved\.?$/i.test(trimmed) ||
+      /^portions copyright\b/i.test(trimmed) ||
+      /^spdx-license-identifier:/i.test(trimmed)
+    ) {
+      i += 1;
+      continue;
+    }
+    // Continuation of multi-line copyright holder (e.g. "Google Inc.")
+    if (
+      i > 0 &&
+      /^copyright\b|^\(c\)|^©/i.test(lines[i - 1].trim()) &&
+      trimmed.length <= 120 &&
+      !/permission|redistribution|apache license|boost software|unicode license|this is free|creative commons|zlib|provided/i.test(
+        trimmed,
+      )
+    ) {
+      i += 1;
+      continue;
+    }
+    break;
+  }
+
+  return lines.slice(i).join('\n');
+}
+
+function stripOptionalHeading(normText, headingPatterns) {
+  for (const re of headingPatterns) {
+    const next = normText.replace(re, '').trim();
+    if (next !== normText) {
+      return next;
+    }
+  }
+  return normText;
+}
+
+// Anchored exact SPDX templates (^...$ over entire normalized block).
+const MIT_RE =
+  /^permission is hereby granted, free of charge, to any person obtaining a copy of (?:this software and associated documentation files|this source file) \(the "(?:software|materials)"\), to deal in the (?:software|materials) without restriction, including without limitation(?: on)? the rights to use, copy, modify, merge, publish, distribute, sublicense, and\/or sell copies of the (?:software|materials),? and to permit persons to whom the (?:software|materials) is furnished to do so, subject to the following conditions: the above copyright notice and this permission notice(?: \(including the next paragraph\))? shall be included in all copies or substantial portions of the (?:software|materials)\. the (?:software is|materials are) provided "as is", without warranty of any kind, express or implied, including but not limited to the warranties of merchantability, fitness for a particular purpose and noninfringement\. in no event shall .{1,240}? be liable for any claim, damages or other liability, whether in an action of contract, tort or otherwise, arising from, out of or in connection with the (?:software|materials) or the use or other dealings in the (?:software|materials)\.$/;
+
+const BSD_2_CLAUSE_RE =
+  /^redistribution and use in source and binary forms, with or without modification, are permitted provided that the following conditions are met: (?:1\.|\*|-) ?redistributions of source code must retain the above copyright notice, this list of conditions and the following disclaimer\. (?:2\.|\*|-) ?redistributions in binary form must reproduce the above copyright notice, this list of conditions and the following disclaimer in the documentation and\/or other materials provided with the distribution\. this(?: software)? is provided by .{1,240}? "as is" and any express(?:ed)? or implied warranties, including, but not limited to, the implied warranties of merchantability and fitness for a particular purpose are disclaimed\. in no event shall .{1,240}? be liable for any direct, indirect, incidental, special, exemplary, or consequential damages \(including, but not limited to, procurement of substitute goods or services; loss of use, data, or profits; or business interruption\) however caused and on any theory of liability, whether in contract, strict liability, or tort \(including negligence or otherwise\) arising in any way out of the use of this(?: software)?, even if advised of the possibility of such damage\.$/;
+
+const BSD_3_CLAUSE_RE =
+  /^redistribution and use in source and binary forms(?: of the theme)?, with or without modification, (?:are|is) permitted provided that the following conditions are met: (?:1\.|\*|-) ?redistributions of (?:source code|works) must retain the (?:above|original) copyright notice, this list of conditions and the following disclaimer\. (?:2\.|\*|-) ?redistributions in binary form must reproduce the (?:above|original) copyright notice, this list of conditions and the following disclaimer in the documentation and\/or other materials provided with the distribution\. (?:3\.|\*|-) ?neither the name(?:s)? of .{1,240}? nor the names of (?:its|their) contributors may be used to endorse or promote products derived from this software without specific prior written permission\. this(?: software)? is provided by .{1,240}? "as is" and any express(?:ed)? or implied warranties, including, but not limited to, the implied warranties of merchantability and fitness for a particular purpose are disclaimed\. in no event shall .{1,240}? be liable for any direct, indirect, incidental, special, exemplary, or consequential damages \(including, but not limited to, procurement of substitute goods or services; loss of use, data, or profits; or business interruption\) however caused and on any theory of liability, whether in contract, strict liability, or tort \(including negligence or otherwise\) arising in any way out of the use of this(?: software)?, even if advised of the possibility of such damage\.$/;
+
+const ISC_RE =
+  /^permission to use, copy, modify, and\/or distribute this software for any purpose with or without fee is hereby granted, provided that the above copyright notice and this permission notice appear in all copies\. the software is provided "as is" and the author disclaims all warranties with regard to this software including all implied warranties of merchantability and fitness\. in no event shall the author be liable for any special, direct, indirect, or consequential damages or any damages whatsoever resulting from loss of use, data or profits, whether in an action of contract, negligence or other tortious action, arising out of or in connection with the use or performance of this software\.$/;
+
+const ZLIB_RE =
+  /^this software is provided 'as-is', without any express or implied warranty\. in no event will the authors be held liable for any damages arising from the use of this software\. permission is granted to anyone to use this software for any purpose, including commercial applications, and to alter it and redistribute it freely, subject to the following restrictions: (?:1\.|\*|-) ?the origin of this software must not be misrepresented; you must not claim that you wrote the original software\. if you use this software in a product, an acknowledgment in the product documentation would be appreciated but is not required\. (?:2\.|\*|-) ?altered source versions must be plainly marked as such, and must not be misrepresented as being the original software\. (?:3\.|\*|-) ?this notice may not be removed or altered from any source distribution\.$/;
+
+const BSL_1_0_RE =
+  /^permission is hereby granted, free of charge, to any person or organization obtaining a copy of the software and accompanying documentation covered by this license \(the "software"\) to use, reproduce, display, distribute, execute, and transmit the software, and to prepare derivative works of the software, and to permit third-parties to whom the software is furnished to do so, all subject to the following: the copyright notices in the software and this entire statement, including the above license grant, this restriction and the following disclaimer, must be included in all copies of the software, in whole or in part, and all derivative works of the software, unless such copies or derivative works are solely in the form of machine-executable object code generated by a source language processor\. the software is provided "as is", without warranty of any kind, express or implied, including but not limited to the warranties of merchantability, fitness for a particular purpose, title and non-infringement\. in no event shall the copyright holders or anyone distributing the software be liable for any damages or other liability, whether in contract, tort or otherwise, arising from, out of or in connection with the software or the use or other dealings in the software\.$/;
+
+const UNLICENSE_RE =
+  /^this is free and unencumbered software released into the public domain\. anyone is free to copy, modify, publish, use, compile, sell, or distribute this software, either in source code form or as a compiled binary, for any purpose, commercial or non-commercial, and by any means\. in jurisdictions that recognize copyright laws, the author or authors of this software dedicate any and all copyright interest in the software to the public domain\. we make this dedication for the benefit of the public at large and to the detriment of our heirs and successors\. we intend this dedication to be an overt act of relinquishment in perpetuity of all present and future rights to this software under copyright law\. the software is provided "as is", without warranty of any kind, express or implied, including but not limited to the warranties of merchantability, fitness for a particular purpose and noninfringement\. in no event shall the authors be liable for any claim, damages or other liability, whether in an action of contract, tort or otherwise, arising from, out of or in connection with the software or the use or other dealings in the software\.(?: for more information, please refer to <http:\/\/unlicense\.org\/?>)?$/;
+
+const UNICODE_3_0_RE =
+  /^(?:notice to user: carefully read the following legal agreement\. by downloading, installing, copying or otherwise using data files, and\/or software, you unequivocally accept, and agree to be bound by, all of the terms and conditions of this agreement\. if you do not agree, do not download, install, copy, distribute or use the data files or software\. )?permission is hereby granted, free of charge, to any person obtaining a copy of data files and any associated documentation \(the "data files"\) or software and any associated documentation \(the "software"\) to deal in the data files or software without restriction, including without limitation the rights to use, copy, modify, merge, publish, distribute, and\/or sell copies of the data files or software, and to permit persons to whom the data files or software are furnished to do so, provided that either \(a\) this copyright and permission notice appear with all copies of the data files or software, or \(b\) this copyright and permission notice appear in associated documentation\. the data files and software are provided "as is", without warranty of any kind, express or implied, including but not limited to the warranties of merchantability, fitness for a particular purpose and noninfringement of third party rights\. in no event shall the copyright holder or holders included in this notice be liable for any claim, or any special indirect or consequential damages, or any damages whatsoever resulting from loss of use, data or profits, whether in an action of contract, negligence or other tortious action, arising out of or in connection with the use or performance of the data files or software\. except as contained in this notice, the name of a copyright holder shall not be used in advertising or otherwise to promote the sale, use or other dealings in these data files or software without prior written authorization of the copyright holder\.$/;
+
+const APACHE_APPENDIX_RE =
+  /^appendix: how to apply the apache license to your work\. to apply the apache license to your work, attach the following boilerplate notice, with the fields enclosed by brackets "\[\]" replaced with your own identifying information\. \(don't include the brackets!\) the text should be enclosed in the appropriate comment syntax for the file format\. we also recommend that a file or class name and description of purpose be included on the same "printed page" as the copyright notice for easier identification within third-party archives\. copyright .{1,240}? licensed under the apache license, version 2\.0 \(the "license"\); you may not use this file except in compliance with the license\. you may obtain a copy of the license at http:\/\/www\.apache\.org\/licenses\/license-2\.0 unless required by applicable law or agreed to in writing, software distributed under the license is distributed on an "as is" basis, without warranties or conditions of any kind, either express or implied\. see the license for the specific language governing permissions and limitations under the license\.$/;
+
+const APACHE_SHORT_REF_RE =
+  /^licensed under the apache license, version 2\.0 \(the "license"\); you may not use this file except in compliance with the license\. you may obtain a copy of the license at http:\/\/www\.apache\.org\/licenses\/license-2\.0 unless required by applicable law or agreed to in writing, software distributed under the license is distributed on an "as is" basis, without warranties or conditions of any kind, either express or implied\. see the license for the specific language governing permissions and limitations under the license\.$/;
+
+/**
+ * Matches a single normalized license block strictly against the SPDX allowlist.
+ * Returns the exact SPDX identifier, or null if it does not strictly match.
+ */
+function matchExactSingleLicense(rawBlock) {
+  const withoutCopyright = stripLeadingCopyright(rawBlock);
+  const norm = normalizeForMatch(withoutCopyright).replace(/^(?:[#*]+\s+)+/, '');
+
+  if (!norm) {
+    return null;
+  }
+
+  // Helper: strip optional heading BEFORE copyright line as well (e.g. "MIT License\n\nCopyright ...").
+  function bodyAfterHeadingAndCopyright(headingPatterns) {
+    const rawNorm = normalizeForMatch(rawBlock).replace(/^(?:[#*]+\s+)+/, '');
+    for (const re of headingPatterns) {
+      const m = rawNorm.match(re);
+      if (m) {
+        const afterHeading = rawBlock.replace(/^\s*(?:[#*]+\s+)*/, '');
+        const lines = afterHeading.replace(/\r\n/g, '\n').split('\n');
+        // Drop first 1-2 heading lines if their combined normalized text matches re
+        for (let drop = 1; drop <= Math.min(3, lines.length); drop += 1) {
+          const headNorm = normalizeForMatch(lines.slice(0, drop).join(' '));
+          if (re.test(`${headNorm} `)) {
+            const rest = stripLeadingCopyright(lines.slice(drop).join('\n'));
+            return normalizeForMatch(rest);
+          }
+        }
+      }
+    }
+    return stripOptionalHeading(norm, headingPatterns);
+  }
+
+  // MIT (optional standard heading)
+  {
+    const body = bodyAfterHeadingAndCopyright([/^(?:the )?mit license(?: \(mit\))?\s+/]);
+    if (MIT_RE.test(body)) {
+      return 'MIT';
+    }
+  }
+
+  // BSD-2-Clause
+  {
+    const body = bodyAfterHeadingAndCopyright([
+      /^bsd[ -]2-clause(?: "simplified")?(?: license)?\s+/,
+      /^the bsd 2-clause license\s+/,
+      /^simplified bsd license\s+/,
+    ]);
+    if (BSD_2_CLAUSE_RE.test(body)) {
+      return 'BSD-2-Clause';
+    }
+  }
+
+  // BSD-3-Clause
+  {
+    const body = bodyAfterHeadingAndCopyright([
+      /^bsd[ -]3-clause(?: "new" or "revised")?(?: license)?\s+/,
+      /^the bsd 3-clause license\s+/,
+      /^new bsd license\s+/,
+      /^revised bsd license\s+/,
+    ]);
+    if (BSD_3_CLAUSE_RE.test(body)) {
+      return 'BSD-3-Clause';
+    }
+  }
+
+  // ISC
+  {
+    const body = bodyAfterHeadingAndCopyright([/^isc license(?: \(isc\))?\s+/]);
+    if (ISC_RE.test(body)) {
+      return 'ISC';
+    }
+  }
+
+  // Zlib
+  {
+    const body = bodyAfterHeadingAndCopyright([/^(?:the )?zlib(?:\/libpng)? license\s+/]);
+    if (ZLIB_RE.test(body)) {
+      return 'Zlib';
+    }
+  }
+
+  // BSL-1.0
+  {
+    const body = bodyAfterHeadingAndCopyright([
+      /^boost software license\s*-\s*version 1\.0\s*-\s*august 17th, 2003\s+/,
+      /^boost software license\s*-\s*version 1\.0\s+/,
+    ]);
+    if (BSL_1_0_RE.test(body)) {
+      return 'BSL-1.0';
+    }
+  }
+
+  // Unlicense
+  {
+    const body = bodyAfterHeadingAndCopyright([/^(?:the )?unlicense\s+/]);
+    if (UNLICENSE_RE.test(body)) {
+      return 'Unlicense';
+    }
+  }
+
+  // Unicode-3.0
+  {
+    const body = bodyAfterHeadingAndCopyright([
+      /^unicode license v3(?: copyright and permission notice)?\s+/,
+      /^unicode, inc\. license agreement - data files and software\s+/,
+    ]);
+    if (UNICODE_3_0_RE.test(body)) {
+      return 'Unicode-3.0';
+    }
+  }
+
+  // Apache-2.0 (exact full text with optional standard appendix, or exact short notice)
+  {
+    const endMarker = 'end of terms and conditions';
+    if (norm.startsWith(APACHE_2_0_BODY)) {
+      const remainder = norm.slice(APACHE_2_0_BODY.length).trim();
+      if (!remainder || APACHE_APPENDIX_RE.test(remainder)) {
+        return 'Apache-2.0';
+      }
+      return null;
+    }
+    if (APACHE_SHORT_REF_RE.test(norm)) {
+      return 'Apache-2.0';
+    }
+    const endIdx = norm.indexOf(endMarker);
+    if (endIdx !== -1) {
+      const head = norm.slice(0, endIdx + endMarker.length);
+      const tail = norm.slice(endIdx + endMarker.length).trim();
+      if (head === APACHE_2_0_BODY && (!tail || APACHE_APPENDIX_RE.test(tail))) {
+        return 'Apache-2.0';
+      }
+    }
+  }
+
+  // CC0-1.0 Universal (exact full body)
+  if (norm === CC0_1_0_BODY) {
+    return 'CC0-1.0';
+  }
+
+  return null;
+}
+
+/**
+ * Provides diagnostic labels for well-known rejected licenses (never used to allow).
+ */
+function diagnoseRejectedLicense(rawText) {
+  const norm = normalizeForMatch(rawText);
+  if (/all advertising materials mentioning features or use of this software must display/.test(norm)) {
+    return 'BSD-4-Clause (advertising clause not allowed)';
+  }
+  if (/the software shall be used for good, not evil/.test(norm)) {
+    return 'JSON License (field-of-use restriction not allowed)';
+  }
+  if (
+    /^mit no attribution\b|\bmit-0\b/.test(norm) ||
+    (/permission is hereby granted, free of charge/.test(norm) &&
+      !/subject to the following conditions/.test(norm))
+  ) {
+    return 'MIT-0 (not in AGENTS.md allowlist)';
+  }
+  if (/gnu affero general public license/.test(norm)) {
+    return 'AGPL (forbidden Copyleft)';
+  }
+  if (/gnu lesser general public license|gnu library general public license/.test(norm)) {
+    return 'LGPL (forbidden Copyleft)';
+  }
+  if (/gnu general public license/.test(norm)) {
+    return 'GPL (forbidden Copyleft)';
+  }
+  if (/server side public license/.test(norm)) {
+    return 'SSPL (forbidden license)';
+  }
+  if (/business source license/.test(norm)) {
+    return 'BUSL (forbidden license)';
+  }
+  if (/mozilla public license/.test(norm)) {
+    return 'MPL-2.0 (restricted; requires explicit maintainer approval)';
+  }
+  return null;
+}
+
+function splitLicenseSections(rawText) {
+  const sections = rawText
+    .replace(/\r\n/g, '\n')
+    .split(/\n[ \t]*[=\-_]{4,}[ \t]*\n/)
+    .map((s) => s.trim())
+    .filter(Boolean);
+  return sections.length > 0 ? sections : [rawText.trim()];
+}
+
+function isExplicitDualOrHeader(rawText) {
+  const norm = normalizeForMatch(rawText);
+  return (
+    /\bdual[- ]licensed under\b/.test(norm) ||
+    /\blicensed under either\b/.test(norm) ||
+    /\byou may (?:choose|elect) to (?:license|use) (?:this|the) (?:software|code|library) under\b/.test(
+      norm,
+    )
+  );
+}
+
+/**
+ * Evaluates an explicit dual-license OR preamble only when the file ALSO
+ * contains the full strict text of an allowlisted license option.
+ */
+function tryStrictDualOr(rawText) {
+  if (!isExplicitDualOrHeader(rawText)) {
+    return null;
+  }
+
+  const lines = rawText.replace(/\r\n/g, '\n').split('\n');
+  const bodyStartIdx = lines.findIndex((line) =>
+    /^(?:copyright\b|mit license|apache license|redistribution and use|permission is hereby granted|boost software license)/i.test(
+      line.trim(),
+    ),
+  );
+  if (bodyStartIdx <= 0) {
+    return null;
+  }
+
+  const preamble = lines.slice(0, bodyStartIdx).join('\n');
+  if (!isExplicitDualOrHeader(preamble)) {
+    return null;
+  }
+
+  const bodyText = lines.slice(bodyStartIdx).join('\n');
+  const sections = splitLicenseSections(bodyText);
+  const matched = [];
+  for (const sec of sections) {
+    const id = matchExactSingleLicense(sec);
+    if (id && ALLOWED_LICENSES.has(id)) {
+      matched.push(id);
+    }
+  }
+
+  return matched.length > 0 ? matched : null;
+}
+
+/**
+ * Classifies an entire LICENSE file content strictly.
+ * Returns { ok: boolean, licenses: string[], reason: string }.
+ */
+export function classifyLicenseFile(rawText, fileLabel = 'LICENSE') {
+  const trimmed = rawText.trim();
+  if (!trimmed) {
+    return { ok: false, licenses: [], reason: `Empty license file: ${fileLabel}` };
+  }
+
+  // 1. Direct strict single-license match
+  const direct = matchExactSingleLicense(trimmed);
+  if (direct) {
+    return { ok: true, licenses: [direct], reason: fileLabel };
+  }
+
+  // 2. Explicit dual-license OR preamble + strict allowlisted body
+  const dualOr = tryStrictDualOr(trimmed);
+  if (dualOr && dualOr.length > 0) {
+    return {
+      ok: true,
+      licenses: [...new Set(dualOr)],
+      reason: `${fileLabel} (dual-licensed OR; selecting ${dualOr[0]})`,
+    };
+  }
+
+  // 3. Multi-section file: default AND semantics — every section must strictly pass
+  const sections = splitLicenseSections(trimmed);
+  if (sections.length > 1) {
+    const matched = [];
+    for (let idx = 0; idx < sections.length; idx += 1) {
+      const sec = sections[idx];
+      const secId = matchExactSingleLicense(sec);
+      if (!secId) {
+        const diag = diagnoseRejectedLicense(sec);
+        return {
+          ok: false,
+          licenses: [],
+          reason: diag
+            ? `${fileLabel} section ${idx + 1}: ${diag}`
+            : `${fileLabel} section ${idx + 1} does not strictly match any allowlisted SPDX template`,
+        };
+      }
+      matched.push(secId);
+    }
+    return { ok: true, licenses: [...new Set(matched)], reason: fileLabel };
+  }
+
+  // 4. Reject anything else
+  const diag = diagnoseRejectedLicense(trimmed);
+  return {
+    ok: false,
+    licenses: [],
+    reason: diag
+      ? `Rejected license in ${fileLabel}: ${diag}`
+      : `License text in ${fileLabel} does not strictly match any allowlisted SPDX template`,
+  };
+}
 
 function expandHome(inputPath) {
   if (!inputPath) return inputPath;
@@ -106,9 +509,6 @@ function unquoteYaml(raw) {
   return value;
 }
 
-/**
- * Minimal, strict parser for Dart pubspec.lock files.
- */
 function parsePubspecLock(content) {
   const lines = content.split(/\r?\n/);
   const packages = [];
@@ -193,7 +593,6 @@ function hostDirCandidates(rawUrl) {
     const parsed = new URL(urlStr);
     candidates.add(parsed.host);
     candidates.add(parsed.hostname);
-    // Legacy pub cache encoding for non-default hosts
     candidates.add(urlStr.replace(/^https?:\/\//, '').replace(/[/:]/g, '%'));
   } catch {
     candidates.add('pub.dev');
@@ -221,7 +620,6 @@ function resolvePackageDir(pkg, pubCache, lockDir) {
       if (fs.existsSync(candidate)) return candidate;
     }
 
-    // Fallback: scan host subdirectories inside .pub-cache/hosted
     for (const entry of fs.readdirSync(hostedRoot, { withFileTypes: true })) {
       if (!entry.isDirectory()) continue;
       const candidate = path.join(hostedRoot, entry.name, dirName);
@@ -275,103 +673,6 @@ function findLicenseFiles(pkgDir) {
   return files.sort();
 }
 
-function normalizeText(text) {
-  return text
-    .replace(/\r\n/g, '\n')
-    .replace(/[#*_`>]/g, ' ')
-    .replace(/\s+/g, ' ')
-    .trim()
-    .toLowerCase();
-}
-
-/**
- * Detects allowed, restricted, and forbidden license identifiers in text.
- */
-function classifyLicenseText(rawText) {
-  const text = normalizeText(rawText);
-  const allowedFound = new Set();
-  const blockedFound = new Set();
-
-  // Forbidden / restricted checks
-  if (/gnu affero general public license/.test(text) || /\bagpl[- ]?(?:v?[23](?:\.0)?)\b/.test(text)) {
-    blockedFound.add('AGPL');
-  }
-  if (/gnu lesser general public license/.test(text) || /gnu library general public license/.test(text) || /\blgpl[- ]?(?:v?2\.1|v?3(?:\.0)?)\b/.test(text)) {
-    blockedFound.add('LGPL');
-  }
-  if (/gnu general public license/.test(text) && !/gnu lesser general public license/.test(text) && !/gnu affero general public license/.test(text)) {
-    blockedFound.add('GPL');
-  }
-  if (/server side public license/.test(text) || /\bsspl[- ]?1\.0\b/.test(text)) {
-    blockedFound.add('SSPL');
-  }
-  if (/business source license/.test(text) || /\bbusl[- ]?1\.1\b/.test(text)) {
-    blockedFound.add('BUSL');
-  }
-  if (/mozilla public license/.test(text) && /\bversion\s+2\.0\b|\b2\.0\b/.test(text)) {
-    blockedFound.add('MPL-2.0');
-  }
-
-  // Allowed checks (exact allowlist from AGENTS.md §2)
-  if (
-    /permission is hereby granted,\s*free of charge/.test(text) &&
-    /without restriction/.test(text)
-  ) {
-    allowedFound.add('MIT');
-  }
-  if (/apache license/.test(text) && /version 2\.0/.test(text)) {
-    allowedFound.add('Apache-2.0');
-  }
-  if (/redistribution and use in source and binary forms/.test(text)) {
-    if (
-      /neither the name of/.test(text) ||
-      /the names of its contributors may (?:not )?be used to endorse/.test(text)
-    ) {
-      allowedFound.add('BSD-3-Clause');
-    } else {
-      allowedFound.add('BSD-2-Clause');
-    }
-  }
-  if (/permission to use,\s*copy,\s*modify,\s*and\/or distribute this software/.test(text)) {
-    allowedFound.add('ISC');
-  }
-  if (
-    /this software is provided 'as-is'/.test(text) &&
-    /altered source versions must be plainly marked/.test(text)
-  ) {
-    allowedFound.add('Zlib');
-  }
-  if (/boost software license\s*[-–]?\s*version 1\.0/.test(text)) {
-    allowedFound.add('BSL-1.0');
-  }
-  if (/cc0 1\.0 universal/.test(text) || /creative commons zero/.test(text)) {
-    allowedFound.add('CC0-1.0');
-  }
-  if (/this is free and unencumbered software released into the public domain/.test(text)) {
-    allowedFound.add('Unlicense');
-  }
-  if (
-    /unicode license v3/.test(text) ||
-    /unicode,\s*inc\.\s*license agreement/.test(text)
-  ) {
-    allowedFound.add('Unicode-3.0');
-  }
-
-  // Explicit dual-license OR clause detection (e.g. "dual-licensed under MIT or GPL-3.0")
-  const hasExplicitOr =
-    /dual[- ]licensed under/.test(text) ||
-    /licensed under either/.test(text) ||
-    /\b(?:mit|apache-?2\.0|bsd-[23]-clause)\s+or\s+(?:apache-?2\.0|mit|gpl|lgpl|agpl|mpl)\b/.test(
-      text,
-    );
-
-  return {
-    allowed: [...allowedFound],
-    blocked: [...blockedFound],
-    hasExplicitOr,
-  };
-}
-
 function auditPackage(pkg, pubCache, lockDir) {
   if (pkg.source === 'sdk') {
     if (KNOWN_FLUTTER_SDK_PACKAGES.has(pkg.name)) {
@@ -418,62 +719,37 @@ function auditPackage(pkg, pubCache, lockDir) {
     };
   }
 
-  const combinedAllowed = new Set();
-  const combinedBlocked = new Set();
-  let explicitOrSeen = false;
-
+  const combinedLicenses = new Set();
+  const reasons = [];
   for (const file of licenseFiles) {
     const content = fs.readFileSync(file, 'utf8');
-    const result = classifyLicenseText(content);
-    for (const lic of result.allowed) combinedAllowed.add(lic);
-    for (const lic of result.blocked) combinedBlocked.add(lic);
-    if (result.hasExplicitOr) explicitOrSeen = true;
+    const result = classifyLicenseFile(content, path.basename(file));
+    if (!result.ok) {
+      return {
+        name: pkg.name,
+        version: pkg.version,
+        source: pkg.source,
+        status: 'FAIL',
+        licenses: [],
+        reason: result.reason,
+      };
+    }
+    for (const lic of result.licenses) combinedLicenses.add(lic);
+    reasons.push(result.reason);
   }
-
-  const allowedList = [...combinedAllowed].filter((lic) => ALLOWED_LICENSES.has(lic));
-  const blockedList = [...combinedBlocked];
-
-  if (blockedList.length > 0 && !(explicitOrSeen && allowedList.length > 0)) {
-    return {
-      name: pkg.name,
-      version: pkg.version,
-      source: pkg.source,
-      status: 'FAIL',
-      licenses: [...allowedList, ...blockedList],
-      reason: `Forbidden/restricted license detected: ${blockedList.join(', ')}`,
-    };
-  }
-
-  if (allowedList.length === 0) {
-    return {
-      name: pkg.name,
-      version: pkg.version,
-      source: pkg.source,
-      status: 'FAIL',
-      licenses: [],
-      reason: `Could not identify an allowlisted license in: ${licenseFiles
-        .map((f) => path.basename(f))
-        .join(', ')}`,
-    };
-  }
-
-  const note =
-    blockedList.length > 0
-      ? `Dual-licensed OR; selecting ${allowedList.join(', ')}`
-      : licenseFiles.map((f) => path.basename(f)).join(', ');
 
   return {
     name: pkg.name,
     version: pkg.version,
     source: pkg.source,
     status: 'PASS',
-    licenses: allowedList,
-    reason: note,
+    licenses: [...combinedLicenses],
+    reason: reasons.join(', '),
   };
 }
 
-function main() {
-  const { pubspecLock, pubCache } = parseArgs(process.argv.slice(2));
+export function main(argv = process.argv.slice(2)) {
+  const { pubspecLock, pubCache } = parseArgs(argv);
 
   if (!fs.existsSync(pubspecLock)) {
     console.error(`ERROR: pubspec.lock not found: ${pubspecLock}`);
@@ -513,4 +789,8 @@ function main() {
   }
 }
 
-main();
+const isCli =
+  process.argv[1] && path.resolve(process.argv[1]) === path.resolve(fileURLToPath(import.meta.url));
+if (isCli) {
+  main();
+}

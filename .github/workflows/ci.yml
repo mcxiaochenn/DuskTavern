@@ -90,6 +90,9 @@ jobs:
         working-directory: app
         run: flutter pub get --enforce-lockfile
 
+      - name: Run Dart license auditor regression tests
+        run: node --test scripts/audit_dart_licenses.test.mjs
+
       - name: Audit Dart & Flutter dependency licenses
         run: node scripts/audit_dart_licenses.mjs --pubspec-lock app/pubspec.lock --pub-cache "${PUB_CACHE:-$HOME/.pub-cache}"
 

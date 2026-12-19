@@ -90,12 +90,12 @@ BEGIN
         BLOCK "040904e4"
         BEGIN
             VALUE "CompanyName", "top.mcxiaochen" "\0"
-            VALUE "FileDescription", "dusk_tavern" "\0"
+            VALUE "FileDescription", "DuskTavern" "\0"
             VALUE "FileVersion", VERSION_AS_STRING "\0"
             VALUE "InternalName", "dusk_tavern" "\0"
             VALUE "LegalCopyright", "Copyright (C) 2026 top.mcxiaochen. All rights reserved." "\0"
             VALUE "OriginalFilename", "dusk_tavern.exe" "\0"
-            VALUE "ProductName", "dusk_tavern" "\0"
+            VALUE "ProductName", "DuskTavern" "\0"
             VALUE "ProductVersion", VERSION_AS_STRING "\0"
         END
     END
