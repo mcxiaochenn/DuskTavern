@@ -315,6 +315,11 @@ jobs:
         with:
           components: rustfmt
 
+      - name: Install cargo-expand 1.0.118
+        uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-expand@1.0.118
+
       - name: Setup Flutter ${{ env.FLUTTER_VERSION }}
         uses: subosito/flutter-action@v2
         with:
