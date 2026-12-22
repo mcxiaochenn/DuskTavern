@@ -446,6 +446,28 @@ void main() {
     testWidgets('SquircleCard clips child, draws foreground border, and taps', (
       tester,
     ) async {
+      await tester.pumpWidget(
+        _wrap(child: const SquircleCard(child: Text('static-card'))),
+      );
+      final staticCard = find.byType(SquircleCard);
+      expect(find.byType(BackdropFilter), findsNothing);
+      final staticClip = find.descendant(
+        of: staticCard,
+        matching: find.byType(ClipPath),
+      );
+      expect(staticClip, findsOneWidget);
+      final clipper = tester.widget<ClipPath>(staticClip).clipper;
+      expect(clipper, isA<ShapeBorderClipper>());
+      expect(
+        (clipper as ShapeBorderClipper).shape,
+        DuskRadius.squircle(DuskRadius.md),
+      );
+
+      final borderBox = tester.widget<DecoratedBox>(
+        find.descendant(of: staticCard, matching: find.byType(DecoratedBox)),
+      );
+      expect(borderBox.position, DecorationPosition.foreground);
+
       var tapped = false;
       await tester.pumpWidget(
         _wrap(
@@ -455,22 +477,6 @@ void main() {
           ),
         ),
       );
-
-      final cardFinder = find.byType(SquircleCard);
-      expect(find.byType(BackdropFilter), findsNothing);
-      final clipFinder = find.descendant(
-        of: cardFinder,
-        matching: find.byType(ClipPath),
-      );
-      expect(clipFinder, findsOneWidget);
-      final clipper = tester.widget<ClipPath>(clipFinder).clipper;
-      expect(clipper, isA<ShapeBorderClipper>());
-
-      final borderBox = tester.widget<DecoratedBox>(
-        find.descendant(of: cardFinder, matching: find.byType(DecoratedBox)),
-      );
-      expect(borderBox.position, DecorationPosition.foreground);
-
       await tester.tap(find.text('card'));
       expect(tapped, isTrue);
     });
