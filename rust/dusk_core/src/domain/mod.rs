@@ -3,7 +3,6 @@
 //! All modules under `domain` are strictly pure and IO-free (no filesystem, SQLite,
 //! network, or FFI side effects).
 
-use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
