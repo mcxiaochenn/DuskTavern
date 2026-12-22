@@ -260,11 +260,11 @@ pub struct DuskError {
    - **执行工具**：Rust 端运行 `cargo deny check licenses advisories bans`；Flutter/Dart 端运行仓库内置许可证审计脚本解析 `pubspec.lock` 与各包 `LICENSE`，发现未放行、黑名单或无法识别许可证立即阻断合并。
 2. **Rust Core Check**：`cargo fmt --check`、`cargo clippy --all-targets -- -D warnings`、`cargo test --workspace`。
 3. **Flutter App Check**：`dart format --output=none --set-exit-if-changed .`、`flutter analyze`、`flutter test`。
-4. **Build Smoke Test**：验证 Linux x64 / Android arm64 编译链路畅通。
+4. **Build Smoke Test**：上述 4 项门禁全部通过后，并行验证 Android arm64 Release APK（未配置签名密钥时自动回退 debug 签名）、Windows x64 ZIP、Linux x64 `tar.gz` 编译与打包链路畅通，并上传 14 天保留的 CI 产物。
 
 ### 6.2 自动化发布工作流（`.github/workflows/release.yml`）
-当推送语义化版本标签（`v*.*.*`）或手动触发 `workflow_dispatch` 时，自动交叉编译并上传 Artifact / GitHub Release：
+当推送语义化版本标签（`v*.*.*`）或手动触发 `workflow_dispatch` 时，先执行与 `ci.yml` 对齐的 4 项门禁（许可审计、Rust 检查与单测、Dart 许可审计、Flutter 检查与单测），全部通过后交叉编译并上传 Artifact / GitHub Release：
 - **Android（优先目标）**：使用 `cargo-ndk` 编译 `aarch64-linux-android`（后续可增补 `armv7` / `x86_64`），打包 `DuskTavern-<ver>-android-arm64.apk`（及可选 `.aab`）。
-- **Windows x64**：在 `windows-latest` Runner 编译 Rust `x86_64-pc-windows-msvc` + Flutter Windows，打包便携压缩包 `DuskTavern-<ver>-windows-x64.zip`。
+- **Windows x64**：在 `windows-2022` Runner（固定 VS 2022 以兼容 Flutter `3.29.3`）编译 Rust `x86_64-pc-windows-msvc` + Flutter Windows，打包便携压缩包 `DuskTavern-<ver>-windows-x64.zip`。
 - **Linux x64**：在 `ubuntu-latest` Runner 编译 Rust `x86_64-unknown-linux-gnu` + Flutter Linux，打包 `DuskTavern-<ver>-linux-x64.tar.gz`（及后续 AppImage）。
 - **校验和**：自动生成 `SHA256SUMS.txt` 附于 Release 页面。

@@ -106,6 +106,31 @@ foreach(bundled_library ${PLUGIN_BUNDLED_LIBRARIES})
     COMPONENT Runtime)
 endforeach(bundled_library)
 
+# Bundle the Rust dusk_core native library into lib/ (matches $ORIGIN/lib RPATH).
+set(DUSK_CORE_TARGET_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../../rust/target")
+if(DEFINED ENV{DUSK_CORE_LIB_PATH} AND NOT "$ENV{DUSK_CORE_LIB_PATH}" STREQUAL "")
+  if(NOT EXISTS "$ENV{DUSK_CORE_LIB_PATH}")
+    message(FATAL_ERROR "DUSK_CORE_LIB_PATH does not exist: $ENV{DUSK_CORE_LIB_PATH}")
+  endif()
+  set(DUSK_CORE_LIBRARY "$ENV{DUSK_CORE_LIB_PATH}")
+elseif(CMAKE_BUILD_TYPE STREQUAL "Debug" AND EXISTS "${DUSK_CORE_TARGET_DIR}/debug/libdusk_core.so")
+  set(DUSK_CORE_LIBRARY "${DUSK_CORE_TARGET_DIR}/debug/libdusk_core.so")
+elseif(EXISTS "${DUSK_CORE_TARGET_DIR}/x86_64-unknown-linux-gnu/release/libdusk_core.so")
+  set(DUSK_CORE_LIBRARY "${DUSK_CORE_TARGET_DIR}/x86_64-unknown-linux-gnu/release/libdusk_core.so")
+elseif(EXISTS "${DUSK_CORE_TARGET_DIR}/release/libdusk_core.so")
+  set(DUSK_CORE_LIBRARY "${DUSK_CORE_TARGET_DIR}/release/libdusk_core.so")
+else()
+  set(DUSK_CORE_LIBRARY "")
+endif()
+
+if(DUSK_CORE_LIBRARY)
+  install(FILES "${DUSK_CORE_LIBRARY}"
+    DESTINATION "${INSTALL_BUNDLE_LIB_DIR}"
+    COMPONENT Runtime)
+else()
+  message(WARNING "libdusk_core.so not found; run cargo build -p dusk_core before building Linux bundle.")
+endif()
+
 # Copy the native assets provided by the build.dart from all packages.
 set(NATIVE_ASSETS_DIR "${PROJECT_BUILD_DIR}native_assets/linux/")
 install(DIRECTORY "${NATIVE_ASSETS_DIR}"

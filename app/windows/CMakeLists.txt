@@ -87,6 +87,44 @@ if(PLUGIN_BUNDLED_LIBRARIES)
     COMPONENT Runtime)
 endif()
 
+# Bundle the Rust dusk_core native library beside the executable (avoids Error 126).
+set(DUSK_CORE_TARGET_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../../rust/target")
+if(DEFINED ENV{DUSK_CORE_LIB_PATH} AND NOT "$ENV{DUSK_CORE_LIB_PATH}" STREQUAL "")
+  file(TO_CMAKE_PATH "$ENV{DUSK_CORE_LIB_PATH}" DUSK_CORE_EXPLICIT_LIBRARY)
+  if(NOT EXISTS "${DUSK_CORE_EXPLICIT_LIBRARY}")
+    message(FATAL_ERROR "DUSK_CORE_LIB_PATH does not exist: ${DUSK_CORE_EXPLICIT_LIBRARY}")
+  endif()
+  install(FILES "${DUSK_CORE_EXPLICIT_LIBRARY}"
+    DESTINATION "${INSTALL_BUNDLE_LIB_DIR}"
+    COMPONENT Runtime)
+else()
+  set(DUSK_CORE_RELEASE_CANDIDATES
+    "${DUSK_CORE_TARGET_DIR}/x86_64-pc-windows-msvc/release/dusk_core.dll"
+    "${DUSK_CORE_TARGET_DIR}/release/dusk_core.dll"
+  )
+  set(DUSK_CORE_RELEASE_LIBRARY "")
+  foreach(_candidate ${DUSK_CORE_RELEASE_CANDIDATES})
+    if(EXISTS "${_candidate}")
+      set(DUSK_CORE_RELEASE_LIBRARY "${_candidate}")
+      break()
+    endif()
+  endforeach()
+  if(DUSK_CORE_RELEASE_LIBRARY)
+    install(FILES "${DUSK_CORE_RELEASE_LIBRARY}"
+      DESTINATION "${INSTALL_BUNDLE_LIB_DIR}"
+      CONFIGURATIONS Profile;Release
+      COMPONENT Runtime)
+  else()
+    message(WARNING "dusk_core.dll (release) not found; Release/Profile bundle will miss native library.")
+  endif()
+  if(EXISTS "${DUSK_CORE_TARGET_DIR}/debug/dusk_core.dll")
+    install(FILES "${DUSK_CORE_TARGET_DIR}/debug/dusk_core.dll"
+      DESTINATION "${INSTALL_BUNDLE_LIB_DIR}"
+      CONFIGURATIONS Debug
+      COMPONENT Runtime)
+  endif()
+endif()
+
 # Copy the native assets provided by the build.dart from all packages.
 set(NATIVE_ASSETS_DIR "${PROJECT_BUILD_DIR}native_assets/windows/")
 install(DIRECTORY "${NATIVE_ASSETS_DIR}"
