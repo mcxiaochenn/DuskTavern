@@ -97,8 +97,9 @@ impl JcsValue {
             Self::Bool(true) => out.extend_from_slice(b"true"),
             Self::Bool(false) => out.extend_from_slice(b"false"),
             Self::Number(num) => match num {
-                JcsNumber::Signed(v) => serde_json::to_writer(out, v)
-                    .map_err(|err| JcsSerError(format!("failed to format signed integer: {err}")))?,
+                JcsNumber::Signed(v) => serde_json::to_writer(out, v).map_err(|err| {
+                    JcsSerError(format!("failed to format signed integer: {err}"))
+                })?,
                 JcsNumber::Unsigned(v) => serde_json::to_writer(out, v).map_err(|err| {
                     JcsSerError(format!("failed to format unsigned integer: {err}"))
                 })?,

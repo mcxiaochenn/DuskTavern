@@ -218,8 +218,8 @@ fn jcs_handles_unicode_del_line_separators_flatten_duplicate_keys_and_malformed_
             map.end()
         }
     }
-    let double_key_err = canonicalize_jcs_bytes(&DoubleKeyMap)
-        .expect_err("consecutive serialize_key must fail");
+    let double_key_err =
+        canonicalize_jcs_bytes(&DoubleKeyMap).expect_err("consecutive serialize_key must fail");
     assert_eq!(double_key_err.code, DuskErrorCode::InternalError);
 
     // Map ending with pending key missing its value must error
@@ -266,12 +266,10 @@ fn hlc_device_short_parse_and_serde_string_roundtrip() {
     assert_eq!(deserialized, parsed);
 
     // Rejects object-shaped JSON and invalid strings during deserialization
-    assert!(
-        serde_json::from_str::<Hlc>(
-            r#"{"wall_ms":1766106544123,"counter":42,"device_short":"a1b2c3d4"}"#
-        )
-        .is_err()
-    );
+    assert!(serde_json::from_str::<Hlc>(
+        r#"{"wall_ms":1766106544123,"counter":42,"device_short":"a1b2c3d4"}"#
+    )
+    .is_err());
     assert!(serde_json::from_str::<Hlc>(r#""-000000000001-0000-a1b2c3d4""#).is_err());
     assert!(serde_json::from_str::<Hlc>(r#""1766106544123-0000-A1B2C3D4""#).is_err());
 }
@@ -394,9 +392,8 @@ fn hlc_counter_9999_carries_when_within_drift_and_errors_at_drift_or_max_wall_ce
 
     // Case 2: l_prev == now_ms + MAX_CLOCK_DRIFT_MS, c_prev == 9999 -> retryable drift ceiling error
     let ceiling_ms = base_ms + MAX_CLOCK_DRIFT_MS;
-    let mut capped =
-        HlcClock::from_state("device-capped".to_string(), ceiling_ms, MAX_HLC_COUNTER)
-            .expect("state");
+    let mut capped = HlcClock::from_state("device-capped".to_string(), ceiling_ms, MAX_HLC_COUNTER)
+        .expect("state");
     let err = capped
         .tick_local(base_ms)
         .expect_err("must fail with clock_overflow when carry exceeds drift ceiling");
@@ -484,10 +481,7 @@ fn hlc_merge_remote_handles_all_four_branches() {
     let m3_carry = clock
         .merge_remote(&ahead_carry_r, now_ms)
         .expect("branch 3 carry");
-    assert_eq!(
-        m3_carry,
-        format!("{:013}-0000-{short}", ahead_carry_ms + 1)
-    );
+    assert_eq!(m3_carry, format!("{:013}-0000-{short}", ahead_carry_ms + 1));
 
     // Branch 4: now_ms strictly ahead of both l_prev and l_r -> (now_ms, 0)
     let later_now = ahead_carry_ms + 1_000;
@@ -653,10 +647,7 @@ fn character_roundtrip_preserves_unknown_extensions_and_atomic_tombstone_delete(
         h1.clone(),
     );
     assert_eq!(deserialized.meta.rev, 2);
-    assert_eq!(
-        deserialized.compute_content_hash().expect("recompute"),
-        h1
-    );
+    assert_eq!(deserialized.compute_content_hash().expect("recompute"), h1);
 
     // Atomic mark_deleted updates deleted=true, deleted_at, rev, and tombstone content_hash
     let del_time = fixed_utc("2026-12-21T08:30:00.123456Z");
@@ -1016,5 +1007,8 @@ fn group_chat_meta_reserved_schema_roundtrip_and_hash_exclusions() {
         .expect("mark group deleted");
     assert!(restored.meta.deleted);
     assert_eq!(restored.meta.content_hash, del_hash);
-    assert_eq!(restored.compute_content_hash().expect("recompute"), del_hash);
+    assert_eq!(
+        restored.compute_content_hash().expect("recompute"),
+        del_hash
+    );
 }

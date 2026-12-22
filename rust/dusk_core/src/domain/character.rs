@@ -169,12 +169,8 @@ impl Character {
         hlc: impl Into<String>,
         now: Timestamp,
     ) -> Result<String, DuskError> {
-        let hash = compute_entity_content_hash(
-            self.meta.schema_version,
-            &self.meta.id,
-            true,
-            &self.data,
-        )?;
+        let hash =
+            compute_entity_content_hash(self.meta.schema_version, &self.meta.id, true, &self.data)?;
         self.meta.mark_deleted(hlc, now, hash.clone());
         Ok(hash)
     }
