@@ -108,12 +108,7 @@ fn make_preset(clock: &mut HlcClock, now_ms: i64, name: &str) -> Preset {
     entity
 }
 
-fn make_chat_meta(
-    clock: &mut HlcClock,
-    now_ms: i64,
-    character_id: &str,
-    title: &str,
-) -> ChatMeta {
+fn make_chat_meta(clock: &mut HlcClock, now_ms: i64, character_id: &str, title: &str) -> ChatMeta {
     let id = new_uuid_v7();
     let hlc = clock.tick_local(now_ms).expect("tick hlc");
     let data = ChatMetaData {
@@ -602,7 +597,9 @@ fn fts5_search_stale_revision_guard_jsonl_edges_and_query_sanitization() {
         .load_chat_messages(&chat1.meta.id)
         .expect("load chat1 messages");
     assert_eq!(loaded_chat1.len(), 3);
-    assert!(loaded_chat1.iter().any(|m| m.id == stale_m3.id && m.deleted));
+    assert!(loaded_chat1
+        .iter()
+        .any(|m| m.id == stale_m3.id && m.deleted));
 
     let chats_before = engine
         .list_chats_index(Some(&ch.meta.id), false)
@@ -645,7 +642,9 @@ fn fts5_search_stale_revision_guard_jsonl_edges_and_query_sanitization() {
         .search_messages_fts("Traveler", 10)
         .expect("search speaker");
     assert_eq!(hits_speaker.len(), 3);
-    assert!(hits_speaker.iter().any(|h| h.snippet.contains("[Traveler]")));
+    assert!(hits_speaker
+        .iter()
+        .any(|h| h.snippet.contains("[Traveler]")));
 
     // Scoped search restricts to chat1 only.
     let global_obsidian = engine
@@ -749,12 +748,8 @@ fn deleting_corrupting_orphaned_wal_or_schema_mismatch_auto_rebuilds_with_exact_
         .save_character(&char_secondary)
         .expect("save secondary");
 
-    let mut char_deleted = make_character(
-        &mut clock,
-        1_766_300_001_000,
-        "Ghost NPC",
-        vec!["archived"],
-    );
+    let mut char_deleted =
+        make_character(&mut clock, 1_766_300_001_000, "Ghost NPC", vec!["archived"]);
     let del_hlc = clock.tick_local(1_766_300_002_000).expect("del hlc");
     char_deleted
         .mark_deleted(del_hlc, ts(1_766_300_002_000))
@@ -950,10 +945,7 @@ fn deleting_corrupting_orphaned_wal_or_schema_mismatch_auto_rebuilds_with_exact_
         snap_conflicts.len()
     );
     assert_eq!(
-        rebuilt_engine
-            .list_conflicts_index()
-            .expect("conflicts")[0]
-            .file_name,
+        rebuilt_engine.list_conflicts_index().expect("conflicts")[0].file_name,
         snap_conflicts[0].file_name
     );
     assert_eq!(
@@ -1063,7 +1055,9 @@ fn deleting_corrupting_orphaned_wal_or_schema_mismatch_auto_rebuilds_with_exact_
     assert_eq!(group_row_after.message_count, 0);
     assert_eq!(group_row_after.updated_hlc, group_chat.meta.hlc);
 
-    healed_engine.rebuild_index().expect("rebuild after rewrite");
+    healed_engine
+        .rebuild_index()
+        .expect("rebuild after rewrite");
     assert_eq!(
         healed_engine
             .list_chats_index(None, false)
