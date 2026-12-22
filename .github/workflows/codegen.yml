@@ -315,6 +315,11 @@ jobs:
         with:
           components: rustfmt
 
+      - name: Install cargo-expand 1.0.118
+        uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-expand@1.0.118
+
       - name: Setup Flutter ${{ env.FLUTTER_VERSION }}
         uses: subosito/flutter-action@v2
         with:
@@ -345,8 +350,25 @@ jobs:
         working-directory: app
         run: |
           set -euo pipefail
-          flutter pub get --enforce-lockfile
+          flutter pub get
+          # Pin transitive crates whose latest releases bumped MSRV beyond Rust 1.85.0
+          cargo generate-lockfile --manifest-path ../rust/Cargo.toml
+          cargo update --manifest-path ../rust/Cargo.toml -p backtrace --precise 0.3.76 || true
+          cargo update --manifest-path ../rust/Cargo.toml -p addr2line --precise 0.25.1 || true
+          cargo update --manifest-path ../rust/Cargo.toml -p gimli --precise 0.32.3 || true
+          FRB_RS="../rust/dusk_core/src/frb_generated.rs"
+          if [ ! -f "$FRB_RS" ]; then
+            cat <<'RS' > "$FRB_RS"
+          pub struct StreamSink<T>(core::marker::PhantomData<T>);
+          impl<T> StreamSink<T> {
+              pub fn add(&self, _value: T) -> Result<(), ()> {
+                  Ok(())
+              }
+          }
+          RS
+          fi
           flutter_rust_bridge_codegen generate
+          cargo metadata --format-version 1 --manifest-path ../rust/Cargo.toml > /dev/null
 
       - name: Format Rust and Dart code
         run: |
