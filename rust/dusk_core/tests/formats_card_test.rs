@@ -465,7 +465,7 @@ fn import_png_supports_itxt_and_blocks_compressed_itxt_decompression_bomb() {
         .unwrap_or_else(|e| panic!("import uncompressed iTXt failed: {e}"));
     assert_eq!(bundle.character.name, "Seraphina");
 
-    // 2. Valid compressed iTXt placed AFTER IDAT via `png::Writer::write_itxt_chunk`.
+    // 2. Valid compressed iTXt placed AFTER IDAT via `png::Writer::write_text_chunk`.
     let mut compressed_png = Vec::new();
     {
         let mut encoder = png::Encoder::new(&mut compressed_png, 2, 2);
@@ -478,12 +478,10 @@ fn import_png_supports_itxt_and_blocks_compressed_itxt_decompression_bomb() {
             .write_image_data(&[255u8; 16])
             .unwrap_or_else(|e| panic!("write_image_data failed: {e}"));
         let mut chunk = png::text_metadata::ITXtChunk::new("ccv3".to_string(), b64);
-        chunk
-            .compress_text()
-            .unwrap_or_else(|e| panic!("compress_text failed: {e}"));
+        chunk.compressed = true;
         writer
-            .write_itxt_chunk(&chunk)
-            .unwrap_or_else(|e| panic!("write_itxt_chunk failed: {e}"));
+            .write_text_chunk(&chunk)
+            .unwrap_or_else(|e| panic!("write_text_chunk failed: {e}"));
         writer
             .finish()
             .unwrap_or_else(|e| panic!("writer.finish failed: {e}"));
