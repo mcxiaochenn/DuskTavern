@@ -19,8 +19,9 @@ const MAX_EXT_LEN: usize = 16;
 
 /// Normalizes and validates a file extension for blob storage (e.g. `".PNG"` -> `"png"`).
 pub fn normalize_blob_ext(ext: &str) -> Result<String, DuskError> {
-    let trimmed = ext.trim().trim_start_matches('.');
-    if trimmed.is_empty() || trimmed.len() > MAX_EXT_LEN {
+    let trimmed = ext.trim();
+    let without_dot = trimmed.strip_prefix('.').unwrap_or(trimmed);
+    if without_dot.is_empty() || without_dot.len() > MAX_EXT_LEN {
         return Err(DuskError::new(
             DuskErrorCode::InvalidInput,
             "error.storage.invalid_blob_ext",
@@ -29,7 +30,7 @@ pub fn normalize_blob_ext(ext: &str) -> Result<String, DuskError> {
         ));
     }
 
-    let normalized = trimmed.to_ascii_lowercase();
+    let normalized = without_dot.to_ascii_lowercase();
     if !normalized
         .bytes()
         .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit())

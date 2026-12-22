@@ -7,7 +7,7 @@
 use std::collections::HashMap;
 use std::fs::{self, File, OpenOptions};
 use std::io::{BufRead, BufReader, Read, Seek, SeekFrom, Write};
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 
 use serde::{de::DeserializeOwned, Deserialize, Serialize};
 use tempfile::Builder;
@@ -105,6 +105,17 @@ impl VaultMeta {
                 false,
             ));
         }
+        if self.vault_format_version > VAULT_FORMAT_VERSION {
+            return Err(DuskError::new(
+                DuskErrorCode::FormatUnsupported,
+                "error.storage.unsupported_vault_version",
+                format!(
+                    "vault.json vault_format_version {} exceeds supported version {}",
+                    self.vault_format_version, VAULT_FORMAT_VERSION
+                ),
+                false,
+            ));
+        }
         if self.vault_id.trim().is_empty() {
             return Err(DuskError::new(
                 DuskErrorCode::FormatCorrupted,
@@ -121,6 +132,17 @@ impl VaultMeta {
                 false,
             ));
         }
+        if self.encryption.enabled || self.encryption.envelope_version != 0 {
+            return Err(DuskError::new(
+                DuskErrorCode::FormatUnsupported,
+                "error.storage.unsupported_encryption",
+                format!(
+                    "encrypted vaults (enabled={}, envelope_version={}) are not supported by this version",
+                    self.encryption.enabled, self.encryption.envelope_version
+                ),
+                false,
+            ));
+        }
         Ok(())
     }
 }
@@ -132,6 +154,18 @@ pub struct ConflictFileEntry {
     pub entity_type: String,
     pub entity_id: String,
     pub rel_path: String,
+}
+
+/// Computes the deterministic effective `updated_hlc` for a chat index entry from
+/// its optional `meta.json` HLC and deduplicated messages.
+pub fn compute_effective_chat_hlc(meta_hlc: Option<&str>, messages: &[ChatMessage]) -> String {
+    let mut effective = meta_hlc.unwrap_or("");
+    for msg in messages {
+        if msg.hlc.as_str() > effective {
+            effective = msg.hlc.as_str();
+        }
+    }
+    effective.to_string()
 }
 
 /// Validates an entity or chat identifier used as a single path segment.
@@ -273,6 +307,95 @@ fn best_effort_sync_dir(dir: &Path) {
 #[cfg(not(unix))]
 fn best_effort_sync_dir(_dir: &Path) {}
 
+fn normalize_lexical(path: &Path) -> PathBuf {
+    let mut out = PathBuf::new();
+    for comp in path.components() {
+        match comp {
+            Component::CurDir => {}
+            Component::ParentDir => {
+                if !out.pop() {
+                    out.push(comp.as_os_str());
+                }
+            }
+            other => out.push(other.as_os_str()),
+        }
+    }
+    out
+}
+
+/// Resolves a possibly non-existent path by canonicalizing its deepest existing ancestor
+/// and re-attaching the remaining lexically normalized suffix.
+fn resolve_comparable_path(path: &Path, label: &str) -> Result<PathBuf, DuskError> {
+    if path.as_os_str().is_empty() {
+        return Err(DuskError::new(
+            DuskErrorCode::InvalidInput,
+            "error.storage.invalid_directory",
+            format!("{label} path must not be empty"),
+            false,
+        ));
+    }
+
+    let abs = if path.is_absolute() {
+        path.to_path_buf()
+    } else {
+        std::env::current_dir()
+            .map_err(|err| {
+                DuskError::new(
+                    DuskErrorCode::IoFailure,
+                    "error.storage.canonicalize_failed",
+                    format!("failed to resolve current directory for {label}: {err}"),
+                    false,
+                )
+            })?
+            .join(path)
+    };
+    let normalized = normalize_lexical(&abs);
+
+    let mut suffix = Vec::new();
+    let mut cursor = normalized.as_path();
+    while !cursor.exists() {
+        if let Some(name) = cursor.file_name() {
+            suffix.push(name.to_os_string());
+        } else {
+            break;
+        }
+        match cursor.parent() {
+            Some(parent) => cursor = parent,
+            None => break,
+        }
+    }
+
+    let mut resolved = if cursor.exists() {
+        fs::canonicalize(cursor).map_err(|err| {
+            DuskError::new(
+                DuskErrorCode::IoFailure,
+                "error.storage.canonicalize_failed",
+                format!("failed to canonicalize ancestor of {label}: {err}"),
+                false,
+            )
+        })?
+    } else {
+        cursor.to_path_buf()
+    };
+
+    for part in suffix.into_iter().rev() {
+        resolved.push(part);
+    }
+    Ok(resolved)
+}
+
+fn check_non_overlapping(a: &Path, b: &Path) -> Result<(), DuskError> {
+    if a == b || a.starts_with(b) || b.starts_with(a) {
+        return Err(DuskError::new(
+            DuskErrorCode::InvalidInput,
+            "error.storage.overlapping_roots",
+            "vault_dir and local_dir must be strictly separated non-overlapping directories",
+            false,
+        ));
+    }
+    Ok(())
+}
+
 fn ensure_directory(path: &Path, label: &str) -> Result<(), DuskError> {
     if path.exists() && !path.is_dir() {
         return Err(DuskError::new(
@@ -295,7 +418,14 @@ fn ensure_directory(path: &Path, label: &str) -> Result<(), DuskError> {
 
 /// Ensures the canonical `vault/` and `local/` directory topology exists and initializes
 /// or loads `vault/meta/vault.json`.
+///
+/// Validates non-overlapping roots *before* creating any directories so an invalid
+/// `local_dir` inside `vault_dir` can never pollute `vault/`.
 pub fn ensure_vault_layout(vault_root: &Path, local_root: &Path) -> Result<VaultMeta, DuskError> {
+    let pre_vault = resolve_comparable_path(vault_root, "vault_dir")?;
+    let pre_local = resolve_comparable_path(local_root, "local_dir")?;
+    check_non_overlapping(&pre_vault, &pre_local)?;
+
     ensure_directory(vault_root, "vault_dir")?;
     ensure_directory(local_root, "local_dir")?;
 
@@ -315,18 +445,7 @@ pub fn ensure_vault_layout(vault_root: &Path, local_root: &Path) -> Result<Vault
             false,
         )
     })?;
-
-    if canon_vault == canon_local
-        || canon_local.starts_with(&canon_vault)
-        || canon_vault.starts_with(&canon_local)
-    {
-        return Err(DuskError::new(
-            DuskErrorCode::InvalidInput,
-            "error.storage.overlapping_roots",
-            "vault_dir and local_dir must be strictly separated non-overlapping directories",
-            false,
-        ));
-    }
+    check_non_overlapping(&canon_vault, &canon_local)?;
 
     for sub in [
         PathBuf::from(DIR_META),
@@ -347,13 +466,14 @@ pub fn ensure_vault_layout(vault_root: &Path, local_root: &Path) -> Result<Vault
         ensure_directory(&local_root.join(sub), &format!("local/{sub}"))?;
     }
 
-    let meta_path = vault_meta_path(vault_root);
-    if meta_path.exists() {
-        load_vault_meta(vault_root)
-    } else {
-        let meta = VaultMeta::new_default();
-        atomic_write_json(&meta_path, &meta, "vault/meta/vault.json")?;
-        Ok(meta)
+    match load_vault_meta(vault_root) {
+        Ok(meta) => Ok(meta),
+        Err(err) if err.code == DuskErrorCode::NotFound => {
+            let meta = VaultMeta::new_default();
+            atomic_write_json(&vault_meta_path(vault_root), &meta, "vault/meta/vault.json")?;
+            Ok(meta)
+        }
+        Err(err) => Err(err),
     }
 }
 
@@ -586,7 +706,7 @@ fn append_jsonl_message(
         )
     })?;
 
-    let mut line = serde_json::to_string(msg).map_err(|err| {
+    let serialized = serde_json::to_string(msg).map_err(|err| {
         DuskError::new(
             DuskErrorCode::InternalError,
             "error.storage.serialize_failed",
@@ -594,56 +714,11 @@ fn append_jsonl_message(
             false,
         )
     })?;
-    line.push('\n');
 
     let path = dir.join(FILE_CHAT_MESSAGES);
-    let mut needs_leading_newline = false;
-    if path.exists() {
-        let mut reader = File::open(&path).map_err(|err| {
-            DuskError::new(
-                DuskErrorCode::IoFailure,
-                "error.storage.read_failed",
-                format!("failed to inspect {root_dir}/{chat_id}/messages.jsonl: {err}"),
-                false,
-            )
-        })?;
-        let len = reader
-            .metadata()
-            .map_err(|err| {
-                DuskError::new(
-                    DuskErrorCode::IoFailure,
-                    "error.storage.read_failed",
-                    format!("failed to stat {root_dir}/{chat_id}/messages.jsonl: {err}"),
-                    false,
-                )
-            })?
-            .len();
-        if len > 0 {
-            reader.seek(SeekFrom::End(-1)).map_err(|err| {
-                DuskError::new(
-                    DuskErrorCode::IoFailure,
-                    "error.storage.read_failed",
-                    format!("failed to seek {root_dir}/{chat_id}/messages.jsonl: {err}"),
-                    false,
-                )
-            })?;
-            let mut last = [0u8; 1];
-            reader.read_exact(&mut last).map_err(|err| {
-                DuskError::new(
-                    DuskErrorCode::IoFailure,
-                    "error.storage.read_failed",
-                    format!("failed to read tail byte of messages.jsonl: {err}"),
-                    false,
-                )
-            })?;
-            if last[0] != b'\n' {
-                needs_leading_newline = true;
-            }
-        }
-    }
-
     let mut file = OpenOptions::new()
         .create(true)
+        .read(true)
         .append(true)
         .open(&path)
         .map_err(|err| {
@@ -655,18 +730,49 @@ fn append_jsonl_message(
             )
         })?;
 
-    if needs_leading_newline {
-        file.write_all(b"\n").map_err(|err| {
+    let mut needs_leading_newline = false;
+    let len = file
+        .metadata()
+        .map_err(|err| {
             DuskError::new(
                 DuskErrorCode::IoFailure,
-                "error.storage.append_failed",
-                format!("failed to write newline separator to messages.jsonl: {err}"),
+                "error.storage.read_failed",
+                format!("failed to stat {root_dir}/{chat_id}/messages.jsonl: {err}"),
+                false,
+            )
+        })?
+        .len();
+    if len > 0 {
+        file.seek(SeekFrom::End(-1)).map_err(|err| {
+            DuskError::new(
+                DuskErrorCode::IoFailure,
+                "error.storage.read_failed",
+                format!("failed to seek {root_dir}/{chat_id}/messages.jsonl: {err}"),
                 false,
             )
         })?;
+        let mut last = [0u8; 1];
+        file.read_exact(&mut last).map_err(|err| {
+            DuskError::new(
+                DuskErrorCode::IoFailure,
+                "error.storage.read_failed",
+                format!("failed to read tail byte of messages.jsonl: {err}"),
+                false,
+            )
+        })?;
+        if last[0] != b'\n' {
+            needs_leading_newline = true;
+        }
     }
 
-    file.write_all(line.as_bytes()).map_err(|err| {
+    let mut payload = Vec::with_capacity(serialized.len() + usize::from(needs_leading_newline) + 1);
+    if needs_leading_newline {
+        payload.push(b'\n');
+    }
+    payload.extend_from_slice(serialized.as_bytes());
+    payload.push(b'\n');
+
+    file.write_all(&payload).map_err(|err| {
         DuskError::new(
             DuskErrorCode::IoFailure,
             "error.storage.append_failed",
@@ -778,6 +884,18 @@ fn load_jsonl_messages(
             )
         })?;
 
+        if validate_safe_id(&parsed.id, "message_id").is_err() {
+            return Err(DuskError::new(
+                DuskErrorCode::FormatCorrupted,
+                "error.storage.corrupted_jsonl",
+                format!(
+                    "invalid message_id '{}' at {root_dir}/{chat_id}/messages.jsonl line {line_no}",
+                    parsed.id
+                ),
+                false,
+            ));
+        }
+
         match by_id.get(&parsed.id) {
             None => {
                 ordered_ids.push(parsed.id.clone());
@@ -802,7 +920,9 @@ fn load_jsonl_messages(
     Ok(result)
 }
 
-/// Lists all valid entity IDs (`<id>.json`) in a flat entity directory under `vault/`.
+/// Lists all valid regular entity IDs (`<id>.json`) in a flat entity directory under `vault/`.
+///
+/// Explicitly skips symlinks to prevent directory escape during scans.
 fn list_json_entity_ids(vault_root: &Path, dir: &str) -> Result<Vec<String>, DuskError> {
     let target_dir = vault_root.join(dir);
     let entries = match fs::read_dir(&target_dir) {
@@ -828,11 +948,19 @@ fn list_json_entity_ids(vault_root: &Path, dir: &str) -> Result<Vec<String>, Dus
                 false,
             )
         })?;
-        let path = entry.path();
-        if !path.is_file() {
+        let file_type = entry.file_type().map_err(|err| {
+            DuskError::new(
+                DuskErrorCode::IoFailure,
+                "error.storage.list_failed",
+                format!("failed to inspect entry type in vault/{dir}: {err}"),
+                false,
+            )
+        })?;
+        if file_type.is_symlink() || !file_type.is_file() {
             continue;
         }
-        let Some(file_name) = path.file_name().and_then(|n| n.to_str()) else {
+        let file_name_os = entry.file_name();
+        let Some(file_name) = file_name_os.to_str() else {
             continue;
         };
         if file_name.starts_with('.') {
@@ -850,7 +978,9 @@ fn list_json_entity_ids(vault_root: &Path, dir: &str) -> Result<Vec<String>, Dus
     Ok(ids)
 }
 
-/// Lists all subdirectory IDs under `vault/chats/` or `vault/group_chats/`.
+/// Lists all regular subdirectory IDs under `vault/chats/` or `vault/group_chats/`.
+///
+/// Explicitly skips symlinks to prevent directory escape during scans.
 fn list_subdir_ids(vault_root: &Path, dir: &str) -> Result<Vec<String>, DuskError> {
     let target_dir = vault_root.join(dir);
     let entries = match fs::read_dir(&target_dir) {
@@ -876,11 +1006,19 @@ fn list_subdir_ids(vault_root: &Path, dir: &str) -> Result<Vec<String>, DuskErro
                 false,
             )
         })?;
-        let path = entry.path();
-        if !path.is_dir() {
+        let file_type = entry.file_type().map_err(|err| {
+            DuskError::new(
+                DuskErrorCode::IoFailure,
+                "error.storage.list_failed",
+                format!("failed to inspect entry type in vault/{dir}: {err}"),
+                false,
+            )
+        })?;
+        if file_type.is_symlink() || !file_type.is_dir() {
             continue;
         }
-        let Some(name) = path.file_name().and_then(|n| n.to_str()) else {
+        let name_os = entry.file_name();
+        let Some(name) = name_os.to_str() else {
             continue;
         };
         if name.starts_with('.') {
@@ -919,7 +1057,8 @@ pub fn list_group_chat_ids(vault_root: &Path) -> Result<Vec<String>, DuskError> 
     list_subdir_ids(vault_root, DIR_GROUP_CHATS)
 }
 
-/// Scans `vault/conflicts/` for archived conflict files (`*.json` / `*.jsonl`).
+/// Scans `vault/conflicts/` for regular archived conflict files (`*.json` / `*.jsonl`),
+/// skipping symlinks and hidden temporary files.
 pub fn list_conflict_files(vault_root: &Path) -> Result<Vec<ConflictFileEntry>, DuskError> {
     let target_dir = vault_root.join(DIR_CONFLICTS);
     let entries = match fs::read_dir(&target_dir) {
@@ -945,11 +1084,19 @@ pub fn list_conflict_files(vault_root: &Path) -> Result<Vec<ConflictFileEntry>, 
                 false,
             )
         })?;
-        let path = entry.path();
-        if !path.is_file() {
+        let file_type = entry.file_type().map_err(|err| {
+            DuskError::new(
+                DuskErrorCode::IoFailure,
+                "error.storage.list_failed",
+                format!("failed to inspect entry type in vault/{DIR_CONFLICTS}: {err}"),
+                false,
+            )
+        })?;
+        if file_type.is_symlink() || !file_type.is_file() {
             continue;
         }
-        let Some(file_name) = path.file_name().and_then(|n| n.to_str()) else {
+        let file_name_os = entry.file_name();
+        let Some(file_name) = file_name_os.to_str() else {
             continue;
         };
         if file_name.starts_with('.') {

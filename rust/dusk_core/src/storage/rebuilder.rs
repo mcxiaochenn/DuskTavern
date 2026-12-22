@@ -2,7 +2,8 @@
 //!
 //! Aligned with `docs/DATA_AND_SYNC_SPEC.md` §4:
 //! Scans every authoritative entity, chat JSONL stream, group chat stream, and conflict archive
-//! under `vault/`, then atomically replaces the SQLite index inside a single transaction.
+//! under `vault/`, then atomically replaces the SQLite index inside a single transaction
+//! in $O(N)$ time.
 
 use std::path::Path;
 
@@ -13,15 +14,15 @@ use crate::domain::{
     GroupChatMetaEntity, PersonaEntity, PresetEntity, Timestamp, WorldInfoEntity,
 };
 use crate::storage::index_db::{
-    clear_all_index_tables, init_schema, upsert_character, upsert_chat_meta, upsert_conflict,
-    upsert_fts_message, upsert_group_chat_meta, upsert_persona, upsert_preset, upsert_world_info,
-    write_index_meta, ConflictIndexRow,
+    clear_all_index_tables, init_schema, insert_fts_message_unchecked, upsert_character,
+    upsert_chat_meta, upsert_conflict, upsert_group_chat_meta, upsert_persona, upsert_preset,
+    upsert_world_info, write_index_meta, ConflictIndexRow,
 };
 use crate::storage::vault::{
-    list_character_ids, list_chat_ids, list_conflict_files, list_group_chat_ids, list_persona_ids,
-    list_preset_ids, list_world_info_ids, load_character, load_chat_messages, load_chat_meta,
-    load_group_chat_messages, load_group_chat_meta, load_persona, load_preset, load_world_info,
-    DIR_CHATS, DIR_GROUP_CHATS, FILE_CHAT_META,
+    compute_effective_chat_hlc, list_character_ids, list_chat_ids, list_conflict_files,
+    list_group_chat_ids, list_persona_ids, list_preset_ids, list_world_info_ids, load_character,
+    load_chat_messages, load_chat_meta, load_group_chat_messages, load_group_chat_meta,
+    load_persona, load_preset, load_world_info, DIR_CHATS, DIR_GROUP_CHATS, FILE_CHAT_META,
 };
 
 /// Summary statistics returned by [`rebuild_index_from_vault`].
@@ -50,7 +51,7 @@ struct LoadedGroupChatBundle {
     messages: Vec<ChatMessage>,
 }
 
-/// Scans `vault/` completely and atomically rebuilds all tables in `local/index.db`.
+/// Scans `vault/` completely and atomically rebuilds all tables in `local/index.db` in $O(N)$.
 ///
 /// All files under `vault/` are loaded and validated before clearing the existing index
 /// transaction so a mid-scan I/O or parse error leaves the prior index intact.
@@ -159,23 +160,16 @@ pub fn rebuild_index_from_vault(
         let chat_deleted = bundle.meta.as_ref().is_some_and(|meta| meta.meta.deleted);
 
         if let Some(meta) = &bundle.meta {
-            let mut effective_hlc = meta.meta.hlc.as_str();
-            for msg in &bundle.messages {
-                if msg.hlc.as_str() > effective_hlc {
-                    effective_hlc = msg.hlc.as_str();
-                }
-            }
             let mut indexed_meta = meta.clone();
-            indexed_meta.meta.hlc = effective_hlc.to_string();
+            indexed_meta.meta.hlc =
+                compute_effective_chat_hlc(Some(&meta.meta.hlc), &bundle.messages);
             upsert_chat_meta(&tx, &indexed_meta, active_msg_count)?;
             chats_count += 1;
         }
 
-        if !chat_deleted {
-            for msg in &bundle.messages {
-                if !msg.deleted && upsert_fts_message(&tx, &bundle.chat_id, msg)? {
-                    messages_indexed += 1;
-                }
+        for msg in &bundle.messages {
+            if insert_fts_message_unchecked(&tx, &bundle.chat_id, msg, !chat_deleted)? {
+                messages_indexed += 1;
             }
         }
     }
@@ -189,23 +183,16 @@ pub fn rebuild_index_from_vault(
         let group_deleted = bundle.meta.as_ref().is_some_and(|meta| meta.meta.deleted);
 
         if let Some(meta) = &bundle.meta {
-            let mut effective_hlc = meta.meta.hlc.as_str();
-            for msg in &bundle.messages {
-                if msg.hlc.as_str() > effective_hlc {
-                    effective_hlc = msg.hlc.as_str();
-                }
-            }
             let mut indexed_meta = meta.clone();
-            indexed_meta.meta.hlc = effective_hlc.to_string();
+            indexed_meta.meta.hlc =
+                compute_effective_chat_hlc(Some(&meta.meta.hlc), &bundle.messages);
             upsert_group_chat_meta(&tx, &indexed_meta, active_msg_count)?;
             group_chats_count += 1;
         }
 
-        if !group_deleted {
-            for msg in &bundle.messages {
-                if !msg.deleted && upsert_fts_message(&tx, &bundle.group_id, msg)? {
-                    messages_indexed += 1;
-                }
+        for msg in &bundle.messages {
+            if insert_fts_message_unchecked(&tx, &bundle.group_id, msg, !group_deleted)? {
+                messages_indexed += 1;
             }
         }
     }

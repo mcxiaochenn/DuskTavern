@@ -60,6 +60,9 @@ impl ViewState {
     }
 
     /// Sets or clears `active_leaf_msg_id` for `chat_id`.
+    ///
+    /// Automatically prunes an empty per-chat entry when `leaf_msg_id` is `None`
+    /// and no `active_swipes` overrides remain.
     pub fn set_active_leaf(
         &mut self,
         chat_id: &str,
@@ -69,8 +72,21 @@ impl ViewState {
         if let Some(ref leaf) = leaf_msg_id {
             validate_safe_id(leaf, "active_leaf_msg_id")?;
         }
-        let entry = self.chats.entry(chat_id.to_string()).or_default();
-        entry.active_leaf_msg_id = leaf_msg_id;
+
+        match leaf_msg_id {
+            Some(leaf) => {
+                let entry = self.chats.entry(chat_id.to_string()).or_default();
+                entry.active_leaf_msg_id = Some(leaf);
+            }
+            None => {
+                if let Some(entry) = self.chats.get_mut(chat_id) {
+                    entry.active_leaf_msg_id = None;
+                    if entry.active_swipes.is_empty() {
+                        self.chats.remove(chat_id);
+                    }
+                }
+            }
+        }
         Ok(())
     }
 

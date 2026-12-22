@@ -30,6 +30,7 @@ const REQUIRED_TABLES: &[&str] = &[
     "idx_world_info",
     "idx_presets",
     "idx_personas",
+    "idx_message_fts_map",
     "fts_messages",
     "idx_conflicts",
 ];
@@ -173,14 +174,31 @@ fn configure_connection(conn: &Connection) -> Result<(), DuskError> {
     .map_err(|err| map_sqlite_err(err, "configure sqlite pragmas"))
 }
 
-fn remove_db_files(db_path: &Path) {
-    let _ = fs::remove_file(db_path);
+fn remove_file_ignoring_not_found(path: &Path) -> Result<(), DuskError> {
+    match fs::remove_file(path) {
+        Ok(()) => Ok(()),
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(err) => Err(DuskError::new(
+            DuskErrorCode::IoFailure,
+            "error.index.cleanup_failed",
+            format!(
+                "failed to remove stale index file '{}': {err}",
+                path.display()
+            ),
+            false,
+        )),
+    }
+}
+
+fn remove_db_files(db_path: &Path) -> Result<(), DuskError> {
+    remove_file_ignoring_not_found(db_path)?;
     let mut wal = db_path.as_os_str().to_os_string();
     wal.push("-wal");
-    let _ = fs::remove_file(PathBuf::from(wal));
+    remove_file_ignoring_not_found(&PathBuf::from(wal))?;
     let mut shm = db_path.as_os_str().to_os_string();
     shm.push("-shm");
-    let _ = fs::remove_file(PathBuf::from(shm));
+    remove_file_ignoring_not_found(&PathBuf::from(shm))?;
+    Ok(())
 }
 
 fn check_existing_index_healthy(conn: &Connection) -> bool {
@@ -217,7 +235,8 @@ fn check_existing_index_healthy(conn: &Connection) -> bool {
     }
 }
 
-/// Opens `local/index.db`, automatically recreating a corrupted file if needed.
+/// Opens `local/index.db`, automatically recreating a corrupted file or cleaning orphaned
+/// `-wal`/`-shm` sidecars if needed.
 ///
 /// Returns `(connection, needs_rebuild)` where `needs_rebuild == true` whenever the
 /// database was missing, corrupted, incomplete, or had an outdated schema version.
@@ -233,12 +252,15 @@ pub fn open_or_prepare_connection(local_root: &Path) -> Result<(Connection, bool
                 }
                 // Close handle before deleting corrupted database files (required on Windows).
                 drop(conn);
-                remove_db_files(&db_path);
+                remove_db_files(&db_path)?;
             }
             Err(_) => {
-                remove_db_files(&db_path);
+                remove_db_files(&db_path)?;
             }
         }
+    } else {
+        // Ensure orphaned `-wal`/`-shm` files left behind after deleting `index.db` cannot corrupt a fresh DB.
+        remove_db_files(&db_path)?;
     }
 
     let conn = Connection::open(&db_path)
@@ -305,6 +327,18 @@ pub fn init_schema(conn: &Connection) -> Result<(), DuskError> {
             deleted INTEGER NOT NULL
         );
 
+        CREATE TABLE IF NOT EXISTS idx_message_fts_map (
+            chat_id TEXT NOT NULL,
+            msg_id TEXT NOT NULL,
+            fts_rowid INTEGER,
+            hlc TEXT NOT NULL,
+            rev INTEGER NOT NULL,
+            deleted INTEGER NOT NULL,
+            PRIMARY KEY (chat_id, msg_id)
+        );
+        CREATE INDEX IF NOT EXISTS idx_message_fts_map_chat
+            ON idx_message_fts_map (chat_id, deleted);
+
         CREATE VIRTUAL TABLE IF NOT EXISTS fts_messages USING fts5(
             chat_id UNINDEXED,
             msg_id UNINDEXED,
@@ -332,6 +366,7 @@ pub fn clear_all_index_tables(tx: &Transaction<'_>) -> Result<(), DuskError> {
          DELETE FROM idx_world_info;
          DELETE FROM idx_presets;
          DELETE FROM idx_personas;
+         DELETE FROM idx_message_fts_map;
          DELETE FROM fts_messages;
          DELETE FROM idx_conflicts;
          DELETE FROM meta_index_info;",
@@ -478,6 +513,9 @@ pub fn upsert_chat_meta(
 }
 
 /// Upserts a group chat projection row into `idx_chats`.
+///
+/// Picks the lowest-`order` enabled member (falling back to lowest-`order` member overall)
+/// as `primary_char_id` for deterministic display regardless of array ordering.
 pub fn upsert_group_chat_meta(
     conn: &Connection,
     entity: &GroupChatMetaEntity,
@@ -487,8 +525,9 @@ pub fn upsert_group_chat_meta(
         .data
         .members
         .iter()
-        .find(|m| m.enabled)
-        .or_else(|| entity.data.members.first())
+        .filter(|m| m.enabled)
+        .min_by_key(|m| m.order)
+        .or_else(|| entity.data.members.iter().min_by_key(|m| m.order))
         .map(|m| m.character_id.as_str());
     let count_i64 = i64::try_from(message_count).unwrap_or(i64::MAX);
     conn.execute(
@@ -528,8 +567,28 @@ pub fn update_chat_message_stats(
     Ok(())
 }
 
-/// Checks whether a chat is currently marked soft-deleted in `idx_chats`.
-pub fn is_chat_marked_deleted(conn: &Connection, chat_id: &str) -> Result<bool, DuskError> {
+/// Directly sets derived `message_count` and exact `effective_hlc` on `idx_chats`
+/// (used after full message rewrites so `updated_hlc` matches `rebuild_index()`).
+pub fn set_chat_message_stats(
+    conn: &Connection,
+    chat_id: &str,
+    message_count: u64,
+    effective_hlc: &str,
+) -> Result<(), DuskError> {
+    let count_i64 = i64::try_from(message_count).unwrap_or(i64::MAX);
+    conn.execute(
+        "UPDATE idx_chats
+         SET message_count = ?1,
+             updated_hlc = ?2
+         WHERE id = ?3",
+        params![count_i64, effective_hlc, chat_id],
+    )
+    .map_err(|err| map_sqlite_err(err, "set idx_chats stats"))?;
+    Ok(())
+}
+
+/// Returns `Some(true)` if indexed & deleted, `Some(false)` if indexed & active, or `None` if absent.
+pub fn get_chat_deleted_state(conn: &Connection, chat_id: &str) -> Result<Option<bool>, DuskError> {
     let deleted: Option<i64> = conn
         .query_row(
             "SELECT deleted FROM idx_chats WHERE id = ?1",
@@ -538,7 +597,25 @@ pub fn is_chat_marked_deleted(conn: &Connection, chat_id: &str) -> Result<bool, 
         )
         .optional()
         .map_err(|err| map_sqlite_err(err, "check idx_chats deleted status"))?;
-    Ok(deleted == Some(1))
+    Ok(deleted.map(|v| v != 0))
+}
+
+/// Queries `(active_message_count, max_hlc)` for a chat from `idx_message_fts_map` in $O(\log N)$.
+pub fn query_chat_message_stats(
+    conn: &Connection,
+    chat_id: &str,
+) -> Result<(u64, Option<String>), DuskError> {
+    let (active_count, max_hlc): (i64, Option<String>) = conn
+        .query_row(
+            "SELECT COALESCE(SUM(CASE WHEN deleted = 0 THEN 1 ELSE 0 END), 0),
+                    MAX(hlc)
+             FROM idx_message_fts_map
+             WHERE chat_id = ?1",
+            params![chat_id],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .map_err(|err| map_sqlite_err(err, "query chat message stats"))?;
+    Ok((u64::try_from(active_count).unwrap_or(0), max_hlc))
 }
 
 /// Collects indexable full-text content across all non-empty swipes of a [`ChatMessage`].
@@ -556,29 +633,19 @@ fn collect_searchable_content(msg: &ChatMessage) -> String {
     joined
 }
 
-/// Synchronizes a single [`ChatMessage`] into `fts_messages`.
-///
-/// Always removes any prior FTS row for `(chat_id, msg.id)` first, and omits insertion
-/// if the message is soft-deleted or has no searchable content.
-/// Returns `Ok(true)` if an FTS row was inserted, or `Ok(false)` if omitted/removed.
-pub fn upsert_fts_message(
+fn insert_fts_row_if_searchable(
     conn: &Connection,
     chat_id: &str,
     msg: &ChatMessage,
-) -> Result<bool, DuskError> {
-    conn.execute(
-        "DELETE FROM fts_messages WHERE chat_id = ?1 AND msg_id = ?2",
-        params![chat_id, msg.id],
-    )
-    .map_err(|err| map_sqlite_err(err, "delete prior fts_messages entry"))?;
-
-    if msg.deleted {
-        return Ok(false);
+    index_into_fts: bool,
+) -> Result<Option<i64>, DuskError> {
+    if !index_into_fts || msg.deleted {
+        return Ok(None);
     }
 
     let content = collect_searchable_content(msg);
     if content.trim().is_empty() && msg.speaker_name.trim().is_empty() {
-        return Ok(false);
+        return Ok(None);
     }
 
     conn.execute(
@@ -587,16 +654,137 @@ pub fn upsert_fts_message(
         params![chat_id, msg.id, msg.speaker_name, content],
     )
     .map_err(|err| map_sqlite_err(err, "insert fts_messages entry"))?;
-    Ok(true)
+    Ok(Some(conn.last_insert_rowid()))
 }
 
-/// Removes all FTS5 rows belonging to `chat_id`.
+/// Inserts a deduplicated message directly into `idx_message_fts_map` (and `fts_messages` when
+/// `index_into_fts && !msg.deleted`) without pre-delete scanning.
+///
+/// Used by full rebuilds and full chat rewrites for strict $O(N)$ indexing performance.
+/// Returns `Ok(true)` if a row was inserted into `fts_messages`.
+pub fn insert_fts_message_unchecked(
+    conn: &Connection,
+    chat_id: &str,
+    msg: &ChatMessage,
+    index_into_fts: bool,
+) -> Result<bool, DuskError> {
+    let fts_rowid = insert_fts_row_if_searchable(conn, chat_id, msg, index_into_fts)?;
+    let rev_i64 = i64::try_from(msg.rev).unwrap_or(i64::MAX);
+
+    conn.execute(
+        "INSERT INTO idx_message_fts_map (chat_id, msg_id, fts_rowid, hlc, rev, deleted)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+        params![
+            chat_id,
+            msg.id,
+            fts_rowid,
+            msg.hlc,
+            rev_i64,
+            i64::from(msg.deleted),
+        ],
+    )
+    .map_err(|err| map_sqlite_err(err, "insert idx_message_fts_map entry"))?;
+
+    Ok(fts_rowid.is_some())
+}
+
+/// Incrementally synchronizes an appended [`ChatMessage`] into `idx_message_fts_map` & `fts_messages`
+/// in $O(\log N)$ time using primary-key + FTS `rowid` lookup.
+///
+/// Mirrors `vault::load_jsonl_messages` winner resolution: if an existing indexed revision has a
+/// strictly higher `(hlc, rev)`, the stale incoming revision is ignored so index state remains
+/// 100% consistent with `rebuild_index()`.
+/// Returns `Ok(true)` if the incoming message won and was inserted into `fts_messages`.
+pub fn upsert_fts_message(
+    conn: &Connection,
+    chat_id: &str,
+    msg: &ChatMessage,
+    index_into_fts: bool,
+) -> Result<bool, DuskError> {
+    let existing: Option<(Option<i64>, String, i64)> = conn
+        .query_row(
+            "SELECT fts_rowid, hlc, rev
+             FROM idx_message_fts_map
+             WHERE chat_id = ?1 AND msg_id = ?2",
+            params![chat_id, msg.id],
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+        )
+        .optional()
+        .map_err(|err| map_sqlite_err(err, "lookup idx_message_fts_map"))?;
+
+    if let Some((old_rowid, existing_hlc, existing_rev_i64)) = existing {
+        let existing_rev = u64::try_from(existing_rev_i64).unwrap_or(0);
+        if (msg.hlc.as_str(), msg.rev) < (existing_hlc.as_str(), existing_rev) {
+            return Ok(false);
+        }
+        if let Some(rowid) = old_rowid {
+            conn.execute("DELETE FROM fts_messages WHERE rowid = ?1", params![rowid])
+                .map_err(|err| map_sqlite_err(err, "delete prior fts_messages row by rowid"))?;
+        }
+    }
+
+    let fts_rowid = insert_fts_row_if_searchable(conn, chat_id, msg, index_into_fts)?;
+    let rev_i64 = i64::try_from(msg.rev).unwrap_or(i64::MAX);
+
+    conn.execute(
+        "INSERT OR REPLACE INTO idx_message_fts_map (chat_id, msg_id, fts_rowid, hlc, rev, deleted)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+        params![
+            chat_id,
+            msg.id,
+            fts_rowid,
+            msg.hlc,
+            rev_i64,
+            i64::from(msg.deleted),
+        ],
+    )
+    .map_err(|err| map_sqlite_err(err, "upsert idx_message_fts_map entry"))?;
+
+    Ok(fts_rowid.is_some())
+}
+
+/// Removes all FTS5 rows and mapping records belonging to `chat_id` using indexed rowids.
 pub fn delete_fts_messages_for_chat(conn: &Connection, chat_id: &str) -> Result<(), DuskError> {
     conn.execute(
-        "DELETE FROM fts_messages WHERE chat_id = ?1",
+        "DELETE FROM fts_messages
+         WHERE rowid IN (
+             SELECT fts_rowid
+             FROM idx_message_fts_map
+             WHERE chat_id = ?1 AND fts_rowid IS NOT NULL
+         )",
         params![chat_id],
     )
-    .map_err(|err| map_sqlite_err(err, "delete fts_messages for chat"))?;
+    .map_err(|err| map_sqlite_err(err, "delete fts_messages rows for chat"))?;
+
+    conn.execute(
+        "DELETE FROM idx_message_fts_map WHERE chat_id = ?1",
+        params![chat_id],
+    )
+    .map_err(|err| map_sqlite_err(err, "delete idx_message_fts_map rows for chat"))?;
+
+    Ok(())
+}
+
+/// Removes all FTS5 rows for a newly soft-deleted chat while preserving `idx_message_fts_map`
+/// metadata (`hlc`, `rev`, `deleted`) for $O(\log N)$ stat queries.
+pub fn clear_fts_rows_keeping_map(conn: &Connection, chat_id: &str) -> Result<(), DuskError> {
+    conn.execute(
+        "DELETE FROM fts_messages
+         WHERE rowid IN (
+             SELECT fts_rowid
+             FROM idx_message_fts_map
+             WHERE chat_id = ?1 AND fts_rowid IS NOT NULL
+         )",
+        params![chat_id],
+    )
+    .map_err(|err| map_sqlite_err(err, "clear fts_messages rows for soft-deleted chat"))?;
+
+    conn.execute(
+        "UPDATE idx_message_fts_map SET fts_rowid = NULL WHERE chat_id = ?1",
+        params![chat_id],
+    )
+    .map_err(|err| map_sqlite_err(err, "clear fts_rowid pointers for soft-deleted chat"))?;
+
     Ok(())
 }
 
@@ -902,12 +1090,19 @@ pub fn list_conflicts(conn: &Connection) -> Result<Vec<ConflictIndexRow>, DuskEr
 
 /// Sanitizes an arbitrary user search string into a safe FTS5 `MATCH` expression.
 ///
-/// Each whitespace-separated term is quoted (`"..."` with doubled inner quotes) so FTS5
-/// operators (`AND`, `OR`, `:`, `*`, `-`, unmatched quotes) cannot trigger syntax errors.
+/// - Replaces control characters (including `\0`) with spaces to prevent C-string truncation.
+/// - Drops punctuation-only tokens that `unicode61` would reduce to empty phrases.
+/// - Quotes each remaining term (`"..."` with doubled inner quotes) so FTS5 operators
+///   (`AND`, `OR`, `:`, `*`, `-`, unmatched quotes) cannot trigger syntax errors.
 pub fn build_fts5_query(raw: &str) -> Option<String> {
+    let cleaned: String = raw
+        .chars()
+        .map(|c| if c.is_control() { ' ' } else { c })
+        .collect();
+
     let mut terms = Vec::new();
-    for token in raw.split_whitespace() {
-        if token.is_empty() {
+    for token in cleaned.split_whitespace() {
+        if !token.chars().any(char::is_alphanumeric) {
             continue;
         }
         let escaped = token.replace('"', "\"\"");
@@ -921,6 +1116,9 @@ pub fn build_fts5_query(raw: &str) -> Option<String> {
 }
 
 /// Searches `fts_messages` using BM25 ranking with deterministic secondary ordering.
+///
+/// Uses `snippet(fts_messages, -1, ...)` so SQLite automatically highlights the best-matching
+/// indexed column (`speaker_name` or `content`).
 pub fn search_messages_fts(
     conn: &Connection,
     chat_id_filter: Option<&str>,
@@ -941,7 +1139,7 @@ pub fn search_messages_fts(
                 "SELECT chat_id,
                         msg_id,
                         speaker_name,
-                        snippet(fts_messages, 3, '[', ']', '...', 16) AS snippet,
+                        snippet(fts_messages, -1, '[', ']', '...', 16) AS snippet,
                         bm25(fts_messages) AS rank
                  FROM fts_messages
                  WHERE fts_messages MATCH ?1 AND chat_id = ?2
@@ -970,7 +1168,7 @@ pub fn search_messages_fts(
                 "SELECT chat_id,
                         msg_id,
                         speaker_name,
-                        snippet(fts_messages, 3, '[', ']', '...', 16) AS snippet,
+                        snippet(fts_messages, -1, '[', ']', '...', 16) AS snippet,
                         bm25(fts_messages) AS rank
                  FROM fts_messages
                  WHERE fts_messages MATCH ?1
