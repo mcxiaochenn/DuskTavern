@@ -1,0 +1,129 @@
+{
+  "spec": "docs/DATA_AND_SYNC_SPEC.md#2.3",
+  "algorithm": "RFC 8785 (JCS) + SHA-256",
+  "vectors": [
+    {
+      "name": "spec_baseline_utf8_cjk",
+      "kind": "entity",
+      "input": {
+        "schema_version": 1,
+        "id": "0195a3b0-7c4e-7000-8a1b-4c5d6e7f8091",
+        "deleted": false,
+        "data": {
+          "name": "艾琳",
+          "description": "暮光酒馆守夜人"
+        }
+      },
+      "expected_canonical": "{\"data\":{\"description\":\"暮光酒馆守夜人\",\"name\":\"艾琳\"},\"deleted\":false,\"id\":\"0195a3b0-7c4e-7000-8a1b-4c5d6e7f8091\",\"schema_version\":1}",
+      "expected_hash": "sha256:d0d68c4041c8518a28ef03e69df76415a23717d963073c59def308b9b6e7a980"
+    },
+    {
+      "name": "nested_objects_arrays_types",
+      "kind": "entity",
+      "input": {
+        "schema_version": 1,
+        "id": "0195a3b0-7c4e-7000-8a1b-4c5d6e7f8092",
+        "deleted": false,
+        "data": {
+          "nested": {
+            "z": null,
+            "b": 0.85,
+            "a": 1.0
+          },
+          "empty_obj": {},
+          "arr": [3, 1, 2, null, true, false]
+        }
+      },
+      "expected_canonical": "{\"data\":{\"arr\":[3,1,2,null,true,false],\"empty_obj\":{},\"nested\":{\"a\":1,\"b\":0.85,\"z\":null}},\"deleted\":false,\"id\":\"0195a3b0-7c4e-7000-8a1b-4c5d6e7f8092\",\"schema_version\":1}",
+      "expected_hash": "sha256:fc04df6a5dc7fdfb8d922e85079aa8e950f0ed7e105b339a37249e37d9f18d6f"
+    },
+    {
+      "name": "utf16_code_unit_key_order",
+      "kind": "entity",
+      "input": {
+        "schema_version": 1,
+        "id": "0195a3b0-7c4e-7000-8a1b-4c5d6e7f8093",
+        "deleted": false,
+        "data": {
+          "\ue000": "private_use",
+          "😀": "surrogate_pair",
+          "a": "ascii"
+        }
+      },
+      "expected_canonical": "{\"data\":{\"a\":\"ascii\",\"😀\":\"surrogate_pair\",\"\ue000\":\"private_use\"},\"deleted\":false,\"id\":\"0195a3b0-7c4e-7000-8a1b-4c5d6e7f8093\",\"schema_version\":1}",
+      "expected_hash": "sha256:c35a6564ff4feff982def430ff58c572c7fe109f2c450dc68027f46a9d7bfea2"
+    },
+    {
+      "name": "unicode_nfc_preserved",
+      "kind": "entity",
+      "input": {
+        "schema_version": 1,
+        "id": "0195a3b0-7c4e-7000-8a1b-4c5d6e7f8094",
+        "deleted": false,
+        "data": {
+          "text": "caf\u00e9"
+        }
+      },
+      "expected_canonical": "{\"data\":{\"text\":\"caf\u00e9\"},\"deleted\":false,\"id\":\"0195a3b0-7c4e-7000-8a1b-4c5d6e7f8094\",\"schema_version\":1}",
+      "expected_hash": "sha256:dd8401fb4cba3576e0aead5a9ca8e129eaec85bf10cb5294c15a080f0877356f"
+    },
+    {
+      "name": "unicode_nfd_preserved",
+      "kind": "entity",
+      "input": {
+        "schema_version": 1,
+        "id": "0195a3b0-7c4e-7000-8a1b-4c5d6e7f8094",
+        "deleted": false,
+        "data": {
+          "text": "cafe\u0301"
+        }
+      },
+      "expected_canonical": "{\"data\":{\"text\":\"cafe\u0301\"},\"deleted\":false,\"id\":\"0195a3b0-7c4e-7000-8a1b-4c5d6e7f8094\",\"schema_version\":1}",
+      "expected_hash": "sha256:e616b511a1288239cea485cfa5b9c9600ac2e37761b3fabd26e7fd3fb9c5c34f"
+    },
+    {
+      "name": "deleted_tombstone_entity",
+      "kind": "entity",
+      "input": {
+        "schema_version": 1,
+        "id": "0195a3b0-7c4e-7000-8a1b-4c5d6e7f8091",
+        "deleted": true,
+        "data": {
+          "name": "艾琳",
+          "description": "暮光酒馆守夜人"
+        }
+      },
+      "expected_canonical": "{\"data\":{\"description\":\"暮光酒馆守夜人\",\"name\":\"艾琳\"},\"deleted\":true,\"id\":\"0195a3b0-7c4e-7000-8a1b-4c5d6e7f8091\",\"schema_version\":1}",
+      "expected_hash": "sha256:531f4aa03efc37b70384f43b7d5088c02296f7f85d433fd446d5a98598dc8f52"
+    },
+    {
+      "name": "chat_message_canonical",
+      "kind": "message",
+      "input": {
+        "schema_version": 1,
+        "id": "0195a3b9-7c4e-7000-8a1b-4c5d6e7f8099",
+        "parent_id": "0195a3b8-7c4e-7000-8a1b-4c5d6e7f8098",
+        "deleted": false,
+        "role": "assistant",
+        "speaker_id": "0195a3b0-7c4e-7000-8a1b-4c5d6e7f8091",
+        "speaker_name": "艾琳",
+        "swipes": [
+          {
+            "swipe_id": "sw-1",
+            "content": "欢迎来到暮光酒馆。",
+            "reasoning": null,
+            "model": "gpt-4.1",
+            "token_count": 182,
+            "created_at": "2026-12-19T01:15:00Z"
+          }
+        ],
+        "extra": {
+          "beta": [true, null],
+          "alpha": 1
+        }
+      },
+      "expected_canonical": "{\"deleted\":false,\"extra\":{\"alpha\":1,\"beta\":[true,null]},\"id\":\"0195a3b9-7c4e-7000-8a1b-4c5d6e7f8099\",\"parent_id\":\"0195a3b8-7c4e-7000-8a1b-4c5d6e7f8098\",\"role\":\"assistant\",\"schema_version\":1,\"speaker_id\":\"0195a3b0-7c4e-7000-8a1b-4c5d6e7f8091\",\"speaker_name\":\"艾琳\",\"swipes\":[{\"content\":\"欢迎来到暮光酒馆。\",\"created_at\":\"2026-12-19T01:15:00Z\",\"model\":\"gpt-4.1\",\"reasoning\":null,\"swipe_id\":\"sw-1\",\"token_count\":182}]}",
+      "expected_hash": "sha256:bf88c3276abc3f081c3c58780dc39a2bab794207a5ee0eb88bee02eb55a6f215"
+    }
+  ]
+}
