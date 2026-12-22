@@ -1,0 +1,628 @@
+//! Authoritative local storage engine (`vault/`, `blobs/`, `local/view_state.json`, and
+//! rebuildable `local/index.db`).
+//!
+//! Aligned with `docs/DATA_AND_SYNC_SPEC.md` §1 & §4:
+//! - Every business read of entity details goes directly to `vault/`.
+//! - Every mutation persists atomically to `vault/` before updating `local/index.db`.
+//! - `local/index.db` is strictly a derived cache that self-heals automatically on [`StorageEngine::open`]
+//!   whenever missing, corrupted, or schema-upgraded.
+//! - Lock ordering is strictly `vault_rw` -> `index` (and `view_state_lock` is never nested),
+//!   guaranteeing thread safety across Windows, Linux, and Android without deadlocks.
+
+use std::path::{Path, PathBuf};
+use std::sync::{Mutex, MutexGuard, RwLock, RwLockReadGuard, RwLockWriteGuard};
+
+use rusqlite::{Connection, Transaction, TransactionBehavior};
+
+use crate::domain::{
+    CharacterEntity, ChatMessage, ChatMetaEntity, DuskError, DuskErrorCode, GroupChatMetaEntity,
+    PersonaEntity, PresetEntity, WorldInfoEntity,
+};
+
+pub mod blobs;
+pub mod index_db;
+pub mod rebuilder;
+pub mod vault;
+pub mod view_state;
+
+pub use index_db::{
+    CharacterIndexRow, ChatIndexRow, ChatKind, ConflictIndexRow, MessageSearchHit, PersonaIndexRow,
+    PresetIndexRow, WorldInfoIndexRow, INDEX_DB_FILE_NAME, INDEX_SCHEMA_VERSION,
+};
+pub use rebuilder::RebuildStats;
+pub use vault::{
+    ConflictFileEntry, VaultEncryptionEnvelope, VaultMeta, DEFAULT_GC_EPOCH, VAULT_FORMAT_VERSION,
+};
+pub use view_state::{ChatViewState, ViewState, VIEW_STATE_FILE_NAME, VIEW_STATE_SCHEMA_VERSION};
+
+/// Thread-safe local storage coordinator for `vault/` files and `local/index.db`.
+pub struct StorageEngine {
+    vault_root: PathBuf,
+    local_root: PathBuf,
+    /// Coordinates in-process filesystem reads vs atomic writes/appends under `vault/`,
+    /// preventing JSONL torn reads and Windows sharing violations during atomic `persist()`.
+    vault_rw: RwLock<()>,
+    /// Protects `local/index.db`. Always acquired *after* `vault_rw` when both are needed.
+    index: Mutex<Connection>,
+    /// Dedicated lock for atomic read-modify-write updates to `local/view_state.json`.
+    /// Never nested with `vault_rw` or `index`.
+    view_state_lock: Mutex<()>,
+}
+
+impl StorageEngine {
+    /// Opens the storage engine, initializing `vault/` + `local/` directories and `vault/meta/vault.json`.
+    ///
+    /// Automatically detects missing, corrupted, or outdated `local/index.db` (including orphaned
+    /// `-wal`/`-shm` sidecars) and runs [`rebuilder::rebuild_index_from_vault`] to restore full parity.
+    pub fn open(vault_dir: PathBuf, local_dir: PathBuf) -> Result<Self, DuskError> {
+        let _meta = vault::ensure_vault_layout(&vault_dir, &local_dir)?;
+        let (mut conn, needs_rebuild) = index_db::open_or_prepare_connection(&local_dir)?;
+
+        if needs_rebuild {
+            rebuilder::rebuild_index_from_vault(&vault_dir, &mut conn)?;
+        }
+
+        Ok(Self {
+            vault_root: vault_dir,
+            local_root: local_dir,
+            vault_rw: RwLock::new(()),
+            index: Mutex::new(conn),
+            view_state_lock: Mutex::new(()),
+        })
+    }
+
+    /// Returns the authoritative `vault/` root directory.
+    pub fn vault_root(&self) -> &Path {
+        &self.vault_root
+    }
+
+    /// Returns the non-synced `local/` root directory.
+    pub fn local_root(&self) -> &Path {
+        &self.local_root
+    }
+
+    /// Reads and validates `vault/meta/vault.json`.
+    pub fn vault_meta(&self) -> Result<VaultMeta, DuskError> {
+        let _read = self.read_vault()?;
+        vault::load_vault_meta(&self.vault_root)
+    }
+
+    fn read_vault(&self) -> Result<RwLockReadGuard<'_, ()>, DuskError> {
+        self.vault_rw.read().map_err(|_| {
+            DuskError::new(
+                DuskErrorCode::InternalError,
+                "error.storage.lock_poisoned",
+                "internal storage vault rwlock poisoned",
+                false,
+            )
+        })
+    }
+
+    fn write_vault(&self) -> Result<RwLockWriteGuard<'_, ()>, DuskError> {
+        self.vault_rw.write().map_err(|_| {
+            DuskError::new(
+                DuskErrorCode::InternalError,
+                "error.storage.lock_poisoned",
+                "internal storage vault rwlock poisoned",
+                false,
+            )
+        })
+    }
+
+    fn lock_index(&self) -> Result<MutexGuard<'_, Connection>, DuskError> {
+        self.index.lock().map_err(|_| {
+            DuskError::new(
+                DuskErrorCode::InternalError,
+                "error.storage.lock_poisoned",
+                "internal storage index mutex poisoned",
+                false,
+            )
+        })
+    }
+
+    fn lock_view_state(&self) -> Result<MutexGuard<'_, ()>, DuskError> {
+        self.view_state_lock.lock().map_err(|_| {
+            DuskError::new(
+                DuskErrorCode::InternalError,
+                "error.storage.lock_poisoned",
+                "internal view_state mutex poisoned",
+                false,
+            )
+        })
+    }
+
+    // -------------------------------------------------------------------------
+    // Content-Addressed Blobs (`vault/blobs/`)
+    // -------------------------------------------------------------------------
+
+    /// Stores immutable bytes under `vault/blobs/<sha256[0..2]>/<sha256>.<ext>` with deduplication.
+    ///
+    /// Returns the canonical relative path `"blobs/xx/xxx.ext"`.
+    pub fn put_blob(&self, bytes: &[u8], ext: &str) -> Result<String, DuskError> {
+        let _write = self.write_vault()?;
+        blobs::put_blob(&self.vault_root, bytes, ext)
+    }
+
+    /// Loads and SHA-256 verifies a blob by canonical relative path `"blobs/xx/xxx.ext"`.
+    pub fn get_blob(&self, rel_path: &str) -> Result<Vec<u8>, DuskError> {
+        let _read = self.read_vault()?;
+        blobs::get_blob(&self.vault_root, rel_path)
+    }
+
+    /// Returns `true` if the canonical blob path exists on disk.
+    pub fn blob_exists(&self, rel_path: &str) -> Result<bool, DuskError> {
+        let _read = self.read_vault()?;
+        blobs::blob_exists(&self.vault_root, rel_path)
+    }
+
+    // -------------------------------------------------------------------------
+    // Characters (`vault/characters/<id>.json`)
+    // -------------------------------------------------------------------------
+
+    /// Atomically saves a character entity to `vault/` and updates `idx_characters`.
+    pub fn save_character(&self, entity: &CharacterEntity) -> Result<(), DuskError> {
+        let _write = self.write_vault()?;
+        let conn = self.lock_index()?;
+        vault::save_character(&self.vault_root, entity)?;
+        index_db::upsert_character(&conn, entity)
+    }
+
+    /// Loads a full character entity directly from `vault/characters/<id>.json`.
+    pub fn load_character(&self, id: &str) -> Result<CharacterEntity, DuskError> {
+        let _read = self.read_vault()?;
+        vault::load_character(&self.vault_root, id)
+    }
+
+    /// Lists character projections from `local/index.db`.
+    pub fn list_characters_index(
+        &self,
+        include_deleted: bool,
+    ) -> Result<Vec<CharacterIndexRow>, DuskError> {
+        let conn = self.lock_index()?;
+        index_db::list_characters(&conn, include_deleted)
+    }
+
+    // -------------------------------------------------------------------------
+    // Personas (`vault/personas/<id>.json`)
+    // -------------------------------------------------------------------------
+
+    /// Atomically saves a persona entity to `vault/` and updates `idx_personas`.
+    pub fn save_persona(&self, entity: &PersonaEntity) -> Result<(), DuskError> {
+        let _write = self.write_vault()?;
+        let conn = self.lock_index()?;
+        vault::save_persona(&self.vault_root, entity)?;
+        index_db::upsert_persona(&conn, entity)
+    }
+
+    /// Loads a full persona entity directly from `vault/personas/<id>.json`.
+    pub fn load_persona(&self, id: &str) -> Result<PersonaEntity, DuskError> {
+        let _read = self.read_vault()?;
+        vault::load_persona(&self.vault_root, id)
+    }
+
+    /// Lists persona projections from `local/index.db`.
+    pub fn list_personas_index(
+        &self,
+        include_deleted: bool,
+    ) -> Result<Vec<PersonaIndexRow>, DuskError> {
+        let conn = self.lock_index()?;
+        index_db::list_personas(&conn, include_deleted)
+    }
+
+    // -------------------------------------------------------------------------
+    // World Info (`vault/world_info/<id>.json`)
+    // -------------------------------------------------------------------------
+
+    /// Atomically saves a world info book to `vault/` and updates `idx_world_info`.
+    pub fn save_world_info(&self, entity: &WorldInfoEntity) -> Result<(), DuskError> {
+        let _write = self.write_vault()?;
+        let conn = self.lock_index()?;
+        vault::save_world_info(&self.vault_root, entity)?;
+        index_db::upsert_world_info(&conn, entity)
+    }
+
+    /// Loads a full world info book directly from `vault/world_info/<id>.json`.
+    pub fn load_world_info(&self, id: &str) -> Result<WorldInfoEntity, DuskError> {
+        let _read = self.read_vault()?;
+        vault::load_world_info(&self.vault_root, id)
+    }
+
+    /// Lists world info projections from `local/index.db`.
+    pub fn list_world_infos_index(
+        &self,
+        include_deleted: bool,
+    ) -> Result<Vec<WorldInfoIndexRow>, DuskError> {
+        let conn = self.lock_index()?;
+        index_db::list_world_infos(&conn, include_deleted)
+    }
+
+    // -------------------------------------------------------------------------
+    // Presets (`vault/presets/<id>.json`)
+    // -------------------------------------------------------------------------
+
+    /// Atomically saves a preset entity to `vault/` and updates `idx_presets`.
+    pub fn save_preset(&self, entity: &PresetEntity) -> Result<(), DuskError> {
+        let _write = self.write_vault()?;
+        let conn = self.lock_index()?;
+        vault::save_preset(&self.vault_root, entity)?;
+        index_db::upsert_preset(&conn, entity)
+    }
+
+    /// Loads a full preset entity directly from `vault/presets/<id>.json`.
+    pub fn load_preset(&self, id: &str) -> Result<PresetEntity, DuskError> {
+        let _read = self.read_vault()?;
+        vault::load_preset(&self.vault_root, id)
+    }
+
+    /// Lists preset projections from `local/index.db`.
+    pub fn list_presets_index(
+        &self,
+        include_deleted: bool,
+    ) -> Result<Vec<PresetIndexRow>, DuskError> {
+        let conn = self.lock_index()?;
+        index_db::list_presets(&conn, include_deleted)
+    }
+
+    // -------------------------------------------------------------------------
+    // Single-Character Chats (`vault/chats/<chat_id>/`)
+    // -------------------------------------------------------------------------
+
+    /// Atomically saves chat metadata to `vault/chats/<id>/meta.json` and updates `idx_chats`.
+    ///
+    /// Avoids reloading `messages.jsonl` or touching FTS5 when the soft-delete flag is unchanged;
+    /// synchronizes FTS5 immediately when creating, soft-deleting, or restoring a chat.
+    pub fn save_chat_meta(&self, entity: &ChatMetaEntity) -> Result<(), DuskError> {
+        let _write = self.write_vault()?;
+        let mut conn = self.lock_index()?;
+        vault::save_chat_meta(&self.vault_root, entity)?;
+
+        let tx = begin_immediate(&mut conn, "save_chat_meta")?;
+        let existing_deleted = index_db::get_chat_deleted_state(&tx, &entity.meta.id)?;
+
+        match existing_deleted {
+            Some(prev_deleted) if prev_deleted == entity.meta.deleted => {
+                let (active_count, max_msg_hlc) =
+                    index_db::query_chat_message_stats(&tx, &entity.meta.id)?;
+                let mut indexed_meta = entity.clone();
+                if let Some(msg_hlc) = max_msg_hlc {
+                    if msg_hlc > indexed_meta.meta.hlc {
+                        indexed_meta.meta.hlc = msg_hlc;
+                    }
+                }
+                index_db::upsert_chat_meta(&tx, &indexed_meta, active_count)?;
+            }
+            Some(false) if entity.meta.deleted => {
+                index_db::clear_fts_rows_keeping_map(&tx, &entity.meta.id)?;
+                let (active_count, max_msg_hlc) =
+                    index_db::query_chat_message_stats(&tx, &entity.meta.id)?;
+                let mut indexed_meta = entity.clone();
+                if let Some(msg_hlc) = max_msg_hlc {
+                    if msg_hlc > indexed_meta.meta.hlc {
+                        indexed_meta.meta.hlc = msg_hlc;
+                    }
+                }
+                index_db::upsert_chat_meta(&tx, &indexed_meta, active_count)?;
+            }
+            _ => {
+                let messages = vault::load_chat_messages(&self.vault_root, &entity.meta.id)?;
+                let active_msg_count =
+                    u64::try_from(messages.iter().filter(|m| !m.deleted).count())
+                        .unwrap_or(u64::MAX);
+                let mut indexed_meta = entity.clone();
+                indexed_meta.meta.hlc =
+                    vault::compute_effective_chat_hlc(Some(&entity.meta.hlc), &messages);
+                index_db::upsert_chat_meta(&tx, &indexed_meta, active_msg_count)?;
+                index_db::delete_fts_messages_for_chat(&tx, &entity.meta.id)?;
+                for msg in &messages {
+                    index_db::insert_fts_message_unchecked(
+                        &tx,
+                        &entity.meta.id,
+                        msg,
+                        !entity.meta.deleted,
+                    )?;
+                }
+            }
+        }
+
+        commit_tx(tx, "save_chat_meta")
+    }
+
+    /// Loads chat metadata directly from `vault/chats/<chat_id>/meta.json`.
+    pub fn load_chat_meta(&self, chat_id: &str) -> Result<ChatMetaEntity, DuskError> {
+        let _read = self.read_vault()?;
+        vault::load_chat_meta(&self.vault_root, chat_id)
+    }
+
+    /// Lists chat projections from `local/index.db`.
+    pub fn list_chats_index(
+        &self,
+        character_id: Option<&str>,
+        include_deleted: bool,
+    ) -> Result<Vec<ChatIndexRow>, DuskError> {
+        let conn = self.lock_index()?;
+        index_db::list_chats(&conn, character_id, include_deleted)
+    }
+
+    /// Appends a message to `vault/chats/<chat_id>/messages.jsonl` and synchronizes FTS5 & stats
+    /// in $O(\log N)$ time without re-reading the full JSONL stream.
+    pub fn append_chat_message(&self, chat_id: &str, msg: &ChatMessage) -> Result<(), DuskError> {
+        let _write = self.write_vault()?;
+        let mut conn = self.lock_index()?;
+        vault::append_chat_message(&self.vault_root, chat_id, msg)?;
+
+        let tx = begin_immediate(&mut conn, "append_chat_message")?;
+        let chat_deleted = index_db::get_chat_deleted_state(&tx, chat_id)? == Some(true);
+        index_db::upsert_fts_message(&tx, chat_id, msg, !chat_deleted)?;
+        let (active_msg_count, max_msg_hlc) = index_db::query_chat_message_stats(&tx, chat_id)?;
+        let candidate_hlc = max_msg_hlc.as_deref().unwrap_or(msg.hlc.as_str());
+        index_db::update_chat_message_stats(&tx, chat_id, active_msg_count, candidate_hlc)?;
+        commit_tx(tx, "append_chat_message")
+    }
+
+    /// Atomically rewrites `vault/chats/<chat_id>/messages.jsonl` and refreshes FTS5 & stats
+    /// with exact parity against `rebuild_index()`.
+    pub fn rewrite_chat_messages(
+        &self,
+        chat_id: &str,
+        messages: &[ChatMessage],
+    ) -> Result<(), DuskError> {
+        let _write = self.write_vault()?;
+        let mut conn = self.lock_index()?;
+        vault::rewrite_chat_messages(&self.vault_root, chat_id, messages)?;
+
+        let deduped = vault::load_chat_messages(&self.vault_root, chat_id)?;
+        let meta_hlc = match vault::load_chat_meta(&self.vault_root, chat_id) {
+            Ok(meta) => Some(meta.meta.hlc),
+            Err(err) if err.code == DuskErrorCode::NotFound => None,
+            Err(err) => return Err(err),
+        };
+        let active_msg_count =
+            u64::try_from(deduped.iter().filter(|m| !m.deleted).count()).unwrap_or(u64::MAX);
+        let effective_hlc = vault::compute_effective_chat_hlc(meta_hlc.as_deref(), &deduped);
+
+        let tx = begin_immediate(&mut conn, "rewrite_chat_messages")?;
+        let chat_deleted = index_db::get_chat_deleted_state(&tx, chat_id)? == Some(true);
+        index_db::delete_fts_messages_for_chat(&tx, chat_id)?;
+        for msg in &deduped {
+            index_db::insert_fts_message_unchecked(&tx, chat_id, msg, !chat_deleted)?;
+        }
+        index_db::set_chat_message_stats(&tx, chat_id, active_msg_count, &effective_hlc)?;
+        commit_tx(tx, "rewrite_chat_messages")
+    }
+
+    /// Loads all deduplicated messages directly from `vault/chats/<chat_id>/messages.jsonl`.
+    pub fn load_chat_messages(&self, chat_id: &str) -> Result<Vec<ChatMessage>, DuskError> {
+        let _read = self.read_vault()?;
+        vault::load_chat_messages(&self.vault_root, chat_id)
+    }
+
+    // -------------------------------------------------------------------------
+    // Group Chats (`vault/group_chats/<group_id>/`, reserved schema support)
+    // -------------------------------------------------------------------------
+
+    /// Atomically saves group chat metadata to `vault/group_chats/<id>/meta.json` and updates index.
+    pub fn save_group_chat_meta(&self, entity: &GroupChatMetaEntity) -> Result<(), DuskError> {
+        let _write = self.write_vault()?;
+        let mut conn = self.lock_index()?;
+        vault::save_group_chat_meta(&self.vault_root, entity)?;
+
+        let tx = begin_immediate(&mut conn, "save_group_chat_meta")?;
+        let existing_deleted = index_db::get_chat_deleted_state(&tx, &entity.meta.id)?;
+
+        match existing_deleted {
+            Some(prev_deleted) if prev_deleted == entity.meta.deleted => {
+                let (active_count, max_msg_hlc) =
+                    index_db::query_chat_message_stats(&tx, &entity.meta.id)?;
+                let mut indexed_meta = entity.clone();
+                if let Some(msg_hlc) = max_msg_hlc {
+                    if msg_hlc > indexed_meta.meta.hlc {
+                        indexed_meta.meta.hlc = msg_hlc;
+                    }
+                }
+                index_db::upsert_group_chat_meta(&tx, &indexed_meta, active_count)?;
+            }
+            Some(false) if entity.meta.deleted => {
+                index_db::clear_fts_rows_keeping_map(&tx, &entity.meta.id)?;
+                let (active_count, max_msg_hlc) =
+                    index_db::query_chat_message_stats(&tx, &entity.meta.id)?;
+                let mut indexed_meta = entity.clone();
+                if let Some(msg_hlc) = max_msg_hlc {
+                    if msg_hlc > indexed_meta.meta.hlc {
+                        indexed_meta.meta.hlc = msg_hlc;
+                    }
+                }
+                index_db::upsert_group_chat_meta(&tx, &indexed_meta, active_count)?;
+            }
+            _ => {
+                let messages = vault::load_group_chat_messages(&self.vault_root, &entity.meta.id)?;
+                let active_msg_count =
+                    u64::try_from(messages.iter().filter(|m| !m.deleted).count())
+                        .unwrap_or(u64::MAX);
+                let mut indexed_meta = entity.clone();
+                indexed_meta.meta.hlc =
+                    vault::compute_effective_chat_hlc(Some(&entity.meta.hlc), &messages);
+                index_db::upsert_group_chat_meta(&tx, &indexed_meta, active_msg_count)?;
+                index_db::delete_fts_messages_for_chat(&tx, &entity.meta.id)?;
+                for msg in &messages {
+                    index_db::insert_fts_message_unchecked(
+                        &tx,
+                        &entity.meta.id,
+                        msg,
+                        !entity.meta.deleted,
+                    )?;
+                }
+            }
+        }
+
+        commit_tx(tx, "save_group_chat_meta")
+    }
+
+    /// Loads group chat metadata directly from `vault/group_chats/<group_id>/meta.json`.
+    pub fn load_group_chat_meta(&self, group_id: &str) -> Result<GroupChatMetaEntity, DuskError> {
+        let _read = self.read_vault()?;
+        vault::load_group_chat_meta(&self.vault_root, group_id)
+    }
+
+    /// Appends a message to `vault/group_chats/<group_id>/messages.jsonl` and updates index in $O(\log N)$.
+    pub fn append_group_chat_message(
+        &self,
+        group_id: &str,
+        msg: &ChatMessage,
+    ) -> Result<(), DuskError> {
+        let _write = self.write_vault()?;
+        let mut conn = self.lock_index()?;
+        vault::append_group_chat_message(&self.vault_root, group_id, msg)?;
+
+        let tx = begin_immediate(&mut conn, "append_group_chat_message")?;
+        let chat_deleted = index_db::get_chat_deleted_state(&tx, group_id)? == Some(true);
+        index_db::upsert_fts_message(&tx, group_id, msg, !chat_deleted)?;
+        let (active_msg_count, max_msg_hlc) = index_db::query_chat_message_stats(&tx, group_id)?;
+        let candidate_hlc = max_msg_hlc.as_deref().unwrap_or(msg.hlc.as_str());
+        index_db::update_chat_message_stats(&tx, group_id, active_msg_count, candidate_hlc)?;
+        commit_tx(tx, "append_group_chat_message")
+    }
+
+    /// Atomically rewrites `vault/group_chats/<group_id>/messages.jsonl` and refreshes FTS5 & stats
+    /// with exact parity against `rebuild_index()`.
+    pub fn rewrite_group_chat_messages(
+        &self,
+        group_id: &str,
+        messages: &[ChatMessage],
+    ) -> Result<(), DuskError> {
+        let _write = self.write_vault()?;
+        let mut conn = self.lock_index()?;
+        vault::rewrite_group_chat_messages(&self.vault_root, group_id, messages)?;
+
+        let deduped = vault::load_group_chat_messages(&self.vault_root, group_id)?;
+        let meta_hlc = match vault::load_group_chat_meta(&self.vault_root, group_id) {
+            Ok(meta) => Some(meta.meta.hlc),
+            Err(err) if err.code == DuskErrorCode::NotFound => None,
+            Err(err) => return Err(err),
+        };
+        let active_msg_count =
+            u64::try_from(deduped.iter().filter(|m| !m.deleted).count()).unwrap_or(u64::MAX);
+        let effective_hlc = vault::compute_effective_chat_hlc(meta_hlc.as_deref(), &deduped);
+
+        let tx = begin_immediate(&mut conn, "rewrite_group_chat_messages")?;
+        let chat_deleted = index_db::get_chat_deleted_state(&tx, group_id)? == Some(true);
+        index_db::delete_fts_messages_for_chat(&tx, group_id)?;
+        for msg in &deduped {
+            index_db::insert_fts_message_unchecked(&tx, group_id, msg, !chat_deleted)?;
+        }
+        index_db::set_chat_message_stats(&tx, group_id, active_msg_count, &effective_hlc)?;
+        commit_tx(tx, "rewrite_group_chat_messages")
+    }
+
+    /// Loads all deduplicated messages from `vault/group_chats/<group_id>/messages.jsonl`.
+    pub fn load_group_chat_messages(&self, group_id: &str) -> Result<Vec<ChatMessage>, DuskError> {
+        let _read = self.read_vault()?;
+        vault::load_group_chat_messages(&self.vault_root, group_id)
+    }
+
+    // -------------------------------------------------------------------------
+    // Local View State (`local/view_state.json`)
+    // -------------------------------------------------------------------------
+
+    /// Loads the complete local view state (`local/view_state.json`).
+    pub fn load_view_state(&self) -> Result<ViewState, DuskError> {
+        let _guard = self.lock_view_state()?;
+        view_state::load_view_state(&self.local_root)
+    }
+
+    /// Returns the local view state override for `chat_id`, if present.
+    pub fn get_chat_view_state(&self, chat_id: &str) -> Result<Option<ChatViewState>, DuskError> {
+        vault::validate_safe_id(chat_id, "chat_id")?;
+        let state = self.load_view_state()?;
+        Ok(state.chat(chat_id).cloned())
+    }
+
+    /// Atomically updates `active_leaf_msg_id` for `chat_id` in `local/view_state.json`.
+    pub fn set_active_leaf(
+        &self,
+        chat_id: &str,
+        leaf_msg_id: Option<String>,
+    ) -> Result<(), DuskError> {
+        let _guard = self.lock_view_state()?;
+        let mut state = view_state::load_view_state(&self.local_root)?;
+        state.set_active_leaf(chat_id, leaf_msg_id)?;
+        view_state::save_view_state(&self.local_root, &state)
+    }
+
+    /// Atomically updates `active_swipe` for `(chat_id, msg_id)` in `local/view_state.json`.
+    pub fn set_active_swipe(
+        &self,
+        chat_id: &str,
+        msg_id: &str,
+        swipe_index: u32,
+    ) -> Result<(), DuskError> {
+        let _guard = self.lock_view_state()?;
+        let mut state = view_state::load_view_state(&self.local_root)?;
+        state.set_active_swipe(chat_id, msg_id, swipe_index)?;
+        view_state::save_view_state(&self.local_root, &state)
+    }
+
+    // -------------------------------------------------------------------------
+    // FTS5 Full-Text Search, Conflicts & Index Rebuild
+    // -------------------------------------------------------------------------
+
+    /// Searches all active chat messages via FTS5 (`unicode61`) across the vault.
+    pub fn search_messages_fts(
+        &self,
+        query: &str,
+        limit: usize,
+    ) -> Result<Vec<MessageSearchHit>, DuskError> {
+        let conn = self.lock_index()?;
+        index_db::search_messages_fts(&conn, None, query, limit)
+    }
+
+    /// Searches active messages within a single `chat_id` via FTS5 (`unicode61`).
+    pub fn search_chat_messages_fts(
+        &self,
+        chat_id: &str,
+        query: &str,
+        limit: usize,
+    ) -> Result<Vec<MessageSearchHit>, DuskError> {
+        vault::validate_safe_id(chat_id, "chat_id")?;
+        let conn = self.lock_index()?;
+        index_db::search_messages_fts(&conn, Some(chat_id), query, limit)
+    }
+
+    /// Lists indexed conflict archive files from `idx_conflicts`.
+    pub fn list_conflicts_index(&self) -> Result<Vec<ConflictIndexRow>, DuskError> {
+        let conn = self.lock_index()?;
+        index_db::list_conflicts(&conn)
+    }
+
+    /// Rebuilds all tables of `local/index.db` losslessly from `vault/` in $O(N)$ time.
+    pub fn rebuild_index(&self) -> Result<RebuildStats, DuskError> {
+        let _read = self.read_vault()?;
+        let mut conn = self.lock_index()?;
+        rebuilder::rebuild_index_from_vault(&self.vault_root, &mut conn)
+    }
+}
+
+fn begin_immediate<'a>(
+    conn: &'a mut Connection,
+    context: &str,
+) -> Result<Transaction<'a>, DuskError> {
+    conn.transaction_with_behavior(TransactionBehavior::Immediate)
+        .map_err(|err| {
+            DuskError::new(
+                DuskErrorCode::IoFailure,
+                "error.index.transaction_failed",
+                format!("{context}: failed to begin sqlite transaction: {err}"),
+                false,
+            )
+        })
+}
+
+fn commit_tx(tx: Transaction<'_>, context: &str) -> Result<(), DuskError> {
+    tx.commit().map_err(|err| {
+        DuskError::new(
+            DuskErrorCode::IoFailure,
+            "error.index.commit_failed",
+            format!("{context}: failed to commit sqlite transaction: {err}"),
+            false,
+        )
+    })
+}
