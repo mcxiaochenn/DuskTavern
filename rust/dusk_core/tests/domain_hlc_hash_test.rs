@@ -94,7 +94,10 @@ fn golden_vectors_match_canonical_bytes_and_sha256() {
 
             let entity_hash = compute_entity_content_hash(schema_version, id, deleted, data)
                 .unwrap_or_else(|e| {
-                    panic!("compute_entity_content_hash failed for '{}': {e}", vector.name)
+                    panic!(
+                        "compute_entity_content_hash failed for '{}': {e}",
+                        vector.name
+                    )
                 });
             assert_eq!(
                 entity_hash, vector.expected_hash,
@@ -163,12 +166,12 @@ fn hlc_device_short_and_parse_roundtrip() {
 fn hlc_parse_rejects_malformed_inputs() {
     let invalid_cases = [
         "",
-        "1766106544123-0000-a1b2c3d",   // too short
-        "1766106544123-0000-A1B2C3D4",  // uppercase hex rejected
-        "1766106544123_0000-a1b2c3d4",  // wrong separator
-        "176610654412a-0000-a1b2c3d4",  // non-digit wall_ms
-        "1766106544123-00a0-a1b2c3d4",  // non-digit counter
-        "1766106544123-0000-g1b2c3d4",  // non-hex device_short
+        "1766106544123-0000-a1b2c3d",  // too short
+        "1766106544123-0000-A1B2C3D4", // uppercase hex rejected
+        "1766106544123_0000-a1b2c3d4", // wrong separator
+        "176610654412a-0000-a1b2c3d4", // non-digit wall_ms
+        "1766106544123-00a0-a1b2c3d4", // non-digit counter
+        "1766106544123-0000-g1b2c3d4", // non-hex device_short
     ];
 
     for raw in invalid_cases {
@@ -233,7 +236,10 @@ fn hlc_counter_9999_carries_when_within_drift_and_errors_at_drift_ceiling() {
         .tick_local(base_ms)
         .expect_err("must fail with clock_overflow when carry exceeds drift ceiling");
     assert_eq!(err.message_key, "error.hlc.clock_overflow");
-    assert!(err.retryable, "clock_overflow should be retryable after waiting 1ms");
+    assert!(
+        err.retryable,
+        "clock_overflow should be retryable after waiting 1ms"
+    );
     // Internal state must remain untouched on error
     assert_eq!(capped.last_wall_ms(), ceiling_ms);
     assert_eq!(capped.last_counter(), MAX_HLC_COUNTER);
@@ -361,10 +367,7 @@ fn uuidv7_generator_produces_valid_v7_ids() {
 #[test]
 fn character_roundtrip_preserves_unknown_extensions_and_ignores_volatile_headers() {
     let mut extensions = Map::new();
-    extensions.insert(
-        "talkativeness".to_string(),
-        json!(0.75),
-    );
+    extensions.insert("talkativeness".to_string(), json!(0.75));
     extensions.insert(
         "community_plugin".to_string(),
         json!({ "nested_flag": true, "tags": ["v3", "custom"], "score": 42 }),
@@ -425,17 +428,11 @@ fn character_roundtrip_preserves_unknown_extensions_and_ignores_volatile_headers
     deserialized.meta.hlc = "1766106999999-0099-ffffffff".to_string();
     deserialized.meta.updated_at = fixed_utc("2026-12-20T12:00:00.000Z");
     deserialized.meta.content_hash = "sha256:stale".to_string();
-    assert_eq!(
-        deserialized.compute_content_hash().expect("recompute"),
-        h1
-    );
+    assert_eq!(deserialized.compute_content_hash().expect("recompute"), h1);
 
     // Mutating business payload MUST change content_hash
     deserialized.data.description.push('！');
-    assert_ne!(
-        deserialized.compute_content_hash().expect("recompute"),
-        h1
-    );
+    assert_ne!(deserialized.compute_content_hash().expect("recompute"), h1);
 }
 
 #[test]
@@ -456,7 +453,10 @@ fn persona_world_info_and_preset_roundtrip_and_hash() {
     let persona_json = serde_json::to_string(&persona).expect("serialize persona");
     assert!(persona_json.contains("\"injection_position\":\"in_prompt\""));
     let persona_back: Persona = serde_json::from_str(&persona_json).expect("deserialize persona");
-    assert_eq!(persona_back.compute_content_hash().expect("rehash"), persona_hash);
+    assert_eq!(
+        persona_back.compute_content_hash().expect("rehash"),
+        persona_hash
+    );
 
     // WorldInfo
     let mut wi_ext = Map::new();
@@ -512,9 +512,14 @@ fn persona_world_info_and_preset_roundtrip_and_hash() {
     let preset_val = serde_json::to_value(&preset).expect("preset json value");
     // Marker blocks omit role & content
     assert!(preset_val["data"]["prompt_order"][1].get("role").is_none());
-    assert!(preset_val["data"]["prompt_order"][1].get("content").is_none());
+    assert!(preset_val["data"]["prompt_order"][1]
+        .get("content")
+        .is_none());
     let preset_back: Preset = serde_json::from_value(preset_val).expect("deserialize preset");
-    assert_eq!(preset_back.compute_content_hash().expect("rehash"), preset_hash);
+    assert_eq!(
+        preset_back.compute_content_hash().expect("rehash"),
+        preset_hash
+    );
 }
 
 #[test]
@@ -596,8 +601,7 @@ fn chat_message_hash_matches_golden_vector_and_excludes_active_swipe() {
 
     let h = msg.refresh_content_hash().expect("message hash");
     assert_eq!(
-        h,
-        "sha256:bf88c3276abc3f081c3c58780dc39a2bab794207a5ee0eb88bee02eb55a6f215",
+        h, "sha256:bf88c3276abc3f081c3c58780dc39a2bab794207a5ee0eb88bee02eb55a6f215",
         "ChatMessage::compute_content_hash must match chat_message_canonical golden vector"
     );
 

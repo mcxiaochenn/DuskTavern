@@ -337,11 +337,7 @@ impl HlcClock {
         } else {
             let candidate_l = self.l_prev.max(remote.wall_ms).max(now_ms);
             if candidate_l == self.l_prev && candidate_l == remote.wall_ms {
-                Self::increment_counter(
-                    candidate_l,
-                    self.c_prev.max(remote.counter),
-                    max_allowed,
-                )?
+                Self::increment_counter(candidate_l, self.c_prev.max(remote.counter), max_allowed)?
             } else if candidate_l == self.l_prev {
                 Self::increment_counter(candidate_l, self.c_prev, max_allowed)?
             } else if candidate_l == remote.wall_ms {

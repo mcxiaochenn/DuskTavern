@@ -8,13 +8,16 @@ import '../frb_generated.dart';
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 import 'types.dart';
 
-// These functions are ignored because they are not marked as `pub`: `build_status`, `cancel_job_in`, `current_timestamp_ms`, `get_core_status_in`, `global_state`, `init_core_in`, `lock_error`, `new`
+// These functions are ignored because they are not marked as `pub`: `atomic_write_file`, `build_status`, `cancel_job_in`, `current_timestamp_ms`, `ensure_writable_dir`, `get_core_status_in`, `global_state`, `init_core_in`, `lock_error`, `new`, `parse_device_id_json`, `resolve_or_persist_device_id`, `run_heartbeat_loop`
 // These types are ignored because they are neither used by any `pub` functions nor (for structs and enums) marked `#[frb(unignore)]`: `CoreSession`, `CoreState`, `JobGuard`
 // These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`, `drop`, `fmt`
 
 /// Initializes the Rust core runtime idempotently.
 ///
-/// Repeated calls return the existing [`CoreStatus`] without panicking.
+/// Creates and verifies writable `vault_dir` / `local_dir` directories, loads
+/// or atomically persists a stable UUIDv4 `device_id` at `local/device.json`
+/// when `config.device_id` is empty, and returns the existing [`CoreStatus`] on
+/// subsequent calls without panicking.
 Future<CoreStatus> initCore({required CoreInitConfig config}) =>
     RustLib.instance.api.crateApiLifecycleInitCore(config: config);
 
@@ -22,8 +25,13 @@ Future<CoreStatus> initCore({required CoreInitConfig config}) =>
 Future<CoreStatus> getCoreStatus() =>
     RustLib.instance.api.crateApiLifecycleGetCoreStatus();
 
-/// Streams periodic heartbeat events until `max_ticks` is reached, cancelled,
-/// or the Dart stream listener disconnects.
+/// Streams periodic heartbeat events until cancelled or the stream listener disconnects.
+///
+/// - `max_ticks == 0` emits indefinitely until cancelled via [`cancel_job`] or disconnect.
+/// - `max_ticks > 0` stops cleanly after emitting `max_ticks` heartbeats.
+/// - Because FRB v2.11.1 `StreamSink` wrappers discard the outer task `Future` via
+///   `unawaited(...)`, Dart callers should use `watchHeartbeat(...)` so invalid
+///   inputs (`intervalMs <= 0`) surface on the returned `Stream` error channel.
 Stream<CoreHeartbeat> heartbeatStream({
   required BigInt intervalMs,
   required int maxTicks,

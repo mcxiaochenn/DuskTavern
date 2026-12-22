@@ -16,7 +16,9 @@ pub mod persona;
 pub mod preset;
 pub mod world_info;
 
-pub use character::{Character, CharacterAsset, CharacterData, CharacterEntity, RegexPlacement, RegexScript};
+pub use character::{
+    Character, CharacterAsset, CharacterData, CharacterEntity, RegexPlacement, RegexScript,
+};
 pub use chat::{
     AuthorNote, ChatMessage, ChatMeta, ChatMetaData, ChatMetaEntity, GroupActivationStrategy,
     GroupChatMeta, GroupChatMetaData, GroupChatMetaEntity, GroupGenerationMode, GroupMember,
