@@ -7,6 +7,7 @@
 //!   across round-trips without polluting exported `data.extensions`.
 //! - Decodes inline `data:` URI assets with strict byte-size limits and never performs network IO
 //!   for external `http(s)://` URIs.
+//! - Avoids forging dangling or path-injectable `embeded://` URIs during single-file PNG export.
 
 use base64::engine::general_purpose::{STANDARD, STANDARD_NO_PAD};
 use base64::Engine;
@@ -17,8 +18,9 @@ use crate::formats::card_v2;
 use crate::formats::charx::{DEFAULT_MAX_CHARX_SINGLE_FILE_BYTES, DEFAULT_MAX_CHARX_TOTAL_BYTES};
 use crate::formats::lorebook;
 use crate::formats::{
-    compute_canonical_blob_path, normalize_asset_ext, sniff_media_ext, ImportedBlob,
-    ImportedCharacterBundle, DUSK_CCV3_META_EXT_KEY,
+    compute_canonical_blob_path, normalize_asset_ext, restore_clean_extensions, sniff_media_ext,
+    ExportWarning, ExportWarningCode, ImportedBlob, ImportedCharacterBundle,
+    DUSK_CCV3_META_EXT_KEY,
 };
 
 /// Parsed asset entry from a CCv3 `data.assets` array.
@@ -37,6 +39,43 @@ fn parse_string_vec(val: Option<&Value>) -> Vec<String> {
             .filter_map(|v| v.as_str().map(|s| s.to_string()))
             .collect(),
         None => Vec::new(),
+    }
+}
+
+/// Parses a Unix timestamp integer, also tolerating exact integral JSON floats (e.g. `1735000000.0`)
+/// within the IEEE-754 exact integer range (`±2^53`).
+fn value_as_i64_tolerant(val: Option<&Value>) -> Option<i64> {
+    let v = val?;
+    if let Some(i) = v.as_i64() {
+        return Some(i);
+    }
+    if let Some(f) = v.as_f64() {
+        const MAX_SAFE_INT: f64 = 9_007_199_254_740_992.0;
+        if f.is_finite() && f.fract() == 0.0 && (-MAX_SAFE_INT..=MAX_SAFE_INT).contains(&f) {
+            return Some(f as i64);
+        }
+    }
+    None
+}
+
+/// Sanitizes an asset path segment for container URIs (`embeded://assets/<type>/images/<name>.<ext>`),
+/// preventing path traversal (`..`, `/`, `\`, NUL) injection into generated URIs.
+fn sanitize_uri_segment(raw: &str, fallback: &str) -> String {
+    let cleaned: String = raw
+        .chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || c == '-' || c == '_' {
+                c
+            } else {
+                '_'
+            }
+        })
+        .collect();
+    let trimmed = cleaned.trim_matches('_');
+    if trimmed.is_empty() {
+        fallback.to_string()
+    } else {
+        trimmed.to_string()
     }
 }
 
@@ -102,7 +141,11 @@ pub(crate) fn decode_data_uri_blob(
         .filter(|c| !c.is_ascii_whitespace())
         .collect();
     let max_allowed = max_single_bytes.min(*remaining_total);
-    let est_decoded = ((cleaned.len() as u64) / 4).saturating_mul(3);
+    let unpadded = cleaned.trim_end_matches('=');
+    let est_decoded = (unpadded.len() as u64)
+        .saturating_mul(3)
+        .checked_div(4)
+        .unwrap_or(u64::MAX);
     if est_decoded > max_allowed {
         return Err(DuskError::new(
             DuskErrorCode::FormatCorrupted,
@@ -114,7 +157,7 @@ pub(crate) fn decode_data_uri_blob(
 
     let bytes = STANDARD
         .decode(cleaned.as_bytes())
-        .or_else(|_| STANDARD_NO_PAD.decode(cleaned.trim_end_matches('=').as_bytes()))
+        .or_else(|_| STANDARD_NO_PAD.decode(unpadded.as_bytes()))
         .map_err(|err| {
             DuskError::new(
                 DuskErrorCode::FormatCorrupted,
@@ -286,10 +329,10 @@ fn parse_v3_card_value_internal(
     // Preserve V3-only top-level metadata fields losslessly in an internal extension envelope
     // that is stripped and restored upon V3/V2 export.
     let mut v3_meta = Map::new();
-    if let Some(creation_date) = data.get("creation_date").and_then(Value::as_i64) {
+    if let Some(creation_date) = value_as_i64_tolerant(data.get("creation_date")) {
         v3_meta.insert("creation_date".to_string(), Value::from(creation_date));
     }
-    if let Some(modification_date) = data.get("modification_date").and_then(Value::as_i64) {
+    if let Some(modification_date) = value_as_i64_tolerant(data.get("modification_date")) {
         v3_meta.insert(
             "modification_date".to_string(),
             Value::from(modification_date),
@@ -404,14 +447,14 @@ pub fn parse_card_json_value(root: &Value) -> Result<ImportedCharacterBundle, Du
     Ok(bundle)
 }
 
-/// Builds a canonical Character Card V3 JSON value (`spec: "chara_card_v3"`, `spec_version: "3.0"`),
-/// restoring any preserved V3 metadata fields and guaranteeing lossless `data.extensions`.
-pub fn build_v3_card_value(
+fn build_v3_card_value_inner(
     character: &CharacterData,
     embedded_wi: Option<&WorldInfoData>,
+    for_single_png: bool,
+    warnings: Option<&mut Vec<ExportWarning>>,
 ) -> Result<Value, DuskError> {
-    let mut clean_extensions = character.extensions.clone();
-    let v3_meta = clean_extensions.remove(DUSK_CCV3_META_EXT_KEY);
+    let v3_meta = character.extensions.get(DUSK_CCV3_META_EXT_KEY);
+    let clean_extensions = restore_clean_extensions(&character.extensions);
 
     let mut data_map = Map::new();
     data_map.insert("name".to_string(), Value::String(character.name.clone()));
@@ -478,38 +521,58 @@ pub fn build_v3_card_value(
     }
 
     let mut v3_assets: Vec<Value> = Vec::new();
+    let mut omitted_local_assets = 0usize;
     for asset in &character.assets {
-        let uri = if asset.asset_type == "icon" && asset.name == "main" {
-            "ccdefault:".to_string()
+        let is_main_icon = asset.asset_type == "icon" && asset.name == "main";
+        if is_main_icon {
+            let safe_ext = normalize_asset_ext(&asset.ext).unwrap_or_else(|| "png".to_string());
+            let mut entry = Map::new();
+            entry.insert("type".to_string(), Value::String("icon".to_string()));
+            entry.insert("uri".to_string(), Value::String("ccdefault:".to_string()));
+            entry.insert("name".to_string(), Value::String("main".to_string()));
+            entry.insert("ext".to_string(), Value::String(safe_ext));
+            v3_assets.push(Value::Object(entry));
+        } else if for_single_png {
+            // Single-file PNG has no `.charx` ZIP container; do not forge dangling `embeded://` URIs.
+            omitted_local_assets = omitted_local_assets.saturating_add(1);
         } else {
-            format!(
-                "embeded://assets/{}/images/{}.{}",
-                asset.asset_type, asset.name, asset.ext
-            )
-        };
-        let mut entry = Map::new();
-        entry.insert("type".to_string(), Value::String(asset.asset_type.clone()));
-        entry.insert("uri".to_string(), Value::String(uri));
-        entry.insert("name".to_string(), Value::String(asset.name.clone()));
-        entry.insert("ext".to_string(), Value::String(asset.ext.clone()));
-        v3_assets.push(Value::Object(entry));
+            let safe_type = sanitize_uri_segment(&asset.asset_type, "x_custom");
+            let safe_name = sanitize_uri_segment(&asset.name, "asset");
+            let safe_ext = normalize_asset_ext(&asset.ext).unwrap_or_else(|| "bin".to_string());
+            let uri = format!("embeded://assets/{safe_type}/images/{safe_name}.{safe_ext}");
+            let mut entry = Map::new();
+            entry.insert("type".to_string(), Value::String(asset.asset_type.clone()));
+            entry.insert("uri".to_string(), Value::String(uri));
+            entry.insert("name".to_string(), Value::String(asset.name.clone()));
+            entry.insert("ext".to_string(), Value::String(safe_ext));
+            v3_assets.push(Value::Object(entry));
+        }
     }
 
-    if let Some(meta_obj) = v3_meta.as_ref().and_then(Value::as_object) {
-        if let Some(creation_date) = meta_obj.get("creation_date").and_then(Value::as_i64) {
+    if omitted_local_assets > 0 {
+        if let Some(warn_list) = warnings {
+            warn_list.push(ExportWarning::new(
+                ExportWarningCode::V3LocalAssetsOmittedInPng,
+                "data.assets",
+                format!(
+                    "Single-file PNG export omits {omitted_local_assets} additional local asset(s) beyond the primary avatar (use .charx export in v0.2 to bundle multi-asset packages)."
+                ),
+            ));
+        }
+    }
+
+    if let Some(meta_obj) = v3_meta.and_then(Value::as_object) {
+        if let Some(creation_date) = value_as_i64_tolerant(meta_obj.get("creation_date")) {
             data_map.insert("creation_date".to_string(), Value::from(creation_date));
         }
-        if let Some(modification_date) = meta_obj.get("modification_date").and_then(Value::as_i64) {
+        if let Some(modification_date) = value_as_i64_tolerant(meta_obj.get("modification_date")) {
             data_map.insert(
                 "modification_date".to_string(),
                 Value::from(modification_date),
             );
         }
         if let Some(multilingual @ Value::Object(_)) = meta_obj.get("creator_notes_multilingual") {
-            data_map.insert(
-                "creator_notes_multilingual".to_string(),
-                multilingual.clone(),
-            );
+            data_map.insert("creator_notes_multilingual".to_string(), multilingual.clone());
         }
         if let Some(sources @ Value::Array(_)) = meta_obj.get("source") {
             data_map.insert("source".to_string(), sources.clone());
@@ -526,12 +589,30 @@ pub fn build_v3_card_value(
     }
 
     let mut root = Map::new();
-    root.insert(
-        "spec".to_string(),
-        Value::String("chara_card_v3".to_string()),
-    );
+    root.insert("spec".to_string(), Value::String("chara_card_v3".to_string()));
     root.insert("spec_version".to_string(), Value::String("3.0".to_string()));
     root.insert("data".to_string(), Value::Object(data_map));
 
     Ok(Value::Object(root))
+}
+
+/// Builds a canonical Character Card V3 JSON value (`spec: "chara_card_v3"`, `spec_version: "3.0"`),
+/// restoring any preserved V3 metadata fields and guaranteeing lossless `data.extensions`.
+pub fn build_v3_card_value(
+    character: &CharacterData,
+    embedded_wi: Option<&WorldInfoData>,
+) -> Result<Value, DuskError> {
+    build_v3_card_value_inner(character, embedded_wi, false, None)
+}
+
+/// Builds a Character Card V3 JSON value specifically for single-file PNG export:
+/// keeps the primary avatar (`ccdefault:`) and preserved external `http(s)://` asset references,
+/// and omits unbundleable extra local assets with an explicit [`ExportWarning`] instead of
+/// emitting dangling `embeded://` URIs.
+pub(crate) fn build_v3_card_value_for_png(
+    character: &CharacterData,
+    embedded_wi: Option<&WorldInfoData>,
+    warnings: &mut Vec<ExportWarning>,
+) -> Result<Value, DuskError> {
+    build_v3_card_value_inner(character, embedded_wi, true, Some(warnings))
 }

@@ -1,12 +1,13 @@
 //! Clean-room `.charx` (ZIP + `card.json` + `assets/`) character card importer.
 //!
 //! Aligned with Character Card V3 CharX container specification and `docs/ST_COMPAT_SPEC.md` §2.2:
+//! - Enforces a raw archive size ceiling (`128 MiB`) before opening the ZIP container.
 //! - Validates **every** archive entry with `entry.enclosed_name()`, rejecting `../` path traversal,
 //!   backslashes, NUL bytes, absolute/drive paths, symlinks, and duplicate entry names.
 //! - Protects against Zip Bombs using `std::io::Read::take(max_bytes + 1)` streaming bounds
 //!   (never trusting declared ZIP header `uncompressed_size`), enforcing both per-file (`32 MiB`)
-//!   and total archive (`128 MiB`) limits across `card.json`, referenced assets, and any additional
-//!   files under `assets/`.
+//!   and total archive (`128 MiB`) limits across `card.json`, referenced assets, and unreferenced
+//!   entries (using a zero-heap-allocation 8 KiB stack buffer for unreferenced entries).
 //! - Extracts binary assets into deterministic `ImportedBlob` entries matching `vault/blobs/` paths.
 
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -21,6 +22,9 @@ use crate::formats::{
     compute_canonical_blob_path, normalize_asset_ext, sniff_media_ext, ImportedBlob,
     ImportedCharacterBundle,
 };
+
+/// Default raw compressed `.charx` archive size limit (`128 MiB`).
+pub const DEFAULT_MAX_CHARX_ARCHIVE_BYTES: u64 = 128 * 1024 * 1024;
 
 /// Default per-file uncompressed size limit for `.charx` imports (`32 MiB`).
 pub const DEFAULT_MAX_CHARX_SINGLE_FILE_BYTES: u64 = 32 * 1024 * 1024;
@@ -40,6 +44,7 @@ const UNIX_MODE_SYMLINK: u32 = 0o120_000;
 /// Configurable resource limits for `.charx` archive extraction.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct CharxImportLimits {
+    pub max_archive_bytes: u64,
     pub max_single_file_bytes: u64,
     pub max_total_bytes: u64,
     pub max_card_json_bytes: u64,
@@ -49,6 +54,7 @@ pub struct CharxImportLimits {
 impl Default for CharxImportLimits {
     fn default() -> Self {
         Self {
+            max_archive_bytes: DEFAULT_MAX_CHARX_ARCHIVE_BYTES,
             max_single_file_bytes: DEFAULT_MAX_CHARX_SINGLE_FILE_BYTES,
             max_total_bytes: DEFAULT_MAX_CHARX_TOTAL_BYTES,
             max_card_json_bytes: DEFAULT_MAX_CHARX_CARD_JSON_BYTES,
@@ -102,8 +108,6 @@ fn canonicalize_archive_rel_path(raw: &str) -> Result<String, DuskError> {
                 segments.push(s);
             }
             Component::CurDir => {
-                // Allow benign leading `./` only when explicitly sanitized? Rejecting `..`/Root/Prefix is mandatory;
-                // rejecting `.` segments keeps lookup keys strictly canonical.
                 return Err(DuskError::new(
                     DuskErrorCode::InvalidInput,
                     "error.formats.charx_path_traversal",
@@ -151,6 +155,29 @@ fn normalize_embedded_asset_uri(uri: &str) -> Result<String, DuskError> {
     canonicalize_archive_rel_path(raw_target)
 }
 
+fn make_size_limit_error(
+    entry_label: &str,
+    read_so_far: u64,
+    max_file_bytes: u64,
+    remaining_total: u64,
+) -> DuskError {
+    let reason = if read_so_far > max_file_bytes {
+        format!(
+            ".charx entry '{entry_label}' exceeded single-file decompression limit of {max_file_bytes} bytes"
+        )
+    } else {
+        format!(
+            ".charx archive exceeded total decompression limit while reading '{entry_label}' (remaining budget: {remaining_total} bytes)"
+        )
+    };
+    DuskError::new(
+        DuskErrorCode::FormatCorrupted,
+        "error.formats.charx_size_limit_exceeded",
+        reason,
+        false,
+    )
+}
+
 /// Streams at most `min(max_file_bytes, *remaining_total)` bytes from `reader` using
 /// `Read::take(limit + 1)`, guaranteeing immunity to falsified ZIP header sizes (Zip Bombs).
 fn read_entry_bounded<R: Read>(
@@ -179,27 +206,58 @@ fn read_entry_bounded<R: Read>(
         }
         out.extend_from_slice(&chunk[..n]);
         if (out.len() as u64) > effective_limit {
-            let reason = if (out.len() as u64) > max_file_bytes {
-                format!(
-                    ".charx entry '{entry_label}' exceeded single-file decompression limit of {max_file_bytes} bytes"
-                )
-            } else {
-                format!(
-                    ".charx archive exceeded total decompression limit while reading '{entry_label}' (remaining budget: {} bytes)",
-                    *remaining_total
-                )
-            };
-            return Err(DuskError::new(
-                DuskErrorCode::FormatCorrupted,
-                "error.formats.charx_size_limit_exceeded",
-                reason,
-                false,
+            return Err(make_size_limit_error(
+                entry_label,
+                out.len() as u64,
+                max_file_bytes,
+                *remaining_total,
             ));
         }
     }
 
     *remaining_total = remaining_total.saturating_sub(out.len() as u64);
     Ok(out)
+}
+
+/// Zero-heap-allocation streaming size guard for unreferenced archive entries.
+/// Reads into an 8 KiB stack buffer while enforcing the exact same per-file and total budgets.
+fn verify_entry_bounded<R: Read>(
+    reader: R,
+    entry_label: &str,
+    max_file_bytes: u64,
+    remaining_total: &mut u64,
+) -> Result<(), DuskError> {
+    let effective_limit = max_file_bytes.min(*remaining_total);
+    let take_limit = effective_limit.saturating_add(1);
+    let mut limited = reader.take(take_limit);
+    let mut chunk = [0u8; 8192];
+    let mut total_read = 0u64;
+
+    loop {
+        let n = limited.read(&mut chunk).map_err(|err| {
+            DuskError::new(
+                DuskErrorCode::FormatCorrupted,
+                "error.formats.charx_decompress_failed",
+                format!("failed to decompress .charx entry '{entry_label}': {err}"),
+                false,
+            )
+        })?;
+        if n == 0 {
+            break;
+        }
+        total_read = total_read.saturating_add(n as u64);
+        if total_read > effective_limit {
+            return Err(make_size_limit_error(
+                entry_label,
+                total_read,
+                max_file_bytes,
+                *remaining_total,
+            ));
+        }
+    }
+
+    *remaining_total = remaining_total.saturating_sub(total_read);
+    Ok(())
 }
 
 fn extension_from_path(rel_path: &str) -> Option<String> {
@@ -209,7 +267,7 @@ fn extension_from_path(rel_path: &str) -> Option<String> {
 }
 
 /// Imports a `.charx` character card archive using the default security limits
-/// (`32 MiB` single file, `128 MiB` total uncompressed, `2048` max entries).
+/// (`128 MiB` archive, `32 MiB` single file, `128 MiB` total uncompressed, `2048` max entries).
 pub fn import_charx_bytes(bytes: &[u8]) -> Result<ImportedCharacterBundle, DuskError> {
     import_charx_bytes_with_limits(bytes, CharxImportLimits::default())
 }
@@ -219,6 +277,19 @@ pub fn import_charx_bytes_with_limits(
     bytes: &[u8],
     limits: CharxImportLimits,
 ) -> Result<ImportedCharacterBundle, DuskError> {
+    if (bytes.len() as u64) > limits.max_archive_bytes {
+        return Err(DuskError::new(
+            DuskErrorCode::FormatCorrupted,
+            "error.formats.charx_archive_too_large",
+            format!(
+                ".charx archive size ({} bytes) exceeds limit of {} bytes",
+                bytes.len(),
+                limits.max_archive_bytes
+            ),
+            false,
+        ));
+    }
+
     let mut archive = ZipArchive::new(Cursor::new(bytes)).map_err(|err| {
         DuskError::new(
             DuskErrorCode::FormatCorrupted,
@@ -457,8 +528,8 @@ pub fn import_charx_bytes_with_limits(
         });
     }
 
-    // 3. Defense-in-depth: bounded-read any remaining files under `assets/` (and other non-card
-    // entries) so a Zip Bomb hidden in an unreferenced entry cannot slip past validation.
+    // 3. Defense-in-depth: stream-verify any remaining unreferenced entries using an 8 KiB stack
+    // buffer (zero heap allocation) so hidden Zip Bombs cannot slip past validation.
     for (rel_path, &entry_idx) in &file_index_by_path {
         if rel_path == "card.json" || extracted_by_zip_path.contains_key(rel_path) {
             continue;
@@ -471,7 +542,7 @@ pub fn import_charx_bytes_with_limits(
                 false,
             )
         })?;
-        let _verified_bytes = read_entry_bounded(
+        verify_entry_bounded(
             entry,
             rel_path,
             limits.max_single_file_bytes,

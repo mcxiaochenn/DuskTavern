@@ -2,7 +2,8 @@
 //!
 //! Aligned with Character Card V2 public specification and `docs/ST_COMPAT_SPEC.md` §2.1 & §2.3:
 //! - Promotes legacy V1 flat JSON cards into [`CharacterData`].
-//! - Preserves all unknown `data.extensions` losslessly without mutating nested JSON values.
+//! - Preserves all unknown `data.extensions` losslessly (escaping any external keys colliding
+//!   with DuskTavern's internal staging prefix so untrusted inputs can never impersonate internal metadata).
 //! - Projects [`CharacterData`] into a strictly valid V2 payload (`spec: "chara_card_v2"`,
 //!   `spec_version: "2.0"`) while stripping all V3-only keys and returning structured downgrade warnings.
 
@@ -10,7 +11,10 @@ use serde_json::{Map, Value};
 
 use crate::domain::{CharacterData, DuskError, DuskErrorCode, WorldInfoData};
 use crate::formats::lorebook;
-use crate::formats::{ExportWarning, ExportWarningCode, DUSK_CCV3_META_EXT_KEY};
+use crate::formats::{
+    restore_clean_extensions, sanitize_untrusted_extensions, ExportWarning, ExportWarningCode,
+    DUSK_CCV3_META_EXT_KEY,
+};
 
 fn get_str(obj: &Map<String, Value>, key: &str) -> String {
     obj.get(key)
@@ -58,7 +62,7 @@ pub(crate) fn extract_v2_common_fields(
     if let Some(ext_val) = data.get("extensions") {
         match ext_val {
             Value::Object(map) => {
-                character.extensions = map.clone();
+                character.extensions = sanitize_untrusted_extensions(map);
             }
             Value::Null => {}
             _ => {
@@ -71,15 +75,7 @@ pub(crate) fn extract_v2_common_fields(
     }
 
     let embedded_world_info = match data.get("character_book") {
-        Some(Value::Object(_)) => {
-            let book_val = data.get("character_book").ok_or_else(|| {
-                DuskError::new(
-                    DuskErrorCode::InternalError,
-                    "error.formats.internal",
-                    "character_book lookup failed unexpectedly",
-                    false,
-                )
-            })?;
+        Some(book_val @ Value::Object(_)) => {
             let fallback = if name.trim().is_empty() {
                 "Character World Info".to_string()
             } else {
@@ -209,7 +205,7 @@ pub fn parse_v1_card_value(root: &Value) -> Result<(CharacterData, Vec<String>),
     };
 
     if let Some(Value::Object(ext)) = obj.get("extensions") {
-        character.extensions = ext.clone();
+        character.extensions = sanitize_untrusted_extensions(ext);
     }
 
     Ok((character, Vec::new()))
@@ -225,8 +221,8 @@ pub fn build_v2_card_value(
     embedded_wi: Option<&WorldInfoData>,
 ) -> Result<(Value, Vec<ExportWarning>), DuskError> {
     let mut warnings = Vec::new();
-    let mut clean_extensions = character.extensions.clone();
-    let v3_meta = clean_extensions.remove(DUSK_CCV3_META_EXT_KEY);
+    let v3_meta = character.extensions.get(DUSK_CCV3_META_EXT_KEY);
+    let clean_extensions = restore_clean_extensions(&character.extensions);
 
     if character
         .nickname
@@ -257,7 +253,6 @@ pub fn build_v2_card_value(
         .filter(|a| !(a.asset_type == "icon" && a.name == "main"))
         .count();
     let external_asset_count = v3_meta
-        .as_ref()
         .and_then(Value::as_object)
         .and_then(|m| m.get("external_assets"))
         .and_then(Value::as_array)
@@ -273,7 +268,7 @@ pub fn build_v2_card_value(
         ));
     }
 
-    if let Some(meta_obj) = v3_meta.as_ref().and_then(Value::as_object) {
+    if let Some(meta_obj) = v3_meta.and_then(Value::as_object) {
         let has_creation = meta_obj.get("creation_date").is_some_and(|v| !v.is_null());
         let has_modification = meta_obj
             .get("modification_date")
@@ -365,10 +360,7 @@ pub fn build_v2_card_value(
     data_map.insert("extensions".to_string(), Value::Object(clean_extensions));
 
     let mut root = Map::new();
-    root.insert(
-        "spec".to_string(),
-        Value::String("chara_card_v2".to_string()),
-    );
+    root.insert("spec".to_string(), Value::String("chara_card_v2".to_string()));
     root.insert("spec_version".to_string(), Value::String("2.0".to_string()));
     root.insert("data".to_string(), Value::Object(data_map));
 

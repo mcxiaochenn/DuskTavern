@@ -3,9 +3,14 @@
 //! Aligned with Character Card V2/V3 public Lorebook specifications and `docs/ST_COMPAT_SPEC.md` §2–§3:
 //! - Supports both array-form `entries: [...]` (CCv2/CCv3 `character_book`) and object-map
 //!   `entries: { "0": {...} }` standalone community lorebook JSONs.
-//! - Preserves unknown `extensions` on both book and entry levels losslessly.
-//! - Detects V3 Lorebook decorators (`@@...`) and `use_regex` flags to emit accurate V3 -> V2
-//!   downgrade warnings during dual-chunk PNG export.
+//! - Preserves unknown `extensions` on both book and entry levels losslessly, safely escaping
+//!   any external keys colliding with DuskTavern's internal staging prefix.
+//! - Preserves extended World Info attributes (`max_recursion_steps`, `selective_logic`,
+//!   `match_whole_words`, `depth`, `role`, `probability`, `exclude_recursion`, `prevent_recursion`,
+//!   `sticky`, `cooldown`, `delay`, non-V2 `position`, and non-integer `uid`) across embedded
+//!   `character_book` round-trips while keeping V2 `chara` projections strictly spec-compliant.
+//! - Detects V3 Lorebook decorators (`@@...` / `@@@...`) and `use_regex` flags to emit accurate
+//!   V3 -> V2 downgrade warnings during dual-chunk PNG export.
 
 use std::collections::HashSet;
 
@@ -15,7 +20,10 @@ use crate::domain::{
     DuskError, DuskErrorCode, MessageRole, SelectiveLogic, WorldInfoData, WorldInfoEntry,
     WorldInfoPosition,
 };
-use crate::formats::{ExportWarning, ExportWarningCode, MAX_JSON_INPUT_BYTES};
+use crate::formats::{
+    restore_clean_extensions, sanitize_untrusted_extensions, ExportWarning, ExportWarningCode,
+    MAX_JSON_INPUT_BYTES,
+};
 
 /// Internal entry extension key used to preserve an original `name` field when both `comment`
 /// and `name` were set to distinct values in a CCv2/CCv3 `character_book`.
@@ -25,26 +33,23 @@ const DUSK_LORE_NAME_EXT_KEY: &str = "__dusk_internal_lore_name_v1";
 /// is non-empty.
 const DUSK_LORE_SELECTIVE_EXT_KEY: &str = "__dusk_internal_lore_selective_v1";
 
-/// Detects CCv3 top-of-content decorators (`@@decorator_name ...`) in a Lorebook entry's `content`.
+/// Standard DuskTavern extension sub-object emitted inside `character_book` / entry `extensions`
+/// **only** when non-default extended attributes are present that CCv2/CCv3 top-level schema
+/// does not define (e.g. `at_depth`, `depth`, `role`, `selective_logic`, `sticky`, etc.).
+const DUSK_LORE_EXT_NAMESPACE: &str = "dusk_world_info";
+
+/// Detects CCv3 top-of-content decorators (`@@decorator` / `@@@fallback`) in a Lorebook entry.
 ///
 /// Per the Character Card V3 specification, decorators are lines beginning with `@@` at the
-/// start of an entry's content (prior to the first non-decorator line).
+/// start of an entry's content (prior to the first non-decorator line), preserving the original
+/// `@@` or `@@@` prefix.
 pub fn detect_v3_decorators(content: &str) -> Vec<String> {
     let mut decorators = Vec::new();
     for line in content.lines() {
         let trimmed = line.trim_start();
         if trimmed.starts_with("@@") {
-            let name = trimmed
-                .trim_start_matches('@')
-                .split_whitespace()
-                .next()
-                .unwrap_or("")
-                .to_string();
-            if !name.is_empty() {
-                decorators.push(format!("@@{name}"));
-            } else {
-                decorators.push("@@".to_string());
-            }
+            let token = trimmed.split_whitespace().next().unwrap_or("@@");
+            decorators.push(token.to_string());
         } else if !trimmed.is_empty() {
             break;
         }
@@ -53,25 +58,25 @@ pub fn detect_v3_decorators(content: &str) -> Vec<String> {
 }
 
 fn value_as_string(v: Option<&Value>) -> Option<String> {
-    v.and_then(|val| val.as_str()).map(|s| s.to_string())
+    v.and_then(Value::as_str).map(|s| s.to_string())
 }
 
 fn value_as_bool(v: Option<&Value>) -> Option<bool> {
-    v.and_then(|val| val.as_bool())
+    v.and_then(Value::as_bool)
 }
 
 fn value_as_u32(v: Option<&Value>) -> Option<u32> {
-    v.and_then(|val| val.as_u64())
+    v.and_then(Value::as_u64)
         .and_then(|n| u32::try_from(n).ok())
 }
 
 fn value_as_i32(v: Option<&Value>) -> Option<i32> {
-    v.and_then(|val| val.as_i64())
+    v.and_then(Value::as_i64)
         .and_then(|n| i32::try_from(n).ok())
 }
 
 fn value_as_string_vec(v: Option<&Value>) -> Vec<String> {
-    match v.and_then(|val| val.as_array()) {
+    match v.and_then(Value::as_array) {
         Some(arr) => arr
             .iter()
             .filter_map(|item| item.as_str().map(|s| s.to_string()))
@@ -152,17 +157,24 @@ fn parse_role(v: Option<&Value>) -> MessageRole {
 
 fn parse_entry_uid(
     obj: &Map<String, Value>,
+    dusk_ext: Option<&Map<String, Value>>,
     fallback_key: Option<&str>,
     index: usize,
     used_uids: &mut HashSet<String>,
 ) -> String {
-    let raw = obj
-        .get("uid")
-        .or_else(|| obj.get("id"))
-        .and_then(|v| match v {
-            Value::String(s) if !s.trim().is_empty() => Some(s.trim().to_string()),
-            Value::Number(n) => Some(n.to_string()),
-            _ => None,
+    let raw = dusk_ext
+        .and_then(|m| m.get("uid"))
+        .and_then(Value::as_str)
+        .filter(|s| !s.trim().is_empty())
+        .map(|s| s.trim().to_string())
+        .or_else(|| {
+            obj.get("uid")
+                .or_else(|| obj.get("id"))
+                .and_then(|v| match v {
+                    Value::String(s) if !s.trim().is_empty() => Some(s.trim().to_string()),
+                    Value::Number(n) => Some(n.to_string()),
+                    _ => None,
+                })
         })
         .or_else(|| {
             fallback_key
@@ -192,8 +204,16 @@ fn parse_lorebook_entry(
     index: usize,
     used_uids: &mut HashSet<String>,
 ) -> WorldInfoEntry {
+    // Sanitize untrusted extensions first and pop optional DuskTavern extended metadata block.
+    let mut sanitized_ext = match obj.get("extensions") {
+        Some(Value::Object(ext)) => sanitize_untrusted_extensions(ext),
+        _ => Map::new(),
+    };
+    let dusk_ext_val = sanitized_ext.remove(DUSK_LORE_EXT_NAMESPACE);
+    let dusk_ext = dusk_ext_val.as_ref().and_then(Value::as_object);
+
     let mut entry = WorldInfoEntry {
-        uid: parse_entry_uid(obj, fallback_key, index, used_uids),
+        uid: parse_entry_uid(obj, dusk_ext, fallback_key, index, used_uids),
         ..WorldInfoEntry::default()
     };
 
@@ -227,6 +247,7 @@ fn parse_lorebook_entry(
     if let Some(logic) = obj
         .get("selective_logic")
         .or_else(|| obj.get("selectiveLogic"))
+        .or_else(|| dusk_ext.and_then(|m| m.get("selective_logic")))
     {
         entry.selective_logic = parse_selective_logic(Some(logic));
     }
@@ -237,14 +258,15 @@ fn parse_lorebook_entry(
         entry.use_regex = use_regex;
     }
 
-    if let Some(cs) =
-        value_as_bool(obj.get("case_sensitive")).or_else(|| value_as_bool(obj.get("caseSensitive")))
+    if let Some(cs) = value_as_bool(obj.get("case_sensitive"))
+        .or_else(|| value_as_bool(obj.get("caseSensitive")))
     {
         entry.case_sensitive = cs;
     }
 
     if let Some(mww) = value_as_bool(obj.get("match_whole_words"))
         .or_else(|| value_as_bool(obj.get("matchWholeWords")))
+        .or_else(|| value_as_bool(dusk_ext.and_then(|m| m.get("match_whole_words"))))
     {
         entry.match_whole_words = mww;
     }
@@ -253,15 +275,23 @@ fn parse_lorebook_entry(
         entry.content = content;
     }
 
-    if let Some(pos) = obj.get("position") {
+    if let Some(pos) = dusk_ext
+        .and_then(|m| m.get("position"))
+        .or_else(|| obj.get("position"))
+    {
         entry.position = parse_position(Some(pos));
     }
 
-    if let Some(depth) = value_as_u32(obj.get("depth")) {
+    if let Some(depth) = value_as_u32(obj.get("depth"))
+        .or_else(|| value_as_u32(dusk_ext.and_then(|m| m.get("depth"))))
+    {
         entry.depth = depth;
     }
 
-    if let Some(role) = obj.get("role") {
+    if let Some(role) = obj
+        .get("role")
+        .or_else(|| dusk_ext.and_then(|m| m.get("role")))
+    {
         entry.role = parse_role(Some(role));
     }
 
@@ -277,35 +307,43 @@ fn parse_lorebook_entry(
         entry.priority = priority;
     }
 
-    if let Some(prob) = value_as_u32(obj.get("probability")) {
+    if let Some(prob) = value_as_u32(obj.get("probability"))
+        .or_else(|| value_as_u32(dusk_ext.and_then(|m| m.get("probability"))))
+    {
         entry.probability = prob.min(100) as u8;
     }
 
     if let Some(er) = value_as_bool(obj.get("exclude_recursion"))
         .or_else(|| value_as_bool(obj.get("excludeRecursion")))
+        .or_else(|| value_as_bool(dusk_ext.and_then(|m| m.get("exclude_recursion"))))
     {
         entry.exclude_recursion = er;
     }
 
     if let Some(pr) = value_as_bool(obj.get("prevent_recursion"))
         .or_else(|| value_as_bool(obj.get("preventRecursion")))
+        .or_else(|| value_as_bool(dusk_ext.and_then(|m| m.get("prevent_recursion"))))
     {
         entry.prevent_recursion = pr;
     }
 
-    if let Some(sticky) = value_as_u32(obj.get("sticky")) {
+    if let Some(sticky) = value_as_u32(obj.get("sticky"))
+        .or_else(|| value_as_u32(dusk_ext.and_then(|m| m.get("sticky"))))
+    {
         entry.sticky = sticky;
     }
-    if let Some(cooldown) = value_as_u32(obj.get("cooldown")) {
+    if let Some(cooldown) = value_as_u32(obj.get("cooldown"))
+        .or_else(|| value_as_u32(dusk_ext.and_then(|m| m.get("cooldown"))))
+    {
         entry.cooldown = cooldown;
     }
-    if let Some(delay) = value_as_u32(obj.get("delay")) {
+    if let Some(delay) = value_as_u32(obj.get("delay"))
+        .or_else(|| value_as_u32(dusk_ext.and_then(|m| m.get("delay"))))
+    {
         entry.delay = delay;
     }
 
-    if let Some(Value::Object(ext)) = obj.get("extensions") {
-        entry.extensions = ext.clone();
-    }
+    entry.extensions = sanitized_ext;
 
     // Preserve distinct `name` and explicit `selective: false` for lossless round-trip.
     if !name.is_empty() && name != entry.comment {
@@ -342,6 +380,13 @@ pub fn parse_lorebook_value(
     let mut book = WorldInfoData::default();
     let mut warnings = Vec::new();
 
+    let mut sanitized_ext = match obj.get("extensions") {
+        Some(Value::Object(ext)) => sanitize_untrusted_extensions(ext),
+        _ => Map::new(),
+    };
+    let dusk_book_ext_val = sanitized_ext.remove(DUSK_LORE_EXT_NAMESPACE);
+    let dusk_book_ext = dusk_book_ext_val.as_ref().and_then(Value::as_object);
+
     book.name = value_as_string(obj.get("name"))
         .filter(|s| !s.trim().is_empty())
         .unwrap_or_else(|| {
@@ -367,14 +412,13 @@ pub fn parse_lorebook_value(
     }
     if let Some(steps) = value_as_u32(
         obj.get("max_recursion_steps")
-            .or_else(|| obj.get("maxRecursionSteps")),
+            .or_else(|| obj.get("maxRecursionSteps"))
+            .or_else(|| dusk_book_ext.and_then(|m| m.get("max_recursion_steps"))),
     ) {
         book.max_recursion_steps = steps;
     }
 
-    if let Some(Value::Object(ext)) = obj.get("extensions") {
-        book.extensions = ext.clone();
-    }
+    book.extensions = sanitized_ext;
 
     let mut used_uids = HashSet::new();
     match obj.get("entries") {
@@ -424,29 +468,114 @@ pub fn parse_lorebook_value(
     Ok((book, warnings))
 }
 
+/// Builds an optional `dusk_world_info` extension sub-object containing only non-default
+/// extended entry properties not modeled in CCv2/CCv3 top-level schema.
+fn build_extended_entry_meta(entry: &WorldInfoEntry, uid_is_integer: bool) -> Option<Value> {
+    let defaults = WorldInfoEntry::default();
+    let mut meta = Map::new();
+
+    if !uid_is_integer && !entry.uid.is_empty() {
+        meta.insert("uid".to_string(), Value::String(entry.uid.clone()));
+    }
+    if entry.selective_logic != defaults.selective_logic {
+        meta.insert(
+            "selective_logic".to_string(),
+            serde_json::to_value(entry.selective_logic)
+                .unwrap_or_else(|_| Value::String("and_any".to_string())),
+        );
+    }
+    if entry.match_whole_words != defaults.match_whole_words {
+        meta.insert(
+            "match_whole_words".to_string(),
+            Value::Bool(entry.match_whole_words),
+        );
+    }
+    if !matches!(
+        entry.position,
+        WorldInfoPosition::BeforeChar | WorldInfoPosition::AfterChar
+    ) {
+        meta.insert(
+            "position".to_string(),
+            Value::String(position_to_spec_str(entry.position).to_string()),
+        );
+    }
+    if entry.depth != defaults.depth {
+        meta.insert("depth".to_string(), Value::from(entry.depth));
+    }
+    if entry.role != defaults.role {
+        meta.insert(
+            "role".to_string(),
+            serde_json::to_value(entry.role).unwrap_or_else(|_| Value::String("system".to_string())),
+        );
+    }
+    if entry.probability != defaults.probability {
+        meta.insert("probability".to_string(), Value::from(entry.probability));
+    }
+    if entry.exclude_recursion != defaults.exclude_recursion {
+        meta.insert(
+            "exclude_recursion".to_string(),
+            Value::Bool(entry.exclude_recursion),
+        );
+    }
+    if entry.prevent_recursion != defaults.prevent_recursion {
+        meta.insert(
+            "prevent_recursion".to_string(),
+            Value::Bool(entry.prevent_recursion),
+        );
+    }
+    if entry.sticky != defaults.sticky {
+        meta.insert("sticky".to_string(), Value::from(entry.sticky));
+    }
+    if entry.cooldown != defaults.cooldown {
+        meta.insert("cooldown".to_string(), Value::from(entry.cooldown));
+    }
+    if entry.delay != defaults.delay {
+        meta.insert("delay".to_string(), Value::from(entry.delay));
+    }
+
+    if meta.is_empty() {
+        None
+    } else {
+        Some(Value::Object(meta))
+    }
+}
+
 fn entry_to_character_book_value(
     entry: &WorldInfoEntry,
+    index: usize,
     is_v3: bool,
     warnings: Option<&mut Vec<ExportWarning>>,
 ) -> Value {
-    let mut clean_ext = entry.extensions.clone();
-    let saved_name = clean_ext
-        .remove(DUSK_LORE_NAME_EXT_KEY)
-        .and_then(|v| v.as_str().map(|s| s.to_string()));
-    let saved_selective = clean_ext
-        .remove(DUSK_LORE_SELECTIVE_EXT_KEY)
-        .and_then(|v| v.as_bool());
+    let saved_name = entry
+        .extensions
+        .get(DUSK_LORE_NAME_EXT_KEY)
+        .and_then(Value::as_str)
+        .map(|s| s.to_string());
+    let saved_selective = entry
+        .extensions
+        .get(DUSK_LORE_SELECTIVE_EXT_KEY)
+        .and_then(Value::as_bool);
+    let mut clean_ext = restore_clean_extensions(&entry.extensions);
 
     let selective = saved_selective.unwrap_or(!entry.secondary_keys.is_empty());
     let name_value = saved_name.unwrap_or_else(|| entry.comment.clone());
 
-    let id_value = match entry.uid.parse::<i64>() {
-        Ok(num) => Value::from(num),
-        Err(_) => Value::String(entry.uid.clone()),
-    };
+    let parsed_int_id = entry.uid.parse::<i64>().ok();
+    if let Some(ext_meta) = build_extended_entry_meta(entry, parsed_int_id.is_some()) {
+        clean_ext.insert(DUSK_LORE_EXT_NAMESPACE.to_string(), ext_meta);
+    }
 
     let mut map = Map::new();
-    map.insert("id".to_string(), id_value);
+    if let Some(num) = parsed_int_id {
+        map.insert("id".to_string(), Value::from(num));
+    } else if is_v3 {
+        map.insert("id".to_string(), Value::String(entry.uid.clone()));
+    } else {
+        // Strict CCv2 spec requires `id?: number`; use deterministic numeric index in V2 while
+        // preserving the string `uid` inside `extensions.dusk_world_info`.
+        map.insert("id".to_string(), Value::from(index as u64));
+    }
+
     map.insert("keys".to_string(), Value::from(entry.keys.clone()));
     map.insert(
         "secondary_keys".to_string(),
@@ -459,10 +588,26 @@ fn entry_to_character_book_value(
     map.insert("selective".to_string(), Value::Bool(selective));
     map.insert("insertion_order".to_string(), Value::from(entry.order));
     map.insert("enabled".to_string(), Value::Bool(entry.enabled));
-    map.insert(
-        "position".to_string(),
-        Value::String(position_to_spec_str(entry.position).to_string()),
-    );
+
+    // CCv2/CCv3 top-level `position` enum only permits `"before_char"` or `"after_char"`.
+    // Extended positions (`before_an` / `after_an` / `at_depth`) are preserved losslessly in
+    // `extensions.dusk_world_info.position` and omitted from strict top-level `position`.
+    match entry.position {
+        WorldInfoPosition::BeforeChar => {
+            map.insert(
+                "position".to_string(),
+                Value::String("before_char".to_string()),
+            );
+        }
+        WorldInfoPosition::AfterChar => {
+            map.insert(
+                "position".to_string(),
+                Value::String("after_char".to_string()),
+            );
+        }
+        WorldInfoPosition::BeforeAn | WorldInfoPosition::AfterAn | WorldInfoPosition::AtDepth => {}
+    }
+
     map.insert(
         "case_sensitive".to_string(),
         Value::Bool(entry.case_sensitive),
@@ -500,12 +645,27 @@ fn entry_to_character_book_value(
     Value::Object(map)
 }
 
+fn build_clean_book_extensions(book: &WorldInfoData) -> Map<String, Value> {
+    let mut clean_ext = restore_clean_extensions(&book.extensions);
+    let default_steps = WorldInfoData::default().max_recursion_steps;
+    if book.max_recursion_steps != default_steps {
+        let mut meta = Map::new();
+        meta.insert(
+            "max_recursion_steps".to_string(),
+            Value::from(book.max_recursion_steps),
+        );
+        clean_ext.insert(DUSK_LORE_EXT_NAMESPACE.to_string(), Value::Object(meta));
+    }
+    clean_ext
+}
+
 /// Converts a [`WorldInfoData`] into a CCv3-compliant `character_book` JSON value.
 pub fn to_v3_character_book_value(book: &WorldInfoData) -> Value {
     let entries: Vec<Value> = book
         .entries
         .iter()
-        .map(|entry| entry_to_character_book_value(entry, true, None))
+        .enumerate()
+        .map(|(idx, entry)| entry_to_character_book_value(entry, idx, true, None))
         .collect();
 
     let mut map = Map::new();
@@ -523,7 +683,7 @@ pub fn to_v3_character_book_value(book: &WorldInfoData) -> Value {
     map.insert("entries".to_string(), Value::Array(entries));
     map.insert(
         "extensions".to_string(),
-        Value::Object(book.extensions.clone()),
+        Value::Object(build_clean_book_extensions(book)),
     );
     Value::Object(map)
 }
@@ -537,7 +697,8 @@ pub fn to_v2_character_book_value(
     let entries: Vec<Value> = book
         .entries
         .iter()
-        .map(|entry| entry_to_character_book_value(entry, false, Some(warnings)))
+        .enumerate()
+        .map(|(idx, entry)| entry_to_character_book_value(entry, idx, false, Some(warnings)))
         .collect();
 
     let mut map = Map::new();
@@ -555,7 +716,7 @@ pub fn to_v2_character_book_value(
     map.insert("entries".to_string(), Value::Array(entries));
     map.insert(
         "extensions".to_string(),
-        Value::Object(book.extensions.clone()),
+        Value::Object(build_clean_book_extensions(book)),
     );
     Value::Object(map)
 }
@@ -566,10 +727,7 @@ pub fn import_lorebook_from_json_str(json: &str) -> Result<WorldInfoData, DuskEr
         return Err(DuskError::new(
             DuskErrorCode::FormatCorrupted,
             "error.formats.json_too_large",
-            format!(
-                "lorebook JSON exceeds maximum size of {} bytes",
-                MAX_JSON_INPUT_BYTES
-            ),
+            format!("lorebook JSON exceeds maximum size of {MAX_JSON_INPUT_BYTES} bytes"),
             false,
         ));
     }
@@ -592,13 +750,16 @@ pub fn export_lorebook_to_json(book: &WorldInfoData) -> Result<String, DuskError
         .entries
         .iter()
         .map(|entry| {
-            let mut clean_ext = entry.extensions.clone();
-            let saved_name = clean_ext
-                .remove(DUSK_LORE_NAME_EXT_KEY)
-                .and_then(|v| v.as_str().map(|s| s.to_string()));
-            let saved_selective = clean_ext
-                .remove(DUSK_LORE_SELECTIVE_EXT_KEY)
-                .and_then(|v| v.as_bool());
+            let saved_name = entry
+                .extensions
+                .get(DUSK_LORE_NAME_EXT_KEY)
+                .and_then(Value::as_str)
+                .map(|s| s.to_string());
+            let saved_selective = entry
+                .extensions
+                .get(DUSK_LORE_SELECTIVE_EXT_KEY)
+                .and_then(Value::as_bool);
+            let clean_ext = restore_clean_extensions(&entry.extensions);
 
             let selective = saved_selective.unwrap_or(!entry.secondary_keys.is_empty());
             let name_value = saved_name.unwrap_or_else(|| entry.comment.clone());
@@ -679,7 +840,7 @@ pub fn export_lorebook_to_json(book: &WorldInfoData) -> Result<String, DuskError
     root.insert("entries".to_string(), Value::Array(entries));
     root.insert(
         "extensions".to_string(),
-        Value::Object(book.extensions.clone()),
+        Value::Object(restore_clean_extensions(&book.extensions)),
     );
 
     serde_json::to_string_pretty(&Value::Object(root)).map_err(|err| {

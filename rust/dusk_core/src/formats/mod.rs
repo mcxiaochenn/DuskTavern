@@ -2,7 +2,7 @@
 //!
 //! Aligned with `docs/ST_COMPAT_SPEC.md` §2 and `AGENTS.md` §1 & §5.4:
 //! - Pure Rust codecs depending only on `domain/` (no filesystem or network IO).
-//! - PNG `tEXt` (with `iTXt` fallback) precedence `ccv3 > chara`.
+//! - PNG `tEXt` (with bounded `iTXt` fallback) precedence `ccv3 > chara`.
 //! - Dual-chunk PNG export with strict V2 projection backfill and structured downgrade warnings.
 //! - `.charx` ZIP import with strict path-traversal, symlink, and streaming Zip Bomb guards.
 //! - Lossless round-trip preservation of unknown `extensions` and V3 metadata fields.
@@ -14,13 +14,14 @@ pub mod lorebook;
 pub mod png_chunk;
 
 use serde::{Deserialize, Serialize};
+use serde_json::{Map, Value};
 use sha2::{Digest, Sha256};
 
 use crate::domain::{CharacterAsset, CharacterData, DuskError, DuskErrorCode, WorldInfoData};
 
 pub use charx::{
     import_charx_bytes, import_charx_bytes_with_limits, CharxImportLimits,
-    DEFAULT_MAX_CHARX_CARD_JSON_BYTES, DEFAULT_MAX_CHARX_ENTRIES,
+    DEFAULT_MAX_CHARX_ARCHIVE_BYTES, DEFAULT_MAX_CHARX_CARD_JSON_BYTES, DEFAULT_MAX_CHARX_ENTRIES,
     DEFAULT_MAX_CHARX_SINGLE_FILE_BYTES, DEFAULT_MAX_CHARX_TOTAL_BYTES,
 };
 pub use lorebook::{export_lorebook_to_json, import_lorebook_from_json_str};
@@ -31,6 +32,14 @@ pub const MAX_PNG_INPUT_BYTES: usize = 64 * 1024 * 1024;
 /// Maximum accepted raw JSON card / lorebook input size (32 MiB).
 pub const MAX_JSON_INPUT_BYTES: usize = 32 * 1024 * 1024;
 
+/// Reserved prefix for internal round-trip staging envelopes inside `extensions`.
+pub(crate) const DUSK_INTERNAL_EXT_PREFIX: &str = "__dusk_internal_";
+
+/// Internal staging key that safely escapes untrusted external extension keys colliding with
+/// `DUSK_INTERNAL_EXT_PREFIX` so they are never interpreted as trusted internal metadata while
+/// still round-tripping losslessly.
+pub(crate) const DUSK_ESCAPED_EXT_KEY: &str = "__dusk_internal_escaped_ext_v1";
+
 /// Internal extension namespace used to preserve V3 top-level fields not yet modeled as
 /// first-class `CharacterData` fields (e.g. `creation_date`, `modification_date`,
 /// `creator_notes_multilingual`, `source`) across round-trips without altering the
@@ -38,6 +47,44 @@ pub const MAX_JSON_INPUT_BYTES: usize = 32 * 1024 * 1024;
 pub const DUSK_CCV3_META_EXT_KEY: &str = "__dusk_internal_ccv3_meta_v1";
 
 const MAX_BLOB_EXT_LEN: usize = 16;
+
+/// Sanitizes an untrusted `extensions` map imported from external JSON/PNG/CharX input.
+///
+/// Any keys colliding with `DUSK_INTERNAL_EXT_PREFIX` are moved into [`DUSK_ESCAPED_EXT_KEY`]
+/// so internal readers never mistake untrusted external fields for trusted DuskTavern envelopes,
+/// while [`restore_clean_extensions`] restores them byte-for-byte on export.
+pub(crate) fn sanitize_untrusted_extensions(raw: &Map<String, Value>) -> Map<String, Value> {
+    let mut clean = Map::with_capacity(raw.len());
+    let mut escaped = Map::new();
+    for (k, v) in raw {
+        if k.starts_with(DUSK_INTERNAL_EXT_PREFIX) {
+            escaped.insert(k.clone(), v.clone());
+        } else {
+            clean.insert(k.clone(), v.clone());
+        }
+    }
+    if !escaped.is_empty() {
+        clean.insert(DUSK_ESCAPED_EXT_KEY.to_string(), Value::Object(escaped));
+    }
+    clean
+}
+
+/// Strips all internal staging keys (`DUSK_INTERNAL_EXT_PREFIX`) and restores any escaped
+/// external extension keys so exported `extensions` are 100% lossless and unpolluted.
+pub(crate) fn restore_clean_extensions(internal_ext: &Map<String, Value>) -> Map<String, Value> {
+    let mut clean = Map::with_capacity(internal_ext.len());
+    for (k, v) in internal_ext {
+        if !k.starts_with(DUSK_INTERNAL_EXT_PREFIX) {
+            clean.insert(k.clone(), v.clone());
+        }
+    }
+    if let Some(Value::Object(escaped)) = internal_ext.get(DUSK_ESCAPED_EXT_KEY) {
+        for (k, v) in escaped {
+            clean.insert(k.clone(), v.clone());
+        }
+    }
+    clean
+}
 
 /// Binary asset extracted during PNG, JSON (`data:` URI), or `.charx` import.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -64,13 +111,14 @@ pub struct ImportedCharacterBundle {
     pub warnings: Vec<String>,
 }
 
-/// Machine-readable category for V3 -> V2 export projection downgrade warnings.
+/// Machine-readable category for export downgrade & omission warnings.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ExportWarningCode {
     V3NicknameDropped,
     V3GroupOnlyGreetingsDropped,
     V3AssetsDropped,
+    V3LocalAssetsOmittedInPng,
     V3TimestampsDropped,
     V3MultilingualNotesDropped,
     V3SourceDropped,
@@ -79,7 +127,7 @@ pub enum ExportWarningCode {
     V2BackfillOmitted,
 }
 
-/// Structured non-blocking downgrade warning emitted when exporting V3 cards with V2 backfill.
+/// Structured non-blocking downgrade warning emitted when exporting character cards.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ExportWarning {
     pub code: ExportWarningCode,
@@ -122,7 +170,7 @@ impl Default for PngExportOptions {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PngExportResult {
     pub png_bytes: Vec<u8>,
-    /// Human-readable V3 -> V2 downgrade warnings (aligned with `docs/ST_COMPAT_SPEC.md` §2.1).
+    /// Human-readable V3 -> V2 downgrade & PNG export warnings (aligned with `docs/ST_COMPAT_SPEC.md` §2.1).
     pub warnings: Vec<String>,
     /// Machine-readable structured downgrade warnings.
     pub structured_warnings: Vec<ExportWarning>,
@@ -308,10 +356,7 @@ pub fn import_character_from_json_bytes(
         return Err(DuskError::new(
             DuskErrorCode::FormatCorrupted,
             "error.formats.json_too_large",
-            format!(
-                "character JSON exceeds maximum size of {} bytes",
-                MAX_JSON_INPUT_BYTES
-            ),
+            format!("character JSON exceeds maximum size of {MAX_JSON_INPUT_BYTES} bytes"),
             false,
         ));
     }
@@ -329,7 +374,7 @@ pub fn import_character_from_json_bytes(
     import_character_from_json_str(json_str)
 }
 
-/// Imports a character card from a JSON string (supporting V1, V2, and V3).
+/// Imports a character card from a JSON string (supporting V1, V2, and V3, with optional UTF-8 BOM).
 pub fn import_character_from_json_str(
     json_str: &str,
 ) -> Result<ImportedCharacterBundle, DuskError> {
@@ -337,14 +382,12 @@ pub fn import_character_from_json_str(
         return Err(DuskError::new(
             DuskErrorCode::FormatCorrupted,
             "error.formats.json_too_large",
-            format!(
-                "character JSON exceeds maximum size of {} bytes",
-                MAX_JSON_INPUT_BYTES
-            ),
+            format!("character JSON exceeds maximum size of {MAX_JSON_INPUT_BYTES} bytes"),
             false,
         ));
     }
-    let root: serde_json::Value = serde_json::from_str(json_str).map_err(|err| {
+    let stripped = json_str.strip_prefix('\u{FEFF}').unwrap_or(json_str);
+    let root: Value = serde_json::from_str(stripped).map_err(|err| {
         DuskError::new(
             DuskErrorCode::FormatCorrupted,
             "error.formats.invalid_json",
@@ -391,7 +434,9 @@ pub fn export_character_to_v2_json(
 }
 
 /// Exports a character card into a PNG image:
-/// - Always writes full V3 JSON to the `ccv3` `tEXt` chunk.
+/// - Always writes full V3 JSON to the `ccv3` `tEXt` chunk (omitting non-main local multi-assets
+///   that cannot be packaged into a single PNG file, with a clear structured warning rather than
+///   forging dangling `embeded://` container URIs).
 /// - When `opts.write_v2_backfill_chunk` is `true` and the card can be meaningfully projected
 ///   to V2, also writes a strict V2 projection to the `chara` `tEXt` chunk and returns
 ///   non-blocking downgrade warnings for any V3-only fields lost in `chara`.
@@ -403,10 +448,19 @@ pub fn export_character_to_png(
     avatar_png: &[u8],
     opts: PngExportOptions,
 ) -> Result<PngExportResult, DuskError> {
-    let v3_json = export_character_to_v3_json(character, embedded_wi)?;
+    let mut structured_warnings = Vec::new();
+    let v3_val =
+        card_v3::build_v3_card_value_for_png(character, embedded_wi, &mut structured_warnings)?;
+    let v3_json = serde_json::to_string(&v3_val).map_err(|err| {
+        DuskError::new(
+            DuskErrorCode::InternalError,
+            "error.formats.json_serialize_failed",
+            format!("failed to serialize V3 character card JSON: {err}"),
+            false,
+        )
+    })?;
 
     let mut chunks: Vec<(&str, String)> = vec![(png_chunk::CHUNK_KEYWORD_CCV3, v3_json)];
-    let mut structured_warnings = Vec::new();
     let mut wrote_v2_backfill = false;
 
     if opts.write_v2_backfill_chunk {

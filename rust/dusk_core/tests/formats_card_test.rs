@@ -9,7 +9,10 @@ use std::io::{Cursor, Write};
 
 use base64::engine::general_purpose::STANDARD;
 use base64::Engine;
-use dusk_core::domain::{DuskErrorCode, MessageRole, SelectiveLogic, WorldInfoPosition};
+use dusk_core::domain::{
+    CharacterAsset, CharacterData, DuskErrorCode, MessageRole, SelectiveLogic, WorldInfoData,
+    WorldInfoEntry, WorldInfoPosition,
+};
 use dusk_core::formats::png_chunk::{
     extract_card_json_from_png, list_png_text_chunk_keywords, CHUNK_KEYWORD_CCV3,
     CHUNK_KEYWORD_CHARA, PNG_SIGNATURE,
@@ -21,6 +24,8 @@ use dusk_core::formats::{
     CharxImportLimits, ExportWarningCode, PngExportOptions, DUSK_CCV3_META_EXT_KEY,
 };
 use dusk_core::storage::StorageEngine;
+use flate2::write::ZlibEncoder;
+use flate2::Compression;
 use serde_json::{json, Value};
 use tempfile::TempDir;
 use zip::write::SimpleFileOptions;
@@ -92,16 +97,25 @@ fn make_text_chunk(keyword: &str, payload: &str) -> Vec<u8> {
     build_raw_chunk(*b"tEXt", &data)
 }
 
-fn make_uncompressed_itxt_chunk(keyword: &str, payload: &str) -> Vec<u8> {
+fn make_itxt_chunk_raw(
+    keyword: &str,
+    compression_flag: u8,
+    compression_method: u8,
+    payload: &[u8],
+) -> Vec<u8> {
     let mut data = Vec::new();
     data.extend_from_slice(keyword.as_bytes());
     data.push(0); // NUL after keyword
-    data.push(0); // compression_flag = 0 (uncompressed)
-    data.push(0); // compression_method = 0
+    data.push(compression_flag);
+    data.push(compression_method);
     data.push(0); // empty language tag
     data.push(0); // empty translated keyword
-    data.extend_from_slice(payload.as_bytes());
+    data.extend_from_slice(payload);
     build_raw_chunk(*b"iTXt", &data)
+}
+
+fn make_uncompressed_itxt_chunk(keyword: &str, payload: &str) -> Vec<u8> {
+    make_itxt_chunk_raw(keyword, 0, 0, payload.as_bytes())
 }
 
 fn decode_png_pixels(png_bytes: &[u8]) -> Vec<u8> {
@@ -117,6 +131,42 @@ fn decode_png_pixels(png_bytes: &[u8]) -> Vec<u8> {
 }
 
 fn sample_v2_card_json() -> Value {
+    let character_book = json!({
+        "name": "Harbor Lore",
+        "description": "Background lore for the harbor.",
+        "scan_depth": 6,
+        "token_budget": 1024,
+        "recursive_scanning": false,
+        "extensions": { "book_vendor": { "v": 1 } },
+        "entries": [
+            {
+                "id": 7,
+                "keys": ["lantern", "灯塔"],
+                "secondary_keys": ["harbor"],
+                "comment": "Lantern Legend",
+                "name": "Lantern Legend",
+                "content": "The dusk lantern burns with teal flame.",
+                "constant": false,
+                "selective": true,
+                "insertion_order": 50,
+                "enabled": true,
+                "position": "after_char",
+                "case_sensitive": true,
+                "priority": 25,
+                "extensions": { "entry_flag": true }
+            }
+        ]
+    });
+    let extensions = json!({
+        "talkativeness": "0.65",
+        "fav": true,
+        "nested_plugin": {
+            "nums": [1, 2.5, -3],
+            "nullable": null,
+            "cjk": "暮光酒馆测试"
+        }
+    });
+
     json!({
         "spec": "chara_card_v2",
         "spec_version": "2.0",
@@ -134,41 +184,8 @@ fn sample_v2_card_json() -> Value {
             "tags": ["tavern", "fantasy", "暮光"],
             "creator": "ChenDusk",
             "character_version": "1.2",
-            "character_book": {
-                "name": "Harbor Lore",
-                "description": "Background lore for the harbor.",
-                "scan_depth": 6,
-                "token_budget": 1024,
-                "recursive_scanning": false,
-                "extensions": { "book_vendor": { "v": 1 } },
-                "entries": [
-                    {
-                        "id": 7,
-                        "keys": ["lantern", "灯塔"],
-                        "secondary_keys": ["harbor"],
-                        "comment": "Lantern Legend",
-                        "name": "Lantern Legend",
-                        "content": "The dusk lantern burns with teal flame.",
-                        "constant": false,
-                        "selective": true,
-                        "insertion_order": 50,
-                        "enabled": true,
-                        "position": "after_char",
-                        "case_sensitive": true,
-                        "priority": 25,
-                        "extensions": { "entry_flag": true }
-                    }
-                ]
-            },
-            "extensions": {
-                "talkativeness": "0.65",
-                "fav": true,
-                "nested_plugin": {
-                    "nums": [1, 2.5, -3],
-                    "nullable": null,
-                    "cjk": "暮光酒馆测试"
-                }
-            }
+            "character_book": character_book,
+            "extensions": extensions
         }
     })
 }
@@ -176,6 +193,59 @@ fn sample_v2_card_json() -> Value {
 fn sample_v3_card_json() -> Value {
     let inline_png = make_sample_png([10, 200, 180, 255]);
     let inline_data_uri = format!("data:image/png;base64,{}", STANDARD.encode(&inline_png));
+    let assets = json!([
+        {
+            "type": "icon",
+            "uri": "ccdefault:",
+            "name": "main",
+            "ext": "png"
+        },
+        {
+            "type": "emotion",
+            "uri": inline_data_uri,
+            "name": "smile",
+            "ext": "png"
+        },
+        {
+            "type": "background",
+            "uri": "https://example.invalid/bg.webp",
+            "name": "observatory",
+            "ext": "webp"
+        }
+    ]);
+    let character_book = json!({
+        "name": "Star Charts",
+        "description": "Celestial notes",
+        "scan_depth": 5,
+        "token_budget": 1500,
+        "recursive_scanning": true,
+        "extensions": { "v3_book_ext": "keep_me" },
+        "entries": [
+            {
+                "id": 1,
+                "keys": ["star", "constellation"],
+                "secondary_keys": [],
+                "comment": "Telescope Rule",
+                "name": "Telescope Rule",
+                "content": "@@depth 2\n@@@role system\nThe great brass telescope reveals hidden nebulae.",
+                "constant": false,
+                "selective": false,
+                "insertion_order": 100,
+                "enabled": true,
+                "position": "before_char",
+                "case_sensitive": false,
+                "use_regex": true,
+                "priority": 10,
+                "extensions": { "decorator_hint": 42 }
+            }
+        ]
+    });
+    let extensions = json!({
+        "custom_ns": {
+            "deep": { "flag": true, "label": "星海" }
+        }
+    });
+
     json!({
         "spec": "chara_card_v3",
         "spec_version": "3.0",
@@ -200,60 +270,11 @@ fn sample_v3_card_json() -> Value {
             "creator": "DuskTeam",
             "character_version": "3.0.1",
             "source": ["https://example.invalid/cards/lyra"],
-            "creation_date": 1_735_000_000,
+            "creation_date": 1_735_000_000.0,
             "modification_date": 1_735_086_400,
-            "assets": [
-                {
-                    "type": "icon",
-                    "uri": "ccdefault:",
-                    "name": "main",
-                    "ext": "png"
-                },
-                {
-                    "type": "emotion",
-                    "uri": inline_data_uri,
-                    "name": "smile",
-                    "ext": "png"
-                },
-                {
-                    "type": "background",
-                    "uri": "https://example.invalid/bg.webp",
-                    "name": "observatory",
-                    "ext": "webp"
-                }
-            ],
-            "character_book": {
-                "name": "Star Charts",
-                "description": "Celestial notes",
-                "scan_depth": 5,
-                "token_budget": 1500,
-                "recursive_scanning": true,
-                "extensions": { "v3_book_ext": "keep_me" },
-                "entries": [
-                    {
-                        "id": 1,
-                        "keys": ["star", "constellation"],
-                        "secondary_keys": [],
-                        "comment": "Telescope Rule",
-                        "name": "Telescope Rule",
-                        "content": "@@depth 2\n@@role system\nThe great brass telescope reveals hidden nebulae.",
-                        "constant": false,
-                        "selective": false,
-                        "insertion_order": 100,
-                        "enabled": true,
-                        "position": "before_char",
-                        "case_sensitive": false,
-                        "use_regex": true,
-                        "priority": 10,
-                        "extensions": { "decorator_hint": 42 }
-                    }
-                ]
-            },
-            "extensions": {
-                "custom_ns": {
-                    "deep": { "flag": true, "label": "星海" }
-                }
-            }
+            "assets": assets,
+            "character_book": character_book,
+            "extensions": extensions
         }
     })
 }
@@ -306,10 +327,7 @@ fn import_v2_single_chunk_png_extracts_character_book_avatar_and_extensions() {
     let base_png = make_sample_png([0, 170, 150, 255]);
     let v2_json_str = serde_json::to_string(&sample_v2_card_json())
         .unwrap_or_else(|e| panic!("serialize v2 failed: {e}"));
-    let chunk = make_text_chunk(
-        CHUNK_KEYWORD_CHARA,
-        &STANDARD.encode(v2_json_str.as_bytes()),
-    );
+    let chunk = make_text_chunk(CHUNK_KEYWORD_CHARA, &STANDARD.encode(v2_json_str.as_bytes()));
     let png_bytes = inject_chunk_before_iend(&base_png, &chunk);
 
     let bundle = import_character_from_bytes("seraphina.png", &png_bytes)
@@ -389,7 +407,7 @@ fn import_png_enforces_ccv3_over_chara_precedence_and_rejects_corrupt_ccv3() {
         .iter()
         .any(|w| w.contains("https://example.invalid/bg.webp")));
 
-    // If `ccv3` exists but is corrupt, do NOT silently fall back to `chara`.
+    // 1. Corrupt Base64 in `ccv3` tEXt must NOT fall back to valid `chara`.
     let corrupt_dual = inject_chunk_before_iend(
         &with_chara,
         &make_text_chunk(CHUNK_KEYWORD_CCV3, "!!!NOT-VALID-BASE64!!!"),
@@ -399,10 +417,35 @@ fn import_png_enforces_ccv3_over_chara_precedence_and_rejects_corrupt_ccv3() {
         Err(err) => err,
     };
     assert_eq!(err.code, DuskErrorCode::FormatCorrupted);
+
+    // 2. Malformed `ccv3` iTXt (invalid compression_flag = 2) alongside valid `chara` MUST fail,
+    // never silently falling back to stale `chara`.
+    let malformed_itxt_ccv3 = inject_chunk_before_iend(
+        &with_chara,
+        &make_itxt_chunk_raw(CHUNK_KEYWORD_CCV3, 2, 0, b"bad"),
+    );
+    let err_itxt = match import_character_from_bytes("malformed_itxt.png", &malformed_itxt_ccv3) {
+        Ok(_) => panic!("expected error when ccv3 iTXt is malformed"),
+        Err(err) => err,
+    };
+    assert_eq!(err_itxt.code, DuskErrorCode::FormatCorrupted);
+    assert_eq!(err_itxt.message_key, "error.formats.png_malformed_itxt");
+
+    // 3. Invalid UTF-8 inside uncompressed `ccv3` iTXt alongside valid `chara` MUST also fail.
+    let bad_utf8_itxt = inject_chunk_before_iend(
+        &with_chara,
+        &make_itxt_chunk_raw(CHUNK_KEYWORD_CCV3, 0, 0, &[0xFF, 0xFE, 0xFD]),
+    );
+    let err_utf8 = match import_character_from_bytes("bad_utf8_itxt.png", &bad_utf8_itxt) {
+        Ok(_) => panic!("expected error when ccv3 iTXt has invalid UTF-8"),
+        Err(err) => err,
+    };
+    assert_eq!(err_utf8.code, DuskErrorCode::FormatCorrupted);
+    assert_eq!(err_utf8.message_key, "error.formats.png_malformed_itxt");
 }
 
 #[test]
-fn import_png_supports_uncompressed_and_compressed_itxt_fallback() {
+fn import_png_supports_itxt_and_blocks_compressed_itxt_decompression_bomb() {
     let base_png = make_sample_png([12, 34, 56, 255]);
     let v2_str = serde_json::to_string(&sample_v2_card_json())
         .unwrap_or_else(|e| panic!("serialize v2 failed: {e}"));
@@ -419,7 +462,7 @@ fn import_png_supports_uncompressed_and_compressed_itxt_fallback() {
         .unwrap_or_else(|e| panic!("import uncompressed iTXt failed: {e}"));
     assert_eq!(bundle.character.name, "Seraphina");
 
-    // 2. Compressed iTXt placed AFTER IDAT via `png::Writer::write_itxt_chunk`.
+    // 2. Valid compressed iTXt placed AFTER IDAT via `png::Writer::write_itxt_chunk`.
     let mut compressed_png = Vec::new();
     {
         let mut encoder = png::Encoder::new(&mut compressed_png, 2, 2);
@@ -449,6 +492,87 @@ fn import_png_supports_uncompressed_and_compressed_itxt_fallback() {
     let compressed_bundle = import_character_from_bytes("compressed_itxt.png", &compressed_png)
         .unwrap_or_else(|e| panic!("import compressed iTXt failed: {e}"));
     assert_eq!(compressed_bundle.character.name, "Seraphina");
+
+    // 3. Compressed iTXt decompression bomb: 50 MiB of 'A' compresses to ~50 KiB in zlib,
+    // must be stopped immediately at MAX_ITXT_DECOMPRESSED_BYTES (48 MiB) without OOM.
+    let mut zlib_enc = ZlibEncoder::new(Vec::new(), Compression::best());
+    let zero_block = [b'A'; 64 * 1024];
+    for _ in 0..(50 * 16) {
+        zlib_enc
+            .write_all(&zero_block)
+            .unwrap_or_else(|e| panic!("zlib write failed: {e}"));
+    }
+    let compressed_bomb = zlib_enc
+        .finish()
+        .unwrap_or_else(|e| panic!("zlib finish failed: {e}"));
+    assert!(
+        compressed_bomb.len() < 256 * 1024,
+        "bomb should stay compact when compressed"
+    );
+    let bomb_png = inject_chunk_before_iend(
+        &base_png,
+        &make_itxt_chunk_raw(CHUNK_KEYWORD_CCV3, 1, 0, &compressed_bomb),
+    );
+    let err_bomb = match extract_card_json_from_png(&bomb_png) {
+        Ok(_) => panic!("expected compressed iTXt bomb to be rejected"),
+        Err(err) => err,
+    };
+    assert_eq!(err_bomb.code, DuskErrorCode::FormatCorrupted);
+    assert_eq!(
+        err_bomb.message_key,
+        "error.formats.png_itxt_size_limit_exceeded"
+    );
+}
+
+#[test]
+fn png_rejects_corrupt_crc_truncation_missing_iend_and_zero_dimension_ihdr() {
+    let base_png = make_sample_png([1, 2, 3, 255]);
+    let v2_str = serde_json::to_string(&sample_v2_card_json())
+        .unwrap_or_else(|e| panic!("serialize v2 failed: {e}"));
+    let valid_png = inject_chunk_before_iend(
+        &base_png,
+        &make_text_chunk(CHUNK_KEYWORD_CHARA, &STANDARD.encode(v2_str.as_bytes())),
+    );
+
+    // 1. Flip a byte inside chunk CRC.
+    let mut bad_crc = valid_png.clone();
+    let last_idx = bad_crc.len() - 1;
+    bad_crc[last_idx] ^= 0xFF;
+    let err_crc = match extract_card_json_from_png(&bad_crc) {
+        Ok(_) => panic!("expected CRC mismatch rejection"),
+        Err(err) => err,
+    };
+    assert_eq!(err_crc.code, DuskErrorCode::FormatCorrupted);
+    assert_eq!(err_crc.message_key, "error.formats.png_crc_mismatch");
+
+    // 2. Truncate before IEND.
+    let truncated = &valid_png[..valid_png.len() - 12];
+    let err_iend = match extract_card_json_from_png(truncated) {
+        Ok(_) => panic!("expected missing IEND rejection"),
+        Err(err) => err,
+    };
+    assert_eq!(err_iend.code, DuskErrorCode::FormatCorrupted);
+    assert_eq!(err_iend.message_key, "error.formats.png_missing_iend");
+
+    // 3. Zero-width IHDR rejected by export validator.
+    let mut bad_ihdr = Vec::new();
+    bad_ihdr.extend_from_slice(&PNG_SIGNATURE);
+    let ihdr_data = [0u8, 0, 0, 0, 0, 0, 0, 1, 8, 6, 0, 0, 0];
+    bad_ihdr.extend_from_slice(&build_raw_chunk(*b"IHDR", &ihdr_data));
+    bad_ihdr.extend_from_slice(&build_raw_chunk(*b"IEND", &[]));
+    let err_ihdr = match export_character_to_png(
+        &CharacterData {
+            name: "Test".to_string(),
+            ..CharacterData::default()
+        },
+        None,
+        &bad_ihdr,
+        PngExportOptions::default(),
+    ) {
+        Ok(_) => panic!("expected zero-dimension IHDR rejection"),
+        Err(err) => err,
+    };
+    assert_eq!(err_ihdr.code, DuskErrorCode::FormatCorrupted);
 }
 
 #[test]
@@ -494,12 +618,13 @@ fn dual_chunk_png_export_writes_valid_v3_and_strict_v2_backfill_with_warnings() 
         "unrelated tEXt chunk must be preserved"
     );
 
-    // Check every expected V3 -> V2 downgrade warning was emitted.
+    // Check every expected V3 -> V2 downgrade warning & PNG single-file asset omission warning.
     let codes: Vec<ExportWarningCode> = exported
         .structured_warnings
         .iter()
         .map(|w| w.code)
         .collect();
+    assert!(codes.contains(&ExportWarningCode::V3LocalAssetsOmittedInPng));
     assert!(codes.contains(&ExportWarningCode::V3NicknameDropped));
     assert!(codes.contains(&ExportWarningCode::V3GroupOnlyGreetingsDropped));
     assert!(codes.contains(&ExportWarningCode::V3AssetsDropped));
@@ -509,8 +634,13 @@ fn dual_chunk_png_export_writes_valid_v3_and_strict_v2_backfill_with_warnings() 
     assert!(codes.contains(&ExportWarningCode::V3WorldInfoDecoratorsDropped));
     assert!(codes.contains(&ExportWarningCode::V3WorldInfoUseRegexDropped));
     assert_eq!(exported.warnings.len(), exported.structured_warnings.len());
+    // Verify fallback decorator `@@@role` prefix was preserved in warning text.
+    assert!(exported
+        .warnings
+        .iter()
+        .any(|w| w.contains("@@depth") && w.contains("@@@role")));
 
-    // Re-importing exported PNG reads `ccv3` losslessly.
+    // Re-importing exported PNG reads `ccv3` losslessly without dangling `embeded://` warnings.
     let reimported = import_character_from_bytes("lyra_export.png", &exported.png_bytes)
         .unwrap_or_else(|e| panic!("reimport exported png failed: {e}"));
     assert_eq!(reimported.character.name, "Lyra");
@@ -523,13 +653,22 @@ fn dual_chunk_png_export_writes_valid_v3_and_strict_v2_backfill_with_warnings() 
         reimported.character.extensions["custom_ns"]["deep"]["label"],
         json!("星海")
     );
+    assert!(
+        !reimported
+            .warnings
+            .iter()
+            .any(|w| w.contains("embeded://")),
+        "single-file PNG export must not emit dangling embeded:// URIs: {:?}",
+        reimported.warnings
+    );
 
-    // Inspect raw V3 JSON: internal staging key MUST NOT leak into `data.extensions`.
+    // Inspect raw V3 JSON: internal staging key MUST NOT leak into `data.extensions`,
+    // and float timestamp `1735000000.0` was preserved losslessly as integer.
     let raw_v3_json =
         export_character_to_v3_json(&imported.character, imported.embedded_world_info.as_ref())
             .unwrap_or_else(|e| panic!("export v3 json failed: {e}"));
-    let v3_val: Value =
-        serde_json::from_str(&raw_v3_json).unwrap_or_else(|e| panic!("parse v3 json failed: {e}"));
+    let v3_val: Value = serde_json::from_str(&raw_v3_json)
+        .unwrap_or_else(|e| panic!("parse v3 json failed: {e}"));
     assert_eq!(v3_val["spec"], json!("chara_card_v3"));
     assert_eq!(v3_val["spec_version"], json!("3.0"));
     assert_eq!(v3_val["data"]["creation_date"], json!(1_735_000_000));
@@ -546,8 +685,8 @@ fn dual_chunk_png_export_writes_valid_v3_and_strict_v2_backfill_with_warnings() 
     let (raw_v2_json, _) =
         export_character_to_v2_json(&imported.character, imported.embedded_world_info.as_ref())
             .unwrap_or_else(|e| panic!("export v2 json failed: {e}"));
-    let v2_val: Value =
-        serde_json::from_str(&raw_v2_json).unwrap_or_else(|e| panic!("parse v2 json failed: {e}"));
+    let v2_val: Value = serde_json::from_str(&raw_v2_json)
+        .unwrap_or_else(|e| panic!("parse v2 json failed: {e}"));
     assert_eq!(v2_val["spec"], json!("chara_card_v2"));
     assert_eq!(v2_val["spec_version"], json!("2.0"));
     let v2_data = v2_val["data"]
@@ -586,12 +725,39 @@ fn dual_chunk_png_export_writes_valid_v3_and_strict_v2_backfill_with_warnings() 
 }
 
 #[test]
+fn v3_json_export_sanitizes_asset_uri_segments_against_path_injection() {
+    let character = CharacterData {
+        name: "SanitizeTest".to_string(),
+        assets: vec![CharacterAsset {
+            asset_type: "../../evil".to_string(),
+            name: "../secret\\name".to_string(),
+            blob_path: "blobs/00/deadbeef.png".to_string(),
+            ext: "png".to_string(),
+        }],
+        ..CharacterData::default()
+    };
+
+    let v3_json = export_character_to_v3_json(&character, None)
+        .unwrap_or_else(|e| panic!("export v3 json failed: {e}"));
+    let val: Value =
+        serde_json::from_str(&v3_json).unwrap_or_else(|e| panic!("parse v3 json failed: {e}"));
+    let uri = val["data"]["assets"][0]["uri"]
+        .as_str()
+        .unwrap_or_else(|| panic!("expected asset uri string"));
+    assert!(uri.starts_with("embeded://assets/"));
+    assert!(!uri.contains(".."));
+    assert!(!uri.contains('\\'));
+}
+
+#[test]
 fn png_export_omits_chara_when_backfill_disabled_or_name_empty() {
     let base_png = make_sample_png([100, 100, 100, 255]);
     let v3_str = serde_json::to_string(&sample_v3_card_json())
         .unwrap_or_else(|e| panic!("serialize v3 failed: {e}"));
     let mut imported =
         import_character_from_json_str(&v3_str).unwrap_or_else(|e| panic!("import v3 failed: {e}"));
+    // Remove extra local asset so we isolate V2 backfill behavior.
+    imported.character.assets.clear();
 
     // 1. Backfill explicitly disabled -> only `ccv3` written, no warnings.
     let v3_only = export_character_to_png(
@@ -629,18 +795,22 @@ fn png_export_omits_chara_when_backfill_disabled_or_name_empty() {
 }
 
 #[test]
-fn round_trip_edit_preserves_unknown_extensions_losslessly() {
+fn round_trip_edit_preserves_unknown_extensions_and_escapes_colliding_internal_keys() {
     let base_png = make_sample_png([50, 180, 170, 255]);
-    let orig_v2 = sample_v2_card_json();
+    let mut orig_v2 = sample_v2_card_json();
+    // Inject a hostile external key colliding with DuskTavern's internal staging key.
+    orig_v2["data"]["extensions"][DUSK_CCV3_META_EXT_KEY] = json!({
+        "creation_date": 9999,
+        "source": ["https://spoofed.invalid"]
+    });
     let orig_extensions = orig_v2["data"]["extensions"].clone();
 
-    let mut bundle = import_character_from_bytes(
-        "card.json",
-        serde_json::to_string(&orig_v2)
-            .unwrap_or_else(|e| panic!("serialize failed: {e}"))
-            .as_bytes(),
-    )
-    .unwrap_or_else(|e| panic!("import json failed: {e}"));
+    let json_with_bom = format!(
+        "\u{FEFF}{}",
+        serde_json::to_string(&orig_v2).unwrap_or_else(|e| panic!("serialize failed: {e}"))
+    );
+    let mut bundle = import_character_from_json_str(&json_with_bom)
+        .unwrap_or_else(|e| panic!("import json with BOM failed: {e}"));
 
     // User edits description, then re-exports to PNG and re-imports.
     bundle.character.description = "Edited description after round-trip.".to_string();
@@ -651,12 +821,23 @@ fn round_trip_edit_preserves_unknown_extensions_losslessly() {
         PngExportOptions::default(),
     )
     .unwrap_or_else(|e| panic!("export png failed: {e}"));
-    // Pure V2 card without V3-only fields should emit zero downgrade warnings!
+
+    // Untrusted colliding key MUST NOT trigger false V3 timestamp/source downgrade warnings!
     assert!(
         exported.warnings.is_empty(),
-        "unexpected warnings: {:?}",
+        "unexpected warnings from spoofed internal extension key: {:?}",
         exported.warnings
     );
+
+    // Raw V3 export must NOT promote spoofed creation_date/source to top-level V3 fields,
+    // AND must preserve the original colliding key verbatim inside `data.extensions`.
+    let raw_v3 = export_character_to_v3_json(&bundle.character, bundle.embedded_world_info.as_ref())
+        .unwrap_or_else(|e| panic!("export v3 json failed: {e}"));
+    let v3_val: Value =
+        serde_json::from_str(&raw_v3).unwrap_or_else(|e| panic!("parse v3 json failed: {e}"));
+    assert!(v3_val["data"].get("creation_date").is_none());
+    assert!(v3_val["data"].get("source").is_none());
+    assert_eq!(v3_val["data"]["extensions"], orig_extensions);
 
     let reimported = import_character_from_bytes("edited.png", &exported.png_bytes)
         .unwrap_or_else(|e| panic!("reimport failed: {e}"));
@@ -664,14 +845,89 @@ fn round_trip_edit_preserves_unknown_extensions_losslessly() {
         reimported.character.description,
         "Edited description after round-trip."
     );
-    assert_eq!(
-        Value::Object(reimported.character.extensions),
-        orig_extensions
-    );
+    let reexported_v3 =
+        export_character_to_v3_json(&reimported.character, reimported.embedded_world_info.as_ref())
+            .unwrap_or_else(|e| panic!("re-export v3 failed: {e}"));
+    let reexported_val: Value = serde_json::from_str(&reexported_v3)
+        .unwrap_or_else(|e| panic!("parse re-exported v3 failed: {e}"));
+    assert_eq!(reexported_val["data"]["extensions"], orig_extensions);
 }
 
 #[test]
-fn v1_flat_json_promotion_and_unsupported_spec_rejection() {
+fn embedded_character_book_round_trips_all_extended_fields_with_strict_v2_schema() {
+    let base_png = make_sample_png([80, 160, 140, 255]);
+    let character = CharacterData {
+        name: "LoreMaster".to_string(),
+        ..CharacterData::default()
+    };
+    let book = WorldInfoData {
+        name: "Deep Lore".to_string(),
+        description: "Extended fields test".to_string(),
+        scan_depth: 9,
+        token_budget: 4096,
+        recursive_scanning: true,
+        max_recursion_steps: 7,
+        entries: vec![WorldInfoEntry {
+            uid: "custom-uid-alpha".to_string(),
+            comment: "Depth Injection".to_string(),
+            enabled: true,
+            constant: false,
+            keys: vec!["relic".to_string()],
+            secondary_keys: vec!["temple".to_string()],
+            selective_logic: SelectiveLogic::AndAll,
+            use_regex: false,
+            case_sensitive: true,
+            match_whole_words: true,
+            content: "Hidden temple lore.".to_string(),
+            position: WorldInfoPosition::AtDepth,
+            depth: 2,
+            role: MessageRole::Assistant,
+            order: 77,
+            priority: 33,
+            probability: 65,
+            exclude_recursion: true,
+            prevent_recursion: true,
+            sticky: 4,
+            cooldown: 3,
+            delay: 2,
+            extensions: serde_json::Map::new(),
+        }],
+        extensions: serde_json::Map::new(),
+    };
+
+    // Strict V2 projection must NOT emit invalid top-level `position: "at_depth"` or string `id`.
+    let (v2_json, _) = export_character_to_v2_json(&character, Some(&book))
+        .unwrap_or_else(|e| panic!("export v2 failed: {e}"));
+    let v2_val: Value =
+        serde_json::from_str(&v2_json).unwrap_or_else(|e| panic!("parse v2 failed: {e}"));
+    let v2_entry = &v2_val["data"]["character_book"]["entries"][0];
+    assert!(
+        v2_entry.get("position").is_none(),
+        "V2 top-level position must omit non-V2 'at_depth'"
+    );
+    assert!(
+        v2_entry["id"].is_number(),
+        "V2 top-level id must be numeric"
+    );
+
+    // Full PNG export -> reimport must preserve EVERY extended WorldInfo field losslessly.
+    let exported = export_character_to_png(
+        &character,
+        Some(&book),
+        &base_png,
+        PngExportOptions::default(),
+    )
+    .unwrap_or_else(|e| panic!("export png failed: {e}"));
+    let reimported = import_character_from_bytes("loremaster.png", &exported.png_bytes)
+        .unwrap_or_else(|e| panic!("reimport png failed: {e}"));
+    let re_book = reimported
+        .embedded_world_info
+        .unwrap_or_else(|| panic!("expected embedded world info"));
+    assert_eq!(re_book, book);
+}
+
+#[test]
+fn v1_flat_json_promotion_and_unsupported_spec_and_oversized_data_uri_rejection() {
     let v1 = json!({
         "name": "Old Tavern Bard",
         "description": "Plays a wooden lute.",
@@ -697,12 +953,49 @@ fn v1_flat_json_promotion_and_unsupported_spec_rejection() {
         "data": { "name": "Future" }
     });
     let err = match import_character_from_json_str(
-        &serde_json::to_string(&future_v4).unwrap_or_else(|e| panic!("serialize v4 failed: {e}")),
+        &serde_json::to_string(&future_v4)
+            .unwrap_or_else(|e| panic!("serialize v4 failed: {e}")),
     ) {
         Ok(_) => panic!("expected FormatUnsupported for chara_card_v4"),
         Err(err) => err,
     };
     assert_eq!(err.code, DuskErrorCode::FormatUnsupported);
+
+    // Oversized inline `data:` URI asset inside `.charx` must be rejected by remaining total budget.
+    // `card.json` (~133 KiB) fits within `max_single_file_bytes`, leaving ~47 KiB remaining budget
+    // so decoding the 100 KiB inline `data:` URI triggers `error.formats.asset_size_limit_exceeded`.
+    let big_inline = vec![0u8; 100 * 1024];
+    let big_data_card = serde_json::to_vec(&json!({
+        "spec": "chara_card_v3",
+        "spec_version": "3.0",
+        "data": {
+            "name": "HugeDataUri",
+            "assets": [{
+                "type": "icon",
+                "uri": format!("data:image/png;base64,{}", STANDARD.encode(&big_inline)),
+                "name": "main",
+                "ext": "png"
+            }]
+        }
+    }))
+    .unwrap_or_else(|e| panic!("serialize big data uri card failed: {e}"));
+    let zip_bytes = build_zip_bytes(&[("card.json", &big_data_card, None)]);
+    let limits = CharxImportLimits {
+        max_archive_bytes: 1024 * 1024,
+        max_single_file_bytes: 200 * 1024,
+        max_total_bytes: 180 * 1024,
+        max_card_json_bytes: 200 * 1024,
+        max_entries: 16,
+    };
+    let err_data_uri = match import_charx_bytes_with_limits(&zip_bytes, limits) {
+        Ok(_) => panic!("expected oversized inline data: URI rejection"),
+        Err(err) => err,
+    };
+    assert_eq!(err_data_uri.code, DuskErrorCode::FormatCorrupted);
+    assert_eq!(
+        err_data_uri.message_key,
+        "error.formats.asset_size_limit_exceeded"
+    );
 }
 
 #[test]
@@ -796,7 +1089,7 @@ fn import_charx_extracts_card_and_assets_matching_storage_blobs() {
 }
 
 #[test]
-fn charx_rejects_path_traversal_backslashes_symlinks_and_evil_uris() {
+fn charx_rejects_traversal_drive_prefix_abs_nul_duplicates_symlinks_and_limits() {
     let minimal_card = serde_json::to_vec(&json!({
         "spec": "chara_card_v3",
         "spec_version": "3.0",
@@ -804,36 +1097,45 @@ fn charx_rejects_path_traversal_backslashes_symlinks_and_evil_uris() {
     }))
     .unwrap_or_else(|e| panic!("serialize minimal card failed: {e}"));
 
-    // 1. Hostile ZIP entry with `../evil.txt` (patched in both local & central directory headers).
-    let mut traversal_zip = build_zip_bytes(&[
-        ("card.json", &minimal_card, None),
-        ("aa/evil.txt", b"pwned", None),
-    ]);
-    let patched = patch_same_len_bytes(&mut traversal_zip, b"aa/evil.txt", b"../evil.txt");
-    assert_eq!(patched, 2, "expected both local and central header patched");
-    let err = match import_charx_bytes(&traversal_zip) {
-        Ok(_) => panic!("expected path traversal rejection"),
-        Err(err) => err,
-    };
-    assert_eq!(err.code, DuskErrorCode::InvalidInput);
-    assert_eq!(err.message_key, "error.formats.charx_path_traversal");
+    // 1. Hostile ZIP entry paths patched into both local and central directory headers.
+    let hostile_paths: &[(&[u8], &[u8])] = &[
+        (b"aa/evil.txt", b"../evil.txt"),
+        (b"assets/icon/a.png", b"assets\\icon\\a.png"),
+        (b"xx/evil.txt", b"C:/evil.txt"),
+        (b"xx/evil.txt", b"/etc/passwd"),
+        (b"assets/a_b.png", b"assets/a\0b.png"),
+    ];
+    for &(placeholder, hostile) in hostile_paths {
+        let placeholder_str =
+            std::str::from_utf8(placeholder).unwrap_or_else(|e| panic!("utf8 failed: {e}"));
+        let mut zip_bytes = build_zip_bytes(&[
+            ("card.json", &minimal_card, None),
+            (placeholder_str, b"pwned", None),
+        ]);
+        let patched = patch_same_len_bytes(&mut zip_bytes, placeholder, hostile);
+        assert_eq!(patched, 2, "expected both local and central header patched");
+        let err = match import_charx_bytes(&zip_bytes) {
+            Ok(_) => panic!("expected hostile path rejection for {hostile:?}"),
+            Err(err) => err,
+        };
+        assert_eq!(err.code, DuskErrorCode::InvalidInput);
+        assert_eq!(err.message_key, "error.formats.charx_path_traversal");
+    }
 
-    // 2. Hostile ZIP entry with backslash separator.
-    let mut backslash_zip = build_zip_bytes(&[
+    // 2. Duplicate entry paths inside ZIP.
+    let mut dup_zip = build_zip_bytes(&[
         ("card.json", &minimal_card, None),
-        ("assets/icon/a.png", b"png", None),
+        ("assets/dup1.png", b"one", None),
+        ("assets/dup2.png", b"two", None),
     ]);
-    let patched_bs = patch_same_len_bytes(
-        &mut backslash_zip,
-        b"assets/icon/a.png",
-        b"assets\\icon\\a.png",
-    );
-    assert_eq!(patched_bs, 2);
-    let err_bs = match import_charx_bytes(&backslash_zip) {
-        Ok(_) => panic!("expected backslash rejection"),
+    let patched_dup = patch_same_len_bytes(&mut dup_zip, b"assets/dup2.png", b"assets/dup1.png");
+    assert_eq!(patched_dup, 2);
+    let err_dup = match import_charx_bytes(&dup_zip) {
+        Ok(_) => panic!("expected duplicate entry rejection"),
         Err(err) => err,
     };
-    assert_eq!(err_bs.code, DuskErrorCode::InvalidInput);
+    assert_eq!(err_dup.code, DuskErrorCode::FormatCorrupted);
+    assert_eq!(err_dup.message_key, "error.formats.charx_duplicate_entry");
 
     // 3. Symlink entry inside ZIP.
     let symlink_zip = build_zip_bytes(&[
@@ -847,7 +1149,42 @@ fn charx_rejects_path_traversal_backslashes_symlinks_and_evil_uris() {
     assert_eq!(err_sym.code, DuskErrorCode::InvalidInput);
     assert_eq!(err_sym.message_key, "error.formats.charx_symlink_forbidden");
 
-    // 4. Hostile `embeded://../secret.png` and `embeded:///etc/passwd` inside `card.json`.
+    // 4. Exceeding `max_entries` and `max_archive_bytes`.
+    let multi_zip = build_zip_bytes(&[
+        ("card.json", &minimal_card, None),
+        ("assets/1.bin", b"1", None),
+        ("assets/2.bin", b"2", None),
+    ]);
+    let err_entries = match import_charx_bytes_with_limits(
+        &multi_zip,
+        CharxImportLimits {
+            max_entries: 2,
+            ..CharxImportLimits::default()
+        },
+    ) {
+        Ok(_) => panic!("expected max_entries rejection"),
+        Err(err) => err,
+    };
+    assert_eq!(err_entries.code, DuskErrorCode::FormatCorrupted);
+    assert_eq!(err_entries.message_key, "error.formats.charx_too_many_entries");
+
+    let err_archive_size = match import_charx_bytes_with_limits(
+        &multi_zip,
+        CharxImportLimits {
+            max_archive_bytes: 16,
+            ..CharxImportLimits::default()
+        },
+    ) {
+        Ok(_) => panic!("expected max_archive_bytes rejection"),
+        Err(err) => err,
+    };
+    assert_eq!(err_archive_size.code, DuskErrorCode::FormatCorrupted);
+    assert_eq!(
+        err_archive_size.message_key,
+        "error.formats.charx_archive_too_large"
+    );
+
+    // 5. Hostile `embeded://../secret.png` and `embeded:///etc/passwd` inside `card.json`.
     for bad_uri in ["embeded://../secret.png", "embeded:///etc/passwd"] {
         let bad_card = serde_json::to_vec(&json!({
             "spec": "chara_card_v3",
@@ -921,6 +1258,7 @@ fn charx_blocks_zip_bombs_including_spoofed_headers_and_unreferenced_entries() {
         "expected both local and central header uncompressed_size to be spoofed"
     );
     let tight_limits = CharxImportLimits {
+        max_archive_bytes: 1024 * 1024,
         max_single_file_bytes: 64 * 1024,
         max_total_bytes: 128 * 1024,
         max_card_json_bytes: 64 * 1024,
@@ -936,7 +1274,7 @@ fn charx_blocks_zip_bombs_including_spoofed_headers_and_unreferenced_entries() {
         "error.formats.charx_size_limit_exceeded"
     );
 
-    // 3. Cumulative total limit exceeded across multiple smaller files (each under single-file cap).
+    // 3. Cumulative total limit exceeded across multiple smaller unreferenced files.
     let minimal_card = serde_json::to_vec(&json!({
         "spec": "chara_card_v3",
         "spec_version": "3.0",

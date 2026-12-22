@@ -1,16 +1,21 @@
 //! Clean-room PNG `tEXt` / `iTXt` chunk reader and lossless chunk-level writer.
 //!
 //! Aligned with RFC 2083 (PNG Specification) and `docs/ST_COMPAT_SPEC.md` §2.1:
-//! - Scans all chunks from `IHDR` to `IEND` (handles metadata placed either before or after `IDAT`).
-//! - Enforces `ccv3` > `chara` precedence (`tEXt` preferred, `iTXt` fallback, including compressed `iTXt`).
+//! - Scans all chunks from `IHDR` to `IEND` (handles metadata placed either before or after `IDAT`)
+//!   with chunk count and CRC-32 guards, without decoding image pixels.
+//! - Enforces `ccv3` > `chara` precedence (`tEXt` preferred, `iTXt` fallback) and never silently
+//!   falls back to `chara` when a `ccv3` chunk (including a malformed `iTXt`) is present.
+//! - Decompresses compressed `iTXt` payloads strictly through a bounded streaming zlib reader
+//!   (`flate2::read::ZlibDecoder::take(limit + 1)`) to block decompression bombs without OOM.
 //! - On export, validates the source PNG, strips all pre-existing `ccv3`/`chara` text chunks to
 //!   avoid stacking duplicate chunks, and preserves original image pixels and ancillary metadata
 //!   byte-for-byte without re-encoding `IDAT`.
 
-use std::io::Cursor;
+use std::io::{Cursor, Read};
 
 use base64::engine::general_purpose::{STANDARD, STANDARD_NO_PAD};
 use base64::Engine;
+use flate2::read::ZlibDecoder;
 
 use crate::domain::{DuskError, DuskErrorCode};
 use crate::formats::{MAX_JSON_INPUT_BYTES, MAX_PNG_INPUT_BYTES};
@@ -24,8 +29,12 @@ pub const CHUNK_KEYWORD_CCV3: &str = "ccv3";
 /// PNG `tEXt`/`iTXt` keyword for Character Card V2 (and legacy V1) payloads.
 pub const CHUNK_KEYWORD_CHARA: &str = "chara";
 
-/// Maximum uncompressed pixel buffer allowed when falling back to `png::Decoder` for compressed `iTXt`.
-const MAX_COMPRESSED_ITXT_DECODE_BYTES: usize = 64 * 1024 * 1024;
+/// Maximum number of chunks permitted in a single PNG stream (prevents dummy-chunk flood OOM).
+pub const MAX_PNG_CHUNKS: usize = 65_536;
+
+/// Maximum uncompressed UTF-8 text size allowed from a compressed `iTXt` chunk (48 MiB,
+/// comfortably accommodating Base64-encoded 32 MiB JSON while blocking zlib bombs).
+pub const MAX_ITXT_DECOMPRESSED_BYTES: usize = 48 * 1024 * 1024;
 
 /// Maximum PNG chunk data length permitted by RFC 2083 (`2^31 - 1`).
 const MAX_PNG_CHUNK_LEN: usize = i32::MAX as usize;
@@ -42,21 +51,22 @@ pub struct ExtractedPngCardPayload {
 }
 
 #[derive(Debug, Clone)]
-enum TextCandidate {
+enum TextCandidate<'a> {
     Plain(String),
-    CompressedItxt { exact_keyword: String },
+    CompressedItxt(&'a [u8]),
+    Malformed(&'static str),
 }
 
 #[derive(Debug, Default)]
-struct KeywordSlots {
+struct KeywordSlots<'a> {
     text_exact: Option<String>,
     text_icase: Option<String>,
-    itxt_exact: Option<TextCandidate>,
-    itxt_icase: Option<TextCandidate>,
+    itxt_exact: Option<TextCandidate<'a>>,
+    itxt_icase: Option<TextCandidate<'a>>,
 }
 
-impl KeywordSlots {
-    fn pick(&self) -> Option<(TextCandidate, bool)> {
+impl<'a> KeywordSlots<'a> {
+    fn pick(&self) -> Option<(TextCandidate<'a>, bool)> {
         if let Some(val) = &self.text_exact {
             return Some((TextCandidate::Plain(val.clone()), false));
         }
@@ -114,10 +124,7 @@ fn parse_raw_png_chunks(png_bytes: &[u8]) -> Result<Vec<RawPngChunk<'_>>, DuskEr
         return Err(DuskError::new(
             DuskErrorCode::FormatCorrupted,
             "error.formats.png_too_large",
-            format!(
-                "PNG input exceeds maximum size of {} bytes",
-                MAX_PNG_INPUT_BYTES
-            ),
+            format!("PNG input exceeds maximum size of {MAX_PNG_INPUT_BYTES} bytes"),
             false,
         ));
     }
@@ -136,6 +143,15 @@ fn parse_raw_png_chunks(png_bytes: &[u8]) -> Result<Vec<RawPngChunk<'_>>, DuskEr
     let mut saw_iend = false;
 
     while pos < png_bytes.len() {
+        if chunks.len() >= MAX_PNG_CHUNKS {
+            return Err(DuskError::new(
+                DuskErrorCode::FormatCorrupted,
+                "error.formats.png_too_many_chunks",
+                format!("PNG chunk count exceeds maximum limit of {MAX_PNG_CHUNKS}"),
+                false,
+            ));
+        }
+
         let header_end = pos.checked_add(8).ok_or_else(|| {
             DuskError::new(
                 DuskErrorCode::FormatCorrupted,
@@ -276,34 +292,58 @@ fn parse_text_chunk(data: &[u8]) -> Option<(String, String)> {
     Some((keyword, text))
 }
 
-enum ParsedItxt {
-    Uncompressed { keyword: String, text: String },
-    Compressed { keyword: String },
-    Malformed,
+enum ParsedItxt<'a> {
+    Uncompressed {
+        keyword: String,
+        text: String,
+    },
+    Compressed {
+        keyword: String,
+        compressed_bytes: &'a [u8],
+    },
+    Malformed {
+        keyword: Option<String>,
+        reason: &'static str,
+    },
 }
 
-fn parse_itxt_chunk(data: &[u8]) -> ParsedItxt {
+fn parse_itxt_chunk(data: &[u8]) -> ParsedItxt<'_> {
     let Some(nul_pos) = data.iter().position(|&b| b == 0) else {
-        return ParsedItxt::Malformed;
+        return ParsedItxt::Malformed {
+            keyword: None,
+            reason: "iTXt chunk is missing keyword NUL terminator",
+        };
     };
     if nul_pos == 0 || nul_pos > 79 {
-        return ParsedItxt::Malformed;
+        return ParsedItxt::Malformed {
+            keyword: None,
+            reason: "iTXt chunk keyword length is outside 1..=79 bytes",
+        };
     }
     let keyword = latin1_to_string(&data[..nul_pos]);
     let rest = &data[nul_pos + 1..];
     if rest.len() < 2 {
-        return ParsedItxt::Malformed;
+        return ParsedItxt::Malformed {
+            keyword: Some(keyword),
+            reason: "iTXt chunk is missing compression flag/method bytes",
+        };
     }
     let compression_flag = rest[0];
     let compression_method = rest[1];
     let after_flags = &rest[2..];
 
     let Some(lang_nul) = after_flags.iter().position(|&b| b == 0) else {
-        return ParsedItxt::Malformed;
+        return ParsedItxt::Malformed {
+            keyword: Some(keyword),
+            reason: "iTXt chunk is missing language tag NUL terminator",
+        };
     };
     let after_lang = &after_flags[lang_nul + 1..];
     let Some(trans_nul) = after_lang.iter().position(|&b| b == 0) else {
-        return ParsedItxt::Malformed;
+        return ParsedItxt::Malformed {
+            keyword: Some(keyword),
+            reason: "iTXt chunk is missing translated keyword NUL terminator",
+        };
     };
     let text_bytes = &after_lang[trans_nul + 1..];
 
@@ -313,10 +353,19 @@ fn parse_itxt_chunk(data: &[u8]) -> ParsedItxt {
                 keyword,
                 text: text.to_string(),
             },
-            Err(_) => ParsedItxt::Malformed,
+            Err(_) => ParsedItxt::Malformed {
+                keyword: Some(keyword),
+                reason: "uncompressed iTXt payload is not valid UTF-8",
+            },
         },
-        (1, 0) => ParsedItxt::Compressed { keyword },
-        _ => ParsedItxt::Malformed,
+        (1, 0) => ParsedItxt::Compressed {
+            keyword,
+            compressed_bytes: text_bytes,
+        },
+        _ => ParsedItxt::Malformed {
+            keyword: Some(keyword),
+            reason: "iTXt chunk has unsupported compression flag or method",
+        },
     }
 }
 
@@ -331,76 +380,52 @@ fn extract_text_keyword(chunk_type: &[u8; 4], data: &[u8]) -> Option<String> {
     Some(latin1_to_string(&data[..nul_pos]))
 }
 
-fn read_compressed_itxt_via_decoder(
-    png_bytes: &[u8],
-    exact_keyword: &str,
+/// Decompresses a zlib-compressed `iTXt` text payload using a strict streaming byte bound
+/// (`Read::take(limit + 1)`) so decompression bombs are rejected without OOM.
+fn decompress_itxt_bounded(
+    chunk_keyword: &str,
+    compressed_bytes: &[u8],
+    max_bytes: usize,
 ) -> Result<String, DuskError> {
-    let limits = png::Limits {
-        bytes: MAX_COMPRESSED_ITXT_DECODE_BYTES,
-    };
-    let decoder = png::Decoder::new_with_limits(Cursor::new(png_bytes), limits);
-    let mut reader = decoder.read_info().map_err(|err| {
-        DuskError::new(
-            DuskErrorCode::FormatCorrupted,
-            "error.formats.png_decode_failed",
-            format!("failed to decode PNG metadata: {err}"),
-            false,
-        )
-    })?;
+    let decoder = ZlibDecoder::new(compressed_bytes);
+    let take_limit = (max_bytes as u64).saturating_add(1);
+    let mut limited = decoder.take(take_limit);
+    let mut out = Vec::new();
+    let mut buf = [0u8; 8192];
 
-    if let Some(found) = find_itxt_in_info(reader.info(), exact_keyword)? {
-        return Ok(found);
+    loop {
+        let n = limited.read(&mut buf).map_err(|err| {
+            DuskError::new(
+                DuskErrorCode::FormatCorrupted,
+                "error.formats.png_itxt_decompress_failed",
+                format!("failed to decompress iTXt chunk '{chunk_keyword}': {err}"),
+                false,
+            )
+        })?;
+        if n == 0 {
+            break;
+        }
+        out.extend_from_slice(&buf[..n]);
+        if out.len() > max_bytes {
+            return Err(DuskError::new(
+                DuskErrorCode::FormatCorrupted,
+                "error.formats.png_itxt_size_limit_exceeded",
+                format!(
+                    "compressed iTXt chunk '{chunk_keyword}' exceeded maximum decompressed size of {max_bytes} bytes"
+                ),
+                false,
+            ));
+        }
     }
 
-    let output_size = reader.output_buffer_size();
-    if output_size > MAX_COMPRESSED_ITXT_DECODE_BYTES {
-        return Err(DuskError::new(
-            DuskErrorCode::FormatCorrupted,
-            "error.formats.png_too_large",
-            "PNG decoded frame exceeds safe buffer limit while reading compressed iTXt",
-            false,
-        ));
-    }
-
-    let mut frame_buf = vec![0u8; output_size];
-    let _ = reader.next_frame(&mut frame_buf).map_err(|err| {
+    String::from_utf8(out).map_err(|err| {
         DuskError::new(
             DuskErrorCode::FormatCorrupted,
-            "error.formats.png_decode_failed",
-            format!("failed to decode PNG image frames for trailing iTXt: {err}"),
-            false,
-        )
-    })?;
-    let _ = reader.finish();
-
-    find_itxt_in_info(reader.info(), exact_keyword)?.ok_or_else(|| {
-        DuskError::new(
-            DuskErrorCode::FormatCorrupted,
-            "error.formats.png_itxt_decode_failed",
-            format!("compressed iTXt chunk '{exact_keyword}' could not be extracted"),
+            "error.formats.png_invalid_utf8",
+            format!("decompressed iTXt chunk '{chunk_keyword}' is not valid UTF-8: {err}"),
             false,
         )
     })
-}
-
-fn find_itxt_in_info(
-    info: &png::Info<'_>,
-    exact_keyword: &str,
-) -> Result<Option<String>, DuskError> {
-    for chunk in &info.utf8_text {
-        if chunk.keyword == exact_keyword {
-            let text = chunk.get_text().map_err(|err| {
-                DuskError::new(
-                    DuskErrorCode::FormatCorrupted,
-                    "error.formats.png_itxt_decompress_failed",
-                    format!("failed to decompress iTXt chunk '{exact_keyword}': {err}"),
-                    false,
-                )
-            })?;
-            return Ok(Some(text));
-        }
-    }
-    Ok(None)
 }
 
 fn decode_card_base64_payload(chunk_keyword: &str, raw_b64: &str) -> Result<String, DuskError> {
@@ -417,8 +442,13 @@ fn decode_card_base64_payload(chunk_keyword: &str, raw_b64: &str) -> Result<Stri
         ));
     }
 
-    // Quick upper-bound check before allocating decoded bytes (3 bytes per 4 base64 chars).
-    let estimated_bytes = (cleaned.len() / 4).saturating_mul(3).saturating_add(3);
+    // Exact upper-bound estimate before decoding (every 4 non-pad Base64 chars encode <= 3 bytes).
+    let unpadded = cleaned.trim_end_matches('=');
+    let estimated_bytes = unpadded
+        .len()
+        .saturating_mul(3)
+        .checked_div(4)
+        .unwrap_or(usize::MAX);
     if estimated_bytes > MAX_JSON_INPUT_BYTES {
         return Err(DuskError::new(
             DuskErrorCode::FormatCorrupted,
@@ -432,7 +462,7 @@ fn decode_card_base64_payload(chunk_keyword: &str, raw_b64: &str) -> Result<Stri
 
     let decoded_bytes = STANDARD
         .decode(cleaned.as_bytes())
-        .or_else(|_| STANDARD_NO_PAD.decode(cleaned.trim_end_matches('=').as_bytes()))
+        .or_else(|_| STANDARD_NO_PAD.decode(unpadded.as_bytes()))
         .map_err(|err| {
             DuskError::new(
                 DuskErrorCode::FormatCorrupted,
@@ -466,14 +496,31 @@ fn decode_card_base64_payload(chunk_keyword: &str, raw_b64: &str) -> Result<Stri
     })
 }
 
+fn record_itxt_candidate<'a>(
+    keyword: &str,
+    cand: TextCandidate<'a>,
+    ccv3_slots: &mut KeywordSlots<'a>,
+    chara_slots: &mut KeywordSlots<'a>,
+) {
+    if keyword == CHUNK_KEYWORD_CCV3 {
+        ccv3_slots.itxt_exact.get_or_insert(cand);
+    } else if keyword.eq_ignore_ascii_case(CHUNK_KEYWORD_CCV3) {
+        ccv3_slots.itxt_icase.get_or_insert(cand);
+    } else if keyword == CHUNK_KEYWORD_CHARA {
+        chara_slots.itxt_exact.get_or_insert(cand);
+    } else if keyword.eq_ignore_ascii_case(CHUNK_KEYWORD_CHARA) {
+        chara_slots.itxt_icase.get_or_insert(cand);
+    }
+}
+
 /// Extracts and Base64-decodes the character card JSON embedded in a PNG.
 ///
 /// Precedence strictly follows `docs/ST_COMPAT_SPEC.md` §2.1:
 /// 1. `ccv3` (`tEXt` preferred over `iTXt`)
 /// 2. `chara` (`tEXt` preferred over `iTXt`)
 ///
-/// If a `ccv3` chunk exists but is malformed, an error is returned rather than silently falling
-/// back to an older `chara` chunk.
+/// If a `ccv3` chunk exists (including a malformed or over-limit `iTXt`), an error is returned
+/// rather than silently falling back to an older `chara` chunk.
 pub fn extract_card_json_from_png(png_bytes: &[u8]) -> Result<ExtractedPngCardPayload, DuskError> {
     let chunks = parse_raw_png_chunks(png_bytes)?;
 
@@ -497,39 +544,36 @@ pub fn extract_card_json_from_png(png_bytes: &[u8]) -> Result<ExtractedPngCardPa
             }
             b"iTXt" => match parse_itxt_chunk(chunk.data) {
                 ParsedItxt::Uncompressed { keyword, text } => {
-                    if keyword == CHUNK_KEYWORD_CCV3 {
-                        ccv3_slots
-                            .itxt_exact
-                            .get_or_insert(TextCandidate::Plain(text));
-                    } else if keyword.eq_ignore_ascii_case(CHUNK_KEYWORD_CCV3) {
-                        ccv3_slots
-                            .itxt_icase
-                            .get_or_insert(TextCandidate::Plain(text));
-                    } else if keyword == CHUNK_KEYWORD_CHARA {
-                        chara_slots
-                            .itxt_exact
-                            .get_or_insert(TextCandidate::Plain(text));
-                    } else if keyword.eq_ignore_ascii_case(CHUNK_KEYWORD_CHARA) {
-                        chara_slots
-                            .itxt_icase
-                            .get_or_insert(TextCandidate::Plain(text));
-                    }
+                    record_itxt_candidate(
+                        &keyword,
+                        TextCandidate::Plain(text),
+                        &mut ccv3_slots,
+                        &mut chara_slots,
+                    );
                 }
-                ParsedItxt::Compressed { keyword } => {
-                    let cand = TextCandidate::CompressedItxt {
-                        exact_keyword: keyword.clone(),
-                    };
-                    if keyword == CHUNK_KEYWORD_CCV3 {
-                        ccv3_slots.itxt_exact.get_or_insert(cand);
-                    } else if keyword.eq_ignore_ascii_case(CHUNK_KEYWORD_CCV3) {
-                        ccv3_slots.itxt_icase.get_or_insert(cand);
-                    } else if keyword == CHUNK_KEYWORD_CHARA {
-                        chara_slots.itxt_exact.get_or_insert(cand);
-                    } else if keyword.eq_ignore_ascii_case(CHUNK_KEYWORD_CHARA) {
-                        chara_slots.itxt_icase.get_or_insert(cand);
-                    }
+                ParsedItxt::Compressed {
+                    keyword,
+                    compressed_bytes,
+                } => {
+                    record_itxt_candidate(
+                        &keyword,
+                        TextCandidate::CompressedItxt(compressed_bytes),
+                        &mut ccv3_slots,
+                        &mut chara_slots,
+                    );
                 }
-                ParsedItxt::Malformed => {}
+                ParsedItxt::Malformed {
+                    keyword: Some(keyword),
+                    reason,
+                } => {
+                    record_itxt_candidate(
+                        &keyword,
+                        TextCandidate::Malformed(reason),
+                        &mut ccv3_slots,
+                        &mut chara_slots,
+                    );
+                }
+                ParsedItxt::Malformed { keyword: None, .. } => {}
             },
             _ => {}
         }
@@ -550,8 +594,16 @@ pub fn extract_card_json_from_png(png_bytes: &[u8]) -> Result<ExtractedPngCardPa
 
     let raw_b64 = match candidate {
         TextCandidate::Plain(text) => text,
-        TextCandidate::CompressedItxt { exact_keyword } => {
-            read_compressed_itxt_via_decoder(png_bytes, &exact_keyword)?
+        TextCandidate::CompressedItxt(compressed_bytes) => {
+            decompress_itxt_bounded(canonical_keyword, compressed_bytes, MAX_ITXT_DECOMPRESSED_BYTES)?
+        }
+        TextCandidate::Malformed(reason) => {
+            return Err(DuskError::new(
+                DuskErrorCode::FormatCorrupted,
+                "error.formats.png_malformed_itxt",
+                format!("PNG '{canonical_keyword}' iTXt chunk is malformed: {reason}"),
+                false,
+            ));
         }
     };
 
@@ -661,11 +713,11 @@ pub fn write_card_chunks_to_png(
     // 1. Structural & CRC validation of every chunk in the input PNG.
     let parsed_chunks = parse_raw_png_chunks(avatar_png)?;
 
-    // 2. Semantic IHDR validation via `png` crate (without decoding pixel buffers).
+    // 2. Semantic IHDR validation via `png` crate (reads header only, zero pixel allocation).
     let decoder = png::Decoder::new_with_limits(
         Cursor::new(avatar_png),
         png::Limits {
-            bytes: MAX_COMPRESSED_ITXT_DECODE_BYTES,
+            bytes: MAX_PNG_INPUT_BYTES,
         },
     );
     let reader = decoder.read_info().map_err(|err| {
