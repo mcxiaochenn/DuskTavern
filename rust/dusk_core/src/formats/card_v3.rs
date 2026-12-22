@@ -14,9 +14,7 @@ use serde_json::{Map, Value};
 
 use crate::domain::{CharacterAsset, CharacterData, DuskError, DuskErrorCode, WorldInfoData};
 use crate::formats::card_v2;
-use crate::formats::charx::{
-    DEFAULT_MAX_CHARX_SINGLE_FILE_BYTES, DEFAULT_MAX_CHARX_TOTAL_BYTES,
-};
+use crate::formats::charx::{DEFAULT_MAX_CHARX_SINGLE_FILE_BYTES, DEFAULT_MAX_CHARX_TOTAL_BYTES};
 use crate::formats::lorebook;
 use crate::formats::{
     compute_canonical_blob_path, normalize_asset_ext, sniff_media_ext, ImportedBlob,
@@ -374,10 +372,7 @@ fn parse_v3_card_value_internal(
     }
 
     if !external_assets.is_empty() {
-        v3_meta.insert(
-            "external_assets".to_string(),
-            Value::Array(external_assets),
-        );
+        v3_meta.insert("external_assets".to_string(), Value::Array(external_assets));
     }
 
     if !v3_meta.is_empty() {
@@ -531,11 +526,11 @@ pub fn build_v3_card_value(
     }
 
     let mut root = Map::new();
-    root.insert("spec".to_string(), Value::String("chara_card_v3".to_string()));
     root.insert(
-        "spec_version".to_string(),
-        Value::String("3.0".to_string()),
+        "spec".to_string(),
+        Value::String("chara_card_v3".to_string()),
     );
+    root.insert("spec_version".to_string(), Value::String("3.0".to_string()));
     root.insert("data".to_string(), Value::Object(data_map));
 
     Ok(Value::Object(root))

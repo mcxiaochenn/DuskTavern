@@ -155,7 +155,9 @@ pub fn compute_canonical_blob_path(bytes: &[u8], ext: &str) -> Result<(String, S
         DuskError::new(
             DuskErrorCode::InvalidInput,
             "error.formats.invalid_asset_ext",
-            format!("asset extension '{ext}' must be 1..={MAX_BLOB_EXT_LEN} ASCII alphanumeric chars"),
+            format!(
+                "asset extension '{ext}' must be 1..={MAX_BLOB_EXT_LEN} ASCII alphanumeric chars"
+            ),
             false,
         )
     })?;
@@ -422,10 +424,7 @@ pub fn export_character_to_png(
         }
     }
 
-    let chunk_refs: Vec<(&str, &str)> = chunks
-        .iter()
-        .map(|(k, v)| (*k, v.as_str()))
-        .collect();
+    let chunk_refs: Vec<(&str, &str)> = chunks.iter().map(|(k, v)| (*k, v.as_str())).collect();
     let png_bytes = png_chunk::write_card_chunks_to_png(avatar_png, &chunk_refs)?;
     let warnings = structured_warnings
         .iter()

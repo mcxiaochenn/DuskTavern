@@ -306,7 +306,10 @@ fn import_v2_single_chunk_png_extracts_character_book_avatar_and_extensions() {
     let base_png = make_sample_png([0, 170, 150, 255]);
     let v2_json_str = serde_json::to_string(&sample_v2_card_json())
         .unwrap_or_else(|e| panic!("serialize v2 failed: {e}"));
-    let chunk = make_text_chunk(CHUNK_KEYWORD_CHARA, &STANDARD.encode(v2_json_str.as_bytes()));
+    let chunk = make_text_chunk(
+        CHUNK_KEYWORD_CHARA,
+        &STANDARD.encode(v2_json_str.as_bytes()),
+    );
     let png_bytes = inject_chunk_before_iend(&base_png, &chunk);
 
     let bundle = import_character_from_bytes("seraphina.png", &png_bytes)
@@ -364,8 +367,8 @@ fn import_png_enforces_ccv3_over_chara_precedence_and_rejects_corrupt_ccv3() {
         &make_text_chunk(CHUNK_KEYWORD_CCV3, &STANDARD.encode(v3_str.as_bytes())),
     );
 
-    let extracted = extract_card_json_from_png(&dual_png)
-        .unwrap_or_else(|e| panic!("extract failed: {e}"));
+    let extracted =
+        extract_card_json_from_png(&dual_png).unwrap_or_else(|e| panic!("extract failed: {e}"));
     assert_eq!(extracted.chunk_keyword, CHUNK_KEYWORD_CCV3);
     assert!(!extracted.from_itxt);
 
@@ -522,13 +525,11 @@ fn dual_chunk_png_export_writes_valid_v3_and_strict_v2_backfill_with_warnings() 
     );
 
     // Inspect raw V3 JSON: internal staging key MUST NOT leak into `data.extensions`.
-    let raw_v3_json = export_character_to_v3_json(
-        &imported.character,
-        imported.embedded_world_info.as_ref(),
-    )
-    .unwrap_or_else(|e| panic!("export v3 json failed: {e}"));
-    let v3_val: Value = serde_json::from_str(&raw_v3_json)
-        .unwrap_or_else(|e| panic!("parse v3 json failed: {e}"));
+    let raw_v3_json =
+        export_character_to_v3_json(&imported.character, imported.embedded_world_info.as_ref())
+            .unwrap_or_else(|e| panic!("export v3 json failed: {e}"));
+    let v3_val: Value =
+        serde_json::from_str(&raw_v3_json).unwrap_or_else(|e| panic!("parse v3 json failed: {e}"));
     assert_eq!(v3_val["spec"], json!("chara_card_v3"));
     assert_eq!(v3_val["spec_version"], json!("3.0"));
     assert_eq!(v3_val["data"]["creation_date"], json!(1_735_000_000));
@@ -542,13 +543,11 @@ fn dual_chunk_png_export_writes_valid_v3_and_strict_v2_backfill_with_warnings() 
         .is_none());
 
     // Inspect raw V2 backfill JSON: strictly V2-compliant, zero V3-only keys.
-    let (raw_v2_json, _) = export_character_to_v2_json(
-        &imported.character,
-        imported.embedded_world_info.as_ref(),
-    )
-    .unwrap_or_else(|e| panic!("export v2 json failed: {e}"));
-    let v2_val: Value = serde_json::from_str(&raw_v2_json)
-        .unwrap_or_else(|e| panic!("parse v2 json failed: {e}"));
+    let (raw_v2_json, _) =
+        export_character_to_v2_json(&imported.character, imported.embedded_world_info.as_ref())
+            .unwrap_or_else(|e| panic!("export v2 json failed: {e}"));
+    let v2_val: Value =
+        serde_json::from_str(&raw_v2_json).unwrap_or_else(|e| panic!("parse v2 json failed: {e}"));
     assert_eq!(v2_val["spec"], json!("chara_card_v2"));
     assert_eq!(v2_val["spec_version"], json!("2.0"));
     let v2_data = v2_val["data"]
@@ -591,8 +590,8 @@ fn png_export_omits_chara_when_backfill_disabled_or_name_empty() {
     let base_png = make_sample_png([100, 100, 100, 255]);
     let v3_str = serde_json::to_string(&sample_v3_card_json())
         .unwrap_or_else(|e| panic!("serialize v3 failed: {e}"));
-    let mut imported = import_character_from_json_str(&v3_str)
-        .unwrap_or_else(|e| panic!("import v3 failed: {e}"));
+    let mut imported =
+        import_character_from_json_str(&v3_str).unwrap_or_else(|e| panic!("import v3 failed: {e}"));
 
     // 1. Backfill explicitly disabled -> only `ccv3` written, no warnings.
     let v3_only = export_character_to_png(
@@ -665,7 +664,10 @@ fn round_trip_edit_preserves_unknown_extensions_losslessly() {
         reimported.character.description,
         "Edited description after round-trip."
     );
-    assert_eq!(Value::Object(reimported.character.extensions), orig_extensions);
+    assert_eq!(
+        Value::Object(reimported.character.extensions),
+        orig_extensions
+    );
 }
 
 #[test]
@@ -695,8 +697,7 @@ fn v1_flat_json_promotion_and_unsupported_spec_rejection() {
         "data": { "name": "Future" }
     });
     let err = match import_character_from_json_str(
-        &serde_json::to_string(&future_v4)
-            .unwrap_or_else(|e| panic!("serialize v4 failed: {e}")),
+        &serde_json::to_string(&future_v4).unwrap_or_else(|e| panic!("serialize v4 failed: {e}")),
     ) {
         Ok(_) => panic!("expected FormatUnsupported for chara_card_v4"),
         Err(err) => err,
@@ -822,8 +823,11 @@ fn charx_rejects_path_traversal_backslashes_symlinks_and_evil_uris() {
         ("card.json", &minimal_card, None),
         ("assets/icon/a.png", b"png", None),
     ]);
-    let patched_bs =
-        patch_same_len_bytes(&mut backslash_zip, b"assets/icon/a.png", b"assets\\icon\\a.png");
+    let patched_bs = patch_same_len_bytes(
+        &mut backslash_zip,
+        b"assets/icon/a.png",
+        b"assets\\icon\\a.png",
+    );
     assert_eq!(patched_bs, 2);
     let err_bs = match import_charx_bytes(&backslash_zip) {
         Ok(_) => panic!("expected backslash rejection"),

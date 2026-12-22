@@ -136,17 +136,14 @@ pub fn parse_v2_card_value(
         }
     }
 
-    let data = obj
-        .get("data")
-        .and_then(Value::as_object)
-        .ok_or_else(|| {
-            DuskError::new(
-                DuskErrorCode::FormatCorrupted,
-                "error.formats.card_missing_data",
-                "chara_card_v2 JSON must contain an object 'data' field",
-                false,
-            )
-        })?;
+    let data = obj.get("data").and_then(Value::as_object).ok_or_else(|| {
+        DuskError::new(
+            DuskErrorCode::FormatCorrupted,
+            "error.formats.card_missing_data",
+            "chara_card_v2 JSON must contain an object 'data' field",
+            false,
+        )
+    })?;
 
     extract_v2_common_fields(data, "chara_card_v2")
 }
@@ -175,9 +172,15 @@ pub fn parse_v1_card_value(root: &Value) -> Result<(CharacterData, Vec<String>),
         })?
         .to_string();
 
-    let has_v1_marker = ["description", "personality", "scenario", "first_mes", "mes_example"]
-        .iter()
-        .any(|key| obj.contains_key(*key));
+    let has_v1_marker = [
+        "description",
+        "personality",
+        "scenario",
+        "first_mes",
+        "mes_example",
+    ]
+    .iter()
+    .any(|key| obj.contains_key(*key));
     if !has_v1_marker {
         return Err(DuskError::new(
             DuskErrorCode::FormatCorrupted,
@@ -362,11 +365,11 @@ pub fn build_v2_card_value(
     data_map.insert("extensions".to_string(), Value::Object(clean_extensions));
 
     let mut root = Map::new();
-    root.insert("spec".to_string(), Value::String("chara_card_v2".to_string()));
     root.insert(
-        "spec_version".to_string(),
-        Value::String("2.0".to_string()),
+        "spec".to_string(),
+        Value::String("chara_card_v2".to_string()),
     );
+    root.insert("spec_version".to_string(), Value::String("2.0".to_string()));
     root.insert("data".to_string(), Value::Object(data_map));
 
     Ok((Value::Object(root), warnings))

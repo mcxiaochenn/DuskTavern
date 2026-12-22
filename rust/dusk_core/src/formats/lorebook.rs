@@ -237,8 +237,8 @@ fn parse_lorebook_entry(
         entry.use_regex = use_regex;
     }
 
-    if let Some(cs) = value_as_bool(obj.get("case_sensitive"))
-        .or_else(|| value_as_bool(obj.get("caseSensitive")))
+    if let Some(cs) =
+        value_as_bool(obj.get("case_sensitive")).or_else(|| value_as_bool(obj.get("caseSensitive")))
     {
         entry.case_sensitive = cs;
     }
@@ -353,14 +353,10 @@ pub fn parse_lorebook_value(
         });
     book.description = value_as_string(obj.get("description")).unwrap_or_default();
 
-    if let Some(depth) =
-        value_as_u32(obj.get("scan_depth").or_else(|| obj.get("scanDepth")))
-    {
+    if let Some(depth) = value_as_u32(obj.get("scan_depth").or_else(|| obj.get("scanDepth"))) {
         book.scan_depth = depth;
     }
-    if let Some(budget) =
-        value_as_u32(obj.get("token_budget").or_else(|| obj.get("tokenBudget")))
-    {
+    if let Some(budget) = value_as_u32(obj.get("token_budget").or_else(|| obj.get("tokenBudget"))) {
         book.token_budget = budget;
     }
     if let Some(rec) = value_as_bool(
@@ -388,9 +384,7 @@ pub fn parse_lorebook_value(
                     book.entries
                         .push(parse_lorebook_entry(entry_obj, None, idx, &mut used_uids));
                 } else {
-                    warnings.push(format!(
-                        "Skipped non-object lorebook entry at index {idx}."
-                    ));
+                    warnings.push(format!("Skipped non-object lorebook entry at index {idx}."));
                 }
             }
         }
