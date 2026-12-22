@@ -1,3 +1,4 @@
+import 'dart:math' as math;
 import 'dart:ui';
 
 import 'package:dusk_tavern/design_system/theme/dusk_theme.dart';
@@ -9,22 +10,55 @@ import 'package:dusk_tavern/design_system/widgets/squircle_card.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
+double _linearize(double c) {
+  return c <= 0.04045
+      ? c / 12.92
+      : math.pow((c + 0.055) / 1.055, 2.4).toDouble();
+}
+
+double _relativeLuminance(Color color) {
+  return 0.2126 * _linearize(color.r) +
+      0.7152 * _linearize(color.g) +
+      0.0722 * _linearize(color.b);
+}
+
+double _contrastRatio(Color fg, Color bg) {
+  final l1 = _relativeLuminance(fg);
+  final l2 = _relativeLuminance(bg);
+  final lighter = math.max(l1, l2);
+  final darker = math.min(l1, l2);
+  return (lighter + 0.05) / (darker + 0.05);
+}
+
+void _expectAaContrast(Color fg, Color bg, String label) {
+  final ratio = _contrastRatio(fg, bg);
+  expect(
+    ratio,
+    greaterThanOrEqualTo(4.5),
+    reason: '$label contrast is ${ratio.toStringAsFixed(2)}:1 (< 4.5:1)',
+  );
+}
+
 Widget _wrap({
   required Widget child,
   ThemeData? theme,
+  Color? surfaceBackground,
   bool disableAnimations = false,
 }) {
   return MaterialApp(
     theme: theme ?? DuskTheme.dark(),
     home: MediaQuery(
       data: MediaQueryData(disableAnimations: disableAnimations),
-      child: Scaffold(body: Center(child: child)),
+      child: Scaffold(
+        backgroundColor: surfaceBackground,
+        body: Center(child: child),
+      ),
     ),
   );
 }
 
 void main() {
-  group('DuskGlassSurface blur matrix', () {
+  group('DuskGlassSurface blur and saturation matrix', () {
     test('matches DESIGN_SYSTEM.md §5.1 / §5.2 sigma values', () {
       expect(
         DuskGlassSurface.blurSigmaFor(GlassTier.none, GlassQuality.full),
@@ -74,10 +108,46 @@ void main() {
         );
       }
     });
+
+    test('saturationBoostMatrix matches Rec. 709 at s=1.15', () {
+      const s = 1.15;
+      const invS = 1.0 - s;
+      const r = 0.2126 * invS;
+      const g = 0.7152 * invS;
+      const b = 0.0722 * invS;
+      const expected = <double>[
+        r + s,
+        g,
+        b,
+        0,
+        0,
+        r,
+        g + s,
+        b,
+        0,
+        0,
+        r,
+        g,
+        b + s,
+        0,
+        0,
+        0,
+        0,
+        0,
+        1,
+        0,
+      ];
+
+      final actual = DuskGlassSurface.saturationBoostMatrix;
+      expect(actual.length, 20);
+      for (var i = 0; i < 20; i++) {
+        expect(actual[i], closeTo(expected[i], 1e-5));
+      }
+    });
   });
 
   group('DuskGlassSurface widget rendering', () {
-    testWidgets('full renders RepaintBoundary, ClipPath, and BackdropFilter', (
+    testWidgets('full composes saturation matrix over sigma=14 blur', (
       tester,
     ) async {
       await tester.pumpWidget(
@@ -109,7 +179,11 @@ void main() {
       expect(backdropFinder, findsOneWidget);
 
       final filter = tester.widget<BackdropFilter>(backdropFinder).filter;
-      expect(filter, isNot(equals(ImageFilter.blur(sigmaX: 14, sigmaY: 14))));
+      final expectedFilter = ImageFilter.compose(
+        outer: const ColorFilter.matrix(DuskGlassSurface.saturationBoostMatrix),
+        inner: ImageFilter.blur(sigmaX: 14, sigmaY: 14),
+      );
+      expect(filter, equals(expectedFilter));
     });
 
     testWidgets('balanced uses plain ImageFilter.blur without saturation', (
@@ -213,27 +287,151 @@ void main() {
     });
   });
 
-  group('DuskThemeColors WCAG baseline tokens', () {
-    test('dark theme matches finalized WCAG AA tokens', () {
-      final colors = DuskTheme.dark().extension<DuskThemeColors>()!;
-      expect(colors.brandPrimary, const Color(0xFF13C097));
-      expect(colors.textSecondary, const Color(0xFFA4BEB5));
-      expect(colors.textMuted, const Color(0xFF85A097));
-      expect(colors.textOnPrimary, const Color(0xFF041510));
+  group('WCAG 2.1 AA contrast verification', () {
+    test('dark theme meets §2.4 baseline & opaque ColorScheme contracts', () {
+      final theme = DuskTheme.dark();
+      final c = theme.extension<DuskThemeColors>()!;
+      final scheme = theme.colorScheme;
+
+      _expectAaContrast(c.textPrimary, c.surfaceElevated3, 'dark primary/e3');
+      _expectAaContrast(
+        c.textSecondary,
+        c.surfaceElevated3,
+        'dark secondary/e3',
+      );
+      _expectAaContrast(c.textMuted, c.surfaceElevated3, 'dark muted/e3');
+      _expectAaContrast(c.textOnPrimary, c.brandPrimary, 'dark onPrimary');
+      _expectAaContrast(c.semanticDanger, c.surfaceElevated3, 'dark danger/e3');
+
+      expect(scheme.primaryContainer.a, 1.0);
+      expect(scheme.errorContainer.a, 1.0);
+      _expectAaContrast(
+        scheme.onPrimaryContainer,
+        scheme.primaryContainer,
+        'dark primaryContainer',
+      );
+      _expectAaContrast(
+        scheme.onErrorContainer,
+        scheme.errorContainer,
+        'dark errorContainer',
+      );
     });
 
-    test('light theme matches finalized WCAG AA tokens', () {
-      final colors = DuskTheme.light().extension<DuskThemeColors>()!;
-      expect(colors.brandPrimary, const Color(0xFF007E58));
-      expect(colors.brandPrimaryHover, const Color(0xFF00724F));
-      expect(colors.brandPrimaryDeep, const Color(0xFF00694B));
-      expect(colors.brandSecondary, const Color(0xFF147B5E));
-      expect(colors.textMuted, const Color(0xFF516961));
-      expect(colors.semanticSuccess, const Color(0xFF046C4B));
-      expect(colors.semanticWarning, const Color(0xFFA14A07));
-      expect(colors.semanticDanger, const Color(0xFFC81E1E));
-      expect(colors.semanticInfo, const Color(0xFF0369A1));
+    test('light theme meets §2.4 baseline & opaque ColorScheme contracts', () {
+      final theme = DuskTheme.light();
+      final c = theme.extension<DuskThemeColors>()!;
+      final scheme = theme.colorScheme;
+
+      _expectAaContrast(c.textPrimary, c.surfaceElevated3, 'light primary/e3');
+      _expectAaContrast(
+        c.textSecondary,
+        c.surfaceElevated3,
+        'light secondary/e3',
+      );
+      _expectAaContrast(c.textMuted, c.surfaceElevated3, 'light muted/e3');
+      _expectAaContrast(c.textOnPrimary, c.brandPrimary, 'light onPrimary');
+      _expectAaContrast(
+        c.textOnPrimary,
+        c.brandPrimaryHover,
+        'light onPrimaryHover',
+      );
+      _expectAaContrast(
+        c.brandSecondary,
+        c.surfaceElevated1,
+        'light secondary/e1',
+      );
+
+      _expectAaContrast(c.semanticSuccess, c.surfaceBase, 'light success/base');
+      _expectAaContrast(c.semanticWarning, c.surfaceBase, 'light warning/base');
+      _expectAaContrast(c.semanticDanger, c.surfaceBase, 'light danger/base');
+      _expectAaContrast(c.semanticInfo, c.surfaceBase, 'light info/base');
+
+      _expectAaContrast(
+        c.semanticSuccess,
+        Color.alphaBlend(c.semanticSuccessTint, c.surfaceBase),
+        'light success/tint',
+      );
+      _expectAaContrast(
+        c.semanticWarning,
+        Color.alphaBlend(c.semanticWarningTint, c.surfaceBase),
+        'light warning/tint',
+      );
+      _expectAaContrast(
+        c.semanticDanger,
+        Color.alphaBlend(c.semanticDangerTint, c.surfaceBase),
+        'light danger/tint',
+      );
+      _expectAaContrast(
+        c.semanticInfo,
+        Color.alphaBlend(c.semanticInfoTint, c.surfaceBase),
+        'light info/tint',
+      );
+
+      expect(scheme.primaryContainer.a, 1.0);
+      expect(scheme.errorContainer.a, 1.0);
+      _expectAaContrast(
+        scheme.onPrimaryContainer,
+        scheme.primaryContainer,
+        'light primaryContainer',
+      );
+      _expectAaContrast(
+        scheme.onErrorContainer,
+        scheme.errorContainer,
+        'light errorContainer',
+      );
     });
+
+    testWidgets(
+      'DuskPillButton variants meet AA contrast on all 5 official surfaces',
+      (tester) async {
+        final themes = <(String, ThemeData)>[
+          ('dark', DuskTheme.dark()),
+          ('light', DuskTheme.light()),
+        ];
+
+        for (final (themeName, theme) in themes) {
+          final c = theme.extension<DuskThemeColors>()!;
+          final surfaces = <(String, Color)>[
+            ('canvas', c.surfaceCanvas),
+            ('base', c.surfaceBase),
+            ('elevated1', c.surfaceElevated1),
+            ('elevated2', c.surfaceElevated2),
+            ('elevated3', c.surfaceElevated3),
+          ];
+
+          for (final (surfaceName, surfaceColor) in surfaces) {
+            for (final variant in DuskPillButtonVariant.values) {
+              await tester.pumpWidget(
+                _wrap(
+                  theme: theme,
+                  surfaceBackground: surfaceColor,
+                  child: DuskPillButton(
+                    label: 'Action',
+                    variant: variant,
+                    onPressed: () {},
+                  ),
+                ),
+              );
+
+              final material = tester.widget<Material>(
+                find.descendant(
+                  of: find.byType(DuskPillButton),
+                  matching: find.byType(Material),
+                ),
+              );
+              final label = tester.widget<Text>(find.text('Action'));
+              final bg = Color.alphaBlend(material.color!, surfaceColor);
+              final fg = label.style!.color!;
+              _expectAaContrast(
+                fg,
+                bg,
+                '$themeName ${variant.name} on $surfaceName',
+              );
+            }
+          }
+        }
+      },
+    );
   });
 
   group('DuskRadius, SquircleCard, and DuskPillButton', () {
@@ -245,7 +443,7 @@ void main() {
       );
     });
 
-    testWidgets('SquircleCard contains no BackdropFilter and handles tap', (
+    testWidgets('SquircleCard clips child, draws foreground border, and taps', (
       tester,
     ) async {
       var tapped = false;
@@ -258,7 +456,21 @@ void main() {
         ),
       );
 
+      final cardFinder = find.byType(SquircleCard);
       expect(find.byType(BackdropFilter), findsNothing);
+      final clipFinder = find.descendant(
+        of: cardFinder,
+        matching: find.byType(ClipPath),
+      );
+      expect(clipFinder, findsOneWidget);
+      final clipper = tester.widget<ClipPath>(clipFinder).clipper;
+      expect(clipper, isA<ShapeBorderClipper>());
+
+      final borderBox = tester.widget<DecoratedBox>(
+        find.descendant(of: cardFinder, matching: find.byType(DecoratedBox)),
+      );
+      expect(borderBox.position, DecorationPosition.foreground);
+
       await tester.tap(find.text('card'));
       expect(tapped, isTrue);
     });

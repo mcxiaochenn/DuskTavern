@@ -37,6 +37,11 @@ class DuskPillButton extends StatelessWidget {
     final isLight = Theme.of(context).brightness == Brightness.light;
     final enabled = onPressed != null && !isLoading;
 
+    final subtleBackground = Color.alphaBlend(
+      colors.brandTintSubtle,
+      colors.surfaceBase,
+    );
+
     final (background, foreground, borderColor) = switch (variant) {
       DuskPillButtonVariant.primary => (
         colors.brandPrimary,
@@ -49,14 +54,14 @@ class DuskPillButton extends StatelessWidget {
         colors.borderStrong,
       ),
       DuskPillButtonVariant.subtle => (
-        colors.brandTintSubtle,
+        subtleBackground,
         isLight ? colors.brandPrimaryDeep : colors.brandPrimary,
         colors.borderSubtle,
       ),
       DuskPillButtonVariant.danger => (
-        colors.semanticDangerTint,
         colors.semanticDanger,
-        colors.semanticDanger.withValues(alpha: 0.35),
+        colors.textOnPrimary,
+        Colors.transparent,
       ),
     };
 

@@ -10,32 +10,32 @@ enum GlassTier { none, subtle, standard, heavy }
 /// Rendering quality levels from `docs/DESIGN_SYSTEM.md` §5.2.
 enum GlassQuality { full, balanced, lowOverhead }
 
-/// Rec. 709 saturation matrix boosting blurred backdrop chroma by 1.15x.
-const List<double> _kSaturationBoostMatrix = <double>[
-  1.11811,
-  -0.10728,
-  -0.01083,
-  0,
-  0,
-  -0.03189,
-  1.04272,
-  -0.01083,
-  0,
-  0,
-  -0.03189,
-  -0.10728,
-  1.13917,
-  0,
-  0,
-  0,
-  0,
-  0,
-  1,
-  0,
-];
-
 /// Frosted glass container with 3-tier degradation and repaint boundary.
 class DuskGlassSurface extends StatelessWidget {
+  /// Rec. 709 saturation matrix boosting blurred backdrop chroma by 1.15x.
+  static const List<double> saturationBoostMatrix = <double>[
+    1.11811,
+    -0.10728,
+    -0.01083,
+    0,
+    0,
+    -0.03189,
+    1.04272,
+    -0.01083,
+    0,
+    0,
+    -0.03189,
+    -0.10728,
+    1.13917,
+    0,
+    0,
+    0,
+    0,
+    0,
+    1,
+    0,
+  ];
+
   const DuskGlassSurface({
     super.key,
     required this.child,
@@ -90,7 +90,7 @@ class DuskGlassSurface extends StatelessWidget {
     final blur = ImageFilter.blur(sigmaX: sigma, sigmaY: sigma);
     if (quality == GlassQuality.full) {
       return ImageFilter.compose(
-        outer: const ColorFilter.matrix(_kSaturationBoostMatrix),
+        outer: const ColorFilter.matrix(saturationBoostMatrix),
         inner: blur,
       );
     }

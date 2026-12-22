@@ -25,7 +25,8 @@ class SquircleCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final colors = DuskThemeColors.of(context);
-    final shape = DuskRadius.squircle(
+    final clipShape = DuskRadius.squircle(borderRadius);
+    final borderShape = DuskRadius.squircle(
       borderRadius,
       side: BorderSide(
         color: borderColor ?? colors.borderSubtle,
@@ -34,23 +35,28 @@ class SquircleCard extends StatelessWidget {
       ),
     );
     final padded = Padding(padding: padding, child: child);
+    final content =
+        onTap == null
+            ? padded
+            : Material(
+              type: MaterialType.transparency,
+              child: InkWell(
+                customBorder: clipShape,
+                onTap: onTap,
+                child: padded,
+              ),
+            );
 
     return DecoratedBox(
-      decoration: ShapeDecoration(
-        color: color ?? colors.surfaceElevated1,
-        shape: shape,
+      position: DecorationPosition.foreground,
+      decoration: ShapeDecoration(shape: borderShape),
+      child: ClipPath(
+        clipper: DuskRadius.clipper(clipShape),
+        child: ColoredBox(
+          color: color ?? colors.surfaceElevated1,
+          child: content,
+        ),
       ),
-      child:
-          onTap == null
-              ? padded
-              : Material(
-                type: MaterialType.transparency,
-                child: InkWell(
-                  customBorder: DuskRadius.squircle(borderRadius),
-                  onTap: onTap,
-                  child: padded,
-                ),
-              ),
     );
   }
 }

@@ -279,19 +279,30 @@ abstract final class DuskTheme {
     required Brightness brightness,
     required DuskThemeColors colors,
   }) {
+    final isLight = brightness == Brightness.light;
+    final primaryContainer = Color.alphaBlend(
+      colors.brandTintSubtle,
+      colors.surfaceBase,
+    );
+    final errorContainer = Color.alphaBlend(
+      colors.semanticDangerTint,
+      colors.surfaceBase,
+    );
+
     final colorScheme = ColorScheme(
       brightness: brightness,
       primary: colors.brandPrimary,
       onPrimary: colors.textOnPrimary,
-      primaryContainer: colors.brandTintSubtle,
-      onPrimaryContainer: colors.brandPrimary,
+      primaryContainer: primaryContainer,
+      onPrimaryContainer:
+          isLight ? colors.brandPrimaryDeep : colors.brandPrimary,
       secondary: colors.brandSecondary,
       onSecondary: colors.textOnPrimary,
       secondaryContainer: colors.surfaceElevated2,
       onSecondaryContainer: colors.textPrimary,
       error: colors.semanticDanger,
       onError: colors.textOnPrimary,
-      errorContainer: colors.semanticDangerTint,
+      errorContainer: errorContainer,
       onErrorContainer: colors.semanticDanger,
       surface: colors.surfaceBase,
       onSurface: colors.textPrimary,
