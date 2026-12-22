@@ -1,0 +1,770 @@
+//! Ordered prompt assembly and context-window history trimming.
+//!
+//! Aligned with `docs/ST_COMPAT_SPEC.md` §6.1, `docs/DATA_AND_SYNC_SPEC.md` §3.4,
+//! and `docs/plans/v0.1-mvp-plan.md` Task V1-4.
+
+use jiff::tz::Offset;
+use jiff::Timestamp;
+use rand::rngs::StdRng;
+use rand::SeedableRng;
+
+use crate::domain::character::CharacterData;
+use crate::domain::chat::{AuthorNote, ChatMessage};
+use crate::domain::common::{DuskError, DuskErrorCode};
+use crate::domain::persona::{PersonaData, PersonaInjectionPosition};
+use crate::domain::preset::{PresetData, PromptBlockKind};
+use crate::domain::world_info::{WorldInfoData, WorldInfoPosition};
+use crate::domain::MessageRole;
+use crate::engine::macro_engine::{expand_macros_with_rng, MacroContext};
+use crate::engine::tokenizer::estimate_chat_message_tokens;
+use crate::engine::world_info::{
+    evaluate_world_info_with_expander, ActivatedWorldInfoEntry, WorldInfoScanConfig,
+    WorldInfoScanInput,
+};
+use crate::engine::EngineDiagnostic;
+
+/// Unified message role for assembled LLM prompts.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PromptRole {
+    System,
+    User,
+    Assistant,
+}
+
+impl From<MessageRole> for PromptRole {
+    fn from(role: MessageRole) -> Self {
+        match role {
+            MessageRole::System => Self::System,
+            MessageRole::User => Self::User,
+            MessageRole::Assistant => Self::Assistant,
+        }
+    }
+}
+
+impl From<PromptRole> for MessageRole {
+    fn from(role: PromptRole) -> Self {
+        match role {
+            PromptRole::System => Self::System,
+            PromptRole::User => Self::User,
+            PromptRole::Assistant => Self::Assistant,
+        }
+    }
+}
+
+/// Single assembled message ready to be sent to a provider adapter.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AssembledMessage {
+    pub role: PromptRole,
+    pub content: String,
+    /// Origin identifier (e.g., `"main_system"`, `"world_info:entry-001"`, `"chat_history"`).
+    pub source_tag: String,
+}
+
+/// Lightweight conversation history turn supplied to [`build_prompt`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PromptHistoryMessage {
+    pub id: String,
+    pub role: PromptRole,
+    pub speaker_name: String,
+    pub content: String,
+}
+
+impl PromptHistoryMessage {
+    /// Creates a history turn with an empty ID and speaker name.
+    pub fn new(role: PromptRole, content: impl Into<String>) -> Self {
+        Self {
+            id: String::new(),
+            role,
+            speaker_name: String::new(),
+            content: content.into(),
+        }
+    }
+
+    /// Converts persisted domain [`ChatMessage`] nodes (oldest-to-newest along the active path)
+    /// into [`PromptHistoryMessage`] entries, skipping soft-deleted nodes and resolving each
+    /// node's active swipe.
+    pub fn from_chat_messages(messages: &[ChatMessage]) -> Vec<Self> {
+        messages
+            .iter()
+            .filter(|msg| !msg.deleted)
+            .filter_map(|msg| {
+                let swipe = msg.active_swipe_ref()?;
+                Some(Self {
+                    id: msg.id.clone(),
+                    role: PromptRole::from(msg.role),
+                    speaker_name: msg.speaker_name.clone(),
+                    content: swipe.content.clone(),
+                })
+            })
+            .collect()
+    }
+}
+
+/// Pure, IO-free input for [`build_prompt`].
+#[derive(Debug, Clone)]
+pub struct PromptAssemblyInput {
+    pub preset: PresetData,
+    pub character: CharacterData,
+    pub persona: Option<PersonaData>,
+    pub world_infos: Vec<WorldInfoData>,
+    pub author_note: Option<AuthorNote>,
+    /// Active branch conversation turns ordered oldest-to-newest.
+    pub history: Vec<PromptHistoryMessage>,
+    pub world_info_config: WorldInfoScanConfig,
+    /// Reference UTC timestamp used for `{{time}}`, `{{date}}`, and `{{weekday}}`.
+    pub now: Timestamp,
+    /// Local timezone offset in seconds (e.g., `+28800` for UTC+08:00).
+    pub utc_offset_seconds: i32,
+    /// Optional deterministic RNG seed for `{{random::...}}` and `{{roll:...}}`.
+    pub rng_seed: Option<u64>,
+}
+
+impl Default for PromptAssemblyInput {
+    fn default() -> Self {
+        Self {
+            preset: PresetData::default(),
+            character: CharacterData::default(),
+            persona: None,
+            world_infos: Vec::new(),
+            author_note: None,
+            history: Vec::new(),
+            world_info_config: WorldInfoScanConfig::default(),
+            now: Timestamp::UNIX_EPOCH,
+            utc_offset_seconds: 0,
+            rng_seed: None,
+        }
+    }
+}
+
+/// Output produced by [`build_prompt`], including assembly diagnostics and budget metadata.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PromptAssemblyOutput {
+    pub messages: Vec<AssembledMessage>,
+    pub estimated_prompt_tokens: u32,
+    pub activated_world_info_uids: Vec<String>,
+    pub skipped_budget_uids: Vec<String>,
+    pub trimmed_history_count: usize,
+    pub diagnostics: Vec<EngineDiagnostic>,
+}
+
+/// Depth-anchored injection placed inside `chat_history` relative to the newest turn.
+struct DepthInjection {
+    depth: u32,
+    category_rank: u8,
+    order: i32,
+    seq: usize,
+    message: AssembledMessage,
+}
+
+/// Assembles an ordered LLM prompt from preset blocks, character/persona fields,
+/// triggered World Info entries, Author's Note, and budget-trimmed conversation history.
+///
+/// Chat history turns are passed through verbatim (no macro expansion) to prevent user-typed
+/// text such as `{{description}}` from expanding privileged template fields.
+pub fn build_prompt(input: &PromptAssemblyInput) -> Result<PromptAssemblyOutput, DuskError> {
+    if input.preset.max_context_tokens == 0 {
+        return Err(DuskError::new(
+            DuskErrorCode::InvalidInput,
+            "error.engine.invalid_context_budget",
+            "max_context_tokens must be greater than 0",
+            false,
+        ));
+    }
+    if input.preset.max_response_tokens >= input.preset.max_context_tokens {
+        return Err(DuskError::new(
+            DuskErrorCode::InvalidInput,
+            "error.engine.invalid_context_budget",
+            format!(
+                "max_response_tokens ({}) must be strictly less than max_context_tokens ({})",
+                input.preset.max_response_tokens, input.preset.max_context_tokens
+            ),
+            false,
+        ));
+    }
+    if Offset::from_seconds(input.utc_offset_seconds).is_err() {
+        return Err(DuskError::new(
+            DuskErrorCode::InvalidInput,
+            "error.engine.invalid_utc_offset",
+            format!(
+                "utc_offset_seconds ({}) is outside valid timezone offset range",
+                input.utc_offset_seconds
+            ),
+            false,
+        ));
+    }
+
+    let available_prompt_budget = input
+        .preset
+        .max_context_tokens
+        .saturating_sub(input.preset.max_response_tokens);
+
+    let mut rng = match input.rng_seed {
+        Some(seed) => StdRng::seed_from_u64(seed),
+        None => StdRng::from_entropy(),
+    };
+
+    let last_message = input
+        .history
+        .last()
+        .map(|m| m.content.as_str())
+        .unwrap_or("");
+    let last_user_message = input
+        .history
+        .iter()
+        .rev()
+        .find(|m| m.role == PromptRole::User)
+        .map(|m| m.content.as_str())
+        .unwrap_or("");
+    let last_char_message = input
+        .history
+        .iter()
+        .rev()
+        .find(|m| m.role == PromptRole::Assistant)
+        .map(|m| m.content.as_str())
+        .unwrap_or("");
+
+    let user_name = input
+        .persona
+        .as_ref()
+        .map(|p| p.name.as_str())
+        .unwrap_or("");
+    let persona_raw = input
+        .persona
+        .as_ref()
+        .map(|p| p.description.as_str())
+        .unwrap_or("");
+
+    let macro_ctx = MacroContext {
+        char_name: &input.character.name,
+        user_name,
+        persona: persona_raw,
+        description: &input.character.description,
+        personality: &input.character.personality,
+        scenario: &input.character.scenario,
+        last_message,
+        last_user_message,
+        last_char_message,
+        now: input.now,
+        utc_offset_seconds: input.utc_offset_seconds,
+        rng_seed: input.rng_seed,
+    };
+
+    // 1. Evaluate World Info against the full active history (before history trimming).
+    let history_texts: Vec<&str> = input.history.iter().map(|m| m.content.as_str()).collect();
+    let author_note_raw = input
+        .author_note
+        .as_ref()
+        .filter(|an| an.enabled)
+        .map(|an| an.content.as_str())
+        .unwrap_or("");
+
+    let wi_scan_input = WorldInfoScanInput {
+        books: &input.world_infos,
+        history_texts: &history_texts,
+        character_description: &input.character.description,
+        character_personality: &input.character.personality,
+        scenario: &input.character.scenario,
+        persona: persona_raw,
+        author_note: author_note_raw,
+        config: input.world_info_config.clone(),
+    };
+
+    let wi_eval = evaluate_world_info_with_expander(&wi_scan_input, |raw| {
+        expand_macros_with_rng(raw, &macro_ctx, &mut rng)
+    });
+
+    // Partition activated World Info entries by insertion position while preserving `order` ASC.
+    let mut wi_before_char: Vec<&ActivatedWorldInfoEntry> = Vec::new();
+    let mut wi_after_char: Vec<&ActivatedWorldInfoEntry> = Vec::new();
+    let mut wi_before_an: Vec<&ActivatedWorldInfoEntry> = Vec::new();
+    let mut wi_after_an: Vec<&ActivatedWorldInfoEntry> = Vec::new();
+    let mut wi_at_depth: Vec<&ActivatedWorldInfoEntry> = Vec::new();
+
+    for entry in &wi_eval.activated {
+        match entry.position {
+            WorldInfoPosition::BeforeChar => wi_before_char.push(entry),
+            WorldInfoPosition::AfterChar => wi_after_char.push(entry),
+            WorldInfoPosition::BeforeAn => wi_before_an.push(entry),
+            WorldInfoPosition::AfterAn => wi_after_an.push(entry),
+            WorldInfoPosition::AtDepth => wi_at_depth.push(entry),
+        }
+    }
+
+    // 2. Expand core character, persona, and author's note blocks once.
+    let expanded_char_system =
+        expand_non_empty(&input.character.system_prompt, &macro_ctx, &mut rng);
+    let expanded_description = expand_non_empty(&input.character.description, &macro_ctx, &mut rng);
+    let expanded_personality = expand_non_empty(&input.character.personality, &macro_ctx, &mut rng);
+    let expanded_scenario = expand_non_empty(&input.character.scenario, &macro_ctx, &mut rng);
+    let expanded_examples = expand_non_empty(&input.character.mes_example, &macro_ctx, &mut rng);
+    let expanded_post_history =
+        expand_non_empty(&input.character.post_history_instructions, &macro_ctx, &mut rng);
+    let expanded_persona = expand_non_empty(persona_raw, &macro_ctx, &mut rng);
+
+    let persona_pos = input
+        .persona
+        .as_ref()
+        .map(|p| p.injection_position)
+        .unwrap_or(PersonaInjectionPosition::InPrompt);
+    let persona_depth = input
+        .persona
+        .as_ref()
+        .map(|p| p.injection_depth)
+        .unwrap_or(0);
+
+    let expanded_author_note = input
+        .author_note
+        .as_ref()
+        .filter(|an| an.enabled)
+        .and_then(|an| {
+            expand_non_empty(&an.content, &macro_ctx, &mut rng)
+                .map(|content| (an.depth, PromptRole::from(an.role), content))
+        });
+
+    let default_an_depth = input.author_note.as_ref().map(|an| an.depth).unwrap_or(4);
+
+    let has_explicit_an_marker = input.preset.prompt_order.iter().any(|item| {
+        item.enabled && item.kind == PromptBlockKind::Marker && item.id == "author_note"
+    });
+    let has_explicit_char_sys_marker = input.preset.prompt_order.iter().any(|item| {
+        item.enabled && item.kind == PromptBlockKind::Marker && item.id == "char_system_prompt"
+    });
+    let has_chat_history_marker = input.preset.prompt_order.iter().any(|item| {
+        item.enabled && item.kind == PromptBlockKind::Marker && item.id == "chat_history"
+    });
+
+    // 3. Build depth-anchored injections (`AtDepth` World Info, Author's Note + BeforeAn/AfterAn
+    //    unless placed at an explicit `"author_note"` marker, and `PersonaInjectionPosition::AtDepth`).
+    let mut depth_injections: Vec<DepthInjection> = Vec::new();
+    let mut next_seq: usize = 0;
+
+    if persona_pos == PersonaInjectionPosition::AtDepth {
+        if let Some(content) = &expanded_persona {
+            depth_injections.push(DepthInjection {
+                depth: persona_depth,
+                category_rank: 0,
+                order: 0,
+                seq: next_seq,
+                message: AssembledMessage {
+                    role: PromptRole::System,
+                    content: content.clone(),
+                    source_tag: "persona".to_owned(),
+                },
+            });
+            next_seq += 1;
+        }
+    }
+
+    if !has_explicit_an_marker {
+        let an_depth = expanded_author_note
+            .as_ref()
+            .map(|(d, _, _)| *d)
+            .unwrap_or(default_an_depth);
+
+        for wi in &wi_before_an {
+            depth_injections.push(DepthInjection {
+                depth: an_depth,
+                category_rank: 1,
+                order: wi.order,
+                seq: next_seq,
+                message: world_info_to_message(wi),
+            });
+            next_seq += 1;
+        }
+
+        if let Some((depth, role, content)) = &expanded_author_note {
+            depth_injections.push(DepthInjection {
+                depth: *depth,
+                category_rank: 2,
+                order: 0,
+                seq: next_seq,
+                message: AssembledMessage {
+                    role: *role,
+                    content: content.clone(),
+                    source_tag: "author_note".to_owned(),
+                },
+            });
+            next_seq += 1;
+        }
+
+        for wi in &wi_after_an {
+            depth_injections.push(DepthInjection {
+                depth: an_depth,
+                category_rank: 3,
+                order: wi.order,
+                seq: next_seq,
+                message: world_info_to_message(wi),
+            });
+            next_seq += 1;
+        }
+    }
+
+    for wi in &wi_at_depth {
+        depth_injections.push(DepthInjection {
+            depth: wi.depth,
+            category_rank: 4,
+            order: wi.order,
+            seq: next_seq,
+            message: world_info_to_message(wi),
+        });
+        next_seq += 1;
+    }
+
+    // 4. Materialize all non-history prompt slots in `Preset.prompt_order`.
+    enum PromptSlot {
+        Messages(Vec<AssembledMessage>),
+        ChatHistoryPlaceholder,
+    }
+
+    let mut slots: Vec<PromptSlot> = Vec::new();
+    let mut char_system_emitted = false;
+    let mut wi_before_emitted = false;
+    let mut wi_after_emitted = false;
+    let mut wi_an_emitted = !has_explicit_an_marker;
+
+    if persona_pos == PersonaInjectionPosition::TopOfPrompt {
+        if let Some(content) = &expanded_persona {
+            slots.push(PromptSlot::Messages(vec![AssembledMessage {
+                role: PromptRole::System,
+                content: content.clone(),
+                source_tag: "persona".to_owned(),
+            }]));
+        }
+    }
+
+    for item in &input.preset.prompt_order {
+        if !item.enabled {
+            continue;
+        }
+
+        match item.kind {
+            PromptBlockKind::System | PromptBlockKind::Custom => {
+                let mut block_msgs = Vec::new();
+                if let Some(raw_content) = &item.content {
+                    if let Some(expanded) = expand_non_empty(raw_content, &macro_ctx, &mut rng) {
+                        block_msgs.push(AssembledMessage {
+                            role: PromptRole::from(item.role.unwrap_or(MessageRole::System)),
+                            content: expanded,
+                            source_tag: item.id.clone(),
+                        });
+                    }
+                }
+                // Attach character-level system_prompt alongside `main_system` when no dedicated
+                // `char_system_prompt` marker is present.
+                if item.id == "main_system"
+                    && !has_explicit_char_sys_marker
+                    && !char_system_emitted
+                {
+                    if let Some(char_sys) = &expanded_char_system {
+                        block_msgs.push(AssembledMessage {
+                            role: PromptRole::System,
+                            content: char_sys.clone(),
+                            source_tag: "char_system_prompt".to_owned(),
+                        });
+                        char_system_emitted = true;
+                    }
+                }
+                if !block_msgs.is_empty() {
+                    slots.push(PromptSlot::Messages(block_msgs));
+                }
+            }
+            PromptBlockKind::Marker => match item.id.as_str() {
+                "char_system_prompt" => {
+                    if !char_system_emitted {
+                        if let Some(char_sys) = &expanded_char_system {
+                            slots.push(PromptSlot::Messages(vec![AssembledMessage {
+                                role: PromptRole::System,
+                                content: char_sys.clone(),
+                                source_tag: "char_system_prompt".to_owned(),
+                            }]));
+                            char_system_emitted = true;
+                        }
+                    }
+                }
+                "world_info_before" => {
+                    wi_before_emitted = true;
+                    if !wi_before_char.is_empty() {
+                        let msgs = wi_before_char
+                            .iter()
+                            .map(|wi| world_info_to_message(wi))
+                            .collect();
+                        slots.push(PromptSlot::Messages(msgs));
+                    }
+                }
+                "persona" => {
+                    if persona_pos == PersonaInjectionPosition::InPrompt {
+                        if let Some(content) = &expanded_persona {
+                            slots.push(PromptSlot::Messages(vec![AssembledMessage {
+                                role: PromptRole::System,
+                                content: content.clone(),
+                                source_tag: "persona".to_owned(),
+                            }]));
+                        }
+                    }
+                }
+                "char_description" => {
+                    if let Some(content) = &expanded_description {
+                        slots.push(PromptSlot::Messages(vec![AssembledMessage {
+                            role: PromptRole::System,
+                            content: content.clone(),
+                            source_tag: "char_description".to_owned(),
+                        }]));
+                    }
+                }
+                "char_personality" => {
+                    if let Some(content) = &expanded_personality {
+                        slots.push(PromptSlot::Messages(vec![AssembledMessage {
+                            role: PromptRole::System,
+                            content: content.clone(),
+                            source_tag: "char_personality".to_owned(),
+                        }]));
+                    }
+                }
+                "scenario" => {
+                    if let Some(content) = &expanded_scenario {
+                        slots.push(PromptSlot::Messages(vec![AssembledMessage {
+                            role: PromptRole::System,
+                            content: content.clone(),
+                            source_tag: "scenario".to_owned(),
+                        }]));
+                    }
+                }
+                "world_info_after" => {
+                    wi_after_emitted = true;
+                    if !wi_after_char.is_empty() {
+                        let msgs = wi_after_char
+                            .iter()
+                            .map(|wi| world_info_to_message(wi))
+                            .collect();
+                        slots.push(PromptSlot::Messages(msgs));
+                    }
+                }
+                "dialogue_examples" => {
+                    if let Some(content) = &expanded_examples {
+                        slots.push(PromptSlot::Messages(vec![AssembledMessage {
+                            role: PromptRole::System,
+                            content: content.clone(),
+                            source_tag: "dialogue_examples".to_owned(),
+                        }]));
+                    }
+                }
+                "author_note" => {
+                    wi_an_emitted = true;
+                    let mut an_msgs = Vec::new();
+                    for wi in &wi_before_an {
+                        an_msgs.push(world_info_to_message(wi));
+                    }
+                    if let Some((_, role, content)) = &expanded_author_note {
+                        an_msgs.push(AssembledMessage {
+                            role: *role,
+                            content: content.clone(),
+                            source_tag: "author_note".to_owned(),
+                        });
+                    }
+                    for wi in &wi_after_an {
+                        an_msgs.push(world_info_to_message(wi));
+                    }
+                    if !an_msgs.is_empty() {
+                        slots.push(PromptSlot::Messages(an_msgs));
+                    }
+                }
+                "chat_history" => {
+                    slots.push(PromptSlot::ChatHistoryPlaceholder);
+                }
+                "post_history" => {
+                    if let Some(content) = &expanded_post_history {
+                        slots.push(PromptSlot::Messages(vec![AssembledMessage {
+                            role: PromptRole::System,
+                            content: content.clone(),
+                            source_tag: "post_history".to_owned(),
+                        }]));
+                    }
+                }
+                _ => {
+                    // Unknown custom marker: ignore gracefully without dropping known blocks.
+                }
+            },
+        }
+    }
+
+    if persona_pos == PersonaInjectionPosition::BottomOfPrompt {
+        if let Some(content) = &expanded_persona {
+            slots.push(PromptSlot::Messages(vec![AssembledMessage {
+                role: PromptRole::System,
+                content: content.clone(),
+                source_tag: "persona".to_owned(),
+            }]));
+        }
+    }
+
+    // 5. Compute fixed token cost (all non-history messages + depth injections).
+    let mut fixed_tokens: u32 = 0;
+    for slot in &slots {
+        if let PromptSlot::Messages(msgs) = slot {
+            for msg in msgs {
+                fixed_tokens =
+                    fixed_tokens.saturating_add(estimate_chat_message_tokens(&msg.content));
+            }
+        }
+    }
+    for inj in &depth_injections {
+        fixed_tokens =
+            fixed_tokens.saturating_add(estimate_chat_message_tokens(&inj.message.content));
+    }
+
+    // 6. Trim conversation history from newest to oldest within remaining budget.
+    let history_budget = available_prompt_budget.saturating_sub(fixed_tokens);
+    let (kept_history, trimmed_history_count) = if has_chat_history_marker {
+        trim_history_to_budget(&input.history, history_budget)
+    } else {
+        (Vec::new(), 0)
+    };
+
+    // 7. Merge depth injections into the kept history slice.
+    let history_with_depth = weave_depth_injections(kept_history, depth_injections);
+
+    // 8. Flatten all slots into the final ordered message list.
+    let mut final_messages: Vec<AssembledMessage> = Vec::new();
+    let mut depth_block_emitted = false;
+
+    for slot in slots {
+        match slot {
+            PromptSlot::Messages(msgs) => final_messages.extend(msgs),
+            PromptSlot::ChatHistoryPlaceholder => {
+                if !depth_block_emitted {
+                    final_messages.extend(history_with_depth.clone());
+                    depth_block_emitted = true;
+                }
+            }
+        }
+    }
+
+    // If `chat_history` marker was omitted/disabled but depth injections exist, still emit them
+    // so activated AtDepth World Info or Author's Note are not silently dropped.
+    if !depth_block_emitted && !history_with_depth.is_empty() {
+        final_messages.extend(history_with_depth);
+    }
+
+    let estimated_prompt_tokens = final_messages.iter().fold(0u32, |acc, msg| {
+        acc.saturating_add(estimate_chat_message_tokens(&msg.content))
+    });
+
+    let activated_world_info_uids = wi_eval
+        .activated
+        .into_iter()
+        .filter(|entry| match entry.position {
+            WorldInfoPosition::BeforeChar => wi_before_emitted,
+            WorldInfoPosition::AfterChar => wi_after_emitted,
+            WorldInfoPosition::BeforeAn | WorldInfoPosition::AfterAn => wi_an_emitted,
+            WorldInfoPosition::AtDepth => true,
+        })
+        .map(|entry| entry.uid)
+        .collect();
+
+    Ok(PromptAssemblyOutput {
+        messages: final_messages,
+        estimated_prompt_tokens,
+        activated_world_info_uids,
+        skipped_budget_uids: wi_eval.skipped_budget_uids,
+        trimmed_history_count,
+        diagnostics: wi_eval.diagnostics,
+    })
+}
+
+fn expand_non_empty(raw: &str, ctx: &MacroContext<'_>, rng: &mut StdRng) -> Option<String> {
+    if raw.is_empty() {
+        return None;
+    }
+    let expanded = expand_macros_with_rng(raw, ctx, rng);
+    if expanded.trim().is_empty() {
+        None
+    } else {
+        Some(expanded)
+    }
+}
+
+fn world_info_to_message(entry: &ActivatedWorldInfoEntry) -> AssembledMessage {
+    AssembledMessage {
+        role: PromptRole::from(entry.role),
+        content: entry.content.clone(),
+        source_tag: format!("world_info:{}", entry.uid),
+    }
+}
+
+fn trim_history_to_budget(
+    history: &[PromptHistoryMessage],
+    history_budget: u32,
+) -> (Vec<AssembledMessage>, usize) {
+    if history.is_empty() {
+        return (Vec::new(), 0);
+    }
+
+    let mut kept_reversed: Vec<AssembledMessage> = Vec::new();
+    let mut used: u32 = 0;
+
+    for turn in history.iter().rev() {
+        let cost = estimate_chat_message_tokens(&turn.content);
+        let next_total = used.saturating_add(cost);
+        if next_total > history_budget {
+            // Stop immediately to preserve a contiguous suffix of recent conversation turns.
+            break;
+        }
+        used = next_total;
+        kept_reversed.push(AssembledMessage {
+            role: turn.role,
+            content: turn.content.clone(),
+            source_tag: "chat_history".to_owned(),
+        });
+    }
+
+    kept_reversed.reverse();
+    let trimmed = history.len().saturating_sub(kept_reversed.len());
+    (kept_reversed, trimmed)
+}
+
+fn weave_depth_injections(
+    history: Vec<AssembledMessage>,
+    mut injections: Vec<DepthInjection>,
+) -> Vec<AssembledMessage> {
+    if injections.is_empty() {
+        return history;
+    }
+
+    let history_len = history.len();
+    // Group injections by target slot index in `0..=history_len`:
+    // - `depth == 0` -> index `history_len` (after the newest message)
+    // - `depth == 1` -> index `history_len - 1` (immediately before the newest message)
+    // - `depth >= history_len` -> index `0` (before the oldest kept message)
+    injections.sort_by(|a, b| {
+        let idx_a = history_len.saturating_sub(usize::try_from(a.depth).unwrap_or(usize::MAX));
+        let idx_b = history_len.saturating_sub(usize::try_from(b.depth).unwrap_or(usize::MAX));
+        idx_a
+            .cmp(&idx_b)
+            .then_with(|| b.depth.cmp(&a.depth))
+            .then_with(|| a.category_rank.cmp(&b.category_rank))
+            .then_with(|| a.order.cmp(&b.order))
+            .then_with(|| a.seq.cmp(&b.seq))
+    });
+
+    let mut buckets: Vec<Vec<AssembledMessage>> = vec![Vec::new(); history_len + 1];
+    for inj in injections {
+        let idx = history_len.saturating_sub(usize::try_from(inj.depth).unwrap_or(usize::MAX));
+        if let Some(bucket) = buckets.get_mut(idx) {
+            bucket.push(inj.message);
+        }
+    }
+
+    let mut merged = Vec::with_capacity(history_len + buckets.iter().map(Vec::len).sum::<usize>());
+    let mut bucket_iter = buckets.into_iter();
+    for msg in history {
+        if let Some(before) = bucket_iter.next() {
+            merged.extend(before);
+        }
+        merged.push(msg);
+    }
+    if let Some(after_last) = bucket_iter.next() {
+        merged.extend(after_last);
+    }
+
+    merged
+}
