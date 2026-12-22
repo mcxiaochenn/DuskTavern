@@ -1140,8 +1140,7 @@ fn charx_rejects_traversal_drive_prefix_abs_nul_duplicates_symlinks_and_limits()
         let mut cursor = Cursor::new(Vec::new());
         {
             let mut writer = ZipWriter::new(&mut cursor);
-            let opts =
-                SimpleFileOptions::default().compression_method(CompressionMethod::Deflated);
+            let opts = SimpleFileOptions::default().compression_method(CompressionMethod::Deflated);
             writer
                 .start_file("card.json", opts)
                 .unwrap_or_else(|e| panic!("start_file card.json failed: {e}"));
