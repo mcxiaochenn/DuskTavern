@@ -1135,11 +1135,28 @@ fn charx_rejects_traversal_drive_prefix_abs_nul_duplicates_symlinks_and_limits()
     assert_eq!(err_dup.code, DuskErrorCode::FormatCorrupted);
     assert_eq!(err_dup.message_key, "error.formats.charx_duplicate_entry");
 
-    // 3. Symlink entry inside ZIP.
-    let symlink_zip = build_zip_bytes(&[
-        ("card.json", &minimal_card, None),
-        ("assets/link.png", b"/etc/passwd", Some(0o120_777)),
-    ]);
+    // 3. Symlink entry inside ZIP (created via `ZipWriter::add_symlink`).
+    let symlink_zip = {
+        let mut cursor = Cursor::new(Vec::new());
+        {
+            let mut writer = ZipWriter::new(&mut cursor);
+            let opts =
+                SimpleFileOptions::default().compression_method(CompressionMethod::Deflated);
+            writer
+                .start_file("card.json", opts)
+                .unwrap_or_else(|e| panic!("start_file card.json failed: {e}"));
+            writer
+                .write_all(&minimal_card)
+                .unwrap_or_else(|e| panic!("write_all card.json failed: {e}"));
+            writer
+                .add_symlink("assets/link.png", "/etc/passwd", opts)
+                .unwrap_or_else(|e| panic!("add_symlink failed: {e}"));
+            writer
+                .finish()
+                .unwrap_or_else(|e| panic!("zip finish failed: {e}"));
+        }
+        cursor.into_inner()
+    };
     let err_sym = match import_charx_bytes(&symlink_zip) {
         Ok(_) => panic!("expected symlink rejection"),
         Err(err) => err,
