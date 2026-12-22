@@ -68,8 +68,9 @@ impl JcsValue {
             Self::Bool(true) => out.extend_from_slice(b"true"),
             Self::Bool(false) => out.extend_from_slice(b"false"),
             Self::Number(num) => match num {
-                JcsNumber::Signed(v) => serde_jcs::to_writer(out, v)
-                    .map_err(|err| JcsSerError(format!("failed to format signed integer: {err}")))?,
+                JcsNumber::Signed(v) => serde_jcs::to_writer(out, v).map_err(|err| {
+                    JcsSerError(format!("failed to format signed integer: {err}"))
+                })?,
                 JcsNumber::Unsigned(v) => serde_jcs::to_writer(out, v).map_err(|err| {
                     JcsSerError(format!("failed to format unsigned integer: {err}"))
                 })?,
@@ -377,10 +378,9 @@ impl SerializeMap for JcsMapSerializer {
     }
 
     fn serialize_value<T: ?Sized + Serialize>(&mut self, value: &T) -> Result<(), Self::Error> {
-        let key = self
-            .pending_key
-            .take()
-            .ok_or_else(|| JcsSerError("serialize_value called before serialize_key".to_string()))?;
+        let key = self.pending_key.take().ok_or_else(|| {
+            JcsSerError("serialize_value called before serialize_key".to_string())
+        })?;
         let val = value.serialize(JcsValueSerializer)?;
         upsert_object_entry(&mut self.entries, key, val);
         Ok(())

@@ -33,7 +33,9 @@ struct HashVector {
 }
 
 fn fixed_utc(rfc3339: &str) -> Timestamp {
-    rfc3339.parse::<Timestamp>().expect("valid RFC 3339 timestamp")
+    rfc3339
+        .parse::<Timestamp>()
+        .expect("valid RFC 3339 timestamp")
 }
 
 fn sample_meta(id: &str) -> EntityMeta {
