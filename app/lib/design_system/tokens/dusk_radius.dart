@@ -1,4 +1,4 @@
-import 'package:flutter/painting.dart';
+import 'package:flutter/rendering.dart';
 
 /// Squircle and pill radius tokens from `docs/DESIGN_SYSTEM.md` §3.1.
 abstract final class DuskRadius {
