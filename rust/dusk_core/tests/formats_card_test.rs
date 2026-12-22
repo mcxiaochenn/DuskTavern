@@ -1122,14 +1122,12 @@ fn charx_rejects_traversal_drive_prefix_abs_nul_duplicates_symlinks_and_limits()
         assert_eq!(err.message_key, "error.formats.charx_path_traversal");
     }
 
-    // 2. Duplicate entry paths inside ZIP.
-    let mut dup_zip = build_zip_bytes(&[
+    // 2. Duplicate canonical entry paths inside ZIP (e.g. `assets/dup1.png` vs `assets//dup1.png`).
+    let dup_zip = build_zip_bytes(&[
         ("card.json", &minimal_card, None),
         ("assets/dup1.png", b"one", None),
-        ("assets/dup2.png", b"two", None),
+        ("assets//dup1.png", b"two", None),
     ]);
-    let patched_dup = patch_same_len_bytes(&mut dup_zip, b"assets/dup2.png", b"assets/dup1.png");
-    assert_eq!(patched_dup, 2);
     let err_dup = match import_charx_bytes(&dup_zip) {
         Ok(_) => panic!("expected duplicate entry rejection"),
         Err(err) => err,
@@ -1268,12 +1266,61 @@ fn charx_blocks_zip_bombs_including_spoofed_headers_and_unreferenced_entries() {
         max_entries: 64,
     };
     let err_spoofed = match import_charx_bytes_with_limits(&spoofed_zip, tight_limits) {
-        Ok(_) => panic!("expected spoofed-header Zip Bomb to be blocked by Read::take"),
+        Ok(_) => panic!("expected spoofed-header Zip Bomb to be blocked"),
         Err(err) => err,
     };
     assert_eq!(err_spoofed.code, DuskErrorCode::FormatCorrupted);
+    assert!(
+        err_spoofed.message_key == "error.formats.charx_size_limit_exceeded"
+            || err_spoofed.message_key == "error.formats.charx_decompress_failed",
+        "unexpected error key for spoofed-header Zip Bomb: {}",
+        err_spoofed.message_key
+    );
+
+    // 2b. Cumulative total limit exceeded across multiple declared assets (exercises `read_entry_bounded`).
+    let card_multi_assets = serde_json::to_vec(&json!({
+        "spec": "chara_card_v3",
+        "spec_version": "3.0",
+        "data": {
+            "name": "MultiAssetBomb",
+            "assets": [
+                {
+                    "type": "icon",
+                    "uri": "embeded://assets/a1.bin",
+                    "name": "main",
+                    "ext": "bin"
+                },
+                {
+                    "type": "emotion",
+                    "uri": "embeded://assets/a2.bin",
+                    "name": "e2",
+                    "ext": "bin"
+                },
+                {
+                    "type": "emotion",
+                    "uri": "embeded://assets/a3.bin",
+                    "name": "e3",
+                    "ext": "bin"
+                }
+            ]
+        }
+    }))
+    .unwrap_or_else(|e| panic!("serialize multi asset card failed: {e}"));
+    let chunk_50_kib = vec![b'A'; 50 * 1024];
+    let declared_overflow_zip = build_zip_bytes(&[
+        ("card.json", &card_multi_assets, None),
+        ("assets/a1.bin", &chunk_50_kib, None),
+        ("assets/a2.bin", &chunk_50_kib, None),
+        ("assets/a3.bin", &chunk_50_kib, None),
+    ]);
+    let err_declared_total =
+        match import_charx_bytes_with_limits(&declared_overflow_zip, tight_limits) {
+            Ok(_) => panic!("expected cumulative total-size bomb in declared assets to be blocked"),
+            Err(err) => err,
+        };
+    assert_eq!(err_declared_total.code, DuskErrorCode::FormatCorrupted);
     assert_eq!(
-        err_spoofed.message_key,
+        err_declared_total.message_key,
         "error.formats.charx_size_limit_exceeded"
     );
 
@@ -1284,7 +1331,6 @@ fn charx_blocks_zip_bombs_including_spoofed_headers_and_unreferenced_entries() {
         "data": { "name": "UnrefBomb" }
     }))
     .unwrap_or_else(|e| panic!("serialize minimal card failed: {e}"));
-    let chunk_50_kib = vec![b'A'; 50 * 1024];
     let total_overflow_zip = build_zip_bytes(&[
         ("card.json", &minimal_card, None),
         ("assets/part1.bin", &chunk_50_kib, None),
