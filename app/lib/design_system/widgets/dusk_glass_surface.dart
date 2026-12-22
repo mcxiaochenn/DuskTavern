@@ -118,23 +118,20 @@ class DuskGlassSurface extends StatelessWidget {
             ? DuskRadius.pillShape(side: side)
             : DuskRadius.squircle(effectiveRadius, side: side);
     final OutlinedBorder clipShape =
-        isPill
-            ? DuskRadius.pillShape()
-            : DuskRadius.squircle(effectiveRadius);
+        isPill ? DuskRadius.pillShape() : DuskRadius.squircle(effectiveRadius);
 
-    final resolvedFill =
-        fillColor ??
-        switch (tier) {
-          GlassTier.none => colors.surfaceElevated1,
-          GlassTier.heavy =>
-            effectiveQuality == GlassQuality.lowOverhead
-                ? colors.glassFillLowOverhead
-                : colors.glassFillHeavy,
-          GlassTier.subtle || GlassTier.standard =>
-            effectiveQuality == GlassQuality.lowOverhead
-                ? colors.glassFillLowOverhead
-                : colors.glassFill,
-        };
+    final Color resolvedFill;
+    if (fillColor != null) {
+      resolvedFill = fillColor!;
+    } else if (tier == GlassTier.none) {
+      resolvedFill = colors.surfaceElevated1;
+    } else if (effectiveQuality == GlassQuality.lowOverhead) {
+      resolvedFill = colors.glassFillLowOverhead;
+    } else if (tier == GlassTier.heavy) {
+      resolvedFill = colors.glassFillHeavy;
+    } else {
+      resolvedFill = colors.glassFill;
+    }
 
     final content =
         padding == null ? child : Padding(padding: padding!, child: child);
