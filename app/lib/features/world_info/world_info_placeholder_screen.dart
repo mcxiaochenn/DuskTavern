@@ -20,11 +20,20 @@ class WorldInfoPlaceholderScreen extends StatelessWidget {
       colors.surfaceElevated2,
     );
 
+    final bottomPadding =
+        MediaQuery.paddingOf(context).bottom +
+        DuskSpacing.pagePaddingHorizontal;
+
     return SafeArea(
       bottom: false,
       child: Center(
         child: SingleChildScrollView(
-          padding: const EdgeInsets.all(DuskSpacing.pagePaddingHorizontal),
+          padding: EdgeInsets.fromLTRB(
+            DuskSpacing.pagePaddingHorizontal,
+            DuskSpacing.pagePaddingHorizontal,
+            DuskSpacing.pagePaddingHorizontal,
+            bottomPadding,
+          ),
           child: ConstrainedBox(
             constraints: const BoxConstraints(
               maxWidth: DuskSpacing.maxReadingWidth,

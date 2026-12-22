@@ -298,7 +298,6 @@ class _MobileNavItem extends StatelessWidget {
     return Semantics(
       button: true,
       selected: selected,
-      label: spec.label,
       child: Material(
         color: selected ? activeFill : Colors.transparent,
         shape: const StadiumBorder(),

@@ -519,7 +519,6 @@ class _OptionPill extends StatelessWidget {
     return Semantics(
       button: true,
       selected: selected,
-      label: label,
       child: Material(
         color: background,
         shape: DuskRadius.pillShape(

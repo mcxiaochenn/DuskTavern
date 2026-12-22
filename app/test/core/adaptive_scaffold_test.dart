@@ -36,6 +36,23 @@ class _MockCoreStatusNotifier extends CoreStatusNotifier {
   }
 }
 
+class _CountingCoreStatusNotifier extends CoreStatusNotifier {
+  _CountingCoreStatusNotifier(this.onBuild);
+
+  final VoidCallback onBuild;
+
+  @override
+  Future<CoreStatus> build() async {
+    onBuild();
+    return const CoreStatus(
+      initialized: true,
+      coreVersion: '0.1.0',
+      deviceId: 'boot-device',
+      activeJobs: 0,
+    );
+  }
+}
+
 void main() {
   Future<void> pumpApp(
     WidgetTester tester, {
@@ -209,6 +226,73 @@ void main() {
       await tester.tap(find.byKey(const Key('nav_dest_settings')));
       await tester.pumpAndSettle();
       expect(find.text('设置与核心诊断'), findsOneWidget);
+    });
+
+    testWidgets('initializes coreStatusProvider on startup without settings', (
+      tester,
+    ) async {
+      var buildCount = 0;
+      tester.view.physicalSize = const Size(390, 844);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.reset);
+
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            coreStatusProvider.overrideWith(
+              () => _CountingCoreStatusNotifier(() => buildCount++),
+            ),
+          ],
+          child: const DuskTavernApp(),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.text('角色库'), findsOneWidget);
+      expect(buildCount, 1);
+    });
+
+    testWidgets('placeholder scroll views include mobile nav clearance', (
+      tester,
+    ) async {
+      await pumpApp(tester, size: const Size(390, 420));
+
+      for (final navKey in <String>[
+        'nav_dest_gallery',
+        'nav_dest_chat',
+        'nav_dest_world_info',
+      ]) {
+        await tester.tap(find.byKey(Key(navKey)));
+        await tester.pumpAndSettle();
+        final scrollView = tester.widget<SingleChildScrollView>(
+          find.byType(SingleChildScrollView).last,
+        );
+        final resolved = scrollView.padding!.resolve(TextDirection.ltr);
+        expect(
+          resolved.bottom,
+          greaterThanOrEqualTo(DuskBreakpoints.mobileNavClearance),
+        );
+      }
+    });
+
+    testWidgets('nav item and option pill avoid duplicated semantic labels', (
+      tester,
+    ) async {
+      final handle = tester.ensureSemantics();
+      addTearDown(handle.dispose);
+
+      await pumpApp(tester, size: const Size(390, 844));
+      final navNode = tester.getSemantics(
+        find.byKey(const Key('nav_dest_gallery')),
+      );
+      expect(navNode.label, '角色');
+
+      await tester.tap(find.byKey(const Key('nav_dest_settings')));
+      await tester.pumpAndSettle();
+      final pillNode = tester.getSemantics(
+        find.byKey(const Key('theme_mode_dark')),
+      );
+      expect(pillNode.label, '深色');
     });
   });
 
