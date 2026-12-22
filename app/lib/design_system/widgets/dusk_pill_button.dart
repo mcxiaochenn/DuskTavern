@@ -35,7 +35,8 @@ class DuskPillButton extends StatelessWidget {
   Widget build(BuildContext context) {
     final colors = DuskThemeColors.of(context);
     final isLight = Theme.of(context).brightness == Brightness.light;
-    final enabled = onPressed != null && !isLoading;
+    final interactive = onPressed != null && !isLoading;
+    final showDisabledStyle = onPressed == null && !isLoading;
 
     final subtleBackground = Color.alphaBlend(
       colors.brandTintSubtle,
@@ -65,15 +66,21 @@ class DuskPillButton extends StatelessWidget {
       ),
     };
 
+    final effectiveBackground =
+        showDisabledStyle ? colors.surfaceElevated2 : background;
+    final effectiveForeground =
+        showDisabledStyle ? colors.textMuted : foreground;
+    final effectiveBorder =
+        showDisabledStyle ? colors.borderSubtle : borderColor;
+
     final shape = DuskRadius.pillShape(
       side: BorderSide(
-        color: borderColor,
+        color: effectiveBorder,
         width: 1,
         strokeAlign: BorderSide.strokeAlignInside,
       ),
     );
 
-    final effectiveForeground = enabled ? foreground : colors.textMuted;
     final leading =
         isLoading
             ? SizedBox(
@@ -107,22 +114,19 @@ class DuskPillButton extends StatelessWidget {
       ],
     );
 
-    return Opacity(
-      opacity: enabled ? 1 : 0.65,
-      child: Material(
-        color: background,
-        shape: shape,
-        clipBehavior: Clip.antiAlias,
-        child: InkWell(
-          customBorder: DuskRadius.pillShape(),
-          onTap: enabled ? onPressed : null,
-          child: ConstrainedBox(
-            constraints: const BoxConstraints(
-              minHeight: DuskSpacing.minTouchTarget,
-              minWidth: DuskSpacing.minTouchTarget,
-            ),
-            child: Padding(padding: padding, child: inner),
+    return Material(
+      color: effectiveBackground,
+      shape: shape,
+      clipBehavior: Clip.antiAlias,
+      child: InkWell(
+        customBorder: DuskRadius.pillShape(),
+        onTap: interactive ? onPressed : null,
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(
+            minHeight: DuskSpacing.minTouchTarget,
+            minWidth: DuskSpacing.minTouchTarget,
           ),
+          child: Padding(padding: padding, child: inner),
         ),
       ),
     );

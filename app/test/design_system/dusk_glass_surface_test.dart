@@ -432,6 +432,82 @@ void main() {
         }
       },
     );
+
+    testWidgets(
+      'DuskPillButton loading and disabled states preserve AA contrast',
+      (tester) async {
+        final themes = <(String, ThemeData)>[
+          ('dark', DuskTheme.dark()),
+          ('light', DuskTheme.light()),
+        ];
+
+        for (final (themeName, theme) in themes) {
+          for (final variant in DuskPillButtonVariant.values) {
+            await tester.pumpWidget(
+              _wrap(
+                theme: theme,
+                child: DuskPillButton(
+                  label: 'Action',
+                  variant: variant,
+                  isLoading: true,
+                  onPressed: () {},
+                ),
+              ),
+            );
+            final loadMat = tester.widget<Material>(
+              find.descendant(
+                of: find.byType(DuskPillButton),
+                matching: find.byType(Material),
+              ),
+            );
+            final loadLabel = tester.widget<Text>(find.text('Action'));
+            final spinner = tester.widget<CircularProgressIndicator>(
+              find.byType(CircularProgressIndicator),
+            );
+            expect(
+              find.descendant(
+                of: find.byType(DuskPillButton),
+                matching: find.byType(Opacity),
+              ),
+              findsNothing,
+            );
+            _expectAaContrast(
+              loadLabel.style!.color!,
+              loadMat.color!,
+              '$themeName loading ${variant.name} label',
+            );
+            _expectAaContrast(
+              spinner.color!,
+              loadMat.color!,
+              '$themeName loading ${variant.name} spinner',
+            );
+
+            await tester.pumpWidget(
+              _wrap(
+                theme: theme,
+                child: DuskPillButton(
+                  label: 'Action',
+                  variant: variant,
+                  onPressed: null,
+                ),
+              ),
+            );
+            final disMat = tester.widget<Material>(
+              find.descendant(
+                of: find.byType(DuskPillButton),
+                matching: find.byType(Material),
+              ),
+            );
+            final disLabel = tester.widget<Text>(find.text('Action'));
+            _expectAaContrast(
+              disLabel.style!.color!,
+              disMat.color!,
+              '$themeName disabled ${variant.name} label',
+            );
+          }
+        }
+      },
+    );
   });
 
   group('DuskRadius, SquircleCard, and DuskPillButton', () {
