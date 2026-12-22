@@ -265,7 +265,7 @@ jobs:
       - rust-check
       - dart-license-gate
       - flutter-check
-    runs-on: windows-latest
+    runs-on: windows-2022
     timeout-minutes: 30
     steps:
       - name: Checkout repository

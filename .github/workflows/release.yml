@@ -168,7 +168,7 @@ jobs:
   build-windows-x64:
     name: Release Windows x64 ZIP
     needs: prepare-meta
-    runs-on: windows-latest
+    runs-on: windows-2022
     timeout-minutes: 30
     steps:
       - name: Checkout repository
