@@ -279,20 +279,22 @@ void main() {
       tester,
     ) async {
       final handle = tester.ensureSemantics();
-      addTearDown(handle.dispose);
+      try {
+        await pumpApp(tester, size: const Size(390, 844));
+        final navNode = tester.getSemantics(
+          find.byKey(const Key('nav_dest_gallery')),
+        );
+        expect(navNode.label, '角色');
 
-      await pumpApp(tester, size: const Size(390, 844));
-      final navNode = tester.getSemantics(
-        find.byKey(const Key('nav_dest_gallery')),
-      );
-      expect(navNode.label, '角色');
-
-      await tester.tap(find.byKey(const Key('nav_dest_settings')));
-      await tester.pumpAndSettle();
-      final pillNode = tester.getSemantics(
-        find.byKey(const Key('theme_mode_dark')),
-      );
-      expect(pillNode.label, '深色');
+        await tester.tap(find.byKey(const Key('nav_dest_settings')));
+        await tester.pumpAndSettle();
+        final pillNode = tester.getSemantics(
+          find.byKey(const Key('theme_mode_dark')),
+        );
+        expect(pillNode.label, '深色');
+      } finally {
+        handle.dispose();
+      }
     });
   });
 
