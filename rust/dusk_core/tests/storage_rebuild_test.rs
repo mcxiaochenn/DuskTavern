@@ -1025,7 +1025,7 @@ fn deleting_corrupting_orphaned_wal_or_schema_mismatch_auto_rebuilds_with_exact_
     // 7. Verify rewrite_chat_messages & rewrite_group_chat_messages remove high-HLC messages
     //    and maintain 100% updated_hlc parity with rebuild_index().
     healed_engine
-        .rewrite_chat_messages(&chat.meta.id, &[msg1.clone()])
+        .rewrite_chat_messages(&chat.meta.id, std::slice::from_ref(&msg1))
         .expect("rewrite chat removing msg2");
     assert!(healed_engine
         .search_messages_fts("spiced cider", 10)
