@@ -13,7 +13,8 @@
 | :--- | :--- | :---: | :---: | :---: |
 | **角色卡格式** | PNG `tEXt` chunk（V2 `chara` / V3 `ccv3`）导入导出 | ✅ | ✅ | ✅ |
 | | 原始 JSON（V2 / V3）导入导出 | ✅ | ✅ | ✅ |
-| | `.charx`（ZIP + `card.json` + `assets/`）导入导出 | ⏳ 预留结构 | ✅ | ✅ |
+| | `.charx`（ZIP + `card.json` + `assets/`）导入（含路径穿越与 Zip Bomb 防护） | ✅ | ✅ | ✅ |
+| | `.charx`（ZIP + `card.json` + `assets/`）导出 | ⏳ 留待 v0.2 | ✅ | ✅ |
 | | 未知 `extensions` 字段无损往返保留 | ✅ | ✅ | ✅ |
 | **世界书 (World Info)** | 常驻（Constant）与主关键词触发 | ✅ | ✅ | ✅ |
 | | 次级关键词逻辑（`AND_ANY`/`AND_ALL`/`NOT_ANY`/`NOT_ALL`） | ✅ | ✅ | ✅ |
@@ -46,10 +47,10 @@
   - 若原卡包含嵌入的 `character_book`（世界书），导入时自动提取为关联的独立 `WorldInfo` 实体并记录绑定关系，导出时重新内嵌回 `character_book`。
 - **Fixture 测试要求**：Rust 核心层必须维护 V2 单块、V3 单块、V3+V2 双块及含未知 `extensions` 的 PNG/JSON fixture 单元测试集，验证：(1) 导入优先级 `ccv3 > chara`；(2) 双块导出后 V2 解析器读 `chara` 合法且 V3 解析器读 `ccv3` 无损；(3) V3 专属字段触发精确降级警告；(4) 未知 `extensions` 往返字节语义零丢失。
 
-### 2.2 `.charx` 容器规范（v0.2 完整实现）
+### 2.2 `.charx` 容器规范（v0.1 支持导入 / v0.2 补齐导出）
 - 本质为标准 ZIP 归档，根目录含 `card.json`（符合 V3 Schema）与 `assets/` 资源目录。
-- 导入时解析 `card.json` 中的 `assets` 数组，将图片/图标/背景等二进制资源流式哈希后去重写入 `vault/blobs/`；拒绝任何路径穿越（`../`）与超出解压体积上限（防 Zip Bomb）的恶意压缩包。
-- 导出时从 `vault/blobs/` 按需回填 `assets/` 并打包为标准 `.charx`。
+- **v0.1 导入**：解析 `card.json` 中的 `assets` 数组，将图片/图标/背景等二进制资源流式哈希后去重写入 `vault/blobs/`；硬性拦截任何路径穿越（`../`、反斜杠、绝对路径、符号链接）与超出解压体积上限（默认单文件 `32 MiB` / 总解压 `128 MiB`，流式有界校验、不轻信 ZIP header 声明体积，防 Zip Bomb）的恶意压缩包。
+- **v0.2 导出**：从 `vault/blobs/` 按需回填 `assets/` 并打包为标准 `.charx`。
 
 ### 2.3 未知字段无损保留（Round-Trip Preservation）
 - 所有未在核心结构中显式建模的字段（尤其是 `data.extensions` 下任意社区扩展命名空间），必须完整序列化并保存在 `Character.data.extensions` 中。
