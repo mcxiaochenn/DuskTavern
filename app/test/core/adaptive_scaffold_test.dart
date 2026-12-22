@@ -285,6 +285,8 @@ void main() {
         200,
         scrollable: listScrollable,
       );
+      await tester.ensureVisible(find.byKey(const Key('heartbeat_toggle')));
+      await tester.pumpAndSettle();
 
       await tester.tap(find.byKey(const Key('heartbeat_toggle')));
       await tester.pump();
