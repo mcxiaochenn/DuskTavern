@@ -8,15 +8,15 @@
 
 | 阶段 | 代号 / 主题 | 核心目标 | 状态 |
 | :--- | :--- | :--- | :---: |
-| **Round 1** | 治理与规范奠基 | 初始化仓库、MIT 净室红线、架构/视觉/存储同步/ST 兼容文档定稿 | ✅ 进行中（本轮交付） |
-| **Round 2** | 工程脚手架与 CI 基线 | Flutter + Rust FRB v2 空壳跑通、Dusklight 主题体系、CI 门禁与多端冒烟构建 | ⏭️ 下一轮 |
-| **v0.1** | 单人本地畅玩 MVP | Android 优先可用：角色卡 V2/V3 导入、世界书基础、宏、三厂商 SSE、本地文件库+索引 | 📅 规划中 |
+| **Round 1** | 治理与规范奠基 | 初始化仓库、MIT 净室红线、架构/视觉/存储同步/ST 兼容文档定稿 | ✅ 已完成 |
+| **Round 2** | 工程脚手架与 CI 基线 | Flutter + Rust FRB v2 空壳跑通、Dusklight 主题体系、CI 门禁与多端冒烟构建 | ✅ 已完成 |
+| **v0.1** | 单人本地畅玩 MVP | Android 优先可用：角色卡 V2/V3 导入、世界书基础、宏、三厂商 SSE、本地文件库+索引 | ⏭️ 下一轮 |
 | **v0.2** | 多端同步、基础群聊与深度兼容 | WebDAV / S3 双向增量同步 + 冲突中心、基础双角色/群聊调度、CharX、递归世界书、正则管线、Prompt 编排 | 📅 规划中 |
 | **v0.3** | 高阶群聊、E2EE 与全平台打磨 | 群聊高阶模式、可选客户端 E2EE、变量宏、多语言、高刷性能基准与 macOS/iOS CI 扩展 | 📅 规划中 |
 
 ---
 
-## Round 1：治理与架构文档奠基（当前阶段）
+## Round 1：治理与架构文档奠基（已完成）
 
 ### 交付范围
 - 初始化 Git 仓库（`main` 分支）与根目录规范文件（`LICENSE`、`README.md`、`AGENTS.md`、`.gitignore`、`.editorconfig`）。
@@ -37,9 +37,9 @@
 4. 建立 `.github/workflows/ci.yml` 与 `.github/workflows/release.yml` 初始流水线。
 
 ### 验收标准
-- [ ] GitHub Actions `ci.yml` 全绿通过：Rust `cargo-deny` 许可审计 + Dart 许可审计零 GPL/AGPL 违规。
-- [ ] Rust `cargo fmt` / `clippy` / `test` 与 Flutter `format` / `analyze` / `test` 全部通过。
-- [ ] CI 自动产出可安装运行的空壳产物：Android arm64 Release APK（未配置签名密钥时回退 debug 签名）、Windows x64 ZIP、Linux x64 `tar.gz`。
+- [x] GitHub Actions `ci.yml` 全绿通过：Rust `cargo-deny` 许可审计 + Dart 许可审计零 GPL/AGPL 违规。
+- [x] Rust `cargo fmt` / `clippy` / `test` 与 Flutter `format` / `analyze` / `test` 全部通过。
+- [x] CI 自动产出可安装运行的空壳产物：Android arm64 Release APK（未配置签名密钥时回退 debug 签名）、Windows x64 ZIP、Linux x64 `tar.gz`。
 
 ---
 
@@ -119,6 +119,6 @@
 | :--- | :--- | :--- | :---: |
 | **许可证与静态门禁** | `ubuntu-latest` | `cargo-deny` + Dart 许可审计 + `clippy` + `flutter analyze` + 单测 | Round 2 |
 | **Android（优先）** | `ubuntu-latest` | `arm64-v8a` APK（主推）/ AAB（发布可选） | Round 2 |
-| **Windows 桌面** | `windows-latest` | `x86_64` 便携 ZIP（v0.2 增补安装器） | Round 2 |
+| **Windows 桌面** | `windows-2022` | `x86_64` 便携 ZIP（v0.2 增补安装器） | Round 2 |
 | **Linux 桌面** | `ubuntu-latest` | `x86_64` `tar.gz`（v0.2 增补 AppImage） | Round 2 |
 | **macOS / iOS** | `macos-latest` | macOS `.dmg` / iOS 归档（社区自签） | v0.3 |

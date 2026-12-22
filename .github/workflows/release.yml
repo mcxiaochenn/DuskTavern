@@ -15,7 +15,6 @@ concurrency:
 
 env:
   FLUTTER_VERSION: '3.29.3'
-  RUST_VERSION: '1.85.0'
   NDK_VERSION: '27.0.12077973'
 
 jobs:
@@ -231,11 +230,12 @@ jobs:
 
           if [ "$COUNT" -eq 0 ] && [ "$IS_TAG" != "true" ]; then
             echo "::notice::ANDROID_CI_* secrets not configured; falling back to debug signing for manual dry-run."
+            echo "ANDROID_SIGNING_MODE=debug" >> "$GITHUB_ENV"
             exit 0
           fi
 
           if [ "$COUNT" -ne 4 ]; then
-            echo "::error::Tag release requires all 4 ANDROID_CI_* signing secrets ($COUNT/4 set)."
+            echo "::error::Incomplete or missing ANDROID_CI_* signing secrets ($COUNT/4 set; all 4 are required for tag releases or when partially configured)."
             exit 1
           fi
 
@@ -243,6 +243,7 @@ jobs:
           printf '%s' "$ANDROID_CI_KEYSTORE_B64" | tr -d '[:space:]' | base64 -d > "$KEYSTORE_PATH"
           test -s "$KEYSTORE_PATH"
           echo "ANDROID_KEYSTORE_PATH=$KEYSTORE_PATH" >> "$GITHUB_ENV"
+          echo "ANDROID_SIGNING_MODE=release" >> "$GITHUB_ENV"
 
       - name: Restore Dart dependencies (locked)
         working-directory: app
@@ -251,6 +252,7 @@ jobs:
       - name: Build Android arm64 release APK
         working-directory: app
         env:
+          IS_TAG: ${{ needs.prepare-meta.outputs.is_tag }}
           VERSION_LABEL: ${{ needs.prepare-meta.outputs.version_label }}
           ANDROID_CI_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_CI_KEYSTORE_PASSWORD }}
           ANDROID_CI_KEY_ALIAS: ${{ secrets.ANDROID_CI_KEY_ALIAS }}
@@ -262,8 +264,20 @@ jobs:
           test -s "$APK_SRC"
           APK_ENTRIES="$(unzip -Z1 "$APK_SRC")"
           grep -Fxq 'lib/arm64-v8a/libdusk_core.so' <<< "$APK_ENTRIES"
+          SDK_ROOT="${ANDROID_SDK_ROOT:-${ANDROID_HOME:-}}"
+          APKSIGNER="$(find "$SDK_ROOT/build-tools" -maxdepth 2 -type f -name apksigner | sort -V | tail -n 1)"
+          test -x "$APKSIGNER"
+          CERT_INFO="$("$APKSIGNER" verify --verbose --print-certs "$APK_SRC")"
+          echo "$CERT_INFO"
+          if [ "${ANDROID_SIGNING_MODE:-debug}" = "release" ] || [ "${IS_TAG:-false}" = "true" ]; then
+            if grep -qi 'CN=Android Debug' <<< "$CERT_INFO"; then
+              echo "::error::APK is signed with Android Debug certificate instead of release keystore."
+              exit 1
+            fi
+          fi
           mkdir -p ../dist
           cp "$APK_SRC" "../dist/DuskTavern-${VERSION_LABEL}-android-arm64.apk"
+          echo "Built APK with signing mode: ${ANDROID_SIGNING_MODE:-unknown}"
 
       - name: Remove temporary keystore
         if: always()
@@ -276,6 +290,7 @@ jobs:
           path: dist/DuskTavern-*-android-arm64.apk
           if-no-files-found: error
           retention-days: 14
+          overwrite: true
 
   build-windows-x64:
     name: Release Windows x64 ZIP
@@ -348,6 +363,7 @@ jobs:
           path: dist/DuskTavern-*-windows-x64.zip
           if-no-files-found: error
           retention-days: 14
+          overwrite: true
 
   build-linux-x64:
     name: Release Linux x64 tar.gz
@@ -432,6 +448,7 @@ jobs:
           path: dist/DuskTavern-*-linux-x64.tar.gz
           if-no-files-found: error
           retention-days: 14
+          overwrite: true
 
   publish-release:
     name: Checksums & Publish GitHub Release
@@ -452,14 +469,26 @@ jobs:
         uses: actions/download-artifact@v4
         with:
           path: release-assets
+          pattern: release-*-*
           merge-multiple: true
 
       - name: Generate SHA256SUMS.txt
+        env:
+          VERSION_LABEL: ${{ needs.prepare-meta.outputs.version_label }}
         working-directory: release-assets
         run: |
           set -euo pipefail
           ls -lh
-          sha256sum DuskTavern-* > SHA256SUMS.txt
+          EXPECTED_FILES=(
+            "DuskTavern-${VERSION_LABEL}-android-arm64.apk"
+            "DuskTavern-${VERSION_LABEL}-windows-x64.zip"
+            "DuskTavern-${VERSION_LABEL}-linux-x64.tar.gz"
+          )
+          for f in "${EXPECTED_FILES[@]}"; do
+            test -s "$f"
+          done
+          sha256sum "${EXPECTED_FILES[@]}" > SHA256SUMS.txt
+          sha256sum -c SHA256SUMS.txt
           cat SHA256SUMS.txt
 
       - name: Upload combined checksums artifact
@@ -469,6 +498,7 @@ jobs:
           path: release-assets/SHA256SUMS.txt
           if-no-files-found: error
           retention-days: 14
+          overwrite: true
 
       - name: Create GitHub Release for tag push
         if: needs.prepare-meta.outputs.is_tag == 'true'
@@ -478,8 +508,21 @@ jobs:
         working-directory: release-assets
         run: |
           set -euo pipefail
-          gh release create "$TAG_NAME" \
-            --repo "$GITHUB_REPOSITORY" \
-            --title "DuskTavern $TAG_NAME" \
-            --generate-notes \
-            DuskTavern-* SHA256SUMS.txt
+          ASSETS=(
+            "DuskTavern-${TAG_NAME}-android-arm64.apk"
+            "DuskTavern-${TAG_NAME}-windows-x64.zip"
+            "DuskTavern-${TAG_NAME}-linux-x64.tar.gz"
+            "SHA256SUMS.txt"
+          )
+          if gh release view "$TAG_NAME" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release upload "$TAG_NAME" \
+              --repo "$GITHUB_REPOSITORY" \
+              --clobber \
+              "${ASSETS[@]}"
+          else
+            gh release create "$TAG_NAME" \
+              --repo "$GITHUB_REPOSITORY" \
+              --title "DuskTavern $TAG_NAME" \
+              --generate-notes \
+              "${ASSETS[@]}"
+          fi

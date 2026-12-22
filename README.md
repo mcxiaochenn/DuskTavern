@@ -40,7 +40,7 @@
 
 ## 仓库目录总览
 
-当前仓库处于 **Round 1（治理与架构文档奠基）** 阶段，规划的完整目录结构如下：
+当前仓库已完成 **Round 2（工程脚手架与 CI 基线）**，即将进入 **v0.1（单人本地畅玩 MVP）** 阶段，当前核心目录结构如下：
 
 ```text
 DuskTavern/
@@ -55,11 +55,11 @@ DuskTavern/
 │   ├── DATA_AND_SYNC_SPEC.md   # 文件级存储 Schema、索引与增量同步协议
 │   ├── ST_COMPAT_SPEC.md       # 基于公开标准的 SillyTavern 数据兼容清单
 │   └── ROADMAP.md              # 分阶段里程碑、验收标准与 CI 产物规划
-├── app/                        # [Round 2 初始化] Flutter 跨端 UI 工程
+├── app/                        # Flutter 跨端 UI 工程（Riverpod 3 + go_router + Dusklight Glass）
 ├── rust/
-│   └── dusk_core/              # [Round 2 初始化] Rust 核心引擎 Crate
+│   └── dusk_core/              # Rust 核心引擎 Crate（FRB v2 桥接）
 └── .github/
-    └── workflows/              # [Round 2 初始化] GitHub Actions CI/CD 流水线
+    └── workflows/              # GitHub Actions CI / Codegen / Release 流水线
 ```
 
 ---

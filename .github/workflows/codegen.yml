@@ -4,13 +4,13 @@ on:
   workflow_dispatch:
     inputs:
       mode:
-        description: 'Execution mode (frb_only is reserved until Task R2-3 wires FRB runtime)'
+        description: 'Execution mode (frb_only regenerates FRB v2 bindings; init_flutter_scaffold initializes/aligns Flutter host scaffold)'
         required: true
-        default: 'init_flutter_scaffold'
+        default: 'frb_only'
         type: choice
         options:
-          - init_flutter_scaffold
           - frb_only
+          - init_flutter_scaffold
 
 permissions:
   contents: write
