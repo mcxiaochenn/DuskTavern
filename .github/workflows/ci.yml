@@ -123,3 +123,212 @@ jobs:
 
       - name: Run widget tests
         run: flutter test
+
+  build-android-arm64:
+    name: Build Android arm64 APK
+    needs:
+      - rust-license-gate
+      - rust-check
+      - dart-license-gate
+      - flutter-check
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Rust 1.85.0
+        uses: dtolnay/rust-toolchain@1.85.0
+        with:
+          targets: aarch64-linux-android
+
+      - name: Cache Cargo artifacts
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: "rust -> target"
+
+      - name: Install cargo-ndk 3.5.4
+        uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-ndk@3.5.4
+
+      - name: Setup Java 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '17'
+
+      - name: Setup Flutter 3.29.3
+        uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.29.3'
+          cache: true
+
+      - name: Setup Gradle cache
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Ensure Android NDK 27.0.12077973
+        run: |
+          set -euo pipefail
+          SDK_ROOT="${ANDROID_SDK_ROOT:-${ANDROID_HOME:-}}"
+          if [ -z "$SDK_ROOT" ]; then
+            echo "::error::Neither ANDROID_SDK_ROOT nor ANDROID_HOME is set."
+            exit 1
+          fi
+          NDK_PATH="$SDK_ROOT/ndk/27.0.12077973"
+          if [ ! -d "$NDK_PATH" ]; then
+            SDKMANAGER="$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager"
+            yes | "$SDKMANAGER" --licenses > /dev/null || true
+            "$SDKMANAGER" "ndk;27.0.12077973"
+          fi
+          test -d "$NDK_PATH"
+          echo "ANDROID_NDK_HOME=$NDK_PATH" >> "$GITHUB_ENV"
+          echo "Using Android NDK at $NDK_PATH"
+
+      - name: Build Rust dusk_core for arm64-v8a
+        working-directory: rust
+        run: |
+          set -euo pipefail
+          cargo ndk -t arm64-v8a -p 24 -o ../app/android/app/src/main/jniLibs build --locked --release -p dusk_core
+          test -s ../app/android/app/src/main/jniLibs/arm64-v8a/libdusk_core.so
+          ls -lh ../app/android/app/src/main/jniLibs/arm64-v8a/libdusk_core.so
+
+      - name: Configure Android CI signing keystore (debug fallback when unset)
+        env:
+          ANDROID_CI_KEYSTORE_B64: ${{ secrets.ANDROID_CI_KEYSTORE_B64 }}
+          ANDROID_CI_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_CI_KEYSTORE_PASSWORD }}
+          ANDROID_CI_KEY_ALIAS: ${{ secrets.ANDROID_CI_KEY_ALIAS }}
+          ANDROID_CI_KEY_PASSWORD: ${{ secrets.ANDROID_CI_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          COUNT=0
+          [ -n "${ANDROID_CI_KEYSTORE_B64:-}" ] && COUNT=$((COUNT + 1))
+          [ -n "${ANDROID_CI_KEYSTORE_PASSWORD:-}" ] && COUNT=$((COUNT + 1))
+          [ -n "${ANDROID_CI_KEY_ALIAS:-}" ] && COUNT=$((COUNT + 1))
+          [ -n "${ANDROID_CI_KEY_PASSWORD:-}" ] && COUNT=$((COUNT + 1))
+
+          if [ "$COUNT" -eq 0 ]; then
+            echo "::notice::ANDROID_CI_* secrets not configured; falling back to debug signing."
+            echo "ANDROID_SIGNING_MODE=debug" >> "$GITHUB_ENV"
+            exit 0
+          fi
+
+          if [ "$COUNT" -ne 4 ]; then
+            echo "::error::Incomplete ANDROID_CI_* signing secrets ($COUNT/4 set). Configure all four or none."
+            exit 1
+          fi
+
+          KEYSTORE_PATH="$RUNNER_TEMP/ci-release.jks"
+          printf '%s' "$ANDROID_CI_KEYSTORE_B64" | tr -d '[:space:]' | base64 -d > "$KEYSTORE_PATH"
+          test -s "$KEYSTORE_PATH"
+          echo "ANDROID_KEYSTORE_PATH=$KEYSTORE_PATH" >> "$GITHUB_ENV"
+          echo "ANDROID_SIGNING_MODE=release" >> "$GITHUB_ENV"
+
+      - name: Restore Dart dependencies (locked)
+        working-directory: app
+        run: flutter pub get --enforce-lockfile
+
+      - name: Build Android arm64 release APK
+        working-directory: app
+        env:
+          ANDROID_CI_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_CI_KEYSTORE_PASSWORD }}
+          ANDROID_CI_KEY_ALIAS: ${{ secrets.ANDROID_CI_KEY_ALIAS }}
+          ANDROID_CI_KEY_PASSWORD: ${{ secrets.ANDROID_CI_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          flutter build apk --release --target-platform android-arm64
+          APK_SRC="build/app/outputs/flutter-apk/app-release.apk"
+          test -s "$APK_SRC"
+          APK_ENTRIES="$(unzip -Z1 "$APK_SRC")"
+          grep -Fxq 'lib/arm64-v8a/libdusk_core.so' <<< "$APK_ENTRIES"
+          mkdir -p ../dist
+          cp "$APK_SRC" ../dist/DuskTavern-ci-android-arm64.apk
+          ls -lh ../dist/DuskTavern-ci-android-arm64.apk
+          echo "Built APK with signing mode: ${ANDROID_SIGNING_MODE:-unknown}"
+
+      - name: Remove temporary CI keystore
+        if: always()
+        run: rm -f "$RUNNER_TEMP/ci-release.jks"
+
+      - name: Upload Android arm64 APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: dusk-tavern-android-arm64-apk
+          path: dist/DuskTavern-ci-android-arm64.apk
+          if-no-files-found: error
+          retention-days: 14
+
+  build-windows-x64:
+    name: Build Windows x64 Portable ZIP
+    needs:
+      - rust-license-gate
+      - rust-check
+      - dart-license-gate
+      - flutter-check
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Rust 1.85.0
+        uses: dtolnay/rust-toolchain@1.85.0
+        with:
+          targets: x86_64-pc-windows-msvc
+
+      - name: Cache Cargo artifacts
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: "rust -> target"
+
+      - name: Setup Flutter 3.29.3
+        uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.29.3'
+          cache: true
+
+      - name: Build Rust dusk_core for x86_64-pc-windows-msvc
+        shell: pwsh
+        working-directory: rust
+        run: |
+          $ErrorActionPreference = 'Stop'
+          cargo build --locked --release --target x86_64-pc-windows-msvc -p dusk_core
+          $dllPath = (Resolve-Path "target/x86_64-pc-windows-msvc/release/dusk_core.dll").Path
+          if (-not (Test-Path $dllPath)) { throw "Missing dusk_core.dll at $dllPath" }
+          "DUSK_CORE_LIB_PATH=$dllPath" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+          Get-Item $dllPath | Format-Table Name, Length
+
+      - name: Restore Dart dependencies (locked)
+        shell: pwsh
+        working-directory: app
+        run: flutter pub get --enforce-lockfile
+
+      - name: Build Windows x64 release bundle
+        shell: pwsh
+        working-directory: app
+        run: flutter build windows --release
+
+      - name: Verify native DLL and package ZIP
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $bundleDir = "app/build/windows/x64/runner/Release"
+          if (-not (Test-Path "$bundleDir/dusk_tavern.exe")) {
+            throw "Missing dusk_tavern.exe in $bundleDir"
+          }
+          if (-not (Test-Path "$bundleDir/dusk_core.dll")) {
+            throw "Missing dusk_core.dll beside dusk_tavern.exe in $bundleDir"
+          }
+          New-Item -ItemType Directory -Force -Path dist | Out-Null
+          $zipPath = "dist/DuskTavern-ci-windows-x64.zip"
+          if (Test-Path $zipPath) { Remove-Item $zipPath -Force }
+          Compress-Archive -Path "$bundleDir/*" -DestinationPath $zipPath -CompressionLevel Optimal
+          Get-Item $zipPath | Format-Table Name, Length
+
+      - name: Upload Windows x64 portable artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: dusk-tavern-windows-x64-zip
+          path: dist/DuskTavern-ci-windows-x64.zip
+          if-no-files-found: error
+          retention-days: 14
