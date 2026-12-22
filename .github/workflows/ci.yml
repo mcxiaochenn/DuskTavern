@@ -241,6 +241,17 @@ jobs:
           test -s "$APK_SRC"
           APK_ENTRIES="$(unzip -Z1 "$APK_SRC")"
           grep -Fxq 'lib/arm64-v8a/libdusk_core.so' <<< "$APK_ENTRIES"
+          SDK_ROOT="${ANDROID_SDK_ROOT:-${ANDROID_HOME:-}}"
+          APKSIGNER="$(find "$SDK_ROOT/build-tools" -maxdepth 2 -type f -name apksigner | sort -V | tail -n 1)"
+          test -x "$APKSIGNER"
+          CERT_INFO="$("$APKSIGNER" verify --verbose --print-certs "$APK_SRC")"
+          echo "$CERT_INFO"
+          if [ "${ANDROID_SIGNING_MODE:-debug}" = "release" ]; then
+            if grep -qi 'CN=Android Debug' <<< "$CERT_INFO"; then
+              echo "::error::APK is signed with Android Debug certificate instead of release keystore."
+              exit 1
+            fi
+          fi
           mkdir -p ../dist
           cp "$APK_SRC" ../dist/DuskTavern-ci-android-arm64.apk
           ls -lh ../dist/DuskTavern-ci-android-arm64.apk
