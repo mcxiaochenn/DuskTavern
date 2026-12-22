@@ -244,7 +244,7 @@ void main() {
     testWidgets('displays core status and streams heartbeat diagnostics', (
       tester,
     ) async {
-      final controller = StreamController<CoreHeartbeat>();
+      final controller = StreamController<CoreHeartbeat>.broadcast();
       addTearDown(controller.close);
       String? cancelledJobId;
 
