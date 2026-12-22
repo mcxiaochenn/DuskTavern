@@ -12,10 +12,26 @@ enum GlassQuality { full, balanced, lowOverhead }
 
 /// Rec. 709 saturation matrix boosting blurred backdrop chroma by 1.15x.
 const List<double> _kSaturationBoostMatrix = <double>[
-  1.11811, -0.10728, -0.01083, 0, 0, //
-  -0.03189, 1.04272, -0.01083, 0, 0, //
-  -0.03189, -0.10728, 1.13917, 0, 0, //
-  0, 0, 0, 1, 0, //
+  1.11811,
+  -0.10728,
+  -0.01083,
+  0,
+  0,
+  -0.03189,
+  1.04272,
+  -0.01083,
+  0,
+  0,
+  -0.03189,
+  -0.10728,
+  1.13917,
+  0,
+  0,
+  0,
+  0,
+  0,
+  1,
+  0,
 ];
 
 /// Frosted glass container with 3-tier degradation and repaint boundary.
@@ -188,19 +204,16 @@ class _DuskGlassHighlightPainter extends CustomPainter {
     final rect = Offset.zero & size;
     final path = shape.getOuterPath(rect);
     final stop = (fadeHeight / size.height).clamp(0.08, 0.45);
-    final paint =
-        Paint()
-          ..style = PaintingStyle.stroke
-          ..strokeWidth = 1.0
-          ..shader = LinearGradient(
-            begin: Alignment.topCenter,
-            end: Alignment.bottomCenter,
-            colors: <Color>[
-              highlightColor,
-              highlightColor.withValues(alpha: 0),
-            ],
-            stops: <double>[0, stop],
-          ).createShader(rect);
+    final shader = LinearGradient(
+      begin: Alignment.topCenter,
+      end: Alignment.bottomCenter,
+      colors: <Color>[highlightColor, highlightColor.withValues(alpha: 0)],
+      stops: <double>[0, stop],
+    ).createShader(rect);
+    final paint = Paint();
+    paint.style = PaintingStyle.stroke;
+    paint.strokeWidth = 1.0;
+    paint.shader = shader;
 
     canvas.save();
     canvas.clipPath(path);
