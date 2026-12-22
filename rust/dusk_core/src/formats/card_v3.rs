@@ -572,7 +572,10 @@ fn build_v3_card_value_inner(
             );
         }
         if let Some(multilingual @ Value::Object(_)) = meta_obj.get("creator_notes_multilingual") {
-            data_map.insert("creator_notes_multilingual".to_string(), multilingual.clone());
+            data_map.insert(
+                "creator_notes_multilingual".to_string(),
+                multilingual.clone(),
+            );
         }
         if let Some(sources @ Value::Array(_)) = meta_obj.get("source") {
             data_map.insert("source".to_string(), sources.clone());
@@ -589,7 +592,10 @@ fn build_v3_card_value_inner(
     }
 
     let mut root = Map::new();
-    root.insert("spec".to_string(), Value::String("chara_card_v3".to_string()));
+    root.insert(
+        "spec".to_string(),
+        Value::String("chara_card_v3".to_string()),
+    );
     root.insert("spec_version".to_string(), Value::String("3.0".to_string()));
     root.insert("data".to_string(), Value::Object(data_map));
 

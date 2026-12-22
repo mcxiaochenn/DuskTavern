@@ -258,8 +258,8 @@ fn parse_lorebook_entry(
         entry.use_regex = use_regex;
     }
 
-    if let Some(cs) = value_as_bool(obj.get("case_sensitive"))
-        .or_else(|| value_as_bool(obj.get("caseSensitive")))
+    if let Some(cs) =
+        value_as_bool(obj.get("case_sensitive")).or_else(|| value_as_bool(obj.get("caseSensitive")))
     {
         entry.case_sensitive = cs;
     }
@@ -505,7 +505,8 @@ fn build_extended_entry_meta(entry: &WorldInfoEntry, uid_is_integer: bool) -> Op
     if entry.role != defaults.role {
         meta.insert(
             "role".to_string(),
-            serde_json::to_value(entry.role).unwrap_or_else(|_| Value::String("system".to_string())),
+            serde_json::to_value(entry.role)
+                .unwrap_or_else(|_| Value::String("system".to_string())),
         );
     }
     if entry.probability != defaults.probability {

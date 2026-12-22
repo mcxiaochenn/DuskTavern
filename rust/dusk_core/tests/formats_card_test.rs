@@ -327,7 +327,10 @@ fn import_v2_single_chunk_png_extracts_character_book_avatar_and_extensions() {
     let base_png = make_sample_png([0, 170, 150, 255]);
     let v2_json_str = serde_json::to_string(&sample_v2_card_json())
         .unwrap_or_else(|e| panic!("serialize v2 failed: {e}"));
-    let chunk = make_text_chunk(CHUNK_KEYWORD_CHARA, &STANDARD.encode(v2_json_str.as_bytes()));
+    let chunk = make_text_chunk(
+        CHUNK_KEYWORD_CHARA,
+        &STANDARD.encode(v2_json_str.as_bytes()),
+    );
     let png_bytes = inject_chunk_before_iend(&base_png, &chunk);
 
     let bundle = import_character_from_bytes("seraphina.png", &png_bytes)
@@ -654,10 +657,7 @@ fn dual_chunk_png_export_writes_valid_v3_and_strict_v2_backfill_with_warnings() 
         json!("星海")
     );
     assert!(
-        !reimported
-            .warnings
-            .iter()
-            .any(|w| w.contains("embeded://")),
+        !reimported.warnings.iter().any(|w| w.contains("embeded://")),
         "single-file PNG export must not emit dangling embeded:// URIs: {:?}",
         reimported.warnings
     );
@@ -667,8 +667,8 @@ fn dual_chunk_png_export_writes_valid_v3_and_strict_v2_backfill_with_warnings() 
     let raw_v3_json =
         export_character_to_v3_json(&imported.character, imported.embedded_world_info.as_ref())
             .unwrap_or_else(|e| panic!("export v3 json failed: {e}"));
-    let v3_val: Value = serde_json::from_str(&raw_v3_json)
-        .unwrap_or_else(|e| panic!("parse v3 json failed: {e}"));
+    let v3_val: Value =
+        serde_json::from_str(&raw_v3_json).unwrap_or_else(|e| panic!("parse v3 json failed: {e}"));
     assert_eq!(v3_val["spec"], json!("chara_card_v3"));
     assert_eq!(v3_val["spec_version"], json!("3.0"));
     assert_eq!(v3_val["data"]["creation_date"], json!(1_735_000_000));
@@ -685,8 +685,8 @@ fn dual_chunk_png_export_writes_valid_v3_and_strict_v2_backfill_with_warnings() 
     let (raw_v2_json, _) =
         export_character_to_v2_json(&imported.character, imported.embedded_world_info.as_ref())
             .unwrap_or_else(|e| panic!("export v2 json failed: {e}"));
-    let v2_val: Value = serde_json::from_str(&raw_v2_json)
-        .unwrap_or_else(|e| panic!("parse v2 json failed: {e}"));
+    let v2_val: Value =
+        serde_json::from_str(&raw_v2_json).unwrap_or_else(|e| panic!("parse v2 json failed: {e}"));
     assert_eq!(v2_val["spec"], json!("chara_card_v2"));
     assert_eq!(v2_val["spec_version"], json!("2.0"));
     let v2_data = v2_val["data"]
@@ -831,8 +831,9 @@ fn round_trip_edit_preserves_unknown_extensions_and_escapes_colliding_internal_k
 
     // Raw V3 export must NOT promote spoofed creation_date/source to top-level V3 fields,
     // AND must preserve the original colliding key verbatim inside `data.extensions`.
-    let raw_v3 = export_character_to_v3_json(&bundle.character, bundle.embedded_world_info.as_ref())
-        .unwrap_or_else(|e| panic!("export v3 json failed: {e}"));
+    let raw_v3 =
+        export_character_to_v3_json(&bundle.character, bundle.embedded_world_info.as_ref())
+            .unwrap_or_else(|e| panic!("export v3 json failed: {e}"));
     let v3_val: Value =
         serde_json::from_str(&raw_v3).unwrap_or_else(|e| panic!("parse v3 json failed: {e}"));
     assert!(v3_val["data"].get("creation_date").is_none());
@@ -845,9 +846,11 @@ fn round_trip_edit_preserves_unknown_extensions_and_escapes_colliding_internal_k
         reimported.character.description,
         "Edited description after round-trip."
     );
-    let reexported_v3 =
-        export_character_to_v3_json(&reimported.character, reimported.embedded_world_info.as_ref())
-            .unwrap_or_else(|e| panic!("re-export v3 failed: {e}"));
+    let reexported_v3 = export_character_to_v3_json(
+        &reimported.character,
+        reimported.embedded_world_info.as_ref(),
+    )
+    .unwrap_or_else(|e| panic!("re-export v3 failed: {e}"));
     let reexported_val: Value = serde_json::from_str(&reexported_v3)
         .unwrap_or_else(|e| panic!("parse re-exported v3 failed: {e}"));
     assert_eq!(reexported_val["data"]["extensions"], orig_extensions);
@@ -953,8 +956,7 @@ fn v1_flat_json_promotion_and_unsupported_spec_and_oversized_data_uri_rejection(
         "data": { "name": "Future" }
     });
     let err = match import_character_from_json_str(
-        &serde_json::to_string(&future_v4)
-            .unwrap_or_else(|e| panic!("serialize v4 failed: {e}")),
+        &serde_json::to_string(&future_v4).unwrap_or_else(|e| panic!("serialize v4 failed: {e}")),
     ) {
         Ok(_) => panic!("expected FormatUnsupported for chara_card_v4"),
         Err(err) => err,
@@ -1166,7 +1168,10 @@ fn charx_rejects_traversal_drive_prefix_abs_nul_duplicates_symlinks_and_limits()
         Err(err) => err,
     };
     assert_eq!(err_entries.code, DuskErrorCode::FormatCorrupted);
-    assert_eq!(err_entries.message_key, "error.formats.charx_too_many_entries");
+    assert_eq!(
+        err_entries.message_key,
+        "error.formats.charx_too_many_entries"
+    );
 
     let err_archive_size = match import_charx_bytes_with_limits(
         &multi_zip,

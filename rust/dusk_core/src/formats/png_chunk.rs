@@ -594,9 +594,11 @@ pub fn extract_card_json_from_png(png_bytes: &[u8]) -> Result<ExtractedPngCardPa
 
     let raw_b64 = match candidate {
         TextCandidate::Plain(text) => text,
-        TextCandidate::CompressedItxt(compressed_bytes) => {
-            decompress_itxt_bounded(canonical_keyword, compressed_bytes, MAX_ITXT_DECOMPRESSED_BYTES)?
-        }
+        TextCandidate::CompressedItxt(compressed_bytes) => decompress_itxt_bounded(
+            canonical_keyword,
+            compressed_bytes,
+            MAX_ITXT_DECOMPRESSED_BYTES,
+        )?,
         TextCandidate::Malformed(reason) => {
             return Err(DuskError::new(
                 DuskErrorCode::FormatCorrupted,

@@ -360,7 +360,10 @@ pub fn build_v2_card_value(
     data_map.insert("extensions".to_string(), Value::Object(clean_extensions));
 
     let mut root = Map::new();
-    root.insert("spec".to_string(), Value::String("chara_card_v2".to_string()));
+    root.insert(
+        "spec".to_string(),
+        Value::String("chara_card_v2".to_string()),
+    );
     root.insert("spec_version".to_string(), Value::String("2.0".to_string()));
     root.insert("data".to_string(), Value::Object(data_map));
 
