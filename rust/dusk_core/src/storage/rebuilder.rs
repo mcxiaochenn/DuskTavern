@@ -152,15 +152,11 @@ pub fn rebuild_index_from_vault(
     let mut chats_count = 0usize;
     let mut messages_indexed = 0usize;
     for bundle in &chat_bundles {
-        let active_msg_count = u64::try_from(
-            bundle.messages.iter().filter(|msg| !msg.deleted).count(),
-        )
-        .unwrap_or(u64::MAX);
+        let active_msg_count =
+            u64::try_from(bundle.messages.iter().filter(|msg| !msg.deleted).count())
+                .unwrap_or(u64::MAX);
 
-        let chat_deleted = bundle
-            .meta
-            .as_ref()
-            .is_some_and(|meta| meta.meta.deleted);
+        let chat_deleted = bundle.meta.as_ref().is_some_and(|meta| meta.meta.deleted);
 
         if let Some(meta) = &bundle.meta {
             let mut effective_hlc = meta.meta.hlc.as_str();
@@ -186,15 +182,11 @@ pub fn rebuild_index_from_vault(
 
     let mut group_chats_count = 0usize;
     for bundle in &group_bundles {
-        let active_msg_count = u64::try_from(
-            bundle.messages.iter().filter(|msg| !msg.deleted).count(),
-        )
-        .unwrap_or(u64::MAX);
+        let active_msg_count =
+            u64::try_from(bundle.messages.iter().filter(|msg| !msg.deleted).count())
+                .unwrap_or(u64::MAX);
 
-        let group_deleted = bundle
-            .meta
-            .as_ref()
-            .is_some_and(|meta| meta.meta.deleted);
+        let group_deleted = bundle.meta.as_ref().is_some_and(|meta| meta.meta.deleted);
 
         if let Some(meta) = &bundle.meta {
             let mut effective_hlc = meta.meta.hlc.as_str();

@@ -106,12 +106,7 @@ fn make_preset(clock: &mut HlcClock, now_ms: i64, name: &str) -> Preset {
     entity
 }
 
-fn make_chat_meta(
-    clock: &mut HlcClock,
-    now_ms: i64,
-    character_id: &str,
-    title: &str,
-) -> ChatMeta {
+fn make_chat_meta(clock: &mut HlcClock, now_ms: i64, character_id: &str, title: &str) -> ChatMeta {
     let id = new_uuid_v7();
     let hlc = clock.tick_local(now_ms).expect("tick hlc");
     let data = ChatMetaData {
@@ -596,12 +591,8 @@ fn deleting_or_corrupting_index_db_auto_rebuilds_with_exact_parity() {
     char_erin.refresh_content_hash().expect("rehash erin");
     engine.save_character(&char_erin).expect("save erin");
 
-    let mut char_deleted = make_character(
-        &mut clock,
-        1_766_300_001_000,
-        "Ghost NPC",
-        vec!["archived"],
-    );
+    let mut char_deleted =
+        make_character(&mut clock, 1_766_300_001_000, "Ghost NPC", vec!["archived"]);
     let del_hlc = clock.tick_local(1_766_300_002_000).expect("del hlc");
     char_deleted
         .mark_deleted(del_hlc, ts(1_766_300_002_000))
@@ -711,8 +702,12 @@ fn deleting_or_corrupting_index_db_auto_rebuilds_with_exact_parity() {
     assert_eq!(snap_chars_active.len(), 1);
     assert_eq!(snap_chars_all.len(), 2);
     assert_eq!(snap_chats.len(), 2);
-    assert!(snap_chats.iter().any(|c| c.kind == ChatKind::Single && c.message_count == 2));
-    assert!(snap_chats.iter().any(|c| c.kind == ChatKind::Group && c.message_count == 1));
+    assert!(snap_chats
+        .iter()
+        .any(|c| c.kind == ChatKind::Single && c.message_count == 2));
+    assert!(snap_chats
+        .iter()
+        .any(|c| c.kind == ChatKind::Group && c.message_count == 1));
     assert_eq!(snap_conflicts.len(), 1);
     assert_eq!(snap_conflicts[0].entity_type, "world_info");
     assert_eq!(snap_conflicts[0].entity_id, world_info.meta.id);
@@ -739,7 +734,9 @@ fn deleting_or_corrupting_index_db_auto_rebuilds_with_exact_parity() {
         snap_chars_active
     );
     assert_eq!(
-        rebuilt_engine.list_characters_index(true).expect("chars all"),
+        rebuilt_engine
+            .list_characters_index(true)
+            .expect("chars all"),
         snap_chars_all
     );
     assert_eq!(
@@ -759,7 +756,10 @@ fn deleting_or_corrupting_index_db_auto_rebuilds_with_exact_parity() {
         snap_chats
     );
     assert_eq!(
-        rebuilt_engine.list_conflicts_index().expect("conflicts").len(),
+        rebuilt_engine
+            .list_conflicts_index()
+            .expect("conflicts")
+            .len(),
         snap_conflicts.len()
     );
     assert_eq!(
@@ -806,12 +806,13 @@ fn deleting_or_corrupting_index_db_auto_rebuilds_with_exact_parity() {
 
     // 5. Simulate on-disk SQLite corruption and verify automatic self-healing on open().
     drop(rebuilt_engine);
-    fs::write(&db_path, b"THIS IS CORRUPTED GARBAGE NOT A SQLITE FILE")
-        .expect("corrupt index.db");
+    fs::write(&db_path, b"THIS IS CORRUPTED GARBAGE NOT A SQLITE FILE").expect("corrupt index.db");
 
     let healed_engine = StorageEngine::open(vault_dir, local_dir).expect("open heals corrupt db");
     assert_eq!(
-        healed_engine.list_characters_index(false).expect("healed chars"),
+        healed_engine
+            .list_characters_index(false)
+            .expect("healed chars"),
         snap_chars_active
     );
     assert_eq!(

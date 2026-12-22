@@ -233,7 +233,10 @@ pub fn atomic_write_bytes(target: &Path, bytes: &[u8], context: &str) -> Result<
         DuskError::new(
             DuskErrorCode::IoFailure,
             "error.storage.atomic_write_failed",
-            format!("{context}: failed to atomically replace target: {}", err.error),
+            format!(
+                "{context}: failed to atomically replace target: {}",
+                err.error
+            ),
             false,
         )
     })?;
