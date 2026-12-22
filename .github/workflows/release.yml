@@ -7,7 +7,7 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: write
+  contents: read
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
@@ -19,6 +19,113 @@ env:
   NDK_VERSION: '27.0.12077973'
 
 jobs:
+  rust-license-gate:
+    name: Rust License & Advisory Gate
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: rust
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Rust 1.85.0
+        uses: dtolnay/rust-toolchain@1.85.0
+
+      - name: Install cargo-deny 0.22.3
+        uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-deny@0.22.3
+
+      - name: Check licenses, advisories, and bans
+        run: cargo deny --locked check licenses advisories bans
+
+  rust-check:
+    name: Rust Format, Clippy & Test
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: rust
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Rust 1.85.0
+        uses: dtolnay/rust-toolchain@1.85.0
+        with:
+          components: rustfmt, clippy
+          targets: aarch64-linux-android
+
+      - name: Cache Cargo artifacts
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: "rust -> target"
+
+      - name: Check formatting
+        run: cargo fmt --check
+
+      - name: Run clippy
+        run: cargo clippy --locked --all-targets -- -D warnings
+
+      - name: Run unit tests
+        run: cargo test --locked --workspace
+
+  dart-license-gate:
+    name: Dart License Audit Gate
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Flutter 3.29.3
+        uses: subosito/flutter-action@v2
+        with:
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          cache: true
+
+      - name: Setup Node.js 20
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
+      - name: Restore Dart dependencies (locked)
+        working-directory: app
+        run: flutter pub get --enforce-lockfile
+
+      - name: Run Dart license auditor regression tests
+        run: node --test scripts/audit_dart_licenses.test.mjs
+
+      - name: Audit Dart & Flutter dependency licenses
+        run: node scripts/audit_dart_licenses.mjs --pubspec-lock app/pubspec.lock --pub-cache "${PUB_CACHE:-$HOME/.pub-cache}"
+
+  flutter-check:
+    name: Flutter Format, Analyze & Test
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: app
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Flutter 3.29.3
+        uses: subosito/flutter-action@v2
+        with:
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          cache: true
+
+      - name: Restore Dart dependencies (locked)
+        run: flutter pub get --enforce-lockfile
+
+      - name: Check formatting
+        run: dart format --output=none --set-exit-if-changed lib test
+
+      - name: Run static analysis
+        run: flutter analyze
+
+      - name: Run widget tests
+        run: flutter test
+
   prepare-meta:
     name: Prepare Release Metadata
     runs-on: ubuntu-latest
@@ -41,7 +148,12 @@ jobs:
 
   build-android-arm64:
     name: Release Android arm64 APK
-    needs: prepare-meta
+    needs:
+      - prepare-meta
+      - rust-license-gate
+      - rust-check
+      - dart-license-gate
+      - flutter-check
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -167,7 +279,12 @@ jobs:
 
   build-windows-x64:
     name: Release Windows x64 ZIP
-    needs: prepare-meta
+    needs:
+      - prepare-meta
+      - rust-license-gate
+      - rust-check
+      - dart-license-gate
+      - flutter-check
     runs-on: windows-2022
     timeout-minutes: 30
     steps:
@@ -234,7 +351,12 @@ jobs:
 
   build-linux-x64:
     name: Release Linux x64 tar.gz
-    needs: prepare-meta
+    needs:
+      - prepare-meta
+      - rust-license-gate
+      - rust-check
+      - dart-license-gate
+      - flutter-check
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -313,8 +435,14 @@ jobs:
 
   publish-release:
     name: Checksums & Publish GitHub Release
+    permissions:
+      contents: write
     needs:
       - prepare-meta
+      - rust-license-gate
+      - rust-check
+      - dart-license-gate
+      - flutter-check
       - build-android-arm64
       - build-windows-x64
       - build-linux-x64

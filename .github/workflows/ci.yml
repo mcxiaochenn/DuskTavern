@@ -332,3 +332,85 @@ jobs:
           path: dist/DuskTavern-ci-windows-x64.zip
           if-no-files-found: error
           retention-days: 14
+
+  build-linux-x64:
+    name: Build Linux x64 Portable tar.gz
+    needs:
+      - rust-license-gate
+      - rust-check
+      - dart-license-gate
+      - flutter-check
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install Linux desktop build dependencies
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            clang \
+            cmake \
+            ninja-build \
+            pkg-config \
+            libgtk-3-dev \
+            liblzma-dev
+
+      - name: Setup Rust 1.85.0
+        uses: dtolnay/rust-toolchain@1.85.0
+        with:
+          targets: x86_64-unknown-linux-gnu
+
+      - name: Cache Cargo artifacts
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: "rust -> target"
+
+      - name: Setup Flutter 3.29.3
+        uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.29.3'
+          cache: true
+
+      - name: Build Rust dusk_core for x86_64-unknown-linux-gnu
+        working-directory: rust
+        run: |
+          set -euo pipefail
+          cargo build --locked --release --target x86_64-unknown-linux-gnu -p dusk_core
+          SO_PATH="$(realpath target/x86_64-unknown-linux-gnu/release/libdusk_core.so)"
+          test -s "$SO_PATH"
+          echo "DUSK_CORE_LIB_PATH=$SO_PATH" >> "$GITHUB_ENV"
+          ls -lh "$SO_PATH"
+
+      - name: Restore Dart dependencies (locked)
+        working-directory: app
+        run: flutter pub get --enforce-lockfile
+
+      - name: Build Linux x64 release bundle
+        working-directory: app
+        run: flutter build linux --release
+
+      - name: Verify native library and package tar.gz
+        run: |
+          set -euo pipefail
+          BUNDLE_DIR="app/build/linux/x64/release/bundle"
+          test -x "$BUNDLE_DIR/dusk_tavern"
+          test -s "$BUNDLE_DIR/lib/libdusk_core.so"
+          mkdir -p dist
+          OUT_TAR="dist/DuskTavern-ci-linux-x64.tar.gz"
+          STAGE_DIR="$RUNNER_TEMP/DuskTavern-ci-linux-x64"
+          rm -rf "$STAGE_DIR"
+          cp -a "$BUNDLE_DIR" "$STAGE_DIR"
+          tar -C "$RUNNER_TEMP" -czf "$OUT_TAR" "DuskTavern-ci-linux-x64"
+          rm -rf "$STAGE_DIR"
+          ls -lh "$OUT_TAR"
+
+      - name: Upload Linux x64 portable artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: dusk-tavern-linux-x64-tar-gz
+          path: dist/DuskTavern-ci-linux-x64.tar.gz
+          if-no-files-found: error
+          retention-days: 14

@@ -39,7 +39,7 @@
 ### 验收标准
 - [ ] GitHub Actions `ci.yml` 全绿通过：Rust `cargo-deny` 许可审计 + Dart 许可审计零 GPL/AGPL 违规。
 - [ ] Rust `cargo fmt` / `clippy` / `test` 与 Flutter `format` / `analyze` / `test` 全部通过。
-- [ ] CI 自动产出可安装运行的空壳产物：Android arm64 Debug/Release APK、Windows x64 ZIP、Linux x64 tar.gz。
+- [ ] CI 自动产出可安装运行的空壳产物：Android arm64 Release APK（未配置签名密钥时回退 debug 签名）、Windows x64 ZIP、Linux x64 `tar.gz`。
 
 ---
 
