@@ -516,8 +516,7 @@ class _OptionPill extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final colors = DuskThemeColors.of(context);
-    final background =
-        selected ? colors.brandPrimary : colors.surfaceElevated2;
+    final background = selected ? colors.brandPrimary : colors.surfaceElevated2;
     final foreground = selected ? colors.textOnPrimary : colors.textPrimary;
     final border = selected ? Colors.transparent : colors.borderSubtle;
 
