@@ -324,7 +324,17 @@ pub fn import_charx_bytes_with_limits(
             )
         })?;
 
-        let raw_name = entry.name().to_string();
+        let raw_name = entry
+            .name()
+            .map_err(|err| {
+                DuskError::new(
+                    DuskErrorCode::InvalidInput,
+                    "error.formats.charx_path_traversal",
+                    format!("invalid or non-UTF-8 entry name in .charx entry #{idx}: {err}"),
+                    false,
+                )
+            })?
+            .into_owned();
         let is_dir = entry.is_dir();
         let is_symlink = entry.is_symlink()
             || entry
