@@ -335,9 +335,8 @@ fn world_info_case_sensitivity_whole_word_ascii_and_cjk_substring() {
         ..WorldInfoData::default()
     };
 
-    let history = [
-        "We scatter cat_1 near the spire while a fox watches 古老的龙族遗迹 and 魔法mana光辉.",
-    ];
+    let history =
+        ["We scatter cat_1 near the spire while a fox watches 古老的龙族遗迹 and 魔法mana光辉."];
     let eval = evaluate_world_info(&WorldInfoScanInput {
         books: &[book],
         history_texts: &history,
@@ -357,7 +356,11 @@ fn world_info_case_sensitivity_whole_word_ascii_and_cjk_substring() {
 fn world_info_scan_depth_extra_sources_and_regex_diagnostic() {
     let old_entry = make_entry("wi-old", &["ancient"], "Should be outside scan_depth.");
     let recent_entry = make_entry("wi-recent", &["tavern"], "Within scan_depth.");
-    let desc_entry = make_entry("wi-from-desc", &["clockwork"], "Triggered from description.");
+    let desc_entry = make_entry(
+        "wi-from-desc",
+        &["clockwork"],
+        "Triggered from description.",
+    );
 
     let mut regex_entry = make_entry("wi-regex", &["/tavern/i"], "Regex deferred to v0.2.");
     regex_entry.use_regex = true;
@@ -590,7 +593,10 @@ fn prompt_build_respects_preset_order_and_all_injection_positions() {
     // Verify macro expansion and role preservation on depth-injected entries.
     assert_eq!(output.messages[0].content, "System for Lyra and Chen.");
     assert_eq!(output.messages[2].content, "BeforeChar lore for Lyra.");
-    assert_eq!(output.messages[6].content, "Inside DuskTavern on 2026-12-22.");
+    assert_eq!(
+        output.messages[6].content,
+        "Inside DuskTavern on 2026-12-22."
+    );
 
     let wi_d99 = output
         .messages
@@ -673,7 +679,12 @@ fn prompt_build_persona_top_bottom_and_at_depth_positions() {
         .collect();
     assert_eq!(
         tags,
-        vec!["char_description", "chat_history", "persona", "chat_history"]
+        vec![
+            "char_description",
+            "chat_history",
+            "persona",
+            "chat_history"
+        ]
     );
 }
 

@@ -297,8 +297,11 @@ pub fn build_prompt(input: &PromptAssemblyInput) -> Result<PromptAssemblyOutput,
     let expanded_personality = expand_non_empty(&input.character.personality, &macro_ctx, &mut rng);
     let expanded_scenario = expand_non_empty(&input.character.scenario, &macro_ctx, &mut rng);
     let expanded_examples = expand_non_empty(&input.character.mes_example, &macro_ctx, &mut rng);
-    let expanded_post_history =
-        expand_non_empty(&input.character.post_history_instructions, &macro_ctx, &mut rng);
+    let expanded_post_history = expand_non_empty(
+        &input.character.post_history_instructions,
+        &macro_ctx,
+        &mut rng,
+    );
     let expanded_persona = expand_non_empty(persona_raw, &macro_ctx, &mut rng);
 
     let persona_pos = input
@@ -451,9 +454,7 @@ pub fn build_prompt(input: &PromptAssemblyInput) -> Result<PromptAssemblyOutput,
                 }
                 // Attach character-level system_prompt alongside `main_system` when no dedicated
                 // `char_system_prompt` marker is present.
-                if item.id == "main_system"
-                    && !has_explicit_char_sys_marker
-                    && !char_system_emitted
+                if item.id == "main_system" && !has_explicit_char_sys_marker && !char_system_emitted
                 {
                     if let Some(char_sys) = &expanded_char_system {
                         block_msgs.push(AssembledMessage {

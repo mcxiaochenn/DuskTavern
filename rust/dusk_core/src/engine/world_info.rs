@@ -96,10 +96,14 @@ pub fn evaluate_world_info_with_expander<F>(
 where
     F: FnMut(&str) -> String,
 {
-    let effective_token_budget = input
-        .config
-        .token_budget_override
-        .unwrap_or_else(|| input.books.iter().map(|b| b.token_budget).max().unwrap_or(0));
+    let effective_token_budget = input.config.token_budget_override.unwrap_or_else(|| {
+        input
+            .books
+            .iter()
+            .map(|b| b.token_budget)
+            .max()
+            .unwrap_or(0)
+    });
 
     let mut diagnostics = Vec::new();
     let mut matched: Vec<MatchedCandidate<'_>> = Vec::new();
