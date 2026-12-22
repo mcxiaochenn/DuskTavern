@@ -1,12 +1,19 @@
 //! RFC 8785 (JCS) canonical serialization and `content_hash` calculation.
 //!
 //! Strictly implements `docs/DATA_AND_SYNC_SPEC.md` §2.3:
-//! - Object keys are sorted strictly by UTF-16 code unit order (RFC 8785 §3.2.3).
-//! - Numbers follow ES6 / RFC 8785 §3.2.2.3 formatting via `serde_jcs` (`ryu-js`), while
-//!   strictly rejecting non-finite IEEE 754 floats (`NaN`, `±Infinity`).
+//! - Object keys are stored in a `BTreeMap<Utf16Key, JcsValue>`, providing `O(log N)`
+//!   insertion/deduplication and native UTF-16 code unit ordering per RFC 8785 §3.2.3.
+//! - Floating-point numbers follow ES6 / RFC 8785 §3.2.2.3 formatting via `ryu-js`, while
+//!   strictly rejecting non-finite IEEE 754 floats (`NaN`, `±Infinity`) and normalizing `-0.0`
+//!   to `0`.
+//! - Signed/unsigned 64-bit integers are emitted in exact decimal form. Note that values
+//!   outside the I-JSON / IEEE 754 safe integer range `±(2^53 - 1)` remain deterministic
+//!   across Rust clients, though JS `Number` consumers should avoid exceeding `2^53 - 1`.
 //! - Original valid UTF-8 code points are preserved without implicit NFC/NFD normalization.
 //! - Output format is `sha256:<64-lowercase-hex>`.
 
+use std::cmp::Ordering;
+use std::collections::BTreeMap;
 use std::fmt;
 
 use serde::ser::{
@@ -46,6 +53,28 @@ impl ser::Error for JcsSerError {
     }
 }
 
+/// JSON object key ordered strictly by UTF-16 code unit sequences per RFC 8785 §3.2.3.
+#[derive(Debug, Clone, Eq)]
+struct Utf16Key(String);
+
+impl PartialEq for Utf16Key {
+    fn eq(&self, other: &Self) -> bool {
+        self.0 == other.0
+    }
+}
+
+impl Ord for Utf16Key {
+    fn cmp(&self, other: &Self) -> Ordering {
+        self.0.encode_utf16().cmp(other.0.encode_utf16())
+    }
+}
+
+impl PartialOrd for Utf16Key {
+    fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
 enum JcsNumber {
     Signed(i64),
     Unsigned(u64),
@@ -58,7 +87,7 @@ enum JcsValue {
     Number(JcsNumber),
     String(String),
     Array(Vec<JcsValue>),
-    Object(Vec<(String, JcsValue)>),
+    Object(BTreeMap<Utf16Key, JcsValue>),
 }
 
 impl JcsValue {
@@ -68,10 +97,9 @@ impl JcsValue {
             Self::Bool(true) => out.extend_from_slice(b"true"),
             Self::Bool(false) => out.extend_from_slice(b"false"),
             Self::Number(num) => match num {
-                JcsNumber::Signed(v) => serde_jcs::to_writer(out, v).map_err(|err| {
-                    JcsSerError(format!("failed to format signed integer: {err}"))
-                })?,
-                JcsNumber::Unsigned(v) => serde_jcs::to_writer(out, v).map_err(|err| {
+                JcsNumber::Signed(v) => serde_json::to_writer(out, v)
+                    .map_err(|err| JcsSerError(format!("failed to format signed integer: {err}")))?,
+                JcsNumber::Unsigned(v) => serde_json::to_writer(out, v).map_err(|err| {
                     JcsSerError(format!("failed to format unsigned integer: {err}"))
                 })?,
                 JcsNumber::Float(v) => {
@@ -82,8 +110,8 @@ impl JcsValue {
                     }
                     // Normalize -0.0 to 0.0 per RFC 8785 §3.2.2.3
                     let normalized = if *v == 0.0 { 0.0 } else { *v };
-                    serde_jcs::to_writer(out, &normalized)
-                        .map_err(|err| JcsSerError(format!("failed to format float: {err}")))?;
+                    let mut buf = ryu_js::Buffer::new();
+                    out.extend_from_slice(buf.format_finite(normalized).as_bytes());
                 }
             },
             Self::String(s) => serde_json::to_writer(out, s)
@@ -99,15 +127,12 @@ impl JcsValue {
                 out.push(b']');
             }
             Self::Object(entries) => {
-                let mut sorted: Vec<&(String, JcsValue)> = entries.iter().collect();
-                sorted.sort_by(|(a, _), (b, _)| a.encode_utf16().cmp(b.encode_utf16()));
-
                 out.push(b'{');
-                for (idx, (key, val)) in sorted.into_iter().enumerate() {
+                for (idx, (key, val)) in entries.iter().enumerate() {
                     if idx > 0 {
                         out.push(b',');
                     }
-                    serde_json::to_writer(&mut *out, key)
+                    serde_json::to_writer(&mut *out, &key.0)
                         .map_err(|err| JcsSerError(format!("failed to format key: {err}")))?;
                     out.push(b':');
                     val.write_canonical(out)?;
@@ -292,21 +317,13 @@ struct JcsTupleVariantSerializer {
 }
 
 struct JcsMapSerializer {
-    entries: Vec<(String, JcsValue)>,
+    entries: BTreeMap<Utf16Key, JcsValue>,
     pending_key: Option<String>,
 }
 
 struct JcsStructVariantSerializer {
     variant: String,
-    entries: Vec<(String, JcsValue)>,
-}
-
-fn upsert_object_entry(entries: &mut Vec<(String, JcsValue)>, key: String, val: JcsValue) {
-    if let Some((_, existing)) = entries.iter_mut().find(|(k, _)| k == &key) {
-        *existing = val;
-    } else {
-        entries.push((key, val));
-    }
+    entries: BTreeMap<Utf16Key, JcsValue>,
 }
 
 impl SerializeSeq for JcsSeqSerializer {
@@ -361,10 +378,9 @@ impl SerializeTupleVariant for JcsTupleVariantSerializer {
     }
 
     fn end(self) -> Result<Self::Ok, Self::Error> {
-        Ok(JcsValue::Object(vec![(
-            self.variant,
-            JcsValue::Array(self.items),
-        )]))
+        let mut wrapper = BTreeMap::new();
+        wrapper.insert(Utf16Key(self.variant), JcsValue::Array(self.items));
+        Ok(JcsValue::Object(wrapper))
     }
 }
 
@@ -373,6 +389,11 @@ impl SerializeMap for JcsMapSerializer {
     type Error = JcsSerError;
 
     fn serialize_key<T: ?Sized + Serialize>(&mut self, key: &T) -> Result<(), Self::Error> {
+        if self.pending_key.is_some() {
+            return Err(JcsSerError(
+                "serialize_key called consecutively without serialize_value".to_string(),
+            ));
+        }
         self.pending_key = Some(key.serialize(JcsKeySerializer)?);
         Ok(())
     }
@@ -382,11 +403,32 @@ impl SerializeMap for JcsMapSerializer {
             JcsSerError("serialize_value called before serialize_key".to_string())
         })?;
         let val = value.serialize(JcsValueSerializer)?;
-        upsert_object_entry(&mut self.entries, key, val);
+        self.entries.insert(Utf16Key(key), val);
+        Ok(())
+    }
+
+    fn serialize_entry<K: ?Sized + Serialize, V: ?Sized + Serialize>(
+        &mut self,
+        key: &K,
+        value: &V,
+    ) -> Result<(), Self::Error> {
+        if self.pending_key.is_some() {
+            return Err(JcsSerError(
+                "serialize_entry called while a previous key is pending".to_string(),
+            ));
+        }
+        let k = key.serialize(JcsKeySerializer)?;
+        let v = value.serialize(JcsValueSerializer)?;
+        self.entries.insert(Utf16Key(k), v);
         Ok(())
     }
 
     fn end(self) -> Result<Self::Ok, Self::Error> {
+        if self.pending_key.is_some() {
+            return Err(JcsSerError(
+                "map ended with a pending key missing its value".to_string(),
+            ));
+        }
         Ok(JcsValue::Object(self.entries))
     }
 }
@@ -401,7 +443,7 @@ impl SerializeStruct for JcsMapSerializer {
         value: &T,
     ) -> Result<(), Self::Error> {
         let val = value.serialize(JcsValueSerializer)?;
-        upsert_object_entry(&mut self.entries, key.to_string(), val);
+        self.entries.insert(Utf16Key(key.to_string()), val);
         Ok(())
     }
 
@@ -420,15 +462,14 @@ impl SerializeStructVariant for JcsStructVariantSerializer {
         value: &T,
     ) -> Result<(), Self::Error> {
         let val = value.serialize(JcsValueSerializer)?;
-        upsert_object_entry(&mut self.entries, key.to_string(), val);
+        self.entries.insert(Utf16Key(key.to_string()), val);
         Ok(())
     }
 
     fn end(self) -> Result<Self::Ok, Self::Error> {
-        Ok(JcsValue::Object(vec![(
-            self.variant,
-            JcsValue::Object(self.entries),
-        )]))
+        let mut wrapper = BTreeMap::new();
+        wrapper.insert(Utf16Key(self.variant), JcsValue::Object(self.entries));
+        Ok(JcsValue::Object(wrapper))
     }
 }
 
@@ -549,7 +590,9 @@ impl ser::Serializer for JcsValueSerializer {
         value: &T,
     ) -> Result<Self::Ok, Self::Error> {
         let val = value.serialize(self)?;
-        Ok(JcsValue::Object(vec![(variant.to_string(), val)]))
+        let mut wrapper = BTreeMap::new();
+        wrapper.insert(Utf16Key(variant.to_string()), val);
+        Ok(JcsValue::Object(wrapper))
     }
 
     fn serialize_seq(self, len: Option<usize>) -> Result<Self::SerializeSeq, Self::Error> {
@@ -587,9 +630,9 @@ impl ser::Serializer for JcsValueSerializer {
         })
     }
 
-    fn serialize_map(self, len: Option<usize>) -> Result<Self::SerializeMap, Self::Error> {
+    fn serialize_map(self, _len: Option<usize>) -> Result<Self::SerializeMap, Self::Error> {
         Ok(JcsMapSerializer {
-            entries: Vec::with_capacity(len.unwrap_or(0)),
+            entries: BTreeMap::new(),
             pending_key: None,
         })
     }
@@ -597,10 +640,10 @@ impl ser::Serializer for JcsValueSerializer {
     fn serialize_struct(
         self,
         _name: &'static str,
-        len: usize,
+        _len: usize,
     ) -> Result<Self::SerializeStruct, Self::Error> {
         Ok(JcsMapSerializer {
-            entries: Vec::with_capacity(len),
+            entries: BTreeMap::new(),
             pending_key: None,
         })
     }
@@ -610,11 +653,11 @@ impl ser::Serializer for JcsValueSerializer {
         _name: &'static str,
         _variant_index: u32,
         variant: &'static str,
-        len: usize,
+        _len: usize,
     ) -> Result<Self::SerializeStructVariant, Self::Error> {
         Ok(JcsStructVariantSerializer {
             variant: variant.to_string(),
-            entries: Vec::with_capacity(len),
+            entries: BTreeMap::new(),
         })
     }
 }

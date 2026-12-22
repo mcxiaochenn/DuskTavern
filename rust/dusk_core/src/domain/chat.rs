@@ -16,7 +16,7 @@ use serde_json::{Map, Value};
 
 use crate::domain::common::DuskError;
 use crate::domain::hash::{compute_entity_content_hash, compute_jcs_sha256};
-use crate::domain::{EntityMeta, MessageRole};
+use crate::domain::{rfc3339_ms, EntityMeta, MessageRole};
 
 /// Per-chat Author's Note configuration injected at a specified depth.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -102,9 +102,7 @@ pub struct ChatMeta {
 pub type ChatMetaEntity = ChatMeta;
 
 impl ChatMeta {
-    /// Computes the RFC 8785 canonical `content_hash`, excluding `active_leaf_msg_id`,
-    /// `message_count`, and `last_message_preview`.
-    pub fn compute_content_hash(&self) -> Result<String, DuskError> {
+    fn compute_hash_for_deleted(&self, deleted: bool) -> Result<String, DuskError> {
         let canonical_data = CanonicalChatMetaData {
             title: &self.data.title,
             character_id: &self.data.character_id,
@@ -116,15 +114,33 @@ impl ChatMeta {
         compute_entity_content_hash(
             self.meta.schema_version,
             &self.meta.id,
-            self.meta.deleted,
+            deleted,
             &canonical_data,
         )
+    }
+
+    /// Computes the RFC 8785 canonical `content_hash`, excluding `active_leaf_msg_id`,
+    /// `message_count`, and `last_message_preview`.
+    pub fn compute_content_hash(&self) -> Result<String, DuskError> {
+        self.compute_hash_for_deleted(self.meta.deleted)
     }
 
     /// Recomputes and updates `self.meta.content_hash`, returning the new digest.
     pub fn refresh_content_hash(&mut self) -> Result<String, DuskError> {
         let hash = self.compute_content_hash()?;
         self.meta.content_hash = hash.clone();
+        Ok(hash)
+    }
+
+    /// Atomically marks this chat metadata as soft-deleted and updates revision metadata
+    /// with the canonical tombstone `content_hash` (`deleted == true`).
+    pub fn mark_deleted(
+        &mut self,
+        hlc: impl Into<String>,
+        now: Timestamp,
+    ) -> Result<String, DuskError> {
+        let hash = self.compute_hash_for_deleted(true)?;
+        self.meta.mark_deleted(hlc, now, hash.clone());
         Ok(hash)
     }
 }
@@ -140,6 +156,7 @@ pub struct MessageSwipe {
     pub model: Option<String>,
     #[serde(default)]
     pub token_count: Option<u32>,
+    #[serde(with = "rfc3339_ms")]
     pub created_at: Timestamp,
     /// Optional conflict origin tag populated during non-destructive sync merges (§5.4).
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -155,12 +172,18 @@ pub struct ChatMessage {
     pub parent_id: Option<String>,
     pub rev: u64,
     pub hlc: String,
+    #[serde(with = "rfc3339_ms")]
     pub created_at: Timestamp,
+    #[serde(with = "rfc3339_ms")]
     pub updated_at: Timestamp,
     pub content_hash: String,
     #[serde(default)]
     pub deleted: bool,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        with = "rfc3339_ms::option"
+    )]
     pub deleted_at: Option<Timestamp>,
     pub role: MessageRole,
     #[serde(default)]
@@ -192,15 +215,12 @@ struct CanonicalChatMessage<'a> {
 }
 
 impl ChatMessage {
-    /// Computes the RFC 8785 canonical `content_hash` for this message node, excluding
-    /// volatile headers (`rev`, `hlc`, `created_at`, `updated_at`, `content_hash`,
-    /// `deleted_at`) and local view preference (`active_swipe`).
-    pub fn compute_content_hash(&self) -> Result<String, DuskError> {
+    fn compute_hash_for_deleted(&self, deleted: bool) -> Result<String, DuskError> {
         let canonical = CanonicalChatMessage {
             schema_version: self.schema_version,
             id: &self.id,
             parent_id: &self.parent_id,
-            deleted: self.deleted,
+            deleted,
             role: self.role,
             speaker_id: &self.speaker_id,
             speaker_name: &self.speaker_name,
@@ -210,9 +230,34 @@ impl ChatMessage {
         compute_jcs_sha256(&canonical)
     }
 
+    /// Computes the RFC 8785 canonical `content_hash` for this message node, excluding
+    /// volatile headers (`rev`, `hlc`, `created_at`, `updated_at`, `content_hash`,
+    /// `deleted_at`) and local view preference (`active_swipe`).
+    pub fn compute_content_hash(&self) -> Result<String, DuskError> {
+        self.compute_hash_for_deleted(self.deleted)
+    }
+
     /// Recomputes and updates `self.content_hash`, returning the new digest.
     pub fn refresh_content_hash(&mut self) -> Result<String, DuskError> {
         let hash = self.compute_content_hash()?;
+        self.content_hash = hash.clone();
+        Ok(hash)
+    }
+
+    /// Atomically marks this message node as soft-deleted and updates revision metadata
+    /// with the canonical tombstone `content_hash` (`deleted == true`).
+    pub fn mark_deleted(
+        &mut self,
+        hlc: impl Into<String>,
+        now: Timestamp,
+    ) -> Result<String, DuskError> {
+        let now_ms = rfc3339_ms::truncate_to_millis(now);
+        let hash = self.compute_hash_for_deleted(true)?;
+        self.deleted = true;
+        self.deleted_at = Some(now_ms);
+        self.rev = self.rev.saturating_add(1);
+        self.hlc = hlc.into();
+        self.updated_at = now_ms;
         self.content_hash = hash.clone();
         Ok(hash)
     }
@@ -319,9 +364,7 @@ pub struct GroupChatMeta {
 pub type GroupChatMetaEntity = GroupChatMeta;
 
 impl GroupChatMeta {
-    /// Computes the RFC 8785 canonical `content_hash`, excluding `active_leaf_msg_id`,
-    /// `message_count`, and `last_message_preview`.
-    pub fn compute_content_hash(&self) -> Result<String, DuskError> {
+    fn compute_hash_for_deleted(&self, deleted: bool) -> Result<String, DuskError> {
         let canonical_data = CanonicalGroupChatMetaData {
             title: &self.data.title,
             persona_id: &self.data.persona_id,
@@ -336,15 +379,33 @@ impl GroupChatMeta {
         compute_entity_content_hash(
             self.meta.schema_version,
             &self.meta.id,
-            self.meta.deleted,
+            deleted,
             &canonical_data,
         )
+    }
+
+    /// Computes the RFC 8785 canonical `content_hash`, excluding `active_leaf_msg_id`,
+    /// `message_count`, and `last_message_preview`.
+    pub fn compute_content_hash(&self) -> Result<String, DuskError> {
+        self.compute_hash_for_deleted(self.meta.deleted)
     }
 
     /// Recomputes and updates `self.meta.content_hash`, returning the new digest.
     pub fn refresh_content_hash(&mut self) -> Result<String, DuskError> {
         let hash = self.compute_content_hash()?;
         self.meta.content_hash = hash.clone();
+        Ok(hash)
+    }
+
+    /// Atomically marks this group chat metadata as soft-deleted and updates revision metadata
+    /// with the canonical tombstone `content_hash` (`deleted == true`).
+    pub fn mark_deleted(
+        &mut self,
+        hlc: impl Into<String>,
+        now: Timestamp,
+    ) -> Result<String, DuskError> {
+        let hash = self.compute_hash_for_deleted(true)?;
+        self.meta.mark_deleted(hlc, now, hash.clone());
         Ok(hash)
     }
 }

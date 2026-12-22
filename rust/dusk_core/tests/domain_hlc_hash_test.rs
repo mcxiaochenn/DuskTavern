@@ -10,9 +10,10 @@ use dusk_core::domain::{
     Hlc, HlcClock, MessageRole, MessageSwipe, Persona, PersonaData, PersonaInjectionPosition,
     Preset, PresetData, PromptBlockKind, RegexPlacement, RegexScript, SamplingParams,
     SelectiveLogic, Timestamp, WorldInfo, WorldInfoData, WorldInfoEntry, WorldInfoPosition,
-    CURRENT_SCHEMA_VERSION, MAX_CLOCK_DRIFT_MS, MAX_HLC_COUNTER,
+    CURRENT_SCHEMA_VERSION, MAX_CLOCK_DRIFT_MS, MAX_HLC_COUNTER, MAX_WALL_MS,
 };
-use serde::Deserialize;
+use serde::ser::SerializeMap;
+use serde::{Deserialize, Serialize, Serializer};
 use serde_json::{json, Map, Value};
 use uuid::{Uuid, Version};
 
@@ -132,16 +133,107 @@ fn canonical_hash_rejects_non_finite_floats_and_normalizes_negative_zero() {
         .expect("finite json must succeed");
     assert!(ok_hash.starts_with("sha256:"));
 
-    let neg_zero_bytes = canonicalize_jcs_bytes(&-0.0_f64).expect("-0.0 must canonicalize");
-    assert_eq!(neg_zero_bytes, b"0");
+    // Top-level and nested -0.0 normalize to 0
+    assert_eq!(
+        canonicalize_jcs_bytes(&-0.0_f64).expect("-0.0 must canonicalize"),
+        b"0"
+    );
+    let neg_zero_sampling = SamplingParams {
+        temperature: Some(-0.0),
+        frequency_penalty: Some(-0.0),
+        ..SamplingParams::default()
+    };
+    let pos_zero_sampling = SamplingParams {
+        temperature: Some(0.0),
+        frequency_penalty: Some(0.0),
+        ..SamplingParams::default()
+    };
+    assert_eq!(
+        compute_jcs_sha256(&neg_zero_sampling).expect("neg zero sampling"),
+        compute_jcs_sha256(&pos_zero_sampling).expect("pos zero sampling")
+    );
 
-    let nan_err = compute_entity_content_hash(1, "id-1", false, &f64::NAN)
-        .expect_err("NaN float must fail JCS serialization");
-    assert_eq!(nan_err.code, DuskErrorCode::InternalError);
+    // All non-finite floats must be rejected
+    for bad in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+        let err = compute_entity_content_hash(1, "id-1", false, &bad)
+            .expect_err("non-finite f64 must fail JCS serialization");
+        assert_eq!(err.code, DuskErrorCode::InternalError);
+    }
+    let f32_nan_err = compute_entity_content_hash(1, "id-1", false, &f32::NAN)
+        .expect_err("f32::NAN must fail JCS serialization");
+    assert_eq!(f32_nan_err.code, DuskErrorCode::InternalError);
+}
 
-    let inf_err = compute_entity_content_hash(1, "id-1", false, &f64::INFINITY)
-        .expect_err("Infinity float must fail JCS serialization");
-    assert_eq!(inf_err.code, DuskErrorCode::InternalError);
+#[test]
+fn jcs_handles_unicode_del_line_separators_flatten_duplicate_keys_and_malformed_maps() {
+    // U+007F, U+2028, U+2029 remain raw UTF-8 per RFC 8785 §3.2.2.2
+    let special = "a\u{007f}b\u{2028}c\u{2029}d";
+    let encoded =
+        String::from_utf8(canonicalize_jcs_bytes(&special).expect("special chars")).expect("utf8");
+    assert_eq!(encoded, format!("\"{special}\""));
+
+    // #[serde(flatten)] serialization works and sorts flattened keys by UTF-16 code units
+    #[derive(Serialize)]
+    struct Inner {
+        z: i32,
+        a: i32,
+    }
+    #[derive(Serialize)]
+    struct Outer {
+        m: bool,
+        #[serde(flatten)]
+        inner: Inner,
+    }
+    let flat_bytes = canonicalize_jcs_bytes(&Outer {
+        m: true,
+        inner: Inner { z: 2, a: 1 },
+    })
+    .expect("flatten struct");
+    assert_eq!(flat_bytes, br#"{"a":1,"m":true,"z":2}"#);
+
+    // Duplicate keys: last write wins cleanly in BTreeMap
+    struct DuplicateKeyMap;
+    impl Serialize for DuplicateKeyMap {
+        fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+            let mut map = serializer.serialize_map(Some(3))?;
+            map.serialize_entry("b", &1)?;
+            map.serialize_entry("a", &10)?;
+            map.serialize_entry("b", &2)?;
+            map.end()
+        }
+    }
+    assert_eq!(
+        canonicalize_jcs_bytes(&DuplicateKeyMap).expect("duplicate key map"),
+        br#"{"a":10,"b":2}"#
+    );
+
+    // Consecutive serialize_key without serialize_value must error instead of dropping the key
+    struct DoubleKeyMap;
+    impl Serialize for DoubleKeyMap {
+        fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+            let mut map = serializer.serialize_map(Some(2))?;
+            map.serialize_key("orphan")?;
+            map.serialize_key("second")?;
+            map.serialize_value(&1)?;
+            map.end()
+        }
+    }
+    let double_key_err = canonicalize_jcs_bytes(&DoubleKeyMap)
+        .expect_err("consecutive serialize_key must fail");
+    assert_eq!(double_key_err.code, DuskErrorCode::InternalError);
+
+    // Map ending with pending key missing its value must error
+    struct DanglingKeyMap;
+    impl Serialize for DanglingKeyMap {
+        fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+            let mut map = serializer.serialize_map(Some(1))?;
+            map.serialize_key("orphan")?;
+            map.end()
+        }
+    }
+    let dangling_err = canonicalize_jcs_bytes(&DanglingKeyMap)
+        .expect_err("dangling serialize_key at end must fail");
+    assert_eq!(dangling_err.code, DuskErrorCode::InternalError);
 }
 
 // ============================================================================
@@ -149,7 +241,7 @@ fn canonical_hash_rejects_non_finite_floats_and_normalizes_negative_zero() {
 // ============================================================================
 
 #[test]
-fn hlc_device_short_and_parse_roundtrip() {
+fn hlc_device_short_parse_and_serde_string_roundtrip() {
     let device_id = "550e8400-e29b-41d4-a716-446655440000";
     let short = derive_device_short(device_id);
     assert_eq!(short.len(), 8);
@@ -157,19 +249,39 @@ fn hlc_device_short_and_parse_roundtrip() {
         .bytes()
         .all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f')));
 
-    let clock = HlcClock::new(device_id.to_string());
+    let clock = HlcClock::try_new(device_id.to_string()).expect("valid device_id");
     assert_eq!(clock.device_short(), short);
     assert_eq!(clock.device_id(), device_id);
 
     let parsed = Hlc::parse("1766106544123-0042-a1b2c3d4").expect("valid HLC string");
-    assert_eq!(parsed.wall_ms, 1_766_106_544_123);
-    assert_eq!(parsed.counter, 42);
-    assert_eq!(parsed.device_short, "a1b2c3d4");
+    assert_eq!(parsed.wall_ms(), 1_766_106_544_123);
+    assert_eq!(parsed.counter(), 42);
+    assert_eq!(parsed.device_short(), "a1b2c3d4");
     assert_eq!(parsed.to_string(), "1766106544123-0042-a1b2c3d4");
+
+    // Hlc serializes strictly as canonical 27-byte JSON string (never a JSON object)
+    let serialized = serde_json::to_string(&parsed).expect("serialize Hlc");
+    assert_eq!(serialized, "\"1766106544123-0042-a1b2c3d4\"");
+    let deserialized: Hlc = serde_json::from_str(&serialized).expect("deserialize Hlc");
+    assert_eq!(deserialized, parsed);
+
+    // Rejects object-shaped JSON and invalid strings during deserialization
+    assert!(
+        serde_json::from_str::<Hlc>(
+            r#"{"wall_ms":1766106544123,"counter":42,"device_short":"a1b2c3d4"}"#
+        )
+        .is_err()
+    );
+    assert!(serde_json::from_str::<Hlc>(r#""-000000000001-0000-a1b2c3d4""#).is_err());
+    assert!(serde_json::from_str::<Hlc>(r#""1766106544123-0000-A1B2C3D4""#).is_err());
 }
 
 #[test]
-fn hlc_parse_rejects_malformed_inputs() {
+fn hlc_parse_and_constructors_reject_malformed_and_invalid_inputs() {
+    // 27-byte UTF-8 string containing multibyte characters must be rejected safely without panic
+    let utf8_27_bytes = "暮光酒馆守夜人123456"; // 7 * 3 + 6 = 27 bytes
+    assert_eq!(utf8_27_bytes.len(), 27);
+
     let invalid_cases = [
         "",
         "1766106544123-0000-a1b2c3d",  // too short
@@ -178,6 +290,7 @@ fn hlc_parse_rejects_malformed_inputs() {
         "176610654412a-0000-a1b2c3d4", // non-digit wall_ms
         "1766106544123-00a0-a1b2c3d4", // non-digit counter
         "1766106544123-0000-g1b2c3d4", // non-hex device_short
+        utf8_27_bytes,                 // 27 bytes non-ASCII UTF-8
     ];
 
     for raw in invalid_cases {
@@ -187,6 +300,51 @@ fn hlc_parse_rejects_malformed_inputs() {
         };
         assert_eq!(err.code, DuskErrorCode::InvalidInput);
     }
+
+    // Empty / whitespace device_id and out-of-range wall_ms / counter rejected
+    assert_eq!(
+        HlcClock::try_new("   ".to_string())
+            .expect_err("blank device_id")
+            .message_key,
+        "error.hlc.invalid_device_id"
+    );
+    assert_eq!(
+        HlcClock::from_state("".to_string(), 1000, 0)
+            .expect_err("empty device_id")
+            .message_key,
+        "error.hlc.invalid_device_id"
+    );
+    assert_eq!(
+        HlcClock::from_state("dev-1".to_string(), -1, 0)
+            .expect_err("negative l_prev")
+            .message_key,
+        "error.hlc.invalid_wall_time"
+    );
+    assert_eq!(
+        HlcClock::from_state("dev-1".to_string(), MAX_WALL_MS + 1, 0)
+            .expect_err("l_prev > MAX_WALL_MS")
+            .message_key,
+        "error.hlc.invalid_wall_time"
+    );
+    assert_eq!(
+        HlcClock::from_state("dev-1".to_string(), 1000, MAX_HLC_COUNTER + 1)
+            .expect_err("counter > 9999")
+            .message_key,
+        "error.hlc.invalid_counter"
+    );
+
+    let mut clock = HlcClock::try_new("dev-1".to_string()).expect("clock");
+    assert_eq!(
+        clock.tick_local(-1).expect_err("negative now_ms").code,
+        DuskErrorCode::InvalidInput
+    );
+    assert_eq!(
+        clock
+            .tick_local(MAX_WALL_MS + 1)
+            .expect_err("now_ms > MAX_WALL_MS")
+            .code,
+        DuskErrorCode::InvalidInput
+    );
 }
 
 #[test]
@@ -197,7 +355,7 @@ fn hlc_tick_local_monotonic_across_same_ms_advance_and_rollback() {
     // First tick at exact 0 works without incrementing to 0001
     let mut zero_clock = HlcClock::new("device-zero".to_string());
     let t0 = zero_clock.send_local(0).expect("wall_ms=0 allowed");
-    assert_eq!((t0.wall_ms, t0.counter), (0, 0));
+    assert_eq!((t0.wall_ms(), t0.counter()), (0, 0));
 
     // Initial tick
     let h1 = clock.tick_local(1_766_106_544_100).expect("tick 1");
@@ -222,33 +380,80 @@ fn hlc_tick_local_monotonic_across_same_ms_advance_and_rollback() {
 }
 
 #[test]
-fn hlc_counter_9999_carries_when_within_drift_and_errors_at_drift_ceiling() {
+fn hlc_counter_9999_carries_when_within_drift_and_errors_at_drift_or_max_wall_ceiling() {
     let base_ms: i64 = 1_766_106_544_000;
 
     // Case 1: l_prev == now_ms, c_prev == 9999 -> carries to (base_ms + 1, 0)
     let mut clock =
         HlcClock::from_state("device-carry".to_string(), base_ms, MAX_HLC_COUNTER).expect("state");
     let carried = clock.send_local(base_ms).expect("carry within drift limit");
-    assert_eq!(carried.wall_ms, base_ms + 1);
-    assert_eq!(carried.counter, 0);
+    assert_eq!(carried.wall_ms(), base_ms + 1);
+    assert_eq!(carried.counter(), 0);
     assert_eq!(clock.last_wall_ms(), base_ms + 1);
     assert_eq!(clock.last_counter(), 0);
 
-    // Case 2: l_prev == now_ms + MAX_CLOCK_DRIFT_MS, c_prev == 9999 -> cannot carry past drift ceiling
+    // Case 2: l_prev == now_ms + MAX_CLOCK_DRIFT_MS, c_prev == 9999 -> retryable drift ceiling error
     let ceiling_ms = base_ms + MAX_CLOCK_DRIFT_MS;
-    let mut capped = HlcClock::from_state("device-capped".to_string(), ceiling_ms, MAX_HLC_COUNTER)
-        .expect("state");
+    let mut capped =
+        HlcClock::from_state("device-capped".to_string(), ceiling_ms, MAX_HLC_COUNTER)
+            .expect("state");
     let err = capped
         .tick_local(base_ms)
         .expect_err("must fail with clock_overflow when carry exceeds drift ceiling");
     assert_eq!(err.message_key, "error.hlc.clock_overflow");
     assert!(
         err.retryable,
-        "clock_overflow should be retryable after waiting 1ms"
+        "clock_overflow at drift ceiling should be retryable after waiting 1ms"
     );
-    // Internal state must remain untouched on error
     assert_eq!(capped.last_wall_ms(), ceiling_ms);
     assert_eq!(capped.last_counter(), MAX_HLC_COUNTER);
+
+    // Case 3: hard 13-digit MAX_WALL_MS ceiling with counter 9999 -> non-retryable overflow
+    let mut max_clock =
+        HlcClock::from_state("device-max".to_string(), MAX_WALL_MS, MAX_HLC_COUNTER)
+            .expect("max state");
+    let hard_err = max_clock
+        .tick_local(MAX_WALL_MS)
+        .expect_err("cannot carry past MAX_WALL_MS");
+    assert_eq!(hard_err.message_key, "error.hlc.clock_overflow");
+    assert!(
+        !hard_err.retryable,
+        "hard MAX_WALL_MS overflow is not retryable"
+    );
+    assert_eq!(max_clock.last_wall_ms(), MAX_WALL_MS);
+    assert_eq!(max_clock.last_counter(), MAX_HLC_COUNTER);
+}
+
+#[test]
+fn hlc_uninitialized_receive_remote_handles_all_cases() {
+    let now_ms: i64 = 1_766_106_544_000;
+
+    // 1. Fresh clock receives remote ahead of now_ms (within drift) -> (remote.wall_ms, remote.counter + 1)
+    let mut c1 = HlcClock::try_new("fresh-1".to_string()).expect("clock");
+    let r_ahead = format!("{:013}-0007-aaaaaaaa", now_ms + 500);
+    let m1 = c1.receive_remote(&r_ahead, now_ms).expect("ahead merge");
+    assert_eq!((m1.wall_ms(), m1.counter()), (now_ms + 500, 8));
+
+    // 2. Fresh clock receives remote behind now_ms -> (now_ms, 0)
+    let mut c2 = HlcClock::try_new("fresh-2".to_string()).expect("clock");
+    let r_behind = format!("{:013}-0042-aaaaaaaa", now_ms - 500);
+    let m2 = c2.receive_remote(&r_behind, now_ms).expect("behind merge");
+    assert_eq!((m2.wall_ms(), m2.counter()), (now_ms, 0));
+
+    // 3. Fresh clock receives remote with counter=9999 within drift -> carries to (remote.wall_ms + 1, 0)
+    let mut c3 = HlcClock::try_new("fresh-3".to_string()).expect("clock");
+    let r_carry = format!("{:013}-9999-aaaaaaaa", now_ms + 100);
+    let m3 = c3.receive_remote(&r_carry, now_ms).expect("remote carry");
+    assert_eq!((m3.wall_ms(), m3.counter()), (now_ms + 101, 0));
+
+    // 4. Fresh clock rejects remote exceeding 60s drift without initializing
+    let mut c4 = HlcClock::try_new("fresh-4".to_string()).expect("clock");
+    let r_drift = format!("{:013}-0000-aaaaaaaa", now_ms + MAX_CLOCK_DRIFT_MS + 1);
+    let err = c4
+        .receive_remote(&r_drift, now_ms)
+        .expect_err("drift rejected on fresh clock");
+    assert_eq!(err.message_key, "error.hlc.clock_drift_exceeded");
+    assert_eq!((c4.last_wall_ms(), c4.last_counter()), (0, 0));
 }
 
 #[test]
@@ -273,8 +478,19 @@ fn hlc_merge_remote_handles_all_four_branches() {
     let m3 = clock.merge_remote(&ahead_r, now_ms).expect("branch 3");
     assert_eq!(m3, format!("{ahead_ms:013}-0004-{short}"));
 
+    // Branch 3 with remote counter=9999 carry within drift
+    let ahead_carry_ms = ahead_ms + 100;
+    let ahead_carry_r = format!("{ahead_carry_ms:013}-9999-bbbbbbbb");
+    let m3_carry = clock
+        .merge_remote(&ahead_carry_r, now_ms)
+        .expect("branch 3 carry");
+    assert_eq!(
+        m3_carry,
+        format!("{:013}-0000-{short}", ahead_carry_ms + 1)
+    );
+
     // Branch 4: now_ms strictly ahead of both l_prev and l_r -> (now_ms, 0)
-    let later_now = ahead_ms + 1_000;
+    let later_now = ahead_carry_ms + 1_000;
     let m4 = clock.merge_remote(&ahead_r, later_now).expect("branch 4");
     assert_eq!(m4, format!("{later_now:013}-0000-{short}"));
 }
@@ -290,8 +506,8 @@ fn hlc_merge_remote_rejects_drift_over_60s_without_mutating_state() {
     let merged = clock
         .receive_remote(&exact_remote, now_ms)
         .expect("exact 60s drift must be accepted");
-    assert_eq!(merged.wall_ms, exact_limit_ms);
-    assert_eq!(merged.counter, 2);
+    assert_eq!(merged.wall_ms(), exact_limit_ms);
+    assert_eq!(merged.counter(), 2);
 
     // +60_001ms must be rejected and must NOT advance clock state
     let prev_wall = clock.last_wall_ms();
@@ -371,7 +587,7 @@ fn uuidv7_generator_produces_valid_v7_ids() {
 }
 
 #[test]
-fn character_roundtrip_preserves_unknown_extensions_and_ignores_volatile_headers() {
+fn character_roundtrip_preserves_unknown_extensions_and_atomic_tombstone_delete() {
     let mut extensions = Map::new();
     extensions.insert("talkativeness".to_string(), json!(0.75));
     extensions.insert(
@@ -416,10 +632,11 @@ fn character_roundtrip_preserves_unknown_extensions_and_ignores_volatile_headers
     assert!(h1.starts_with("sha256:"));
     assert_eq!(h1.len(), 7 + 64);
 
-    // JSON round-trip preserves flattened meta and arbitrary extensions losslessly
+    // JSON round-trip preserves flattened meta, fixed 3-digit ms timestamps, and arbitrary extensions
     let serialized = serde_json::to_string(&character).expect("serialize character");
     let value: Value = serde_json::from_str(&serialized).expect("parse json value");
     assert_eq!(value["schema_version"], 1);
+    assert_eq!(value["created_at"], "2026-12-19T01:00:00.000Z");
     assert_eq!(value["data"]["assets"][0]["type"], "icon");
     assert_eq!(
         value["data"]["extensions"]["community_plugin"]["nested_flag"],
@@ -429,20 +646,46 @@ fn character_roundtrip_preserves_unknown_extensions_and_ignores_volatile_headers
     let mut deserialized: Character = serde_json::from_str(&serialized).expect("deserialize");
     assert_eq!(deserialized, character);
 
-    // Mutating volatile header fields must NOT change content_hash
-    deserialized.meta.rev = 99;
-    deserialized.meta.hlc = "1766106999999-0099-ffffffff".to_string();
-    deserialized.meta.updated_at = fixed_utc("2026-12-20T12:00:00.000Z");
-    deserialized.meta.content_hash = "sha256:stale".to_string();
-    assert_eq!(deserialized.compute_content_hash().expect("recompute"), h1);
+    // Mutating volatile header fields via bump_revision must NOT change content_hash
+    deserialized.meta.bump_revision(
+        "1766106999999-0099-ffffffff",
+        fixed_utc("2026-12-20T12:00:00.999999Z"),
+        h1.clone(),
+    );
+    assert_eq!(deserialized.meta.rev, 2);
+    assert_eq!(
+        deserialized.compute_content_hash().expect("recompute"),
+        h1
+    );
+
+    // Atomic mark_deleted updates deleted=true, deleted_at, rev, and tombstone content_hash
+    let del_time = fixed_utc("2026-12-21T08:30:00.123456Z");
+    let del_hash = deserialized
+        .mark_deleted("1766107000000-0001-a1b2c3d4", del_time)
+        .expect("mark deleted");
+    assert!(deserialized.meta.deleted);
+    assert_eq!(
+        deserialized.meta.deleted_at,
+        Some(fixed_utc("2026-12-21T08:30:00.123Z"))
+    );
+    assert_eq!(deserialized.meta.rev, 3);
+    assert_eq!(deserialized.meta.content_hash, del_hash);
+    assert_eq!(
+        deserialized.compute_content_hash().expect("tombstone hash"),
+        del_hash
+    );
+    assert_ne!(del_hash, h1);
 
     // Mutating business payload MUST change content_hash
     deserialized.data.description.push('！');
-    assert_ne!(deserialized.compute_content_hash().expect("recompute"), h1);
+    assert_ne!(
+        deserialized.compute_content_hash().expect("recompute"),
+        del_hash
+    );
 }
 
 #[test]
-fn persona_world_info_and_preset_roundtrip_and_hash() {
+fn persona_world_info_and_preset_roundtrip_defaults_and_hash() {
     // Persona
     let mut persona = Persona {
         meta: sample_meta("0195a3b2-7c4e-7000-8a1b-4c5d6e7f8091"),
@@ -499,7 +742,37 @@ fn persona_world_info_and_preset_roundtrip_and_hash() {
     assert_eq!(wi_back, wi);
     assert_eq!(wi_back.compute_content_hash().expect("rehash"), wi_hash);
 
-    // Preset
+    // Minimal JSON deserialization triggers all #[serde(default = "...")] defaults cleanly
+    let minimal_char: CharacterData =
+        serde_json::from_value(json!({ "name": "Minimal" })).expect("minimal character");
+    assert_eq!(minimal_char.source_spec, "chara_card_v3");
+
+    let minimal_wi: WorldInfoData =
+        serde_json::from_value(json!({ "name": "Book", "entries": [{ "uid": "e1" }] }))
+            .expect("minimal world info");
+    assert_eq!(minimal_wi.scan_depth, 4);
+    assert_eq!(minimal_wi.token_budget, 2048);
+    assert_eq!(minimal_wi.max_recursion_steps, 3);
+    assert!(minimal_wi.entries[0].enabled);
+    assert_eq!(minimal_wi.entries[0].order, 100);
+    assert_eq!(minimal_wi.entries[0].priority, 10);
+    assert_eq!(minimal_wi.entries[0].probability, 100);
+
+    // Preset: omitted "sampling" uses SamplingParams::default(), explicit "sampling": {} yields None fields
+    let minimal_preset: PresetData =
+        serde_json::from_value(json!({ "name": "DefaultPreset" })).expect("minimal preset");
+    assert_eq!(minimal_preset.max_context_tokens, 32_768);
+    assert_eq!(minimal_preset.max_response_tokens, 1_024);
+    assert_eq!(minimal_preset.sampling.temperature, Some(0.85));
+    assert_eq!(minimal_preset.prompt_order.len(), 10);
+
+    let explicit_empty_sampling: PresetData =
+        serde_json::from_value(json!({ "name": "EmptySampling", "sampling": {} }))
+            .expect("preset with empty sampling");
+    assert_eq!(explicit_empty_sampling.sampling.temperature, None);
+    assert_eq!(explicit_empty_sampling.sampling.top_p, None);
+
+    // Preset roundtrip & marker block omission
     let mut preset = Preset {
         meta: sample_meta("0195a3b3-7c4e-7000-8a1b-4c5d6e7f8091"),
         data: PresetData {
@@ -510,13 +783,11 @@ fn persona_world_info_and_preset_roundtrip_and_hash() {
             ..PresetData::default()
         },
     };
-    assert_eq!(preset.data.prompt_order.len(), 10);
     assert_eq!(preset.data.prompt_order[0].kind, PromptBlockKind::System);
     assert_eq!(preset.data.prompt_order[1].kind, PromptBlockKind::Marker);
 
     let preset_hash = preset.refresh_content_hash().expect("preset hash");
     let preset_val = serde_json::to_value(&preset).expect("preset json value");
-    // Marker blocks omit role & content
     assert!(preset_val["data"]["prompt_order"][1].get("role").is_none());
     assert!(preset_val["data"]["prompt_order"][1]
         .get("content")
@@ -570,10 +841,21 @@ fn chat_meta_hash_excludes_view_preferences_and_derived_summaries() {
     // Changing real config field MUST change hash
     chat.data.author_note.depth = 2;
     assert_ne!(chat.compute_content_hash().expect("recompute"), base_hash);
+
+    // Atomic mark_deleted updates tombstone hash
+    let del_hash = chat
+        .mark_deleted(
+            "1766107000000-0002-12345678",
+            fixed_utc("2026-12-22T00:00:00.000Z"),
+        )
+        .expect("mark chat deleted");
+    assert!(chat.meta.deleted);
+    assert_eq!(chat.meta.content_hash, del_hash);
+    assert_eq!(chat.compute_content_hash().expect("recompute"), del_hash);
 }
 
 #[test]
-fn chat_message_hash_matches_golden_vector_and_excludes_active_swipe() {
+fn chat_message_hash_matches_golden_vector_normalizes_timestamps_and_excludes_active_swipe() {
     let mut extra = Map::new();
     extra.insert("beta".to_string(), json!([true, null]));
     extra.insert("alpha".to_string(), json!(1));
@@ -585,7 +867,7 @@ fn chat_message_hash_matches_golden_vector_and_excludes_active_swipe() {
         rev: 1,
         hlc: "1766106544999-0000-a1b2c3d4".to_string(),
         created_at: fixed_utc("2026-12-19T01:15:00Z"),
-        updated_at: fixed_utc("2026-12-19T01:15:00Z"),
+        updated_at: fixed_utc("2026-12-19T01:15:00.000999999Z"),
         content_hash: String::new(),
         deleted: false,
         deleted_at: None,
@@ -599,7 +881,7 @@ fn chat_message_hash_matches_golden_vector_and_excludes_active_swipe() {
             reasoning: None,
             model: Some("gpt-4.1".to_string()),
             token_count: Some(182),
-            created_at: fixed_utc("2026-12-19T01:15:00Z"),
+            created_at: fixed_utc("2026-12-19T01:15:00.000987654Z"),
             conflict_origin: None,
         }],
         extra,
@@ -607,9 +889,28 @@ fn chat_message_hash_matches_golden_vector_and_excludes_active_swipe() {
 
     let h = msg.refresh_content_hash().expect("message hash");
     assert_eq!(
-        h, "sha256:bf88c3276abc3f081c3c58780dc39a2bab794207a5ee0eb88bee02eb55a6f215",
-        "ChatMessage::compute_content_hash must match chat_message_canonical golden vector"
+        h,
+        "sha256:d67162e1752765d421b4126786c4d5d6f2a86bdea9e17c07e0c44dfa3178ef17",
+        "ChatMessage::compute_content_hash must match chat_message_canonical golden vector with fixed 3-digit ms"
     );
+
+    // Different RFC 3339 representations of the same millisecond produce the exact same serialized form & hash
+    for ts_variant in [
+        "2026-12-19T01:15:00Z",
+        "2026-12-19T01:15:00.000Z",
+        "2026-12-19T01:15:00.000999999Z",
+        "2026-12-19T09:15:00.000456+08:00",
+    ] {
+        let mut raw_val = serde_json::to_value(&msg).expect("to_value");
+        raw_val["swipes"][0]["created_at"] = json!(ts_variant);
+        let parsed_msg: ChatMessage = serde_json::from_value(raw_val).expect("parse variant");
+        assert_eq!(parsed_msg.compute_content_hash().expect("variant hash"), h);
+        let reserialized = serde_json::to_value(&parsed_msg).expect("reserialize");
+        assert_eq!(
+            reserialized["swipes"][0]["created_at"],
+            "2026-12-19T01:15:00.000Z"
+        );
+    }
 
     // Changing active_swipe and volatile headers MUST NOT change hash
     msg.active_swipe = 99;
@@ -632,10 +933,28 @@ fn chat_message_hash_matches_golden_vector_and_excludes_active_swipe() {
         reasoning: Some("构思中...".to_string()),
         model: Some("gpt-4.1".to_string()),
         token_count: Some(205),
-        created_at: fixed_utc("2026-12-19T01:15:10Z"),
+        created_at: fixed_utc("2026-12-19T01:15:10.000Z"),
         conflict_origin: Some("device-b".to_string()),
     });
     assert_ne!(msg.compute_content_hash().expect("recompute"), h);
+
+    // Atomic mark_deleted updates message tombstone hash and rev
+    let pre_del_rev = msg.rev;
+    let del_hash = msg
+        .mark_deleted(
+            "1766107000001-0000-87654321",
+            fixed_utc("2026-12-21T01:00:00.456789Z"),
+        )
+        .expect("mark message deleted");
+    assert!(msg.deleted);
+    assert_eq!(msg.rev, pre_del_rev + 1);
+    assert_eq!(msg.deleted_at, Some(fixed_utc("2026-12-21T01:00:00.456Z")));
+    assert_eq!(msg.content_hash, del_hash);
+    assert_eq!(msg.compute_content_hash().expect("recompute"), del_hash);
+
+    // Empty swipes returns None safely
+    msg.swipes.clear();
+    assert!(msg.active_swipe_ref().is_none());
 }
 
 #[test]
@@ -687,4 +1006,15 @@ fn group_chat_meta_reserved_schema_roundtrip_and_hash_exclusions() {
     // Business config change updates hash
     restored.data.generation_mode = GroupGenerationMode::Join;
     assert_ne!(restored.compute_content_hash().expect("rehash"), base_hash);
+
+    // Atomic mark_deleted updates group tombstone hash
+    let del_hash = restored
+        .mark_deleted(
+            "1766107000002-0000-a1b2c3d4",
+            fixed_utc("2026-12-22T02:00:00.000Z"),
+        )
+        .expect("mark group deleted");
+    assert!(restored.meta.deleted);
+    assert_eq!(restored.meta.content_hash, del_hash);
+    assert_eq!(restored.compute_content_hash().expect("recompute"), del_hash);
 }

@@ -7,7 +7,7 @@ use serde_json::{Map, Value};
 
 use crate::domain::common::DuskError;
 use crate::domain::hash::compute_entity_content_hash;
-use crate::domain::EntityMeta;
+use crate::domain::{EntityMeta, Timestamp};
 
 /// Binary asset reference attached to a character card (e.g., icon, background, emotion sprite).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -159,6 +159,23 @@ impl Character {
     pub fn refresh_content_hash(&mut self) -> Result<String, DuskError> {
         let hash = self.compute_content_hash()?;
         self.meta.content_hash = hash.clone();
+        Ok(hash)
+    }
+
+    /// Atomically marks this character as soft-deleted and updates revision metadata
+    /// with the canonical tombstone `content_hash` (`deleted == true`).
+    pub fn mark_deleted(
+        &mut self,
+        hlc: impl Into<String>,
+        now: Timestamp,
+    ) -> Result<String, DuskError> {
+        let hash = compute_entity_content_hash(
+            self.meta.schema_version,
+            &self.meta.id,
+            true,
+            &self.data,
+        )?;
+        self.meta.mark_deleted(hlc, now, hash.clone());
         Ok(hash)
     }
 }

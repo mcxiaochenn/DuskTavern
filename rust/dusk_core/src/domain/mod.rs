@@ -49,6 +49,72 @@ pub fn new_uuid_v7() -> String {
     Uuid::now_v7().to_string()
 }
 
+/// Canonical fixed 3-digit millisecond UTC RFC 3339 timestamp serde helpers.
+///
+/// Aligned with `docs/DATA_AND_SYNC_SPEC.md` §2.1 & §2.3:
+/// - Always serializes as `YYYY-MM-DDTHH:MM:SS.sssZ` (matching JS `Date.prototype.toISOString()`).
+/// - Deserializes any valid RFC 3339 timestamp string and truncates sub-millisecond digits
+///   so cross-platform clocks produce identical canonical `content_hash` values.
+pub mod rfc3339_ms {
+    use jiff::fmt::temporal::DateTimePrinter;
+    use jiff::Timestamp;
+    use serde::{Deserialize, Deserializer, Serializer};
+
+    const MILLIS_PRINTER: DateTimePrinter = DateTimePrinter::new().precision(Some(3));
+
+    /// Truncates a [`Timestamp`] to whole millisecond precision (towards zero / floor ms).
+    pub fn truncate_to_millis(ts: Timestamp) -> Timestamp {
+        Timestamp::from_millisecond(ts.as_millisecond()).unwrap_or(ts)
+    }
+
+    /// Formats a [`Timestamp`] into canonical fixed 3-digit millisecond UTC RFC 3339 form.
+    pub fn format_rfc3339_ms(ts: Timestamp) -> String {
+        let normalized = truncate_to_millis(ts);
+        MILLIS_PRINTER.timestamp_to_string(&normalized)
+    }
+
+    pub fn serialize<S>(ts: &Timestamp, serializer: S) -> Result<S::Ok, S::Error>
+    where
+        S: Serializer,
+    {
+        serializer.serialize_str(&format_rfc3339_ms(*ts))
+    }
+
+    pub fn deserialize<'de, D>(deserializer: D) -> Result<Timestamp, D::Error>
+    where
+        D: Deserializer<'de>,
+    {
+        let raw = Timestamp::deserialize(deserializer)?;
+        Ok(truncate_to_millis(raw))
+    }
+
+    /// Serde helper for `Option<Timestamp>` using fixed 3-digit millisecond UTC RFC 3339.
+    pub mod option {
+        use jiff::Timestamp;
+        use serde::{Deserialize, Deserializer, Serializer};
+
+        use super::{format_rfc3339_ms, truncate_to_millis};
+
+        pub fn serialize<S>(ts: &Option<Timestamp>, serializer: S) -> Result<S::Ok, S::Error>
+        where
+            S: Serializer,
+        {
+            match ts {
+                Some(value) => serializer.serialize_some(&format_rfc3339_ms(*value)),
+                None => serializer.serialize_none(),
+            }
+        }
+
+        pub fn deserialize<'de, D>(deserializer: D) -> Result<Option<Timestamp>, D::Error>
+        where
+            D: Deserializer<'de>,
+        {
+            let raw = Option::<Timestamp>::deserialize(deserializer)?;
+            Ok(raw.map(truncate_to_millis))
+        }
+    }
+}
+
 /// Shared role enum for chat messages, world info injections, author notes, and prompt blocks.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -66,12 +132,14 @@ pub struct EntityMeta {
     pub id: String,
     pub rev: u64,
     pub hlc: String,
+    #[serde(with = "rfc3339_ms")]
     pub created_at: Timestamp,
+    #[serde(with = "rfc3339_ms")]
     pub updated_at: Timestamp,
     pub content_hash: String,
     #[serde(default)]
     pub deleted: bool,
-    #[serde(default)]
+    #[serde(default, with = "rfc3339_ms::option")]
     pub deleted_at: Option<Timestamp>,
 }
 
@@ -83,13 +151,14 @@ impl EntityMeta {
         now: Timestamp,
         content_hash: impl Into<String>,
     ) -> Self {
+        let now_ms = rfc3339_ms::truncate_to_millis(now);
         Self {
             schema_version: CURRENT_SCHEMA_VERSION,
             id: id.into(),
             rev: 1,
             hlc: hlc.into(),
-            created_at: now,
-            updated_at: now,
+            created_at: now_ms,
+            updated_at: now_ms,
             content_hash: content_hash.into(),
             deleted: false,
             deleted_at: None,
@@ -103,21 +172,29 @@ impl EntityMeta {
         now: Timestamp,
         content_hash: impl Into<String>,
     ) {
+        let now_ms = rfc3339_ms::truncate_to_millis(now);
         self.rev = self.rev.saturating_add(1);
         self.hlc = hlc.into();
-        self.updated_at = now;
+        self.updated_at = now_ms;
         self.content_hash = content_hash.into();
     }
 
-    /// Marks the entity as soft-deleted and updates revision metadata.
+    /// Marks the entity metadata as soft-deleted and updates revision metadata.
+    ///
+    /// # Caller Contract
+    /// `content_hash` **must** be computed with `deleted == true` (because `deleted` participates
+    /// in the canonical payload). Prefer calling the entity-level `mark_deleted(hlc, now)` helper
+    /// (e.g. [`Character::mark_deleted`]) which sets `deleted = true` and recomputes the digest
+    /// atomically.
     pub fn mark_deleted(
         &mut self,
         hlc: impl Into<String>,
         now: Timestamp,
         content_hash: impl Into<String>,
     ) {
+        let now_ms = rfc3339_ms::truncate_to_millis(now);
         self.deleted = true;
-        self.deleted_at = Some(now);
-        self.bump_revision(hlc, now, content_hash);
+        self.deleted_at = Some(now_ms);
+        self.bump_revision(hlc, now_ms, content_hash);
     }
 }

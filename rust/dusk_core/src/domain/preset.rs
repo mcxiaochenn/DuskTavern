@@ -9,7 +9,7 @@ use serde_json::{Map, Value};
 
 use crate::domain::common::DuskError;
 use crate::domain::hash::compute_entity_content_hash;
-use crate::domain::{EntityMeta, MessageRole};
+use crate::domain::{EntityMeta, MessageRole, Timestamp};
 
 /// Kind of prompt block within `PresetData.prompt_order`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
@@ -64,6 +64,11 @@ impl PromptOrderItem {
 }
 
 /// Sampling hyperparameters forwarded (and adapter-filtered) to LLM providers.
+///
+/// Field-level `#[serde(default)]` is intentional: omitting the entire `"sampling"` key in a
+/// [`PresetData`] JSON uses [`SamplingParams::default`] (opinionated narrative defaults), whereas
+/// providing an explicit `"sampling": {}` object leaves unspecified parameters as `None` so callers
+/// can defer to the upstream provider's defaults.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct SamplingParams {
     #[serde(default)]
@@ -196,6 +201,23 @@ impl Preset {
     pub fn refresh_content_hash(&mut self) -> Result<String, DuskError> {
         let hash = self.compute_content_hash()?;
         self.meta.content_hash = hash.clone();
+        Ok(hash)
+    }
+
+    /// Atomically marks this preset as soft-deleted and updates revision metadata
+    /// with the canonical tombstone `content_hash` (`deleted == true`).
+    pub fn mark_deleted(
+        &mut self,
+        hlc: impl Into<String>,
+        now: Timestamp,
+    ) -> Result<String, DuskError> {
+        let hash = compute_entity_content_hash(
+            self.meta.schema_version,
+            &self.meta.id,
+            true,
+            &self.data,
+        )?;
+        self.meta.mark_deleted(hlc, now, hash.clone());
         Ok(hash)
     }
 }

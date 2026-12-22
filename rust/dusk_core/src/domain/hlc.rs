@@ -10,7 +10,7 @@ use std::cmp::Ordering;
 use std::fmt;
 use std::str::FromStr;
 
-use serde::{Deserialize, Serialize};
+use serde::{de, Deserialize, Deserializer, Serialize, Serializer};
 use sha2::{Digest, Sha256};
 
 use crate::domain::common::{DuskError, DuskErrorCode};
@@ -40,6 +40,18 @@ pub fn derive_device_short(device_id: &str) -> String {
     let digest = Sha256::digest(device_id.as_bytes());
     let encoded = hex::encode(digest);
     encoded[..DEVICE_SHORT_LEN].to_string()
+}
+
+fn validate_device_id(device_id: &str) -> Result<(), DuskError> {
+    if device_id.trim().is_empty() {
+        return Err(DuskError::new(
+            DuskErrorCode::InvalidInput,
+            "error.hlc.invalid_device_id",
+            "device_id must not be empty or whitespace-only",
+            false,
+        ));
+    }
+    Ok(())
 }
 
 fn validate_wall_ms(wall_ms: i64, label: &str) -> Result<(), DuskError> {
@@ -84,12 +96,15 @@ fn validate_device_short(device_short: &str) -> Result<(), DuskError> {
     Ok(())
 }
 
-/// Parsed Hybrid Logical Clock timestamp with total lexicographical ordering.
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+/// Validated Hybrid Logical Clock timestamp with total lexicographical ordering.
+///
+/// Serializes and deserializes strictly as the canonical 27-byte string
+/// `<wall_ms:13>-<counter:4>-<device_short:8>` per `docs/DATA_AND_SYNC_SPEC.md` §2.1.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct Hlc {
-    pub wall_ms: i64,
-    pub counter: u16,
-    pub device_short: String,
+    wall_ms: i64,
+    counter: u16,
+    device_short: String,
 }
 
 impl Hlc {
@@ -108,6 +123,21 @@ impl Hlc {
             counter,
             device_short,
         })
+    }
+
+    /// Returns the logical wall time in milliseconds (`0..=9_999_999_999_999`).
+    pub fn wall_ms(&self) -> i64 {
+        self.wall_ms
+    }
+
+    /// Returns the 4-digit logical counter (`0..=9999`).
+    pub fn counter(&self) -> u16 {
+        self.counter
+    }
+
+    /// Returns the 8-character lowercase hex device fingerprint.
+    pub fn device_short(&self) -> &str {
+        &self.device_short
     }
 
     /// Parses a canonical HLC string `<wall_ms:13>-<counter:4>-<device_short:8>`.
@@ -199,6 +229,43 @@ impl FromStr for Hlc {
     }
 }
 
+impl Serialize for Hlc {
+    fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
+    where
+        S: Serializer,
+    {
+        serializer.serialize_str(&self.to_canonical_string())
+    }
+}
+
+impl<'de> Deserialize<'de> for Hlc {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: Deserializer<'de>,
+    {
+        struct HlcVisitor;
+
+        impl de::Visitor<'_> for HlcVisitor {
+            type Value = Hlc;
+
+            fn expecting(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+                formatter.write_str(
+                    "a canonical 27-character HLC string '<wall_ms:13>-<counter:4>-<device_short:8>'",
+                )
+            }
+
+            fn visit_str<E>(self, value: &str) -> Result<Self::Value, E>
+            where
+                E: de::Error,
+            {
+                Hlc::parse(value).map_err(de::Error::custom)
+            }
+        }
+
+        deserializer.deserialize_str(HlcVisitor)
+    }
+}
+
 /// Deterministic comparison with full tie-breaking per `DATA_AND_SYNC_SPEC.md` §2.2:
 /// 1. Parsed HLC `(wall_ms, counter, device_short)`
 /// 2. Full `device_id` lexicographical order
@@ -229,6 +296,8 @@ pub struct HlcClock {
 
 impl HlcClock {
     /// Creates a fresh [`HlcClock`] for the given `device_id`.
+    ///
+    /// Prefer [`Self::try_new`] when `device_id` originates from untrusted input.
     pub fn new(device_id: String) -> Self {
         let device_short = derive_device_short(&device_id);
         Self {
@@ -240,8 +309,15 @@ impl HlcClock {
         }
     }
 
+    /// Creates a fresh [`HlcClock`], rejecting empty or whitespace-only `device_id`.
+    pub fn try_new(device_id: String) -> Result<Self, DuskError> {
+        validate_device_id(&device_id)?;
+        Ok(Self::new(device_id))
+    }
+
     /// Restores an [`HlcClock`] from previously persisted `(l_prev, c_prev)` state.
     pub fn from_state(device_id: String, l_prev: i64, c_prev: u16) -> Result<Self, DuskError> {
+        validate_device_id(&device_id)?;
         validate_wall_ms(l_prev, "l_prev")?;
         validate_counter(c_prev)?;
         let device_short = derive_device_short(&device_id);
@@ -337,7 +413,11 @@ impl HlcClock {
         } else {
             let candidate_l = self.l_prev.max(remote.wall_ms).max(now_ms);
             if candidate_l == self.l_prev && candidate_l == remote.wall_ms {
-                Self::increment_counter(candidate_l, self.c_prev.max(remote.counter), max_allowed)?
+                Self::increment_counter(
+                    candidate_l,
+                    self.c_prev.max(remote.counter),
+                    max_allowed,
+                )?
             } else if candidate_l == self.l_prev {
                 Self::increment_counter(candidate_l, self.c_prev, max_allowed)?
             } else if candidate_l == remote.wall_ms {
@@ -381,6 +461,17 @@ impl HlcClock {
                 false,
             )
         })?;
+
+        if next_wall > MAX_WALL_MS {
+            return Err(DuskError::new(
+                DuskErrorCode::InternalError,
+                "error.hlc.clock_overflow",
+                format!(
+                    "HLC counter reached {MAX_HLC_COUNTER} at MAX_WALL_MS ({MAX_WALL_MS}); cannot carry past 13-digit limit"
+                ),
+                false,
+            ));
+        }
 
         if next_wall <= max_allowed_wall_ms {
             Ok((next_wall, 0))

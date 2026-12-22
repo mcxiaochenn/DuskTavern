@@ -81,6 +81,7 @@
 - **`id`**：采用 **UUIDv7**（内置毫秒级时间戳前缀，天然按创建时间有序且全球唯一）。
 - **`hlc`**：格式 `<wall_ms:13位十进制>-<logical_counter:4位零填充十进制>-<device_short:8位小写十六进制>`，按字典序比较即得确定性全序。
 - **`rev`**：单实体递增整数版本号，每次修改 +1。
+- **`created_at` / `updated_at` / `deleted_at`（及 `MessageSwipe.created_at`）**：统一以固定 3 位毫秒精度的 UTC RFC 3339 字符串序列化（`YYYY-MM-DDTHH:MM:SS.sssZ`，与 JS `Date.prototype.toISOString()` 一致）；反序列化兼容任意合法 RFC 3339 精度并向零截断至毫秒，避免各平台时钟亚毫秒差异引发跨端伪冲突。
 - **`content_hash`**：按 §2.3 规范对业务载荷计算的 `SHA-256`，用于零误判变更检测。
 
 ### 2.2 HLC 更新、时钟漂移与安全墓碑 GC
@@ -109,7 +110,7 @@
 3. **参与与排除字段**：
    - **排除字段**：易变传输/版本头（`rev`、`hlc`、`updated_at`、`content_hash`）、本机视图偏好（`active_leaf_msg_id`、`active_swipe`）以及派生摘要字段（`message_count`、`last_message_preview`）。
    - **普通实体参与对象**：`{ "schema_version", "id", "deleted", "data": <不含视图偏好与派生字段的业务对象> }`。
-   - **消息行参与对象**：`{ "schema_version", "id", "parent_id", "deleted", "role", "speaker_id", "speaker_name", "swipes", "extra" }`。
+   - **消息行参与对象**：`{ "schema_version", "id", "parent_id", "deleted", "role", "speaker_id", "speaker_name", "swipes", "extra" }`（其中 `swipes[*].created_at` 统一按固定 3 位毫秒 UTC RFC 3339 格式 `YYYY-MM-DDTHH:MM:SS.sssZ` 参与哈希）。
 4. **Golden Vectors 测试契约**：Rust 核心实现与单元测试必须共享同一份标准测试向量文件 `rust/dusk_core/tests/fixtures/content_hash_vectors.json`（覆盖嵌套对象、中文 UTF-8、数字/布尔/null、排除字段变更不改哈希等场景）。规范内置基线向量示例：
    - 规范化字节串（UTF-8）：`{"data":{"description":"暮光酒馆守夜人","name":"艾琳"},"deleted":false,"id":"0195a3b0-7c4e-7000-8a1b-4c5d6e7f8091","schema_version":1}`
    - 期望哈希：`sha256:d0d68c4041c8518a28ef03e69df76415a23717d963073c59def308b9b6e7a980`
