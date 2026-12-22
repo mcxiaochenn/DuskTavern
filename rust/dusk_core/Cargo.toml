@@ -11,9 +11,9 @@ publish = false
 crate-type = ["cdylib", "staticlib", "rlib"]
 
 [dependencies]
-chrono = { version = "0.4", default-features = false, features = ["clock", "serde"] }
 flutter_rust_bridge = "=2.11.1"
 hex = "0.4"
+jiff = { version = "0.2", default-features = false, features = ["std", "serde"] }
 serde.workspace = true
 serde_jcs = "0.1"
 serde_json = "1.0"

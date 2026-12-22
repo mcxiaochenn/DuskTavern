@@ -10,7 +10,7 @@
 //!   `content_hash`, `deleted_at`) and local view preference (`active_swipe`) before computing
 //!   `content_hash`.
 
-use chrono::{DateTime, Utc};
+use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
@@ -140,7 +140,7 @@ pub struct MessageSwipe {
     pub model: Option<String>,
     #[serde(default)]
     pub token_count: Option<u32>,
-    pub created_at: DateTime<Utc>,
+    pub created_at: Timestamp,
     /// Optional conflict origin tag populated during non-destructive sync merges (§5.4).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub conflict_origin: Option<String>,
@@ -155,13 +155,13 @@ pub struct ChatMessage {
     pub parent_id: Option<String>,
     pub rev: u64,
     pub hlc: String,
-    pub created_at: DateTime<Utc>,
-    pub updated_at: DateTime<Utc>,
+    pub created_at: Timestamp,
+    pub updated_at: Timestamp,
     pub content_hash: String,
     #[serde(default)]
     pub deleted: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub deleted_at: Option<DateTime<Utc>>,
+    pub deleted_at: Option<Timestamp>,
     pub role: MessageRole,
     #[serde(default)]
     pub speaker_id: Option<String>,

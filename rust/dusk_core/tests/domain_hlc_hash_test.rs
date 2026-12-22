@@ -2,7 +2,6 @@
 
 use std::cmp::Ordering;
 
-use chrono::{DateTime, Utc};
 use dusk_core::domain::{
     canonicalize_jcs_bytes, compare_hlc_with_tie_breaker, compute_entity_content_hash,
     compute_jcs_sha256, derive_device_short, new_uuid_v7, AuthorNote, Character, CharacterAsset,
@@ -10,7 +9,7 @@ use dusk_core::domain::{
     GroupActivationStrategy, GroupChatMeta, GroupChatMetaData, GroupGenerationMode, GroupMember,
     Hlc, HlcClock, MessageRole, MessageSwipe, Persona, PersonaData, PersonaInjectionPosition,
     Preset, PresetData, PromptBlockKind, RegexPlacement, RegexScript, SamplingParams,
-    SelectiveLogic, WorldInfo, WorldInfoData, WorldInfoEntry, WorldInfoPosition,
+    SelectiveLogic, Timestamp, WorldInfo, WorldInfoData, WorldInfoEntry, WorldInfoPosition,
     CURRENT_SCHEMA_VERSION, MAX_CLOCK_DRIFT_MS, MAX_HLC_COUNTER,
 };
 use serde::Deserialize;
@@ -33,10 +32,8 @@ struct HashVector {
     expected_hash: String,
 }
 
-fn fixed_utc(rfc3339: &str) -> DateTime<Utc> {
-    DateTime::parse_from_rfc3339(rfc3339)
-        .expect("valid RFC 3339 timestamp")
-        .with_timezone(&Utc)
+fn fixed_utc(rfc3339: &str) -> Timestamp {
+    rfc3339.parse::<Timestamp>().expect("valid RFC 3339 timestamp")
 }
 
 fn sample_meta(id: &str) -> EntityMeta {
@@ -128,14 +125,21 @@ fn golden_vectors_match_canonical_bytes_and_sha256() {
 }
 
 #[test]
-fn canonical_hash_rejects_non_finite_floats() {
+fn canonical_hash_rejects_non_finite_floats_and_normalizes_negative_zero() {
     let ok_hash = compute_entity_content_hash(1, "id-1", false, &json!({ "ok": true }))
         .expect("finite json must succeed");
     assert!(ok_hash.starts_with("sha256:"));
 
+    let neg_zero_bytes = canonicalize_jcs_bytes(&-0.0_f64).expect("-0.0 must canonicalize");
+    assert_eq!(neg_zero_bytes, b"0");
+
     let nan_err = compute_entity_content_hash(1, "id-1", false, &f64::NAN)
         .expect_err("NaN float must fail JCS serialization");
     assert_eq!(nan_err.code, DuskErrorCode::InternalError);
+
+    let inf_err = compute_entity_content_hash(1, "id-1", false, &f64::INFINITY)
+        .expect_err("Infinity float must fail JCS serialization");
+    assert_eq!(inf_err.code, DuskErrorCode::InternalError);
 }
 
 // ============================================================================

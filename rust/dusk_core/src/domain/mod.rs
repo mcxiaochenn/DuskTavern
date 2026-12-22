@@ -3,7 +3,7 @@
 //! All modules under `domain` are strictly pure and IO-free (no filesystem, SQLite,
 //! network, or FFI side effects).
 
-use chrono::{DateTime, Utc};
+use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
@@ -33,6 +33,7 @@ pub use hlc::{
     compare_hlc_with_tie_breaker, derive_device_short, Hlc, HlcClock, DEVICE_SHORT_LEN,
     MAX_CLOCK_DRIFT_MS, MAX_HLC_COUNTER, MAX_WALL_MS, MIN_WALL_MS,
 };
+pub use jiff::Timestamp;
 pub use persona::{Persona, PersonaData, PersonaEntity, PersonaInjectionPosition};
 pub use preset::{
     Preset, PresetData, PresetEntity, PromptBlockKind, PromptOrderItem, SamplingParams,
@@ -66,13 +67,13 @@ pub struct EntityMeta {
     pub id: String,
     pub rev: u64,
     pub hlc: String,
-    pub created_at: DateTime<Utc>,
-    pub updated_at: DateTime<Utc>,
+    pub created_at: Timestamp,
+    pub updated_at: Timestamp,
     pub content_hash: String,
     #[serde(default)]
     pub deleted: bool,
     #[serde(default)]
-    pub deleted_at: Option<DateTime<Utc>>,
+    pub deleted_at: Option<Timestamp>,
 }
 
 impl EntityMeta {
@@ -80,7 +81,7 @@ impl EntityMeta {
     pub fn new(
         id: impl Into<String>,
         hlc: impl Into<String>,
-        now: DateTime<Utc>,
+        now: Timestamp,
         content_hash: impl Into<String>,
     ) -> Self {
         Self {
@@ -100,7 +101,7 @@ impl EntityMeta {
     pub fn bump_revision(
         &mut self,
         hlc: impl Into<String>,
-        now: DateTime<Utc>,
+        now: Timestamp,
         content_hash: impl Into<String>,
     ) {
         self.rev = self.rev.saturating_add(1);
@@ -113,7 +114,7 @@ impl EntityMeta {
     pub fn mark_deleted(
         &mut self,
         hlc: impl Into<String>,
-        now: DateTime<Utc>,
+        now: Timestamp,
         content_hash: impl Into<String>,
     ) {
         self.deleted = true;
