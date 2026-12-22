@@ -301,8 +301,8 @@ void main() {
 
       await tester.tap(find.byKey(const Key('heartbeat_toggle')));
       await tester.pumpAndSettle();
-      expect(cancelledJobId, 'job-42');
       expect(find.text('已停止'), findsOneWidget);
+      expect(cancelledJobId, 'job-42');
     });
   });
 }

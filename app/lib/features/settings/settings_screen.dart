@@ -129,7 +129,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
     final stream = streamFactory(intervalMs: 1000, maxTicks: 0);
     _heartbeatSub = stream.listen(
       (event) {
-        if (!mounted) {
+        if (!mounted || _heartbeatState != _HeartbeatRunState.running) {
           return;
         }
         setState(() {
@@ -138,7 +138,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
         });
       },
       onError: (Object error) {
-        if (!mounted) {
+        if (!mounted || _heartbeatState != _HeartbeatRunState.running) {
           return;
         }
         _heartbeatSub = null;
@@ -149,17 +149,14 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
         });
       },
       onDone: () {
-        if (!mounted) {
+        if (!mounted || _heartbeatState != _HeartbeatRunState.running) {
           return;
         }
-        final wasRunning = _heartbeatState == _HeartbeatRunState.running;
         _heartbeatSub = null;
         _activeCancelCallback = null;
-        if (wasRunning) {
-          setState(() {
-            _heartbeatState = _HeartbeatRunState.stopped;
-          });
-        }
+        setState(() {
+          _heartbeatState = _HeartbeatRunState.stopped;
+        });
       },
     );
   }
@@ -170,16 +167,15 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
     final cancelFn = _activeCancelCallback;
     _heartbeatSub = null;
     _activeCancelCallback = null;
-    await sub?.cancel();
+    if (mounted) {
+      setState(() {
+        _heartbeatState = _HeartbeatRunState.stopped;
+      });
+    }
     if (jobId != null && cancelFn != null) {
-      await _safeCancelRemoteJob(cancelFn, jobId);
+      unawaited(_safeCancelRemoteJob(cancelFn, jobId));
     }
-    if (!mounted) {
-      return;
-    }
-    setState(() {
-      _heartbeatState = _HeartbeatRunState.stopped;
-    });
+    await sub?.cancel();
   }
 
   String _formatError(Object error) {
