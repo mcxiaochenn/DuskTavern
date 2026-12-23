@@ -994,14 +994,19 @@ void main() {
         // 6. Soft-delete m3b and verify it disappears.
         await tester.tap(find.byKey(const Key('msg_delete_m3b')));
         await tester.pumpAndSettle();
-        await tester.tap(find.byKey(const Key('delete_message_confirm_button')));
+        await tester.tap(
+          find.byKey(const Key('delete_message_confirm_button')),
+        );
         await tester.pumpAndSettle();
         expect(find.text('Edited Beta Reply'), findsNothing);
 
         // 7. Author's Note Glass Sheet: validates depth, keeps BackdropFilter <= 3, persists note.
         await tester.tap(find.byKey(const Key('chat_author_note_button')));
         await tester.pumpAndSettle();
-        expect(find.byKey(const Key('author_note_glass_sheet')), findsOneWidget);
+        expect(
+          find.byKey(const Key('author_note_glass_sheet')),
+          findsOneWidget,
+        );
         expect(
           find.byType(BackdropFilter).evaluate().length,
           lessThanOrEqualTo(3),
@@ -1080,13 +1085,19 @@ void main() {
           size: const Size(390, 844),
         );
 
-        expect(find.byKey(const Key('chat_list_item_chat-list-1')), findsOneWidget);
+        expect(
+          find.byKey(const Key('chat_list_item_chat-list-1')),
+          findsOneWidget,
+        );
         expect(find.text('Lantern Session'), findsOneWidget);
 
         // Tap chat item -> enters immersive chat stage without configured provider.
         await tester.tap(find.byKey(const Key('chat_list_item_chat-list-1')));
         await tester.pumpAndSettle();
-        expect(find.byKey(const Key('composer_goto_providers')), findsOneWidget);
+        expect(
+          find.byKey(const Key('composer_goto_providers')),
+          findsOneWidget,
+        );
 
         // Quick-jump button routes via go_router to /settings/providers.
         await tester.tap(find.byKey(const Key('composer_goto_providers')));
@@ -1098,7 +1109,9 @@ void main() {
         await tester.pumpAndSettle();
         await tester.tap(find.byKey(const Key('chat_back_button')));
         await tester.pumpAndSettle();
-        await tester.tap(find.byKey(const Key('chat_delete_button_chat-list-1')));
+        await tester.tap(
+          find.byKey(const Key('chat_delete_button_chat-list-1')),
+        );
         await tester.pumpAndSettle();
         await tester.tap(find.byKey(const Key('delete_chat_confirm_button')));
         await tester.pumpAndSettle();

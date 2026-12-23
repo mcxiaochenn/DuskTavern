@@ -83,7 +83,9 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
     }
     _composerController.clear();
     _scrollToBottomIfNearEnd(force: true);
-    await ref.read(chatSessionProvider(widget.chatId).notifier).sendMessage(text);
+    await ref
+        .read(chatSessionProvider(widget.chatId).notifier)
+        .sendMessage(text);
   }
 
   Future<void> _openAuthorNoteSheet(
@@ -797,7 +799,10 @@ class _ChatErrorFallback extends StatelessWidget {
                   color: colors.semanticDanger,
                 ),
                 const SizedBox(height: DuskSpacing.space3),
-                Text('无法打开此会话', style: DuskTypography.title(colors.textPrimary)),
+                Text(
+                  '无法打开此会话',
+                  style: DuskTypography.title(colors.textPrimary),
+                ),
                 const SizedBox(height: DuskSpacing.space2),
                 Text(
                   detail,

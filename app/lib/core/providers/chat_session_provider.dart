@@ -1076,11 +1076,10 @@ class ChatSessionNotifier extends AsyncNotifier<ChatSessionState> {
 }
 
 /// Family provider loading and orchestrating a single chat session by ID.
-final chatSessionProvider = AsyncNotifierProvider.family<
-  ChatSessionNotifier,
-  ChatSessionState,
-  String
->(ChatSessionNotifier.new);
+final chatSessionProvider =
+    AsyncNotifierProvider.family<ChatSessionNotifier, ChatSessionState, String>(
+      ChatSessionNotifier.new,
+    );
 
 /// Formats a [DuskError] into a concise, credential-safe Chinese message.
 String formatChatError(DuskError error) {
@@ -1096,6 +1095,7 @@ String formatChatError(DuskError error) {
       error.detail.trim().isNotEmpty
           ? '上游服务错误：${error.detail.trim()}'
           : '模型服务返回异常响应。',
-    _ => error.detail.trim().isNotEmpty ? error.detail.trim() : error.messageKey,
+    _ =>
+      error.detail.trim().isNotEmpty ? error.detail.trim() : error.messageKey,
   };
 }
