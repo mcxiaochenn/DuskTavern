@@ -151,9 +151,9 @@ class _WorldInfoEditorScreenState extends ConsumerState<WorldInfoEditorScreen> {
     final scanDepth = int.tryParse(_scanDepthController.text.trim());
     final tokenBudget = int.tryParse(_tokenBudgetController.text.trim());
     if (scanDepth == null || scanDepth < 0 || scanDepth > _kMaxU32) {
-      ScaffoldMessenger.of(
-        context,
-      ).showSnackBar(const SnackBar(content: Text('扫描深度必须为 0 ~ 4294967295 的整数')));
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('扫描深度必须为 0 ~ 4294967295 的整数')),
+      );
       return;
     }
     if (tokenBudget == null || tokenBudget < 0 || tokenBudget > _kMaxU32) {

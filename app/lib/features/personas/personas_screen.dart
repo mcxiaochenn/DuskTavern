@@ -64,9 +64,9 @@ class _PersonasScreenState extends ConsumerState<PersonasScreen> {
       if (!mounted) {
         return;
       }
-      ScaffoldMessenger.of(
-        context,
-      ).showSnackBar(SnackBar(content: Text('切换默认人设失败：${_formatError(error)}')));
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('切换默认人设失败：${_formatError(error)}')),
+      );
     }
   }
 

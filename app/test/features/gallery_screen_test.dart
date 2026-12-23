@@ -553,7 +553,10 @@ void main() {
 
         expect(galleryRepo.lastImportedFilename, 'lyra.charx');
         expect(galleryRepo.lastImportedBytes, rawCardBytes);
-        expect(find.textContaining('Imported V2 card promoted'), findsOneWidget);
+        expect(
+          find.textContaining('Imported V2 card promoted'),
+          findsOneWidget,
+        );
         await tester.tap(find.text('知道了'));
         await tester.pumpAndSettle();
 
@@ -600,8 +603,13 @@ void main() {
         expect(find.byType(BackdropFilter), findsOneWidget);
 
         // Touch target guardrail: tag filter chip >= 44dp height & width.
-        final tagSize = tester.getSize(find.byKey(const Key('gallery_tag_all')));
-        expect(tagSize.height, greaterThanOrEqualTo(DuskSpacing.minTouchTarget));
+        final tagSize = tester.getSize(
+          find.byKey(const Key('gallery_tag_all')),
+        );
+        expect(
+          tagSize.height,
+          greaterThanOrEqualTo(DuskSpacing.minTouchTarget),
+        );
         expect(tagSize.width, greaterThanOrEqualTo(DuskSpacing.minTouchTarget));
 
         // Toggle to list view.
@@ -708,9 +716,7 @@ void main() {
           find.byKey(const Key('bind_wi_missing_wi-deleted-99')),
         );
         await tester.tap(find.byKey(const Key('bind_wi_wi-live')));
-        await tester.tap(
-          find.byKey(const Key('char_save_wi_bindings_button')),
-        );
+        await tester.tap(find.byKey(const Key('char_save_wi_bindings_button')));
         await tester.pumpAndSettle();
 
         expect(galleryRepo.lastSavedCharacter, isNotNull);
@@ -861,7 +867,10 @@ void main() {
         );
         await tester.tap(find.byKey(const Key('wi_entry_save_button')));
         await tester.pumpAndSettle();
-        expect(find.byKey(const Key('wi_entry_validation_error')), findsOneWidget);
+        expect(
+          find.byKey(const Key('wi_entry_validation_error')),
+          findsOneWidget,
+        );
 
         // Fix order and save entry -> regex `{1,3}`, sticky, and extensionsJson stay intact.
         await tester.enterText(
@@ -954,7 +963,10 @@ void main() {
           settingsRepo.listPersonasCalls,
           greaterThan(personasCallsBeforeRebuild),
         );
-        expect(find.byKey(const Key('rebuild_index_stats_text')), findsOneWidget);
+        expect(
+          find.byKey(const Key('rebuild_index_stats_text')),
+          findsOneWidget,
+        );
         expect(find.textContaining('消息 42'), findsOneWidget);
 
         await tester.scrollUntilVisible(
