@@ -956,7 +956,7 @@ async fn gemini_normalizes_leading_and_trailing_assistant_turns_for_first_mes() 
         DuskErrorCode::InvalidInput
     );
 
-    let cases: [(&str, Vec<AssembledMessage>, Vec<(&str, &str)>); 3] = [
+    let cases = [
         (
             "leading_first_mes_then_user",
             vec![
