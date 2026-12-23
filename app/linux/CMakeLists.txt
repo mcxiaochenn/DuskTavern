@@ -74,6 +74,16 @@ set_target_properties(${BINARY_NAME}
 # them to the application.
 include(flutter/generated_plugins.cmake)
 
+# flutter_secure_storage_linux 1.2.3 vendors nlohmann/json.hpp with
+# `operator "" _json`, which triggers -Wdeprecated-literal-operator under
+# Clang 18+ when APPLY_STANDARD_SETTINGS enables -Werror.
+if(TARGET flutter_secure_storage_linux_plugin)
+  target_compile_options(
+    flutter_secure_storage_linux_plugin
+    PRIVATE $<$<CXX_COMPILER_ID:Clang>:-Wno-deprecated-literal-operator>
+  )
+endif()
+
 
 # === Installation ===
 # By default, "installing" just makes a relocatable bundle in the build

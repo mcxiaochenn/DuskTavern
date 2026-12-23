@@ -10,7 +10,9 @@ import 'package:go_router/go_router.dart';
 
 /// Dusklight placeholder screen for the chat stage route.
 class ChatPlaceholderScreen extends StatelessWidget {
-  const ChatPlaceholderScreen({super.key});
+  const ChatPlaceholderScreen({super.key, this.chatId});
+
+  final String? chatId;
 
   @override
   Widget build(BuildContext context) {
@@ -59,6 +61,14 @@ class ChatPlaceholderScreen extends StatelessWidget {
                   ),
                   const SizedBox(height: DuskSpacing.space4),
                   Text('对话', style: DuskTypography.display(colors.textPrimary)),
+                  if (chatId != null && chatId!.trim().isNotEmpty) ...<Widget>[
+                    const SizedBox(height: DuskSpacing.space2),
+                    Text(
+                      '已创建会话：$chatId',
+                      key: const Key('chat_placeholder_session_id'),
+                      style: DuskTypography.mono(colors.brandPrimary),
+                    ),
+                  ],
                   const SizedBox(height: DuskSpacing.space2),
                   Text(
                     '流式对话与分支树舞台将在后续版本开放。消息列表严格保持零毛玻璃开销以保障高刷流畅度。',

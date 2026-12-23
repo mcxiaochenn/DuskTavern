@@ -2,6 +2,8 @@ import 'dart:async';
 
 import 'package:dusk_tavern/core/providers/appearance_provider.dart';
 import 'package:dusk_tavern/core/providers/core_provider.dart';
+import 'package:dusk_tavern/core/providers/settings_providers.dart';
+import 'package:dusk_tavern/core/router/app_router.dart';
 import 'package:dusk_tavern/design_system/theme/dusk_theme.dart';
 import 'package:dusk_tavern/design_system/tokens/dusk_radius.dart';
 import 'package:dusk_tavern/design_system/tokens/dusk_spacing.dart';
@@ -14,6 +16,7 @@ import 'package:dusk_tavern/src/rust/api/types.dart';
 import 'package:dusk_tavern/src/rust/domain/common.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
 
 /// Signature for subscribing to Rust core heartbeat events.
 typedef HeartbeatStreamFactory =
@@ -52,6 +55,9 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
   String? _heartbeatError;
   bool _isRefreshingCore = false;
   String? _coreRefreshError;
+  bool _isRebuildingIndex = false;
+  RebuildStatsDto? _lastRebuildStats;
+  String? _rebuildIndexError;
 
   @override
   void dispose() {
@@ -101,6 +107,38 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
       if (mounted) {
         setState(() {
           _isRefreshingCore = false;
+        });
+      }
+    }
+  }
+
+  Future<void> _rebuildLocalIndex() async {
+    if (_isRebuildingIndex) {
+      return;
+    }
+    setState(() {
+      _isRebuildingIndex = true;
+      _rebuildIndexError = null;
+    });
+    try {
+      final stats = await triggerRebuildLocalIndex(ref);
+      if (!mounted) {
+        return;
+      }
+      setState(() {
+        _lastRebuildStats = stats;
+      });
+    } catch (error) {
+      if (!mounted) {
+        return;
+      }
+      setState(() {
+        _rebuildIndexError = _formatError(error);
+      });
+    } finally {
+      if (mounted) {
+        setState(() {
+          _isRebuildingIndex = false;
         });
       }
     }
@@ -223,6 +261,8 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                     style: DuskTypography.bodyCompact(colors.textSecondary),
                   ),
                   const SizedBox(height: DuskSpacing.space5),
+                  _buildConfigurationHubCard(colors: colors),
+                  const SizedBox(height: DuskSpacing.space4),
                   _buildAppearanceCard(
                     colors: colors,
                     appearance: appearance,
@@ -235,6 +275,65 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                 ],
               ),
             ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildConfigurationHubCard({required DuskThemeColors colors}) {
+    final personasCount = switch (ref.watch(personaListProvider)) {
+      AsyncData(:final value) => '${value.length} 个人设',
+      _ => '管理 {{user}} 与背景设定',
+    };
+    final providersCount = switch (ref.watch(providerProfilesProvider)) {
+      AsyncData(:final value) => '${value.length} 个已配置端点',
+      _ => 'OpenAI 兼容 / Gemini / Claude',
+    };
+
+    final personasTile = _SettingsNavTile(
+      key: const Key('settings_nav_personas'),
+      icon: Icons.person_outline_rounded,
+      title: '用户人设管理',
+      subtitle: personasCount,
+      onTap: () => context.go(AppRoutes.settingsPersonas),
+    );
+    final providersTile = _SettingsNavTile(
+      key: const Key('settings_nav_providers'),
+      icon: Icons.key_outlined,
+      title: 'LLM 端点与 API 密钥',
+      subtitle: providersCount,
+      onTap: () => context.go(AppRoutes.settingsProviders),
+    );
+
+    return SquircleCard(
+      borderRadius: DuskRadius.lg,
+      padding: const EdgeInsets.all(DuskSpacing.space5),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: <Widget>[
+          Text('角色扮演与模型配置', style: DuskTypography.title(colors.textPrimary)),
+          const SizedBox(height: DuskSpacing.space3),
+          LayoutBuilder(
+            builder: (context, constraints) {
+              if (constraints.maxWidth >= 520) {
+                return Row(
+                  children: <Widget>[
+                    Expanded(child: personasTile),
+                    const SizedBox(width: DuskSpacing.space3),
+                    Expanded(child: providersTile),
+                  ],
+                );
+              }
+              return Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: <Widget>[
+                  personasTile,
+                  const SizedBox(height: DuskSpacing.space2),
+                  providersTile,
+                ],
+              );
+            },
           ),
         ],
       ),
@@ -399,14 +498,43 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
               style: DuskTypography.mono(colors.semanticDanger),
             ),
           ],
+          if (_lastRebuildStats != null) ...<Widget>[
+            const SizedBox(height: DuskSpacing.space3),
+            Text(
+              '索引已从 vault/ 全量重建：角色 ${_lastRebuildStats!.characters} · 世界书 ${_lastRebuildStats!.worldInfos} · 人设 ${_lastRebuildStats!.personas} · 对话 ${_lastRebuildStats!.chats} · 消息 ${_lastRebuildStats!.messagesIndexed}',
+              key: const Key('rebuild_index_stats_text'),
+              style: DuskTypography.mono(colors.semanticSuccess),
+            ),
+          ],
+          if (_rebuildIndexError != null) ...<Widget>[
+            const SizedBox(height: DuskSpacing.space2),
+            Text(
+              '重建索引失败：$_rebuildIndexError',
+              style: DuskTypography.mono(colors.semanticDanger),
+            ),
+          ],
           const SizedBox(height: DuskSpacing.space4),
-          DuskPillButton(
-            key: const Key('refresh_core_status'),
-            label: '刷新状态',
-            icon: Icons.refresh,
-            variant: DuskPillButtonVariant.secondary,
-            isLoading: _isRefreshingCore,
-            onPressed: _refreshCoreStatus,
+          Wrap(
+            spacing: DuskSpacing.space3,
+            runSpacing: DuskSpacing.space2,
+            children: <Widget>[
+              DuskPillButton(
+                key: const Key('refresh_core_status'),
+                label: '刷新状态',
+                icon: Icons.refresh,
+                variant: DuskPillButtonVariant.secondary,
+                isLoading: _isRefreshingCore,
+                onPressed: _refreshCoreStatus,
+              ),
+              DuskPillButton(
+                key: const Key('rebuild_local_index_button'),
+                label: '重建本地索引',
+                icon: Icons.storage_rounded,
+                variant: DuskPillButtonVariant.subtle,
+                isLoading: _isRebuildingIndex,
+                onPressed: _rebuildLocalIndex,
+              ),
+            ],
           ),
         ],
       ),
@@ -491,6 +619,55 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                     : DuskPillButtonVariant.primary,
             onPressed: _toggleHeartbeat,
           ),
+        ],
+      ),
+    );
+  }
+}
+
+class _SettingsNavTile extends StatelessWidget {
+  const _SettingsNavTile({
+    super.key,
+    required this.icon,
+    required this.title,
+    required this.subtitle,
+    required this.onTap,
+  });
+
+  final IconData icon;
+  final String title;
+  final String subtitle;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = DuskThemeColors.of(context);
+    return SquircleCard(
+      borderRadius: DuskRadius.md,
+      color: colors.surfaceElevated2,
+      padding: const EdgeInsets.symmetric(
+        horizontal: DuskSpacing.space4,
+        vertical: DuskSpacing.space3,
+      ),
+      onTap: onTap,
+      child: Row(
+        children: <Widget>[
+          Icon(icon, color: colors.brandPrimary, size: 22),
+          const SizedBox(width: DuskSpacing.space3),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: <Widget>[
+                Text(title, style: DuskTypography.subtitle(colors.textPrimary)),
+                const SizedBox(height: 2),
+                Text(
+                  subtitle,
+                  style: DuskTypography.caption(colors.textSecondary),
+                ),
+              ],
+            ),
+          ),
+          Icon(Icons.chevron_right_rounded, color: colors.textMuted),
         ],
       ),
     );

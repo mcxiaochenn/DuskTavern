@@ -1,5 +1,11 @@
+import 'dart:typed_data';
+
 import 'package:dusk_tavern/app.dart';
 import 'package:dusk_tavern/core/providers/core_provider.dart';
+import 'package:dusk_tavern/core/providers/gallery_provider.dart';
+import 'package:dusk_tavern/core/providers/settings_providers.dart';
+import 'package:dusk_tavern/core/providers/world_info_provider.dart';
+import 'package:dusk_tavern/core/security/credential_store.dart';
 import 'package:dusk_tavern/src/rust/api/types.dart';
 import 'package:dusk_tavern/src/rust/domain/common.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -17,6 +23,88 @@ class _MockCoreStatusNotifier extends CoreStatusNotifier {
   }
 }
 
+class _EmptyGalleryRepo implements GalleryRepository {
+  @override
+  Future<List<CharacterSummaryDto>> listCharacters({
+    String? query,
+    String? tag,
+  }) async => const <CharacterSummaryDto>[];
+
+  @override
+  Future<CharacterDetailDto> getCharacter(String id) =>
+      throw UnimplementedError();
+
+  @override
+  Future<CharacterDetailDto> upsertCharacter(CharacterDetailDto dto) =>
+      throw UnimplementedError();
+
+  @override
+  Future<ImportCharacterResultDto> importCharacterBytes({
+    required String filename,
+    required Uint8List bytes,
+  }) => throw UnimplementedError();
+
+  @override
+  Future<ExportPngResultDto> exportCharacterPng({
+    required String id,
+    required bool writeV2Backfill,
+  }) => throw UnimplementedError();
+
+  @override
+  Future<void> deleteCharacter(String id) async {}
+
+  @override
+  Future<Uint8List> getBlobBytes(String relPath) async => Uint8List(0);
+
+  @override
+  Future<ChatMetaDto> createChat({
+    required String characterId,
+    String? personaId,
+    String? presetId,
+  }) => throw UnimplementedError();
+}
+
+class _EmptyWorldInfoRepo implements WorldInfoRepository {
+  @override
+  Future<List<WorldInfoSummaryDto>> listWorldInfos() async =>
+      const <WorldInfoSummaryDto>[];
+
+  @override
+  Future<WorldInfoDto> getWorldInfo(String id) => throw UnimplementedError();
+
+  @override
+  Future<WorldInfoDto> upsertWorldInfo(WorldInfoDto dto) =>
+      throw UnimplementedError();
+
+  @override
+  Future<void> deleteWorldInfo(String id) async {}
+}
+
+class _EmptySettingsRepo implements SettingsRepository {
+  @override
+  Future<List<PersonaDto>> listPersonas() async => const <PersonaDto>[];
+
+  @override
+  Future<PersonaDto> upsertPersona(PersonaDto dto) =>
+      throw UnimplementedError();
+
+  @override
+  Future<void> deletePersona(String id) async {}
+
+  @override
+  Future<RebuildStatsDto> rebuildLocalIndex() async => const RebuildStatsDto(
+    characters: 0,
+    personas: 0,
+    worldInfos: 0,
+    presets: 0,
+    chats: 0,
+    groupChats: 0,
+    messagesIndexed: 0,
+    conflicts: 0,
+    rebuiltAt: '2026-12-23T00:00:00.000Z',
+  );
+}
+
 void main() {
   testWidgets('App launches into DuskTavern shell smoke test', (
     WidgetTester tester,
@@ -25,6 +113,12 @@ void main() {
       ProviderScope(
         overrides: [
           coreStatusProvider.overrideWith(_MockCoreStatusNotifier.new),
+          galleryRepositoryProvider.overrideWithValue(_EmptyGalleryRepo()),
+          worldInfoRepositoryProvider.overrideWithValue(_EmptyWorldInfoRepo()),
+          settingsRepositoryProvider.overrideWithValue(_EmptySettingsRepo()),
+          secretStorageBackendProvider.overrideWithValue(
+            InMemorySecretBackend(),
+          ),
         ],
         child: const DuskTavernApp(),
       ),

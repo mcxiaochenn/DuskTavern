@@ -367,7 +367,9 @@ jobs:
             ninja-build \
             pkg-config \
             libgtk-3-dev \
-            liblzma-dev
+            libjsoncpp-dev \
+            liblzma-dev \
+            libsecret-1-dev
 
       - name: Setup Rust 1.89.0
         uses: dtolnay/rust-toolchain@1.89.0
