@@ -561,6 +561,11 @@ void main() {
         await tester.pumpAndSettle();
 
         expect(find.text('Lyra of Dusk'), findsOneWidget);
+
+        // Riverpod 3 pauses offstage IndexedStack branches; returning to World
+        // Info resumes the invalidated provider and triggers a fresh list fetch.
+        await tester.tap(find.byKey(const Key('nav_dest_world_info')));
+        await tester.pumpAndSettle();
         expect(wiRepo.listCalls, greaterThan(initialWiCalls));
       },
     );
