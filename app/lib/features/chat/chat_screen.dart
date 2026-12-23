@@ -81,11 +81,17 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
     if (text.isEmpty) {
       return;
     }
-    _composerController.clear();
-    _scrollToBottomIfNearEnd(force: true);
     await ref
         .read(chatSessionProvider(widget.chatId).notifier)
-        .sendMessage(text);
+        .sendMessage(
+          text,
+          onAccepted: () {
+            if (mounted) {
+              _composerController.clear();
+              _scrollToBottomIfNearEnd(force: true);
+            }
+          },
+        );
   }
 
   Future<void> _openAuthorNoteSheet(
@@ -296,6 +302,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
         (showAppendedStreamingAssistant ? 1 : 0);
 
     final leafCount = session.allLeafBranches().length;
+    final hasRecoverableBranches = session.hasRecoverableBranches;
 
     return Column(
       children: <Widget>[
@@ -369,6 +376,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
                               session: session,
                               activeProvider: activeProvider,
                               leafCount: leafCount,
+                              hasRecoverableBranches: hasRecoverableBranches,
                             ),
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
@@ -443,6 +451,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
                   error: session.lastError!,
                   canRetry:
                       !session.isStreaming &&
+                      session.activeLeafMessage != null &&
                       (session.lastError!.retryable ||
                           session.activeLeafMessage?.role ==
                               MessageRoleDto.user),
@@ -630,6 +639,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
     required ChatSessionState session,
     required ProviderProfile? activeProvider,
     required int leafCount,
+    required bool hasRecoverableBranches,
   }) {
     if (session.isStreaming) {
       return '正在流式生成回复…';
@@ -642,6 +652,8 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
     }
     if (leafCount > 1) {
       parts.add('$leafCount 条分支');
+    } else if (hasRecoverableBranches) {
+      parts.add('可恢复下游分支');
     }
     if (session.meta.authorNote.enabled) {
       parts.add('作者注释已启用');
@@ -865,6 +877,7 @@ class _EditMessageDialogState extends State<_EditMessageDialog> {
     final colors = DuskThemeColors.of(context);
     return AlertDialog(
       key: const Key('edit_message_dialog'),
+      scrollable: true,
       backgroundColor: colors.surfaceElevated1,
       shape: DuskRadius.squircle(
         DuskRadius.lg,

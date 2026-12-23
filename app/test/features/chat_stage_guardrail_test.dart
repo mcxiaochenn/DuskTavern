@@ -142,6 +142,31 @@ class _StubSettingsRepo implements SettingsRepository {
   );
 }
 
+class _FlakySecretBackend implements SecretStorageBackend {
+  _FlakySecretBackend(this.inner);
+
+  final SecretStorageBackend inner;
+  bool shouldThrow = false;
+  Completer<void>? readGate;
+
+  @override
+  Future<String?> read(String key) async {
+    if (readGate != null) {
+      await readGate!.future;
+    }
+    if (shouldThrow) {
+      throw StateError('Keyring locked');
+    }
+    return inner.read(key);
+  }
+
+  @override
+  Future<void> write(String key, String value) => inner.write(key, value);
+
+  @override
+  Future<void> delete(String key) => inner.delete(key);
+}
+
 class _FakeChatRepository implements ChatRepository {
   final Map<String, _StoredChat> _chats = <String, _StoredChat>{};
   final List<SendMessageRequestDto> sendRequests = <SendMessageRequestDto>[];
@@ -149,6 +174,7 @@ class _FakeChatRepository implements ChatRepository {
   final List<String> cancelledJobIds = <String>[];
   final List<String> deletedChatIds = <String>[];
   AuthorNoteDto? lastUpdatedAuthorNote;
+  DuskError? nextAuthorNoteError;
 
   Stream<ChatStreamEventDto> Function(SendMessageRequestDto req)?
   onStreamSendMessage;
@@ -311,6 +337,11 @@ class _FakeChatRepository implements ChatRepository {
     required String chatId,
     required AuthorNoteDto note,
   }) async {
+    if (nextAuthorNoteError != null) {
+      final err = nextAuthorNoteError!;
+      nextAuthorNoteError = null;
+      throw err;
+    }
     lastUpdatedAuthorNote = note;
     final stored = _chats[chatId]!;
     stored.meta = ChatMetaDto(
@@ -429,7 +460,7 @@ void main() {
   Future<ProviderContainer> pumpChatApp(
     WidgetTester tester, {
     required _FakeChatRepository chatRepo,
-    required InMemorySecretBackend secretBackend,
+    required SecretStorageBackend secretBackend,
     required SharedPreferences prefs,
     required String initialLocation,
     Size size = const Size(390, 844),
@@ -961,12 +992,16 @@ void main() {
         expect(find.text('Reply Beta'), findsOneWidget);
 
         // 3. Regenerate assistant message m3b.
+        await tester.ensureVisible(find.byKey(const Key('msg_regen_m3b')));
+        await tester.pumpAndSettle();
         await tester.tap(find.byKey(const Key('msg_regen_m3b')));
         await tester.pumpAndSettle();
         expect(chatRepo.regenRequests.single.targetMsgId, 'm3b');
         expect(find.text('Regenerated Beta Reply'), findsOneWidget);
 
         // 4. Edit message m3b.
+        await tester.ensureVisible(find.byKey(const Key('msg_edit_m3b')));
+        await tester.pumpAndSettle();
         await tester.tap(find.byKey(const Key('msg_edit_m3b')));
         await tester.pumpAndSettle();
         await tester.enterText(
@@ -978,6 +1013,8 @@ void main() {
         expect(find.text('Edited Beta Reply'), findsOneWidget);
 
         // 5. Fork a new branch from m1 and verify parentMsgId is forwarded.
+        await tester.ensureVisible(find.byKey(const Key('msg_fork_m1')));
+        await tester.pumpAndSettle();
         await tester.tap(find.byKey(const Key('msg_fork_m1')));
         await tester.pumpAndSettle();
         expect(find.byKey(const Key('pending_branch_banner')), findsOneWidget);
@@ -992,6 +1029,8 @@ void main() {
         expect(find.byKey(const Key('pending_branch_banner')), findsNothing);
 
         // 6. Soft-delete m3b and verify it disappears.
+        await tester.ensureVisible(find.byKey(const Key('msg_delete_m3b')));
+        await tester.pumpAndSettle();
         await tester.tap(find.byKey(const Key('msg_delete_m3b')));
         await tester.pumpAndSettle();
         await tester.tap(
@@ -1102,7 +1141,7 @@ void main() {
         // Quick-jump button routes via go_router to /settings/providers.
         await tester.tap(find.byKey(const Key('composer_goto_providers')));
         await tester.pumpAndSettle();
-        expect(find.text('API 端点与密钥'), findsOneWidget);
+        expect(find.text('模型端点与 API 密钥'), findsOneWidget);
 
         // Return to chat branch (restores /chat/chat-list-1), then tap back to /chat list and soft-delete.
         await tester.tap(find.byKey(const Key('nav_dest_chat')));
@@ -1118,6 +1157,412 @@ void main() {
 
         expect(chatRepo.deletedChatIds, <String>['chat-list-1']);
         expect(find.byKey(const Key('chat_list_empty_card')), findsOneWidget);
+      },
+    );
+
+    testWidgets(
+      'guards pre-flight credential errors, deduplicates rapid send, cancels before started, retries trailing user, and blocks Markdown image network IO',
+      (tester) async {
+        SharedPreferences.setMockInitialValues(<String, Object>{});
+        final prefs = await SharedPreferences.getInstance();
+        final baseSecrets = InMemorySecretBackend();
+        final setupStore = CredentialStore(
+          secretBackend: baseSecrets,
+          preferences: prefs,
+        );
+        await setupStore.saveProfile(
+          const ProviderProfile(
+            id: 'prof-1',
+            name: 'OpenAI',
+            providerKind: LlmProviderKindDto.openAiCompatible,
+            baseUrl: 'https://api.openai.com/v1',
+            defaultModelId: 'gpt-4o-mini',
+            isDefault: true,
+          ),
+          apiKey: 'sk-guard-test',
+        );
+
+        // 1. Credential storage failure preserves user draft and shows readable error.
+        final throwingRepo =
+            _FakeChatRepository()..seedChat(
+              _StoredChat(
+                meta: ChatMetaDto(
+                  id: 'chat-sec',
+                  title: 'Lyra Security',
+                  characterId: 'char-lyra',
+                  extraWorldInfoIds: const <String>[],
+                  activeLeafMsgId: 'm1',
+                  authorNote: const AuthorNoteDto(
+                    content: '',
+                    depth: 4,
+                    role: MessageRoleDto.system,
+                    enabled: false,
+                  ),
+                  messageCount: BigInt.one,
+                  lastMessagePreview: 'Hi',
+                  updatedAt: '2026-12-23T12:00:00.000Z',
+                ),
+                messages: <ChatMessageDto>[
+                  ChatMessageDto(
+                    id: 'm1',
+                    rev: BigInt.one,
+                    createdAt: '2026-12-23T12:00:00.000Z',
+                    updatedAt: '2026-12-23T12:00:00.000Z',
+                    role: MessageRoleDto.assistant,
+                    speakerId: 'char-lyra',
+                    speakerName: 'Lyra',
+                    activeSwipe: 0,
+                    swipes: const <MessageSwipeDto>[
+                      MessageSwipeDto(
+                        swipeId: 'sw-1',
+                        content:
+                            'Look at ![Remote Spy Pixel](https://evil.example/track.png)',
+                        createdAt: '2026-12-23T12:00:00.000Z',
+                      ),
+                    ],
+                  ),
+                ],
+                activeLeafMsgId: 'm1',
+              ),
+            );
+
+        final flakySecrets = _FlakySecretBackend(baseSecrets);
+        await pumpChatApp(
+          tester,
+          chatRepo: throwingRepo,
+          secretBackend: flakySecrets,
+          prefs: prefs,
+          initialLocation: AppRoutes.chatDetail('chat-sec'),
+          size: const Size(1280, 900),
+        );
+
+        // Markdown image must render safe offline placeholder, zero Image.network.
+        expect(
+          find.byKey(const Key('markdown_safe_image_placeholder')),
+          findsOneWidget,
+        );
+        expect(find.text('图片：Remote Spy Pixel'), findsOneWidget);
+
+        // Sending while keychain throws must NOT clear draft.
+        flakySecrets.shouldThrow = true;
+        await tester.enterText(
+          find.byKey(const Key('chat_composer_input')),
+          'Preserve my draft text!',
+        );
+        await tester.pump();
+        await tester.tap(find.byKey(const Key('chat_send_button')));
+        await tester.pumpAndSettle();
+        expect(throwingRepo.sendRequests, isEmpty);
+        expect(find.byKey(const Key('chat_error_banner')), findsOneWidget);
+        expect(find.text('Preserve my draft text!'), findsOneWidget);
+
+        // 2. Rapid concurrent sendMessage calls coalesce into 1 request; cancel before started fires cancelJob on started; trailing user retry passes targetMsgId=null.
+        final gate = Completer<void>();
+        final streamCtrl = StreamController<ChatStreamEventDto>();
+        addTearDown(() async {
+          if (!streamCtrl.isClosed) {
+            await streamCtrl.close();
+          }
+        });
+        final delayedSecrets = _FlakySecretBackend(baseSecrets);
+        final storedChat = _StoredChat(
+          meta: ChatMetaDto(
+            id: 'chat-race',
+            title: 'Lyra Race',
+            characterId: 'char-lyra',
+            extraWorldInfoIds: const <String>[],
+            activeLeafMsgId: 'u1',
+            authorNote: const AuthorNoteDto(
+              content: '',
+              depth: 4,
+              role: MessageRoleDto.system,
+              enabled: false,
+            ),
+            messageCount: BigInt.one,
+            lastMessagePreview: 'Trailing user msg',
+            updatedAt: '2026-12-23T12:00:00.000Z',
+          ),
+          messages: <ChatMessageDto>[
+            ChatMessageDto(
+              id: 'u1',
+              rev: BigInt.one,
+              createdAt: '2026-12-23T12:00:00.000Z',
+              updatedAt: '2026-12-23T12:00:00.000Z',
+              role: MessageRoleDto.user,
+              speakerName: 'ChenDusk',
+              activeSwipe: 0,
+              swipes: const <MessageSwipeDto>[
+                MessageSwipeDto(
+                  swipeId: 'sw-u1',
+                  content: 'Trailing user msg',
+                  createdAt: '2026-12-23T12:00:00.000Z',
+                ),
+              ],
+            ),
+          ],
+          activeLeafMsgId: 'u1',
+        );
+        final raceRepo =
+            _FakeChatRepository()
+              ..seedChat(storedChat)
+              ..onStreamSendMessage = (_) => streamCtrl.stream
+              ..onStreamRegenerateSwipe = (_) => const Stream.empty();
+
+        final container = await pumpChatApp(
+          tester,
+          chatRepo: raceRepo,
+          secretBackend: delayedSecrets,
+          prefs: prefs,
+          initialLocation: AppRoutes.chatDetail('chat-race'),
+          size: const Size(1280, 900),
+        );
+
+        final notifier = container.read(
+          chatSessionProvider('chat-race').notifier,
+        );
+        // Gate credential reads right before triggering two overlapping sends.
+        delayedSecrets.readGate = gate;
+        final firstSend = notifier.sendMessage('Double tap once');
+        final secondSend = notifier.sendMessage('Double tap twice');
+        expect(await secondSend, isFalse);
+
+        // Release credential read -> enters streaming; request stop BEFORE started arrives.
+        delayedSecrets.readGate = null;
+        gate.complete();
+        await tester.pump();
+        await notifier.stopGeneration();
+        streamCtrl.add(
+          const ChatStreamEventDto(
+            kind: ChatStreamEventKindDto.started,
+            jobId: 'job-early-cancel',
+            chatId: 'chat-race',
+            activatedWorldInfoUids: <String>[],
+          ),
+        );
+        await tester.pump();
+        expect(raceRepo.cancelledJobIds, <String>['job-early-cancel']);
+        expect(raceRepo.sendRequests.length, 1);
+
+        await streamCtrl.close();
+        expect(await firstSend, isTrue);
+        await tester.pumpAndSettle();
+
+        // Trailing user retry passes targetMsgId: null.
+        await notifier.regenerateLast();
+        expect(raceRepo.regenRequests.single.targetMsgId, isNull);
+      },
+    );
+
+    testWidgets(
+      'AuthorNoteSheet formats DuskError cleanly and recovers downstream leaf after intermediate regeneration',
+      (tester) async {
+        SharedPreferences.setMockInitialValues(<String, Object>{});
+        final prefs = await SharedPreferences.getInstance();
+        final secretBackend = InMemorySecretBackend();
+
+        // Active leaf is intermediate node m1 while m2 -> m3 exists downstream.
+        final stored = _StoredChat(
+          meta: ChatMetaDto(
+            id: 'chat-mid',
+            title: 'Lyra Recovery',
+            characterId: 'char-lyra',
+            extraWorldInfoIds: const <String>[],
+            activeLeafMsgId: 'm1',
+            authorNote: const AuthorNoteDto(
+              content: '',
+              depth: 4,
+              role: MessageRoleDto.system,
+              enabled: false,
+            ),
+            messageCount: BigInt.from(3),
+            lastMessagePreview: 'Root greeting',
+            updatedAt: '2026-12-23T12:00:00.000Z',
+          ),
+          messages: <ChatMessageDto>[
+            ChatMessageDto(
+              id: 'm1',
+              rev: BigInt.one,
+              createdAt: '2026-12-23T12:00:00.000Z',
+              updatedAt: '2026-12-23T12:00:00.000Z',
+              role: MessageRoleDto.assistant,
+              speakerId: 'char-lyra',
+              speakerName: 'Lyra',
+              activeSwipe: 0,
+              swipes: const <MessageSwipeDto>[
+                MessageSwipeDto(
+                  swipeId: 'sw-1',
+                  content: 'Root greeting',
+                  createdAt: '2026-12-23T12:00:00.000Z',
+                ),
+              ],
+            ),
+            ChatMessageDto(
+              id: 'm2',
+              parentId: 'm1',
+              rev: BigInt.one,
+              createdAt: '2026-12-23T12:01:00.000Z',
+              updatedAt: '2026-12-23T12:01:00.000Z',
+              role: MessageRoleDto.user,
+              speakerName: 'ChenDusk',
+              activeSwipe: 0,
+              swipes: const <MessageSwipeDto>[
+                MessageSwipeDto(
+                  swipeId: 'sw-2',
+                  content: 'Downstream question',
+                  createdAt: '2026-12-23T12:01:00.000Z',
+                ),
+              ],
+            ),
+            ChatMessageDto(
+              id: 'm3',
+              parentId: 'm2',
+              rev: BigInt.one,
+              createdAt: '2026-12-23T12:02:00.000Z',
+              updatedAt: '2026-12-23T12:02:00.000Z',
+              role: MessageRoleDto.assistant,
+              speakerId: 'char-lyra',
+              speakerName: 'Lyra',
+              activeSwipe: 0,
+              swipes: const <MessageSwipeDto>[
+                MessageSwipeDto(
+                  swipeId: 'sw-3',
+                  content: 'Recovered downstream reply',
+                  createdAt: '2026-12-23T12:02:00.000Z',
+                ),
+              ],
+            ),
+          ],
+          activeLeafMsgId: 'm1',
+        );
+
+        final chatRepo =
+            _FakeChatRepository()
+              ..seedChat(stored)
+              ..nextAuthorNoteError = const DuskError(
+                code: DuskErrorCode.ioFailure,
+                messageKey: 'error.storage.io',
+                detail: 'Vault disk full',
+                retryable: false,
+              );
+
+        await pumpChatApp(
+          tester,
+          chatRepo: chatRepo,
+          secretBackend: secretBackend,
+          prefs: prefs,
+          initialLocation: AppRoutes.chatDetail('chat-mid'),
+          size: const Size(1280, 900),
+        );
+
+        expect(find.textContaining('可恢复下游分支'), findsOneWidget);
+        await tester.tap(find.byKey(const Key('chat_author_note_button')));
+        await tester.pumpAndSettle();
+
+        // DuskError formats cleanly without `Instance of 'DuskError'`.
+        await tester.ensureVisible(
+          find.byKey(const Key('author_note_save_button')),
+        );
+        await tester.pumpAndSettle();
+        await tester.tap(find.byKey(const Key('author_note_save_button')));
+        await tester.pumpAndSettle();
+        expect(find.textContaining('Vault disk full'), findsOneWidget);
+        expect(find.textContaining("Instance of 'DuskError'"), findsNothing);
+
+        // Downstream leaf m3 is visible and selectable to recover the branch.
+        await tester.ensureVisible(
+          find.byKey(const Key('sheet_branch_leaf_m3')),
+        );
+        await tester.pumpAndSettle();
+        await tester.tap(find.byKey(const Key('sheet_branch_leaf_m3')));
+        await tester.pumpAndSettle();
+        expect(find.text('Recovered downstream reply'), findsOneWidget);
+      },
+    );
+
+    test(
+      'ChatSessionState guards cyclic parentId graphs and preserves emoji surrogate pairs in previews',
+      () {
+        final emojiPayload = '${'🌙' * 70} tail';
+        final tree = ChatTreeDto(
+          meta: ChatMetaDto(
+            id: 'chat-cycle',
+            title: 'Cycle Guard',
+            characterId: 'char-lyra',
+            extraWorldInfoIds: const <String>[],
+            activeLeafMsgId: 'a',
+            authorNote: const AuthorNoteDto(
+              content: '',
+              depth: 4,
+              role: MessageRoleDto.system,
+              enabled: false,
+            ),
+            messageCount: BigInt.from(2),
+            lastMessagePreview: '',
+            updatedAt: '2026-12-23T12:00:00.000Z',
+          ),
+          messages: <ChatMessageDto>[
+            ChatMessageDto(
+              id: 'a',
+              parentId: 'b',
+              rev: BigInt.one,
+              createdAt: '2026-12-23T12:00:00.000Z',
+              updatedAt: '2026-12-23T12:00:00.000Z',
+              role: MessageRoleDto.assistant,
+              speakerName: 'Lyra',
+              activeSwipe: 0,
+              swipes: <MessageSwipeDto>[
+                MessageSwipeDto(
+                  swipeId: 'sw-a',
+                  content: emojiPayload,
+                  createdAt: '2026-12-23T12:00:00.000Z',
+                ),
+              ],
+            ),
+            ChatMessageDto(
+              id: 'b',
+              parentId: 'a',
+              rev: BigInt.one,
+              createdAt: '2026-12-23T12:01:00.000Z',
+              updatedAt: '2026-12-23T12:01:00.000Z',
+              role: MessageRoleDto.user,
+              speakerName: 'ChenDusk',
+              activeSwipe: 0,
+              swipes: <MessageSwipeDto>[
+                MessageSwipeDto(
+                  swipeId: 'sw-b',
+                  content: emojiPayload,
+                  createdAt: '2026-12-23T12:01:00.000Z',
+                ),
+              ],
+            ),
+            ChatMessageDto(
+              id: 'c',
+              parentId: 'a',
+              rev: BigInt.one,
+              createdAt: '2026-12-23T12:02:00.000Z',
+              updatedAt: '2026-12-23T12:02:00.000Z',
+              role: MessageRoleDto.user,
+              speakerName: 'ChenDusk',
+              activeSwipe: 0,
+              swipes: <MessageSwipeDto>[
+                MessageSwipeDto(
+                  swipeId: 'sw-c',
+                  content: emojiPayload,
+                  createdAt: '2026-12-23T12:02:00.000Z',
+                ),
+              ],
+            ),
+          ],
+          activeLeafMsgId: 'a',
+          activePathIds: const <String>['a', 'b', 'a'],
+        );
+
+        final state = ChatSessionState.fromTree(tree);
+        expect(state.activePathMessages.length, 2);
+        final siblings = state.siblingBranchesFor('b');
+        expect(siblings.length, 2);
+        expect(siblings.first.preview.characters.length, 61);
+        expect(siblings.first.preview.endsWith('…'), isTrue);
       },
     );
   });

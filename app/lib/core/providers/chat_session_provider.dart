@@ -6,7 +6,7 @@ import 'package:dusk_tavern/src/rust/api/chat.dart' as rust_chat;
 import 'package:dusk_tavern/src/rust/api/lifecycle.dart' as rust_lifecycle;
 import 'package:dusk_tavern/src/rust/api/types.dart';
 import 'package:dusk_tavern/src/rust/domain/common.dart';
-import 'package:flutter/foundation.dart';
+import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 /// Overridable Rust FFI gateway for chat sessions, message trees, and streaming
@@ -220,10 +220,129 @@ class ChatBranchOption {
   final bool isActive;
 }
 
+/// Precomputed immutable branch lookup indices for O(1) queries during
+/// high-frequency 40ms streaming refreshes.
+@immutable
+class _BranchIndex {
+  const _BranchIndex({
+    required this.byId,
+    required this.siblingBranchesByMsgId,
+    required this.leafBranches,
+  });
+
+  final Map<String, ChatMessageDto> byId;
+  final Map<String, List<ChatBranchOption>> siblingBranchesByMsgId;
+  final List<ChatBranchOption> leafBranches;
+
+  factory _BranchIndex.build({
+    required List<ChatMessageDto> allMessages,
+    required List<ChatMessageDto> activePathMessages,
+    required String? activeLeafMsgId,
+  }) {
+    final byId = <String, ChatMessageDto>{
+      for (final msg in allMessages) msg.id: msg,
+    };
+    final childrenByParent = <String?, List<ChatMessageDto>>{};
+    final parentIds = <String>{};
+    for (final msg in allMessages) {
+      final normalizedParent =
+          (msg.parentId == null || msg.parentId!.isEmpty) ? null : msg.parentId;
+      childrenByParent
+          .putIfAbsent(normalizedParent, () => <ChatMessageDto>[])
+          .add(msg);
+      if (normalizedParent != null) {
+        parentIds.add(normalizedParent);
+      }
+    }
+
+    final activeIds = <String>{for (final m in activePathMessages) m.id};
+
+    String resolveDescendantLeaf(String startId) {
+      final visited = <String>{startId};
+      var currentId = startId;
+      while (true) {
+        final children = childrenByParent[currentId];
+        if (children == null || children.isEmpty) {
+          return currentId;
+        }
+        final next = children.last;
+        if (!visited.add(next.id)) {
+          return currentId;
+        }
+        currentId = next.id;
+      }
+    }
+
+    final siblingMap = <String, List<ChatBranchOption>>{};
+    for (final group in childrenByParent.values) {
+      if (group.length <= 1) {
+        continue;
+      }
+      final options = List<ChatBranchOption>.unmodifiable(
+        group.map((sib) {
+          final isActive = activeIds.contains(sib.id);
+          final resolvedLeaf =
+              isActive && activeLeafMsgId != null
+                  ? activeLeafMsgId
+                  : resolveDescendantLeaf(sib.id);
+          return ChatBranchOption(
+            branchRootMsgId: sib.id,
+            leafMsgId: resolvedLeaf,
+            speakerName: sib.speakerName,
+            role: sib.role,
+            preview: _activeSwipeSnippet(sib),
+            isActive: isActive,
+          );
+        }),
+      );
+      for (final sib in group) {
+        siblingMap[sib.id] = options;
+      }
+    }
+
+    final leaves = List<ChatBranchOption>.unmodifiable(
+      allMessages
+          .where((m) => !parentIds.contains(m.id))
+          .map(
+            (leaf) => ChatBranchOption(
+              branchRootMsgId: leaf.id,
+              leafMsgId: leaf.id,
+              speakerName: leaf.speakerName,
+              role: leaf.role,
+              preview: _activeSwipeSnippet(leaf),
+              isActive: leaf.id == activeLeafMsgId,
+            ),
+          ),
+    );
+
+    return _BranchIndex(
+      byId: Map<String, ChatMessageDto>.unmodifiable(byId),
+      siblingBranchesByMsgId: Map<String, List<ChatBranchOption>>.unmodifiable(
+        siblingMap,
+      ),
+      leafBranches: leaves,
+    );
+  }
+
+  /// Grapheme-cluster-safe snippet truncation preserving surrogate pairs/emoji.
+  static String _activeSwipeSnippet(ChatMessageDto msg) {
+    if (msg.swipes.isEmpty) {
+      return '';
+    }
+    final idx = msg.activeSwipe.clamp(0, msg.swipes.length - 1);
+    final raw = msg.swipes[idx].content.trim().replaceAll(RegExp(r'\s+'), ' ');
+    final chars = raw.characters;
+    if (chars.length <= 60) {
+      return raw;
+    }
+    return '${chars.take(60)}…';
+  }
+}
+
 /// Immutable state for a single active chat stage (`/chat/:chatId`).
 @immutable
 class ChatSessionState {
-  const ChatSessionState({
+  ChatSessionState({
     required this.meta,
     required this.allMessages,
     required this.activePathMessages,
@@ -241,7 +360,14 @@ class ChatSessionState {
     this.activatedWorldInfoUids = const <String>[],
     this.trimmedHistoryCount,
     this.lastError,
-  });
+    _BranchIndex? branchIndex,
+  }) : _branchIndex =
+           branchIndex ??
+           _BranchIndex.build(
+             allMessages: allMessages,
+             activePathMessages: activePathMessages,
+             activeLeafMsgId: activeLeafMsgId,
+           );
 
   final ChatMetaDto meta;
   final List<ChatMessageDto> allMessages;
@@ -270,6 +396,8 @@ class ChatSessionState {
   final int? trimmedHistoryCount;
   final DuskError? lastError;
 
+  final _BranchIndex _branchIndex;
+
   static const Object _sentinel = Object();
 
   factory ChatSessionState.fromTree(
@@ -285,16 +413,27 @@ class ChatSessionState {
       for (final msg in tree.messages) msg.id: msg,
     };
     final activePath = <ChatMessageDto>[];
+    final seenInPath = <String>{};
     for (final id in tree.activePathIds) {
+      if (!seenInPath.add(id)) {
+        break;
+      }
       final msg = byId[id];
       if (msg != null) {
         activePath.add(msg);
       }
     }
+    final immutableAll = List<ChatMessageDto>.unmodifiable(tree.messages);
+    final immutablePath = List<ChatMessageDto>.unmodifiable(activePath);
+    final index = _BranchIndex.build(
+      allMessages: immutableAll,
+      activePathMessages: immutablePath,
+      activeLeafMsgId: tree.activeLeafMsgId,
+    );
     return ChatSessionState(
       meta: tree.meta,
-      allMessages: List<ChatMessageDto>.unmodifiable(tree.messages),
-      activePathMessages: List<ChatMessageDto>.unmodifiable(activePath),
+      allMessages: immutableAll,
+      activePathMessages: immutablePath,
       activeLeafMsgId: tree.activeLeafMsgId,
       lastEstimatedPromptTokens: lastEstimatedPromptTokens,
       lastPromptTokens: lastPromptTokens,
@@ -302,6 +441,7 @@ class ChatSessionState {
       activatedWorldInfoUids: List<String>.unmodifiable(activatedWorldInfoUids),
       trimmedHistoryCount: trimmedHistoryCount,
       lastError: lastError,
+      branchIndex: index,
     );
   }
 
@@ -313,121 +453,34 @@ class ChatSessionState {
     return activePathMessages.last;
   }
 
-  /// Finds a message by ID across the entire non-deleted tree.
-  ChatMessageDto? findMessageById(String id) {
-    for (final msg in allMessages) {
-      if (msg.id == id) {
-        return msg;
-      }
-    }
-    return null;
+  /// Finds a message by ID across the entire non-deleted tree in O(1).
+  ChatMessageDto? findMessageById(String id) => _branchIndex.byId[id];
+
+  /// Returns sibling branches sharing the same parent as [msgId] in O(1),
+  /// or an empty list when [msgId] is not at a fork point.
+  List<ChatBranchOption> siblingBranchesFor(String msgId) =>
+      _branchIndex.siblingBranchesByMsgId[msgId] ?? const <ChatBranchOption>[];
+
+  /// Returns all leaf branches in the conversation tree in O(1).
+  List<ChatBranchOption> allLeafBranches() => _branchIndex.leafBranches;
+
+  /// True when at least one leaf branch exists that is not currently active
+  /// (e.g. after regenerating an intermediate historical message).
+  bool get hasRecoverableBranches {
+    final leaves = _branchIndex.leafBranches;
+    return leaves.length > 1 || leaves.any((b) => !b.isActive);
   }
 
-  /// Returns sibling branches sharing the same parent as [msgId], or an empty
-  /// list when [msgId] is not at a fork point.
-  List<ChatBranchOption> siblingBranchesFor(String msgId) {
-    final target = findMessageById(msgId);
-    if (target == null) {
-      return const <ChatBranchOption>[];
+  /// Slices [activePathMessages] up to [parentId] for smooth optimistic
+  /// rendering when forking a new branch from a historical node.
+  List<ChatMessageDto> pathTruncatedTo(String parentId) {
+    final idx = activePathMessages.indexWhere((m) => m.id == parentId);
+    if (idx < 0) {
+      return activePathMessages;
     }
-    final siblings = allMessages
-        .where((m) => m.parentId == target.parentId)
-        .toList(growable: false);
-    if (siblings.length <= 1) {
-      return const <ChatBranchOption>[];
-    }
-
-    final childrenByParent = _buildChildrenMap();
-    final activeIds = activePathMessages.map((m) => m.id).toSet();
-
-    return siblings
-        .map((sib) {
-          final isActive = activeIds.contains(sib.id);
-          final resolvedLeaf =
-              isActive && activeLeafMsgId != null
-                  ? activeLeafMsgId!
-                  : _resolveDescendantLeaf(sib.id, childrenByParent);
-          return ChatBranchOption(
-            branchRootMsgId: sib.id,
-            leafMsgId: resolvedLeaf,
-            speakerName: sib.speakerName,
-            role: sib.role,
-            preview: _activeSwipeSnippet(sib),
-            isActive: isActive,
-          );
-        })
-        .toList(growable: false);
-  }
-
-  /// Returns all leaf branches in the conversation tree (nodes without children).
-  List<ChatBranchOption> allLeafBranches() {
-    if (allMessages.isEmpty) {
-      return const <ChatBranchOption>[];
-    }
-    final parentIds = <String>{};
-    for (final msg in allMessages) {
-      final pid = msg.parentId;
-      if (pid != null && pid.isNotEmpty) {
-        parentIds.add(pid);
-      }
-    }
-    final leaves = allMessages
-        .where((m) => !parentIds.contains(m.id))
-        .toList(growable: false);
-    return leaves
-        .map(
-          (leaf) => ChatBranchOption(
-            branchRootMsgId: leaf.id,
-            leafMsgId: leaf.id,
-            speakerName: leaf.speakerName,
-            role: leaf.role,
-            preview: _activeSwipeSnippet(leaf),
-            isActive: leaf.id == activeLeafMsgId,
-          ),
-        )
-        .toList(growable: false);
-  }
-
-  Map<String, List<ChatMessageDto>> _buildChildrenMap() {
-    final map = <String, List<ChatMessageDto>>{};
-    for (final msg in allMessages) {
-      final pid = msg.parentId;
-      if (pid != null && pid.isNotEmpty) {
-        map.putIfAbsent(pid, () => <ChatMessageDto>[]).add(msg);
-      }
-    }
-    return map;
-  }
-
-  String _resolveDescendantLeaf(
-    String startId,
-    Map<String, List<ChatMessageDto>> childrenByParent,
-  ) {
-    final visited = <String>{startId};
-    var currentId = startId;
-    while (true) {
-      final children = childrenByParent[currentId];
-      if (children == null || children.isEmpty) {
-        return currentId;
-      }
-      final next = children.last;
-      if (!visited.add(next.id)) {
-        return currentId;
-      }
-      currentId = next.id;
-    }
-  }
-
-  static String _activeSwipeSnippet(ChatMessageDto msg) {
-    if (msg.swipes.isEmpty) {
-      return '';
-    }
-    final idx = msg.activeSwipe.clamp(0, msg.swipes.length - 1);
-    final raw = msg.swipes[idx].content.trim().replaceAll(RegExp(r'\s+'), ' ');
-    if (raw.length <= 60) {
-      return raw;
-    }
-    return '${raw.substring(0, 60)}…';
+    return List<ChatMessageDto>.unmodifiable(
+      activePathMessages.sublist(0, idx + 1),
+    );
   }
 
   ChatSessionState copyWith({
@@ -449,14 +502,22 @@ class ChatSessionState {
     Object? trimmedHistoryCount = _sentinel,
     Object? lastError = _sentinel,
   }) {
+    final nextAll = allMessages ?? this.allMessages;
+    final nextPath = activePathMessages ?? this.activePathMessages;
+    final nextLeaf =
+        identical(activeLeafMsgId, _sentinel)
+            ? this.activeLeafMsgId
+            : activeLeafMsgId as String?;
+    final treeChanged =
+        !identical(nextAll, this.allMessages) ||
+        !identical(nextPath, this.activePathMessages) ||
+        nextLeaf != this.activeLeafMsgId;
+
     return ChatSessionState(
       meta: meta ?? this.meta,
-      allMessages: allMessages ?? this.allMessages,
-      activePathMessages: activePathMessages ?? this.activePathMessages,
-      activeLeafMsgId:
-          identical(activeLeafMsgId, _sentinel)
-              ? this.activeLeafMsgId
-              : activeLeafMsgId as String?,
+      allMessages: nextAll,
+      activePathMessages: nextPath,
+      activeLeafMsgId: nextLeaf,
       isStreaming: isStreaming ?? this.isStreaming,
       activeJobId:
           identical(activeJobId, _sentinel)
@@ -498,6 +559,7 @@ class ChatSessionState {
           identical(lastError, _sentinel)
               ? this.lastError
               : lastError as DuskError?,
+      branchIndex: treeChanged ? null : _branchIndex,
     );
   }
 }
@@ -512,26 +574,43 @@ class ChatSessionNotifier extends AsyncNotifier<ChatSessionState> {
 
   StreamSubscription<ChatStreamEventDto>? _streamSub;
   Timer? _flushTimer;
+  Completer<void>? _activeCompleter;
+  String? _activeJobIdForDispose;
   final StringBuffer _pendingReasoning = StringBuffer();
   final StringBuffer _pendingContent = StringBuffer();
+  bool _isStartingTurn = false;
   bool _cancelRequestedBeforeJobId = false;
 
   @override
   Future<ChatSessionState> build() async {
-    ref.onDispose(_disposeStreamResources);
+    ref.onDispose(() => _disposeStreamResources(cancelActiveJob: true));
     await ref.watch(coreStatusProvider.future);
     final repo = ref.watch(chatRepositoryProvider);
     final tree = await repo.getChatTree(chatId);
     return ChatSessionState.fromTree(tree);
   }
 
-  void _disposeStreamResources() {
+  void _disposeStreamResources({bool cancelActiveJob = false}) {
     _flushTimer?.cancel();
     _flushTimer = null;
     _streamSub?.cancel();
     _streamSub = null;
     _pendingReasoning.clear();
     _pendingContent.clear();
+
+    final jobIdToCancel = _activeJobIdForDispose;
+    _activeJobIdForDispose = null;
+    if (cancelActiveJob && jobIdToCancel != null && jobIdToCancel.isNotEmpty) {
+      final repo = ref.read(chatRepositoryProvider);
+      unawaited(repo.cancelJob(jobIdToCancel).catchError((_) => false));
+    }
+
+    final pendingCompleter = _activeCompleter;
+    _activeCompleter = null;
+    if (pendingCompleter != null && !pendingCompleter.isCompleted) {
+      pendingCompleter.complete();
+    }
+    _isStartingTurn = false;
     _cancelRequestedBeforeJobId = false;
   }
 
@@ -561,7 +640,7 @@ class ChatSessionNotifier extends AsyncNotifier<ChatSessionState> {
   /// Selects (or clears) a fork parent message for the next user message.
   void setPendingBranchParent(String? msgId) {
     final current = _currentData;
-    if (current == null || current.isStreaming) {
+    if (current == null || current.isStreaming || _isStartingTurn) {
       return;
     }
     state = AsyncData(current.copyWith(pendingBranchParentId: msgId));
@@ -578,38 +657,91 @@ class ChatSessionNotifier extends AsyncNotifier<ChatSessionState> {
 
   /// Appends a user message and streams an assistant reply from Rust.
   ///
+  /// Returns `true` when the message was accepted and streaming began (invoking
+  /// [onAccepted] right before streaming starts so the caller can clear the
+  /// composer safely without losing drafts on pre-flight failure).
+  ///
   /// API keys are read transiently from [CredentialStore] right before invoking
   /// FFI and are NEVER stored in [ChatSessionState], logs, or `vault/`.
-  Future<void> sendMessage(String text) async {
+  Future<bool> sendMessage(String text, {VoidCallback? onAccepted}) async {
     final trimmed = text.trim();
-    final current = _currentData;
-    if (trimmed.isEmpty || current == null || current.isStreaming) {
-      return;
+    final initial = _currentData;
+    if (trimmed.isEmpty ||
+        initial == null ||
+        initial.isStreaming ||
+        _isStartingTurn) {
+      return false;
     }
 
-    final resolved = await _resolveActiveProviderCredentials();
-    if (!ref.mounted) {
-      return;
+    _isStartingTurn = true;
+    _cancelRequestedBeforeJobId = false;
+
+    final (ProviderProfile, String)? resolved;
+    try {
+      resolved = await _resolveActiveProviderCredentials();
+    } catch (_) {
+      _isStartingTurn = false;
+      if (ref.mounted) {
+        final latest = _currentData;
+        if (latest != null) {
+          state = AsyncData(
+            latest.copyWith(
+              lastError: const DuskError(
+                code: DuskErrorCode.ioFailure,
+                messageKey: 'error.security.credential_read_failed',
+                detail: '无法读取平台安全存储中的 API 密钥，请检查系统钥匙串状态后重试。',
+                retryable: true,
+              ),
+            ),
+          );
+        }
+      }
+      return false;
     }
+
+    if (!ref.mounted) {
+      _isStartingTurn = false;
+      return false;
+    }
+
+    final latest = _currentData;
+    if (latest == null || latest.isStreaming) {
+      _isStartingTurn = false;
+      return false;
+    }
+
+    if (_cancelRequestedBeforeJobId) {
+      _isStartingTurn = false;
+      _cancelRequestedBeforeJobId = false;
+      return false;
+    }
+
     if (resolved == null) {
+      _isStartingTurn = false;
       state = AsyncData(
-        current.copyWith(
+        latest.copyWith(
           lastError: const DuskError(
             code: DuskErrorCode.invalidInput,
             messageKey: 'error.provider.not_configured',
-            detail: '尚未配置默认模型 API 端点，请前往「设置 → API 端点与密钥」添加配置。',
+            detail: '尚未配置默认模型 API 端点，请前往「设置 → 模型端点与 API 密钥」添加配置。',
             retryable: false,
           ),
         ),
       );
-      return;
+      return false;
     }
 
     final (profile, transientApiKey) = resolved;
+    final forkParentId = latest.pendingBranchParentId;
+    final optimisticPath =
+        forkParentId == null
+            ? latest.activePathMessages
+            : latest.pathTruncatedTo(forkParentId);
+
     final request = SendMessageRequestDto(
       chatId: chatId,
       userContent: trimmed,
-      parentMsgId: current.pendingBranchParentId,
+      parentMsgId: forkParentId,
       provider: profile.providerKind,
       baseUrl: profile.baseUrl,
       apiKey: transientApiKey,
@@ -617,8 +749,11 @@ class ChatSessionNotifier extends AsyncNotifier<ChatSessionState> {
       utcOffsetSeconds: DateTime.now().timeZoneOffset.inSeconds,
     );
 
+    onAccepted?.call();
+
     await _runStreamingTurn(
-      initialState: current.copyWith(
+      initialState: latest.copyWith(
+        activePathMessages: optimisticPath,
         isStreaming: true,
         activeJobId: null,
         streamingTargetMsgId: null,
@@ -630,11 +765,16 @@ class ChatSessionNotifier extends AsyncNotifier<ChatSessionState> {
       ),
       openStream: (repo) => repo.streamSendMessage(request),
     );
+    return true;
   }
 
   /// Cooperatively cancels the active Rust LLM streaming job.
   Future<void> stopGeneration() async {
     final current = _currentData;
+    if (_isStartingTurn && (current == null || !current.isStreaming)) {
+      _cancelRequestedBeforeJobId = true;
+      return;
+    }
     if (current == null || !current.isStreaming) {
       return;
     }
@@ -653,43 +793,83 @@ class ChatSessionNotifier extends AsyncNotifier<ChatSessionState> {
 
   /// Regenerates a new swipe for an assistant message, or retries generation
   /// when the active leaf is a trailing user message (`targetMsgId == null`).
-  Future<void> regenerateLast({String? targetMsgId}) async {
-    final current = _currentData;
-    if (current == null || current.isStreaming) {
-      return;
+  Future<bool> regenerateLast({String? targetMsgId}) async {
+    final initial = _currentData;
+    if (initial == null || initial.isStreaming || _isStartingTurn) {
+      return false;
     }
 
     String? resolvedTarget = targetMsgId;
     if (resolvedTarget == null) {
-      final leaf = current.activeLeafMessage;
+      final leaf = initial.activeLeafMessage;
       if (leaf == null) {
-        return;
+        return false;
       }
       if (leaf.role == MessageRoleDto.assistant) {
         resolvedTarget = leaf.id;
       } else if (leaf.role == MessageRoleDto.user) {
         resolvedTarget = null;
       } else {
-        return;
+        return false;
       }
     }
 
-    final resolved = await _resolveActiveProviderCredentials();
-    if (!ref.mounted) {
-      return;
+    _isStartingTurn = true;
+    _cancelRequestedBeforeJobId = false;
+
+    final (ProviderProfile, String)? resolved;
+    try {
+      resolved = await _resolveActiveProviderCredentials();
+    } catch (_) {
+      _isStartingTurn = false;
+      if (ref.mounted) {
+        final latest = _currentData;
+        if (latest != null) {
+          state = AsyncData(
+            latest.copyWith(
+              lastError: const DuskError(
+                code: DuskErrorCode.ioFailure,
+                messageKey: 'error.security.credential_read_failed',
+                detail: '无法读取平台安全存储中的 API 密钥，请检查系统钥匙串状态后重试。',
+                retryable: true,
+              ),
+            ),
+          );
+        }
+      }
+      return false;
     }
+
+    if (!ref.mounted) {
+      _isStartingTurn = false;
+      return false;
+    }
+
+    final latest = _currentData;
+    if (latest == null || latest.isStreaming) {
+      _isStartingTurn = false;
+      return false;
+    }
+
+    if (_cancelRequestedBeforeJobId) {
+      _isStartingTurn = false;
+      _cancelRequestedBeforeJobId = false;
+      return false;
+    }
+
     if (resolved == null) {
+      _isStartingTurn = false;
       state = AsyncData(
-        current.copyWith(
+        latest.copyWith(
           lastError: const DuskError(
             code: DuskErrorCode.invalidInput,
             messageKey: 'error.provider.not_configured',
-            detail: '尚未配置默认模型 API 端点，请前往「设置 → API 端点与密钥」添加配置。',
+            detail: '尚未配置默认模型 API 端点，请前往「设置 → 模型端点与 API 密钥」添加配置。',
             retryable: false,
           ),
         ),
       );
-      return;
+      return false;
     }
 
     final (profile, transientApiKey) = resolved;
@@ -704,7 +884,7 @@ class ChatSessionNotifier extends AsyncNotifier<ChatSessionState> {
     );
 
     await _runStreamingTurn(
-      initialState: current.copyWith(
+      initialState: latest.copyWith(
         isStreaming: true,
         activeJobId: null,
         streamingTargetMsgId: resolvedTarget,
@@ -715,6 +895,7 @@ class ChatSessionNotifier extends AsyncNotifier<ChatSessionState> {
       ),
       openStream: (repo) => repo.streamRegenerateSwipe(request),
     );
+    return true;
   }
 
   /// Edits a specific swipe's text content via Rust and reloads the chat tree.
@@ -724,7 +905,7 @@ class ChatSessionNotifier extends AsyncNotifier<ChatSessionState> {
     required String newContent,
   }) async {
     final current = _currentData;
-    if (current == null || current.isStreaming) {
+    if (current == null || current.isStreaming || _isStartingTurn) {
       return;
     }
     final repo = ref.read(chatRepositoryProvider);
@@ -744,7 +925,7 @@ class ChatSessionNotifier extends AsyncNotifier<ChatSessionState> {
   /// Soft-deletes a message node via Rust and reloads the re-anchored tree.
   Future<void> deleteMessage(String msgId) async {
     final current = _currentData;
-    if (current == null || current.isStreaming) {
+    if (current == null || current.isStreaming || _isStartingTurn) {
       return;
     }
     final repo = ref.read(chatRepositoryProvider);
@@ -759,7 +940,7 @@ class ChatSessionNotifier extends AsyncNotifier<ChatSessionState> {
   /// Switches the active swipe index of [msgId] in `local/view_state.json`.
   Future<void> switchSwipe(String msgId, int index) async {
     final current = _currentData;
-    if (current == null || current.isStreaming) {
+    if (current == null || current.isStreaming || _isStartingTurn) {
       return;
     }
     try {
@@ -781,7 +962,7 @@ class ChatSessionNotifier extends AsyncNotifier<ChatSessionState> {
   /// Switches the active conversation branch leaf in `local/view_state.json`.
   Future<void> switchBranch(String leafMsgId) async {
     final current = _currentData;
-    if (current == null || current.isStreaming) {
+    if (current == null || current.isStreaming || _isStartingTurn) {
       return;
     }
     try {
@@ -845,11 +1026,13 @@ class ChatSessionNotifier extends AsyncNotifier<ChatSessionState> {
     openStream,
   }) async {
     _disposeStreamResources();
+    _isStartingTurn = false;
+    final completer = Completer<void>();
+    _activeCompleter = completer;
     state = AsyncData(initialState);
 
     final repo = ref.read(chatRepositoryProvider);
     final throttle = ref.read(chatStreamThrottleDurationProvider);
-    final completer = Completer<void>();
 
     DuskError? streamError;
     int? estimatedPromptTokens = initialState.lastEstimatedPromptTokens;
@@ -899,7 +1082,12 @@ class ChatSessionNotifier extends AsyncNotifier<ChatSessionState> {
 
     Future<void> finishStream() async {
       flushPendingBuffers();
-      _disposeStreamResources();
+      _flushTimer?.cancel();
+      _flushTimer = null;
+      _streamSub = null;
+      _activeJobIdForDispose = null;
+      _cancelRequestedBeforeJobId = false;
+
       if (!ref.mounted) {
         if (!completer.isCompleted) {
           completer.complete();
@@ -947,6 +1135,9 @@ class ChatSessionNotifier extends AsyncNotifier<ChatSessionState> {
           }
         }
       } finally {
+        if (identical(_activeCompleter, completer)) {
+          _activeCompleter = null;
+        }
         if (!completer.isCompleted) {
           completer.complete();
         }
@@ -967,6 +1158,7 @@ class ChatSessionNotifier extends AsyncNotifier<ChatSessionState> {
               activatedWi = event.activatedWorldInfoUids;
               trimmedHistoryCount =
                   event.trimmedHistoryCount ?? trimmedHistoryCount;
+              _activeJobIdForDispose = event.jobId;
               final latest = _currentData;
               if (latest != null) {
                 state = AsyncData(
@@ -980,7 +1172,7 @@ class ChatSessionNotifier extends AsyncNotifier<ChatSessionState> {
               }
               if (_cancelRequestedBeforeJobId && event.jobId.isNotEmpty) {
                 _cancelRequestedBeforeJobId = false;
-                unawaited(repo.cancelJob(event.jobId));
+                unawaited(repo.cancelJob(event.jobId).catchError((_) => false));
               }
             case ChatStreamEventKindDto.reasoningDelta:
               final delta = event.delta;
@@ -1076,10 +1268,11 @@ class ChatSessionNotifier extends AsyncNotifier<ChatSessionState> {
 }
 
 /// Family provider loading and orchestrating a single chat session by ID.
-final chatSessionProvider =
-    AsyncNotifierProvider.family<ChatSessionNotifier, ChatSessionState, String>(
-      ChatSessionNotifier.new,
-    );
+final chatSessionProvider = AsyncNotifierProvider.family<
+  ChatSessionNotifier,
+  ChatSessionState,
+  String
+>(ChatSessionNotifier.new);
 
 /// Formats a [DuskError] into a concise, credential-safe Chinese message.
 String formatChatError(DuskError error) {
@@ -1095,7 +1288,6 @@ String formatChatError(DuskError error) {
       error.detail.trim().isNotEmpty
           ? '上游服务错误：${error.detail.trim()}'
           : '模型服务返回异常响应。',
-    _ =>
-      error.detail.trim().isNotEmpty ? error.detail.trim() : error.messageKey,
+    _ => error.detail.trim().isNotEmpty ? error.detail.trim() : error.messageKey,
   };
 }

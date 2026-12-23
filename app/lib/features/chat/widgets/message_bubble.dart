@@ -72,6 +72,7 @@ class _MessageBubbleState extends State<MessageBubble> {
   @override
   Widget build(BuildContext context) {
     final colors = DuskThemeColors.of(context);
+    final isLight = Theme.of(context).brightness == Brightness.light;
     final isUser = widget.role == MessageRoleDto.user;
     final isSystem = widget.role == MessageRoleDto.system;
 
@@ -157,7 +158,12 @@ class _MessageBubbleState extends State<MessageBubble> {
                   data: widget.content,
                   selectable: false,
                   softLineBreak: true,
-                  styleSheet: _buildMarkdownStyleSheet(colors),
+                  styleSheet: _buildMarkdownStyleSheet(
+                    colors,
+                    isLight: isLight,
+                  ),
+                  sizedImageBuilder:
+                      (config) => _buildSafeImagePlaceholder(colors, config),
                 ),
               if (showActions) ...<Widget>[
                 const SizedBox(height: DuskSpacing.space2),
@@ -184,9 +190,63 @@ class _MessageBubbleState extends State<MessageBubble> {
     );
   }
 
-  MarkdownStyleSheet _buildMarkdownStyleSheet(DuskThemeColors colors) {
+  Widget _buildSafeImagePlaceholder(
+    DuskThemeColors colors,
+    MarkdownImageConfig config,
+  ) {
+    // Enforce AGENTS.md §3: never allow untrusted Markdown to trigger direct
+    // Dart `Image.network` or arbitrary `Image.file` reads bypassing Rust.
+    final altText = config.alt?.trim();
+    final label =
+        (altText != null && altText.isNotEmpty)
+            ? '图片：$altText'
+            : '图片已拦截（离线安全模式）';
+
+    return DecoratedBox(
+      key: const Key('markdown_safe_image_placeholder'),
+      decoration: ShapeDecoration(
+        color: colors.surfaceElevated2,
+        shape: DuskRadius.squircle(
+          DuskRadius.sm,
+          side: BorderSide(color: colors.borderSubtle),
+        ),
+      ),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(
+          horizontal: DuskSpacing.space3,
+          vertical: DuskSpacing.space2,
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: <Widget>[
+            Icon(
+              Icons.image_not_supported_outlined,
+              size: 16,
+              color: colors.textMuted,
+            ),
+            const SizedBox(width: DuskSpacing.space2),
+            Flexible(
+              child: Text(
+                label,
+                maxLines: 2,
+                overflow: TextOverflow.ellipsis,
+                style: DuskTypography.caption(colors.textSecondary),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  MarkdownStyleSheet _buildMarkdownStyleSheet(
+    DuskThemeColors colors, {
+    required bool isLight,
+  }) {
     final bodyStyle = DuskTypography.body(colors.textPrimary);
     final codeBlockBg = colors.surfaceCanvas;
+    final codeForeground =
+        isLight ? colors.brandPrimaryDeep : colors.brandSecondary;
     final blockquoteBg = Color.alphaBlend(
       colors.brandTintSubtle,
       colors.surfaceBase,
@@ -204,8 +264,8 @@ class _MessageBubbleState extends State<MessageBubble> {
         color: colors.textSecondary,
       ),
       code: DuskTypography.mono(
-        colors.brandSecondary,
-      ).copyWith(backgroundColor: colors.surfaceElevated2),
+        codeForeground,
+      ).copyWith(backgroundColor: Colors.transparent),
       codeblockDecoration: ShapeDecoration(
         color: codeBlockBg,
         shape: DuskRadius.squircle(

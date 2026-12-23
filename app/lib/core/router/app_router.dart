@@ -42,7 +42,9 @@ GoRouter createAppRouter({String initialLocation = AppRoutes.gallery}) {
         builder: (context, state, navigationShell) {
           final segments = state.uri.pathSegments;
           final isImmersiveChat =
-              segments.length >= 2 && segments.first == 'chat';
+              segments.length >= 2 &&
+              segments.first == 'chat' &&
+              segments[1].isNotEmpty;
           return AdaptiveScaffold(
             navigationShell: navigationShell,
             hideMobileBottomNav: isImmersiveChat,

@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:dusk_tavern/core/providers/chat_session_provider.dart';
 import 'package:dusk_tavern/core/security/credential_store.dart';
 import 'package:dusk_tavern/design_system/theme/dusk_theme.dart';
@@ -7,6 +9,7 @@ import 'package:dusk_tavern/design_system/tokens/dusk_typography.dart';
 import 'package:dusk_tavern/design_system/widgets/dusk_glass_surface.dart';
 import 'package:dusk_tavern/design_system/widgets/dusk_pill_button.dart';
 import 'package:dusk_tavern/src/rust/api/types.dart';
+import 'package:dusk_tavern/src/rust/domain/common.dart';
 import 'package:flutter/material.dart';
 
 /// Heavy frosted-glass modal bottom sheet (`GlassTier.heavy`) for editing the
@@ -92,8 +95,9 @@ class _AuthorNoteSheetState extends State<AuthorNoteSheet> {
       }
     } catch (error) {
       if (mounted) {
+        final detail = error is DuskError ? formatChatError(error) : '$error';
         setState(() {
-          _validationError = '保存作者注释失败：$error';
+          _validationError = '保存作者注释失败：$detail';
           _isSaving = false;
         });
       }
@@ -104,14 +108,17 @@ class _AuthorNoteSheetState extends State<AuthorNoteSheet> {
   Widget build(BuildContext context) {
     final colors = DuskThemeColors.of(context);
     final bottomInset = MediaQuery.viewInsetsOf(context).bottom;
+    final bottomSafe = MediaQuery.paddingOf(context).bottom;
+    final bottomClearance = math.max(bottomInset, bottomSafe);
     final leafBranches = widget.session.allLeafBranches();
+    final showBranches = widget.session.hasRecoverableBranches;
 
     return Padding(
       padding: EdgeInsets.fromLTRB(
         DuskSpacing.space3,
         DuskSpacing.space4,
         DuskSpacing.space3,
-        DuskSpacing.space3 + bottomInset,
+        DuskSpacing.space3 + bottomClearance,
       ),
       child: Center(
         heightFactor: 1,
@@ -272,7 +279,7 @@ class _AuthorNoteSheetState extends State<AuthorNoteSheet> {
                     session: widget.session,
                     activeProvider: widget.activeProvider,
                   ),
-                  if (leafBranches.length > 1) ...<Widget>[
+                  if (showBranches) ...<Widget>[
                     const SizedBox(height: DuskSpacing.space4),
                     Text(
                       '会话分支（${leafBranches.length}）',
@@ -406,8 +413,8 @@ class _DiagRow extends StatelessWidget {
       child: Row(
         children: <Widget>[
           Text(label, style: DuskTypography.caption(colors.textSecondary)),
-          const Spacer(),
-          Flexible(
+          const SizedBox(width: DuskSpacing.space3),
+          Expanded(
             child: Text(
               value,
               maxLines: 1,
