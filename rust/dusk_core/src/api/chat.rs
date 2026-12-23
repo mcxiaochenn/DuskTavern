@@ -16,9 +16,9 @@ use crate::api::types::{
     MessageSwipeDto, RegenerateRequestDto, SendMessageRequestDto,
 };
 use crate::domain::{
-    new_uuid_v7, rfc3339_ms, AuthorNote, Character, ChatMessage, ChatMeta, ChatMetaData,
-    DuskError, DuskErrorCode, EntityMeta, MessageRole, MessageSwipe, Persona, PersonaData,
-    PresetData, WorldInfoData, CURRENT_SCHEMA_VERSION,
+    new_uuid_v7, rfc3339_ms, AuthorNote, Character, ChatMessage, ChatMeta, ChatMetaData, DuskError,
+    DuskErrorCode, EntityMeta, MessageRole, MessageSwipe, Persona, PersonaData, PresetData,
+    WorldInfoData, CURRENT_SCHEMA_VERSION,
 };
 use crate::engine::{
     build_prompt, expand_macros, MacroContext, PromptAssemblyInput, PromptHistoryMessage,
@@ -475,7 +475,9 @@ pub(crate) fn delete_message_soft_in(
         current_leaf
     };
 
-    runtime.storage.set_active_leaf(chat_id, next_leaf.clone())?;
+    runtime
+        .storage
+        .set_active_leaf(chat_id, next_leaf.clone())?;
 
     let active_count = u64::try_from(messages.iter().filter(|m| !m.deleted).count()).unwrap_or(0);
     meta.data.message_count = active_count;
@@ -669,8 +671,7 @@ fn prepare_prompt_context(
     }
 
     let path_ids = build_active_path_ids(messages, leaf_id);
-    let by_id: HashMap<&str, &ChatMessage> =
-        messages.iter().map(|m| (m.id.as_str(), m)).collect();
+    let by_id: HashMap<&str, &ChatMessage> = messages.iter().map(|m| (m.id.as_str(), m)).collect();
 
     let mut history = Vec::with_capacity(path_ids.len());
     for id in &path_ids {
@@ -724,8 +725,7 @@ where
     let chat_id = req.chat_id.clone();
     let mut error_emitted = false;
 
-    let res =
-        run_send_message_inner(state, req, secret_key, &mut emit, &mut error_emitted).await;
+    let res = run_send_message_inner(state, req, secret_key, &mut emit, &mut error_emitted).await;
     if let Err(err) = res {
         if !error_emitted {
             let _ = emit(ChatStreamEventDto::error(
@@ -839,7 +839,9 @@ where
         msg
     };
 
-    runtime.storage.append_chat_message(&req.chat_id, &user_msg)?;
+    runtime
+        .storage
+        .append_chat_message(&req.chat_id, &user_msg)?;
     runtime
         .storage
         .set_active_leaf(&req.chat_id, Some(user_msg_id.clone()))?;
@@ -893,7 +895,8 @@ where
 
     let (chunk_tx, mut chunk_rx) = mpsc::channel::<LlmStreamChunk>(64);
     let cancel_for_llm = cancel_token.clone();
-    let llm_handle = tokio::spawn(async move { stream_llm(llm_req, cancel_for_llm, chunk_tx).await });
+    let llm_handle =
+        tokio::spawn(async move { stream_llm(llm_req, cancel_for_llm, chunk_tx).await });
 
     let mut content_buf = String::new();
     let mut reasoning_buf = String::new();
@@ -1131,7 +1134,8 @@ where
 
     let (chunk_tx, mut chunk_rx) = mpsc::channel::<LlmStreamChunk>(64);
     let cancel_for_llm = cancel_token.clone();
-    let llm_handle = tokio::spawn(async move { stream_llm(llm_req, cancel_for_llm, chunk_tx).await });
+    let llm_handle =
+        tokio::spawn(async move { stream_llm(llm_req, cancel_for_llm, chunk_tx).await });
 
     let mut content_buf = String::new();
     let mut reasoning_buf = String::new();
@@ -1340,7 +1344,9 @@ fn append_regenerated_swipe(
     latest_target.updated_at = now;
     latest_target.refresh_content_hash()?;
 
-    runtime.storage.append_chat_message(chat_id, &latest_target)?;
+    runtime
+        .storage
+        .append_chat_message(chat_id, &latest_target)?;
     runtime
         .storage
         .set_active_swipe(chat_id, target_msg_id, new_swipe_idx)?;
@@ -1449,8 +1455,7 @@ fn find_nearest_active_ancestor(
     messages: &[ChatMessage],
     start_parent: Option<&str>,
 ) -> Option<String> {
-    let by_id: HashMap<&str, &ChatMessage> =
-        messages.iter().map(|m| (m.id.as_str(), m)).collect();
+    let by_id: HashMap<&str, &ChatMessage> = messages.iter().map(|m| (m.id.as_str(), m)).collect();
     let mut visited = HashSet::new();
     let mut cursor = start_parent;
     while let Some(id) = cursor {
@@ -1472,8 +1477,7 @@ fn build_active_path_ids(messages: &[ChatMessage], leaf_id: Option<&str>) -> Vec
     let Some(start) = leaf_id else {
         return Vec::new();
     };
-    let by_id: HashMap<&str, &ChatMessage> =
-        messages.iter().map(|m| (m.id.as_str(), m)).collect();
+    let by_id: HashMap<&str, &ChatMessage> = messages.iter().map(|m| (m.id.as_str(), m)).collect();
     let mut visited = HashSet::new();
     let mut reversed = Vec::new();
     let mut cursor = Some(start);

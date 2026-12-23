@@ -68,7 +68,9 @@ impl CoreState {
         })
     }
 
-    pub(crate) fn register_job(&self) -> Result<(String, CancellationToken, JobGuard<'_>), DuskError> {
+    pub(crate) fn register_job(
+        &self,
+    ) -> Result<(String, CancellationToken, JobGuard<'_>), DuskError> {
         let job_id = Uuid::new_v4().to_string();
         let token = CancellationToken::new();
         {
@@ -300,7 +302,10 @@ impl Drop for JobGuard<'_> {
     }
 }
 
-pub(crate) fn init_core_in(state: &CoreState, config: CoreInitConfig) -> Result<CoreStatus, DuskError> {
+pub(crate) fn init_core_in(
+    state: &CoreState,
+    config: CoreInitConfig,
+) -> Result<CoreStatus, DuskError> {
     let vault_dir = config.vault_dir.trim();
     let local_dir = config.local_dir.trim();
     if vault_dir.is_empty() || local_dir.is_empty() {
@@ -536,7 +541,12 @@ mod tests {
         assert!(first.initialized);
         assert!(Uuid::parse_str(&first.device_id).is_ok());
         assert!(tmp.root.join("vault").is_dir());
-        assert!(tmp.root.join("vault").join("meta").join("vault.json").is_file());
+        assert!(tmp
+            .root
+            .join("vault")
+            .join("meta")
+            .join("vault.json")
+            .is_file());
         assert!(tmp.root.join("local").is_dir());
         assert!(tmp.root.join("local").join(DEVICE_FILE_NAME).is_file());
         assert!(tmp.root.join("local").join("index.db").is_file());

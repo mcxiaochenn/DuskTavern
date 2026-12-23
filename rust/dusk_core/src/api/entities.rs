@@ -747,10 +747,7 @@ pub(crate) fn list_presets_in(state: &CoreState) -> Result<Vec<PresetDto>, DuskE
     Ok(out)
 }
 
-pub(crate) fn upsert_preset_in(
-    state: &CoreState,
-    dto: PresetDto,
-) -> Result<PresetDto, DuskError> {
+pub(crate) fn upsert_preset_in(state: &CoreState, dto: PresetDto) -> Result<PresetDto, DuskError> {
     if dto.name.trim().is_empty() {
         return Err(DuskError::new(
             DuskErrorCode::InvalidInput,
@@ -935,13 +932,7 @@ fn character_to_dto(entity: &Character) -> Result<CharacterDetailDto, DuskError>
         tags: entity.data.tags.clone(),
         source_spec: entity.data.source_spec.clone(),
         bound_world_info_ids: entity.data.bound_world_info_ids.clone(),
-        assets: entity
-            .data
-            .assets
-            .iter()
-            .cloned()
-            .map(Into::into)
-            .collect(),
+        assets: entity.data.assets.iter().cloned().map(Into::into).collect(),
         extensions_json: serialize_extensions_json(&entity.data.extensions)?,
     })
 }

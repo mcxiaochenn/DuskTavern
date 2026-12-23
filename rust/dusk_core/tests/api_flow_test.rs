@@ -10,9 +10,7 @@ use std::fs;
 use std::path::Path;
 use std::time::Duration;
 
-use dusk_core::api::chat::{
-    stream_regenerate_swipe_to_channel, stream_send_message_to_channel,
-};
+use dusk_core::api::chat::{stream_regenerate_swipe_to_channel, stream_send_message_to_channel};
 use dusk_core::api::{
     cancel_job, create_chat, delete_character, delete_message_soft, edit_message_content,
     export_character_png, get_blob_bytes, get_character, get_chat_tree, get_core_status,
@@ -184,7 +182,10 @@ async fn full_v01_ffi_business_flow_end_to_end() {
         .clone()
         .expect("embedded world info id");
     assert!(imported.character.bound_world_info_ids.contains(&wi_id));
-    assert!(imported.character.extensions_json.contains("community_plugin"));
+    assert!(imported
+        .character
+        .extensions_json
+        .contains("community_plugin"));
 
     // Verify blob retrieval and path-traversal rejection.
     let avatar_path = imported
@@ -383,9 +384,13 @@ async fn full_v01_ffi_business_flow_end_to_end() {
     assert_eq!(list_presets().await.expect("list_presets").len(), 1);
 
     // 5. Create chat: verifies automatic macro-expanded greeting + alternate_greetings swipes.
-    let chat_meta = create_chat(char_id.clone(), Some(p2.id.clone()), Some(preset.id.clone()))
-        .await
-        .expect("create_chat");
+    let chat_meta = create_chat(
+        char_id.clone(),
+        Some(p2.id.clone()),
+        Some(preset.id.clone()),
+    )
+    .await
+    .expect("create_chat");
     let chat_id = chat_meta.id.clone();
     assert_eq!(chat_meta.message_count, 1);
     let greeting_id = chat_meta
@@ -495,7 +500,10 @@ async fn full_v01_ffi_business_flow_end_to_end() {
     // Verify tree state after turn 1.
     let tree1 = get_chat_tree(chat_id.clone()).await.expect("tree1");
     assert_eq!(tree1.active_path_ids.len(), 3);
-    assert_eq!(tree1.active_leaf_msg_id.as_deref(), Some(assistant_msg_id.as_str()));
+    assert_eq!(
+        tree1.active_leaf_msg_id.as_deref(),
+        Some(assistant_msg_id.as_str())
+    );
     let assistant_node = tree1
         .messages
         .iter()
@@ -628,7 +636,10 @@ async fn full_v01_ffi_business_flow_end_to_end() {
         .await
         .expect("switch to branch A");
     let tree_a = get_chat_tree(chat_id.clone()).await.expect("tree A");
-    assert_eq!(tree_a.active_leaf_msg_id.as_deref(), Some(assistant_msg_id.as_str()));
+    assert_eq!(
+        tree_a.active_leaf_msg_id.as_deref(),
+        Some(assistant_msg_id.as_str())
+    );
 
     set_active_branch(chat_id.clone(), branch_b_leaf.clone())
         .await
@@ -636,9 +647,14 @@ async fn full_v01_ffi_business_flow_end_to_end() {
     delete_message_soft(chat_id.clone(), branch_b_leaf.clone())
         .await
         .expect("soft-delete branch B leaf");
-    let tree_after_del = get_chat_tree(chat_id.clone()).await.expect("tree after delete");
+    let tree_after_del = get_chat_tree(chat_id.clone())
+        .await
+        .expect("tree after delete");
     assert!(
-        !tree_after_del.messages.iter().any(|m| m.id == branch_b_leaf),
+        !tree_after_del
+            .messages
+            .iter()
+            .any(|m| m.id == branch_b_leaf),
         "soft-deleted leaf must be hidden from active tree"
     );
     assert!(
@@ -762,14 +778,12 @@ async fn full_v01_ffi_business_flow_end_to_end() {
         }
     }
     assert_eq!(err_events5.len(), 1);
-    assert!(
-        !err_events5[0]
-            .error
-            .as_ref()
-            .unwrap()
-            .detail
-            .contains(TEST_API_KEY)
-    );
+    assert!(!err_events5[0]
+        .error
+        .as_ref()
+        .unwrap()
+        .detail
+        .contains(TEST_API_KEY));
 
     // 11. Security invariant: API key must NEVER appear anywhere on disk in `vault/` or `local/`.
     assert!(

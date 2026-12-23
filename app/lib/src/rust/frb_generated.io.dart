@@ -3,6 +3,8 @@
 
 // ignore_for_file: unused_import, unused_element, unnecessary_import, duplicate_ignore, invalid_use_of_internal_member, annotate_overrides, non_constant_identifier_names, curly_braces_in_flow_control_structures, prefer_const_literals_to_create_immutables, unused_field
 
+import 'api/chat.dart';
+import 'api/entities.dart';
 import 'api/lifecycle.dart';
 import 'api/types.dart';
 import 'dart:async';
@@ -24,6 +26,10 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   AnyhowException dco_decode_AnyhowException(dynamic raw);
 
   @protected
+  RustStreamSink<ChatStreamEventDto>
+  dco_decode_StreamSink_chat_stream_event_dto_Sse(dynamic raw);
+
+  @protected
   RustStreamSink<CoreHeartbeat> dco_decode_StreamSink_core_heartbeat_Sse(
     dynamic raw,
   );
@@ -32,10 +38,80 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   String dco_decode_String(dynamic raw);
 
   @protected
+  AuthorNoteDto dco_decode_author_note_dto(dynamic raw);
+
+  @protected
   bool dco_decode_bool(dynamic raw);
 
   @protected
+  AuthorNoteDto dco_decode_box_autoadd_author_note_dto(dynamic raw);
+
+  @protected
+  CharacterDetailDto dco_decode_box_autoadd_character_detail_dto(dynamic raw);
+
+  @protected
   CoreInitConfig dco_decode_box_autoadd_core_init_config(dynamic raw);
+
+  @protected
+  DuskError dco_decode_box_autoadd_dusk_error(dynamic raw);
+
+  @protected
+  double dco_decode_box_autoadd_f_64(dynamic raw);
+
+  @protected
+  int dco_decode_box_autoadd_i_32(dynamic raw);
+
+  @protected
+  MessageRoleDto dco_decode_box_autoadd_message_role_dto(dynamic raw);
+
+  @protected
+  PersonaDto dco_decode_box_autoadd_persona_dto(dynamic raw);
+
+  @protected
+  PresetDto dco_decode_box_autoadd_preset_dto(dynamic raw);
+
+  @protected
+  RegenerateRequestDto dco_decode_box_autoadd_regenerate_request_dto(
+    dynamic raw,
+  );
+
+  @protected
+  SendMessageRequestDto dco_decode_box_autoadd_send_message_request_dto(
+    dynamic raw,
+  );
+
+  @protected
+  int dco_decode_box_autoadd_u_32(dynamic raw);
+
+  @protected
+  WorldInfoDto dco_decode_box_autoadd_world_info_dto(dynamic raw);
+
+  @protected
+  CharacterAssetDto dco_decode_character_asset_dto(dynamic raw);
+
+  @protected
+  CharacterDetailDto dco_decode_character_detail_dto(dynamic raw);
+
+  @protected
+  CharacterSummaryDto dco_decode_character_summary_dto(dynamic raw);
+
+  @protected
+  ChatMessageDto dco_decode_chat_message_dto(dynamic raw);
+
+  @protected
+  ChatMetaDto dco_decode_chat_meta_dto(dynamic raw);
+
+  @protected
+  ChatStreamEventDto dco_decode_chat_stream_event_dto(dynamic raw);
+
+  @protected
+  ChatStreamEventKindDto dco_decode_chat_stream_event_kind_dto(dynamic raw);
+
+  @protected
+  ChatSummaryDto dco_decode_chat_summary_dto(dynamic raw);
+
+  @protected
+  ChatTreeDto dco_decode_chat_tree_dto(dynamic raw);
 
   @protected
   CoreHeartbeat dco_decode_core_heartbeat(dynamic raw);
@@ -53,13 +129,117 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   DuskErrorCode dco_decode_dusk_error_code(dynamic raw);
 
   @protected
+  ExportPngResultDto dco_decode_export_png_result_dto(dynamic raw);
+
+  @protected
+  double dco_decode_f_64(dynamic raw);
+
+  @protected
   int dco_decode_i_32(dynamic raw);
 
   @protected
   PlatformInt64 dco_decode_i_64(dynamic raw);
 
   @protected
+  ImportCharacterResultDto dco_decode_import_character_result_dto(dynamic raw);
+
+  @protected
+  List<String> dco_decode_list_String(dynamic raw);
+
+  @protected
+  List<CharacterAssetDto> dco_decode_list_character_asset_dto(dynamic raw);
+
+  @protected
+  List<CharacterSummaryDto> dco_decode_list_character_summary_dto(dynamic raw);
+
+  @protected
+  List<ChatMessageDto> dco_decode_list_chat_message_dto(dynamic raw);
+
+  @protected
+  List<ChatSummaryDto> dco_decode_list_chat_summary_dto(dynamic raw);
+
+  @protected
+  List<MessageSwipeDto> dco_decode_list_message_swipe_dto(dynamic raw);
+
+  @protected
+  List<PersonaDto> dco_decode_list_persona_dto(dynamic raw);
+
+  @protected
+  List<PresetDto> dco_decode_list_preset_dto(dynamic raw);
+
+  @protected
+  List<int> dco_decode_list_prim_u_8_loose(dynamic raw);
+
+  @protected
   Uint8List dco_decode_list_prim_u_8_strict(dynamic raw);
+
+  @protected
+  List<PromptOrderItemDto> dco_decode_list_prompt_order_item_dto(dynamic raw);
+
+  @protected
+  List<WorldInfoEntryDto> dco_decode_list_world_info_entry_dto(dynamic raw);
+
+  @protected
+  List<WorldInfoSummaryDto> dco_decode_list_world_info_summary_dto(dynamic raw);
+
+  @protected
+  LlmProviderKindDto dco_decode_llm_provider_kind_dto(dynamic raw);
+
+  @protected
+  MessageRoleDto dco_decode_message_role_dto(dynamic raw);
+
+  @protected
+  MessageSwipeDto dco_decode_message_swipe_dto(dynamic raw);
+
+  @protected
+  String? dco_decode_opt_String(dynamic raw);
+
+  @protected
+  DuskError? dco_decode_opt_box_autoadd_dusk_error(dynamic raw);
+
+  @protected
+  double? dco_decode_opt_box_autoadd_f_64(dynamic raw);
+
+  @protected
+  int? dco_decode_opt_box_autoadd_i_32(dynamic raw);
+
+  @protected
+  MessageRoleDto? dco_decode_opt_box_autoadd_message_role_dto(dynamic raw);
+
+  @protected
+  int? dco_decode_opt_box_autoadd_u_32(dynamic raw);
+
+  @protected
+  PersonaDto dco_decode_persona_dto(dynamic raw);
+
+  @protected
+  PersonaInjectionPositionDto dco_decode_persona_injection_position_dto(
+    dynamic raw,
+  );
+
+  @protected
+  PresetDto dco_decode_preset_dto(dynamic raw);
+
+  @protected
+  PromptBlockKindDto dco_decode_prompt_block_kind_dto(dynamic raw);
+
+  @protected
+  PromptOrderItemDto dco_decode_prompt_order_item_dto(dynamic raw);
+
+  @protected
+  RebuildStatsDto dco_decode_rebuild_stats_dto(dynamic raw);
+
+  @protected
+  RegenerateRequestDto dco_decode_regenerate_request_dto(dynamic raw);
+
+  @protected
+  SamplingParamsDto dco_decode_sampling_params_dto(dynamic raw);
+
+  @protected
+  SelectiveLogicDto dco_decode_selective_logic_dto(dynamic raw);
+
+  @protected
+  SendMessageRequestDto dco_decode_send_message_request_dto(dynamic raw);
 
   @protected
   int dco_decode_u_32(dynamic raw);
@@ -74,7 +254,23 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void dco_decode_unit(dynamic raw);
 
   @protected
+  WorldInfoDto dco_decode_world_info_dto(dynamic raw);
+
+  @protected
+  WorldInfoEntryDto dco_decode_world_info_entry_dto(dynamic raw);
+
+  @protected
+  WorldInfoPositionDto dco_decode_world_info_position_dto(dynamic raw);
+
+  @protected
+  WorldInfoSummaryDto dco_decode_world_info_summary_dto(dynamic raw);
+
+  @protected
   AnyhowException sse_decode_AnyhowException(SseDeserializer deserializer);
+
+  @protected
+  RustStreamSink<ChatStreamEventDto>
+  sse_decode_StreamSink_chat_stream_event_dto_Sse(SseDeserializer deserializer);
 
   @protected
   RustStreamSink<CoreHeartbeat> sse_decode_StreamSink_core_heartbeat_Sse(
@@ -85,12 +281,100 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   String sse_decode_String(SseDeserializer deserializer);
 
   @protected
+  AuthorNoteDto sse_decode_author_note_dto(SseDeserializer deserializer);
+
+  @protected
   bool sse_decode_bool(SseDeserializer deserializer);
+
+  @protected
+  AuthorNoteDto sse_decode_box_autoadd_author_note_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  CharacterDetailDto sse_decode_box_autoadd_character_detail_dto(
+    SseDeserializer deserializer,
+  );
 
   @protected
   CoreInitConfig sse_decode_box_autoadd_core_init_config(
     SseDeserializer deserializer,
   );
+
+  @protected
+  DuskError sse_decode_box_autoadd_dusk_error(SseDeserializer deserializer);
+
+  @protected
+  double sse_decode_box_autoadd_f_64(SseDeserializer deserializer);
+
+  @protected
+  int sse_decode_box_autoadd_i_32(SseDeserializer deserializer);
+
+  @protected
+  MessageRoleDto sse_decode_box_autoadd_message_role_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  PersonaDto sse_decode_box_autoadd_persona_dto(SseDeserializer deserializer);
+
+  @protected
+  PresetDto sse_decode_box_autoadd_preset_dto(SseDeserializer deserializer);
+
+  @protected
+  RegenerateRequestDto sse_decode_box_autoadd_regenerate_request_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  SendMessageRequestDto sse_decode_box_autoadd_send_message_request_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  int sse_decode_box_autoadd_u_32(SseDeserializer deserializer);
+
+  @protected
+  WorldInfoDto sse_decode_box_autoadd_world_info_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  CharacterAssetDto sse_decode_character_asset_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  CharacterDetailDto sse_decode_character_detail_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  CharacterSummaryDto sse_decode_character_summary_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  ChatMessageDto sse_decode_chat_message_dto(SseDeserializer deserializer);
+
+  @protected
+  ChatMetaDto sse_decode_chat_meta_dto(SseDeserializer deserializer);
+
+  @protected
+  ChatStreamEventDto sse_decode_chat_stream_event_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  ChatStreamEventKindDto sse_decode_chat_stream_event_kind_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  ChatSummaryDto sse_decode_chat_summary_dto(SseDeserializer deserializer);
+
+  @protected
+  ChatTreeDto sse_decode_chat_tree_dto(SseDeserializer deserializer);
 
   @protected
   CoreHeartbeat sse_decode_core_heartbeat(SseDeserializer deserializer);
@@ -108,13 +392,155 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   DuskErrorCode sse_decode_dusk_error_code(SseDeserializer deserializer);
 
   @protected
+  ExportPngResultDto sse_decode_export_png_result_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  double sse_decode_f_64(SseDeserializer deserializer);
+
+  @protected
   int sse_decode_i_32(SseDeserializer deserializer);
 
   @protected
   PlatformInt64 sse_decode_i_64(SseDeserializer deserializer);
 
   @protected
+  ImportCharacterResultDto sse_decode_import_character_result_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  List<String> sse_decode_list_String(SseDeserializer deserializer);
+
+  @protected
+  List<CharacterAssetDto> sse_decode_list_character_asset_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  List<CharacterSummaryDto> sse_decode_list_character_summary_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  List<ChatMessageDto> sse_decode_list_chat_message_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  List<ChatSummaryDto> sse_decode_list_chat_summary_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  List<MessageSwipeDto> sse_decode_list_message_swipe_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  List<PersonaDto> sse_decode_list_persona_dto(SseDeserializer deserializer);
+
+  @protected
+  List<PresetDto> sse_decode_list_preset_dto(SseDeserializer deserializer);
+
+  @protected
+  List<int> sse_decode_list_prim_u_8_loose(SseDeserializer deserializer);
+
+  @protected
   Uint8List sse_decode_list_prim_u_8_strict(SseDeserializer deserializer);
+
+  @protected
+  List<PromptOrderItemDto> sse_decode_list_prompt_order_item_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  List<WorldInfoEntryDto> sse_decode_list_world_info_entry_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  List<WorldInfoSummaryDto> sse_decode_list_world_info_summary_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  LlmProviderKindDto sse_decode_llm_provider_kind_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  MessageRoleDto sse_decode_message_role_dto(SseDeserializer deserializer);
+
+  @protected
+  MessageSwipeDto sse_decode_message_swipe_dto(SseDeserializer deserializer);
+
+  @protected
+  String? sse_decode_opt_String(SseDeserializer deserializer);
+
+  @protected
+  DuskError? sse_decode_opt_box_autoadd_dusk_error(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  double? sse_decode_opt_box_autoadd_f_64(SseDeserializer deserializer);
+
+  @protected
+  int? sse_decode_opt_box_autoadd_i_32(SseDeserializer deserializer);
+
+  @protected
+  MessageRoleDto? sse_decode_opt_box_autoadd_message_role_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  int? sse_decode_opt_box_autoadd_u_32(SseDeserializer deserializer);
+
+  @protected
+  PersonaDto sse_decode_persona_dto(SseDeserializer deserializer);
+
+  @protected
+  PersonaInjectionPositionDto sse_decode_persona_injection_position_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  PresetDto sse_decode_preset_dto(SseDeserializer deserializer);
+
+  @protected
+  PromptBlockKindDto sse_decode_prompt_block_kind_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  PromptOrderItemDto sse_decode_prompt_order_item_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  RebuildStatsDto sse_decode_rebuild_stats_dto(SseDeserializer deserializer);
+
+  @protected
+  RegenerateRequestDto sse_decode_regenerate_request_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  SamplingParamsDto sse_decode_sampling_params_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  SelectiveLogicDto sse_decode_selective_logic_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  SendMessageRequestDto sse_decode_send_message_request_dto(
+    SseDeserializer deserializer,
+  );
 
   @protected
   int sse_decode_u_32(SseDeserializer deserializer);
@@ -129,8 +555,32 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_decode_unit(SseDeserializer deserializer);
 
   @protected
+  WorldInfoDto sse_decode_world_info_dto(SseDeserializer deserializer);
+
+  @protected
+  WorldInfoEntryDto sse_decode_world_info_entry_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  WorldInfoPositionDto sse_decode_world_info_position_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  WorldInfoSummaryDto sse_decode_world_info_summary_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   void sse_encode_AnyhowException(
     AnyhowException self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_StreamSink_chat_stream_event_dto_Sse(
+    RustStreamSink<ChatStreamEventDto> self,
     SseSerializer serializer,
   );
 
@@ -144,13 +594,127 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_String(String self, SseSerializer serializer);
 
   @protected
+  void sse_encode_author_note_dto(AuthorNoteDto self, SseSerializer serializer);
+
+  @protected
   void sse_encode_bool(bool self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_box_autoadd_author_note_dto(
+    AuthorNoteDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_box_autoadd_character_detail_dto(
+    CharacterDetailDto self,
+    SseSerializer serializer,
+  );
 
   @protected
   void sse_encode_box_autoadd_core_init_config(
     CoreInitConfig self,
     SseSerializer serializer,
   );
+
+  @protected
+  void sse_encode_box_autoadd_dusk_error(
+    DuskError self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_box_autoadd_f_64(double self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_box_autoadd_i_32(int self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_box_autoadd_message_role_dto(
+    MessageRoleDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_box_autoadd_persona_dto(
+    PersonaDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_box_autoadd_preset_dto(
+    PresetDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_box_autoadd_regenerate_request_dto(
+    RegenerateRequestDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_box_autoadd_send_message_request_dto(
+    SendMessageRequestDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_box_autoadd_u_32(int self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_box_autoadd_world_info_dto(
+    WorldInfoDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_character_asset_dto(
+    CharacterAssetDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_character_detail_dto(
+    CharacterDetailDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_character_summary_dto(
+    CharacterSummaryDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_chat_message_dto(
+    ChatMessageDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_chat_meta_dto(ChatMetaDto self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_chat_stream_event_dto(
+    ChatStreamEventDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_chat_stream_event_kind_dto(
+    ChatStreamEventKindDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_chat_summary_dto(
+    ChatSummaryDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_chat_tree_dto(ChatTreeDto self, SseSerializer serializer);
 
   @protected
   void sse_encode_core_heartbeat(CoreHeartbeat self, SseSerializer serializer);
@@ -171,14 +735,191 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_dusk_error_code(DuskErrorCode self, SseSerializer serializer);
 
   @protected
+  void sse_encode_export_png_result_dto(
+    ExportPngResultDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_f_64(double self, SseSerializer serializer);
+
+  @protected
   void sse_encode_i_32(int self, SseSerializer serializer);
 
   @protected
   void sse_encode_i_64(PlatformInt64 self, SseSerializer serializer);
 
   @protected
+  void sse_encode_import_character_result_dto(
+    ImportCharacterResultDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_list_String(List<String> self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_list_character_asset_dto(
+    List<CharacterAssetDto> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_list_character_summary_dto(
+    List<CharacterSummaryDto> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_list_chat_message_dto(
+    List<ChatMessageDto> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_list_chat_summary_dto(
+    List<ChatSummaryDto> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_list_message_swipe_dto(
+    List<MessageSwipeDto> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_list_persona_dto(
+    List<PersonaDto> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_list_preset_dto(
+    List<PresetDto> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_list_prim_u_8_loose(List<int> self, SseSerializer serializer);
+
+  @protected
   void sse_encode_list_prim_u_8_strict(
     Uint8List self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_list_prompt_order_item_dto(
+    List<PromptOrderItemDto> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_list_world_info_entry_dto(
+    List<WorldInfoEntryDto> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_list_world_info_summary_dto(
+    List<WorldInfoSummaryDto> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_llm_provider_kind_dto(
+    LlmProviderKindDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_message_role_dto(
+    MessageRoleDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_message_swipe_dto(
+    MessageSwipeDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_opt_String(String? self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_opt_box_autoadd_dusk_error(
+    DuskError? self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_opt_box_autoadd_f_64(double? self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_opt_box_autoadd_i_32(int? self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_opt_box_autoadd_message_role_dto(
+    MessageRoleDto? self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_opt_box_autoadd_u_32(int? self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_persona_dto(PersonaDto self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_persona_injection_position_dto(
+    PersonaInjectionPositionDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_preset_dto(PresetDto self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_prompt_block_kind_dto(
+    PromptBlockKindDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_prompt_order_item_dto(
+    PromptOrderItemDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_rebuild_stats_dto(
+    RebuildStatsDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_regenerate_request_dto(
+    RegenerateRequestDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_sampling_params_dto(
+    SamplingParamsDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_selective_logic_dto(
+    SelectiveLogicDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_send_message_request_dto(
+    SendMessageRequestDto self,
     SseSerializer serializer,
   );
 
@@ -193,6 +934,27 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_unit(void self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_world_info_dto(WorldInfoDto self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_world_info_entry_dto(
+    WorldInfoEntryDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_world_info_position_dto(
+    WorldInfoPositionDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_world_info_summary_dto(
+    WorldInfoSummaryDto self,
+    SseSerializer serializer,
+  );
 }
 
 // Section: wire_class
