@@ -17,6 +17,7 @@ flutter_rust_bridge = "=2.11.1"
 hex = "0.4"
 jiff = { version = "0.2", default-features = false, features = ["std", "serde"] }
 png = "0.17"
+rand = "0.8"
 rusqlite = { version = "0.41", features = ["bundled", "modern_sqlite"] }
 ryu-js = "0.2"
 serde.workspace = true
