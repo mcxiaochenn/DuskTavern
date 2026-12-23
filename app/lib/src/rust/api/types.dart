@@ -968,8 +968,8 @@ enum SelectiveLogicDto { andAny, andAll, notAny, notAll }
 /// Request payload for `stream_send_message`.
 ///
 /// `api_key` is injected transiently from platform secure storage and immediately wrapped
-/// in `SecretApiKey` (`ZeroizeOnDrop`) inside Rust; it is redacted in `Debug` and never
-/// written to `vault/`, `local/`, or logs.
+/// in `SecretApiKey` (`ZeroizeOnDrop`) inside Rust; it is redacted in `Debug`, never
+/// serialized via Serde, and never written to `vault/`, `local/`, or logs.
 class SendMessageRequestDto {
   final String chatId;
   final String userContent;

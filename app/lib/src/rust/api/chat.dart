@@ -41,13 +41,20 @@ Future<ChatTreeDto> getChatTree({required String chatId}) =>
 
 /// Appends a new `user` message and streams an `assistant` reply from the configured LLM provider.
 ///
-/// Errors are emitted as [`ChatStreamEventDto`] (`kind == Error`) on `sink` in addition to
-/// returning `Err(DuskError)` so FRB v2.11.1 Dart `Stream` consumers never miss failures.
+/// All runtime errors (including cancellation, auth failures, and validation errors) are emitted
+/// as a single [`ChatStreamEventDto`] (`kind == Error`) on `sink`, and this FFI entrypoint always
+/// returns `Ok(())` so FRB v2.11.1's `unawaited(...)` Dart wrapper never throws unhandled
+/// root-zone exceptions.
 Stream<ChatStreamEventDto> streamSendMessage({
   required SendMessageRequestDto req,
 }) => RustLib.instance.api.crateApiChatStreamSendMessage(req: req);
 
-/// Regenerates a new swipe candidate for an existing `assistant` message node and streams deltas.
+/// Regenerates a new swipe candidate for an existing `assistant` message node (or retries
+/// generation when `target_msg_id` is omitted and the active leaf is a trailing `user` message)
+/// and streams deltas over `sink`.
+///
+/// Errors are delivered exclusively via [`ChatStreamEventDto`] (`kind == Error`) on `sink` so
+/// FRB v2.11.1's `unawaited(...)` Dart wrapper never triggers unhandled root-zone exceptions.
 Stream<ChatStreamEventDto> streamRegenerateSwipe({
   required RegenerateRequestDto req,
 }) => RustLib.instance.api.crateApiChatStreamRegenerateSwipe(req: req);

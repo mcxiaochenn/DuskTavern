@@ -1013,9 +1013,7 @@ async fn full_v01_ffi_business_flow_end_to_end() {
         get_chat_tree(temp_chat.id).await.unwrap_err().code,
         DuskErrorCode::NotFound
     );
-    delete_persona(p1.id.clone())
-        .await
-        .expect("delete_persona");
+    delete_persona(p1.id.clone()).await.expect("delete_persona");
     assert_eq!(list_personas().await.expect("list_personas").len(), 1);
     delete_world_info(wi_id.clone())
         .await

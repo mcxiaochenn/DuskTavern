@@ -8,7 +8,7 @@ import '../frb_generated.dart';
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 import 'types.dart';
 
-// These functions are ignored because they are not marked as `pub`: `atomic_write_file`, `build_status`, `cancel_job_in`, `current_timestamp_ms`, `ensure_writable_dir`, `get_core_status_in`, `global_state`, `init_core_in`, `lock_error`, `new`, `next_hlc_and_now`, `parse_device_id_json`, `register_job`, `resolve_or_persist_device_id`, `run_heartbeat_loop`, `runtime`
+// These functions are ignored because they are not marked as `pub`: `build_status`, `cancel_job_in`, `current_timestamp_ms`, `ensure_writable_dir`, `get_core_status_in`, `global_state`, `init_core_in`, `lock_error`, `new`, `next_hlc_and_now`, `parse_device_id_json`, `register_job`, `resolve_or_persist_device_id`, `run_heartbeat_loop`, `runtime`
 // These types are ignored because they are neither used by any `pub` functions nor (for structs and enums) marked `#[frb(unignore)]`: `CoreRuntime`, `CoreState`, `JobGuard`
 // These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `drop`
 

@@ -51,16 +51,18 @@ pub async fn import_character_bytes(
     filename: String,
     bytes: Vec<u8>,
 ) -> Result<ImportCharacterResultDto, DuskError> {
-    tokio::task::spawn_blocking(move || import_character_bytes_in(global_state(), &filename, &bytes))
-        .await
-        .map_err(|err| {
-            DuskError::new(
-                DuskErrorCode::InternalError,
-                "error.core.blocking_task_failed",
-                format!("import_character_bytes task failed: {err}"),
-                false,
-            )
-        })?
+    tokio::task::spawn_blocking(move || {
+        import_character_bytes_in(global_state(), &filename, &bytes)
+    })
+    .await
+    .map_err(|err| {
+        DuskError::new(
+            DuskErrorCode::InternalError,
+            "error.core.blocking_task_failed",
+            format!("import_character_bytes task failed: {err}"),
+            false,
+        )
+    })?
 }
 
 /// Exports a character card to PNG bytes (`ccv3` + optional strict V2 `chara` backfill).
