@@ -836,7 +836,10 @@ fn macro_nested_comments_spaced_comments_and_triple_braces() {
 
     // Nested macro inside comment and leading-space comment are stripped cleanly.
     assert_eq!(
-        expand_macros("A{{// outer {{char}} {{user}} }}B{{ // spaced {{char}} }}C", &ctx),
+        expand_macros(
+            "A{{// outer {{char}} {{user}} }}B{{ // spaced {{char}} }}C",
+            &ctx
+        ),
         "ABC"
     );
 
@@ -927,7 +930,11 @@ fn world_info_multi_book_independent_and_global_override_budgets() {
         author_note: "",
         config: WorldInfoScanConfig::default(),
     });
-    let ind_uids: Vec<&str> = independent.activated.iter().map(|e| e.uid.as_str()).collect();
+    let ind_uids: Vec<&str> = independent
+        .activated
+        .iter()
+        .map(|e| e.uid.as_str())
+        .collect();
     assert_eq!(ind_uids, vec!["a-keep", "b-keep"]);
     assert_eq!(independent.skipped_budget_uids, vec!["a-skip"]);
 

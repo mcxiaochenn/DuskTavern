@@ -127,10 +127,7 @@ where
         };
 
         let needs_haystack = book.entries.iter().any(|entry| {
-            entry.enabled
-                && !entry.constant
-                && !entry.use_regex
-                && position_allowed(entry.position)
+            entry.enabled && !entry.constant && !entry.use_regex && position_allowed(entry.position)
         });
 
         let (haystack, haystack_lower) = if needs_haystack {
@@ -209,7 +206,10 @@ where
         let fits_budget = if let Some(global_cap) = input.config.token_budget_override {
             used_tokens.saturating_add(tokens) <= global_cap
         } else {
-            let book_cap = input.books.get(cand.book_index).map_or(0, |b| b.token_budget);
+            let book_cap = input
+                .books
+                .get(cand.book_index)
+                .map_or(0, |b| b.token_budget);
             let book_used = book_used_tokens.get(cand.book_index).copied().unwrap_or(0);
             book_used.saturating_add(tokens) <= book_cap
         };
