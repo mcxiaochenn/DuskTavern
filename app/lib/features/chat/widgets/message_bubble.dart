@@ -162,8 +162,9 @@ class _MessageBubbleState extends State<MessageBubble> {
                     colors,
                     isLight: isLight,
                   ),
-                  sizedImageBuilder:
-                      (config) => _buildSafeImagePlaceholder(colors, config),
+                  imageBuilder:
+                      (uri, title, alt) =>
+                          MarkdownSafeImagePlaceholder(alt: alt),
                 ),
               if (showActions) ...<Widget>[
                 const SizedBox(height: DuskSpacing.space2),
@@ -185,55 +186,6 @@ class _MessageBubbleState extends State<MessageBubble> {
               ],
             ],
           ),
-        ),
-      ),
-    );
-  }
-
-  Widget _buildSafeImagePlaceholder(
-    DuskThemeColors colors,
-    MarkdownImageConfig config,
-  ) {
-    // Enforce AGENTS.md §3: never allow untrusted Markdown to trigger direct
-    // Dart `Image.network` or arbitrary `Image.file` reads bypassing Rust.
-    final altText = config.alt?.trim();
-    final label =
-        (altText != null && altText.isNotEmpty)
-            ? '图片：$altText'
-            : '图片已拦截（离线安全模式）';
-
-    return DecoratedBox(
-      key: const Key('markdown_safe_image_placeholder'),
-      decoration: ShapeDecoration(
-        color: colors.surfaceElevated2,
-        shape: DuskRadius.squircle(
-          DuskRadius.sm,
-          side: BorderSide(color: colors.borderSubtle),
-        ),
-      ),
-      child: Padding(
-        padding: const EdgeInsets.symmetric(
-          horizontal: DuskSpacing.space3,
-          vertical: DuskSpacing.space2,
-        ),
-        child: Row(
-          mainAxisSize: MainAxisSize.min,
-          children: <Widget>[
-            Icon(
-              Icons.image_not_supported_outlined,
-              size: 16,
-              color: colors.textMuted,
-            ),
-            const SizedBox(width: DuskSpacing.space2),
-            Flexible(
-              child: Text(
-                label,
-                maxLines: 2,
-                overflow: TextOverflow.ellipsis,
-                style: DuskTypography.caption(colors.textSecondary),
-              ),
-            ),
-          ],
         ),
       ),
     );
@@ -292,6 +244,61 @@ class _MessageBubbleState extends State<MessageBubble> {
         decoration: TextDecoration.underline,
       ),
       blockSpacing: DuskSpacing.space2,
+    );
+  }
+}
+
+/// Safe offline placeholder rendered for Markdown images in v0.1.
+///
+/// Enforces AGENTS.md §3 by preventing untrusted Markdown from triggering
+/// direct Dart `Image.network` or arbitrary `Image.file` reads bypassing Rust.
+class MarkdownSafeImagePlaceholder extends StatelessWidget {
+  const MarkdownSafeImagePlaceholder({super.key, this.alt});
+
+  final String? alt;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = DuskThemeColors.of(context);
+    final altText = alt?.trim();
+    final label =
+        (altText != null && altText.isNotEmpty)
+            ? '图片：$altText'
+            : '图片已拦截（离线安全模式）';
+
+    return DecoratedBox(
+      decoration: ShapeDecoration(
+        color: colors.surfaceElevated2,
+        shape: DuskRadius.squircle(
+          DuskRadius.sm,
+          side: BorderSide(color: colors.borderSubtle),
+        ),
+      ),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(
+          horizontal: DuskSpacing.space3,
+          vertical: DuskSpacing.space2,
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: <Widget>[
+            Icon(
+              Icons.image_not_supported_outlined,
+              size: 16,
+              color: colors.textMuted,
+            ),
+            const SizedBox(width: DuskSpacing.space2),
+            Flexible(
+              child: Text(
+                label,
+                maxLines: 2,
+                overflow: TextOverflow.ellipsis,
+                style: DuskTypography.caption(colors.textSecondary),
+              ),
+            ),
+          ],
+        ),
+      ),
     );
   }
 }

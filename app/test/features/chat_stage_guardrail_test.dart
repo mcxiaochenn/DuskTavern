@@ -11,6 +11,7 @@ import 'package:dusk_tavern/core/providers/world_info_provider.dart';
 import 'package:dusk_tavern/core/router/app_router.dart';
 import 'package:dusk_tavern/core/security/credential_store.dart';
 import 'package:dusk_tavern/design_system/widgets/dusk_glass_surface.dart';
+import 'package:dusk_tavern/features/chat/widgets/message_bubble.dart';
 import 'package:dusk_tavern/src/rust/api/types.dart';
 import 'package:dusk_tavern/src/rust/domain/common.dart';
 import 'package:flutter/material.dart';
@@ -1216,7 +1217,8 @@ void main() {
                       MessageSwipeDto(
                         swipeId: 'sw-1',
                         content:
-                            'Look at ![Remote Spy Pixel](https://evil.example/track.png)',
+                            'Look at ![Remote Spy Pixel](https://evil.example/track.png) '
+                            'and ![Local Probe](file:///etc/passwd)',
                         createdAt: '2026-12-23T12:00:00.000Z',
                       ),
                     ],
@@ -1236,12 +1238,11 @@ void main() {
           size: const Size(1280, 900),
         );
 
-        // Markdown image must render safe offline placeholder, zero Image.network.
-        expect(
-          find.byKey(const Key('markdown_safe_image_placeholder')),
-          findsOneWidget,
-        );
+        // Multiple Markdown images in the same paragraph render safe placeholders
+        // without triggering network/file IO or duplicate Key exceptions.
+        expect(find.byType(MarkdownSafeImagePlaceholder), findsNWidgets(2));
         expect(find.text('图片：Remote Spy Pixel'), findsOneWidget);
+        expect(find.text('图片：Local Probe'), findsOneWidget);
 
         // Sending while keychain throws must NOT clear draft.
         flakySecrets.shouldThrow = true;
@@ -1302,13 +1303,9 @@ void main() {
           ],
           activeLeafMsgId: 'u1',
         );
-        final raceRepo =
-            _FakeChatRepository()
-              ..seedChat(storedChat)
-              ..onStreamSendMessage =
-                  (_) =>
-                      streamCtrl.stream
-                        ..onStreamRegenerateSwipe = (_) => const Stream.empty();
+        final raceRepo = _FakeChatRepository()..seedChat(storedChat);
+        raceRepo.onStreamSendMessage = (_) => streamCtrl.stream;
+        raceRepo.onStreamRegenerateSwipe = (_) => const Stream.empty();
 
         final container = await pumpChatApp(
           tester,

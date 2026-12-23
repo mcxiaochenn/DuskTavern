@@ -343,6 +343,49 @@ class _BranchIndex {
 @immutable
 class ChatSessionState {
   ChatSessionState({
+    required ChatMetaDto meta,
+    required List<ChatMessageDto> allMessages,
+    required List<ChatMessageDto> activePathMessages,
+    required String? activeLeafMsgId,
+    bool isStreaming = false,
+    String? activeJobId,
+    String? streamingTargetMsgId,
+    String? pendingUserContent,
+    String? pendingBranchParentId,
+    String streamingReasoning = '',
+    String streamingContent = '',
+    int? lastEstimatedPromptTokens,
+    int? lastPromptTokens,
+    int? lastCompletionTokens,
+    List<String> activatedWorldInfoUids = const <String>[],
+    int? trimmedHistoryCount,
+    DuskError? lastError,
+  }) : this._(
+         meta: meta,
+         allMessages: allMessages,
+         activePathMessages: activePathMessages,
+         activeLeafMsgId: activeLeafMsgId,
+         isStreaming: isStreaming,
+         activeJobId: activeJobId,
+         streamingTargetMsgId: streamingTargetMsgId,
+         pendingUserContent: pendingUserContent,
+         pendingBranchParentId: pendingBranchParentId,
+         streamingReasoning: streamingReasoning,
+         streamingContent: streamingContent,
+         lastEstimatedPromptTokens: lastEstimatedPromptTokens,
+         lastPromptTokens: lastPromptTokens,
+         lastCompletionTokens: lastCompletionTokens,
+         activatedWorldInfoUids: activatedWorldInfoUids,
+         trimmedHistoryCount: trimmedHistoryCount,
+         lastError: lastError,
+         branchIndex: _BranchIndex.build(
+           allMessages: allMessages,
+           activePathMessages: activePathMessages,
+           activeLeafMsgId: activeLeafMsgId,
+         ),
+       );
+
+  const ChatSessionState._({
     required this.meta,
     required this.allMessages,
     required this.activePathMessages,
@@ -360,14 +403,8 @@ class ChatSessionState {
     this.activatedWorldInfoUids = const <String>[],
     this.trimmedHistoryCount,
     this.lastError,
-    _BranchIndex? branchIndex,
-  }) : _branchIndex =
-           branchIndex ??
-           _BranchIndex.build(
-             allMessages: allMessages,
-             activePathMessages: activePathMessages,
-             activeLeafMsgId: activeLeafMsgId,
-           );
+    required _BranchIndex branchIndex,
+  }) : _branchIndex = branchIndex;
 
   final ChatMetaDto meta;
   final List<ChatMessageDto> allMessages;
@@ -430,7 +467,7 @@ class ChatSessionState {
       activePathMessages: immutablePath,
       activeLeafMsgId: tree.activeLeafMsgId,
     );
-    return ChatSessionState(
+    return ChatSessionState._(
       meta: tree.meta,
       allMessages: immutableAll,
       activePathMessages: immutablePath,
@@ -513,7 +550,7 @@ class ChatSessionState {
         !identical(nextPath, this.activePathMessages) ||
         nextLeaf != this.activeLeafMsgId;
 
-    return ChatSessionState(
+    return ChatSessionState._(
       meta: meta ?? this.meta,
       allMessages: nextAll,
       activePathMessages: nextPath,
@@ -559,7 +596,14 @@ class ChatSessionState {
           identical(lastError, _sentinel)
               ? this.lastError
               : lastError as DuskError?,
-      branchIndex: treeChanged ? null : _branchIndex,
+      branchIndex:
+          treeChanged
+              ? _BranchIndex.build(
+                allMessages: nextAll,
+                activePathMessages: nextPath,
+                activeLeafMsgId: nextLeaf,
+              )
+              : _branchIndex,
     );
   }
 }
@@ -575,6 +619,7 @@ class ChatSessionNotifier extends AsyncNotifier<ChatSessionState> {
   StreamSubscription<ChatStreamEventDto>? _streamSub;
   Timer? _flushTimer;
   Completer<void>? _activeCompleter;
+  ChatRepository? _activeRepoForDispose;
   String? _activeJobIdForDispose;
   final StringBuffer _pendingReasoning = StringBuffer();
   final StringBuffer _pendingContent = StringBuffer();
@@ -598,11 +643,17 @@ class ChatSessionNotifier extends AsyncNotifier<ChatSessionState> {
     _pendingReasoning.clear();
     _pendingContent.clear();
 
+    final repoToCancel = _activeRepoForDispose;
     final jobIdToCancel = _activeJobIdForDispose;
+    _activeRepoForDispose = null;
     _activeJobIdForDispose = null;
-    if (cancelActiveJob && jobIdToCancel != null && jobIdToCancel.isNotEmpty) {
-      final repo = ref.read(chatRepositoryProvider);
-      unawaited(repo.cancelJob(jobIdToCancel).catchError((_) => false));
+    if (cancelActiveJob &&
+        repoToCancel != null &&
+        jobIdToCancel != null &&
+        jobIdToCancel.isNotEmpty) {
+      unawaited(
+        repoToCancel.cancelJob(jobIdToCancel).catchError((_) => false),
+      );
     }
 
     final pendingCompleter = _activeCompleter;
@@ -1032,6 +1083,7 @@ class ChatSessionNotifier extends AsyncNotifier<ChatSessionState> {
     state = AsyncData(initialState);
 
     final repo = ref.read(chatRepositoryProvider);
+    _activeRepoForDispose = repo;
     final throttle = ref.read(chatStreamThrottleDurationProvider);
 
     DuskError? streamError;
@@ -1085,6 +1137,7 @@ class ChatSessionNotifier extends AsyncNotifier<ChatSessionState> {
       _flushTimer?.cancel();
       _flushTimer = null;
       _streamSub = null;
+      _activeRepoForDispose = null;
       _activeJobIdForDispose = null;
       _cancelRequestedBeforeJobId = false;
 
