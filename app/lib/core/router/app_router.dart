@@ -52,7 +52,10 @@ GoRouter createAppRouter({String initialLocation = AppRoutes.gallery}) {
                     path: ':charId',
                     builder: (context, state) {
                       final charId = state.pathParameters['charId'] ?? '';
-                      return CharacterDetailScreen(characterId: charId);
+                      return CharacterDetailScreen(
+                        key: ValueKey<String>(charId),
+                        characterId: charId,
+                      );
                     },
                   ),
                 ],
@@ -86,7 +89,10 @@ GoRouter createAppRouter({String initialLocation = AppRoutes.gallery}) {
                     path: ':bookId',
                     builder: (context, state) {
                       final bookId = state.pathParameters['bookId'] ?? '';
-                      return WorldInfoEditorScreen(bookId: bookId);
+                      return WorldInfoEditorScreen(
+                        key: ValueKey<String>(bookId),
+                        bookId: bookId,
+                      );
                     },
                   ),
                 ],

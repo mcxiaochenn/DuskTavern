@@ -152,7 +152,10 @@ class _CharacterDetailScreenState extends ConsumerState<CharacterDetailScreen> {
       }
 
       if (result.warnings.isNotEmpty) {
-        final proceed = await _showExportWarningsDialog(result.warnings);
+        final proceed = await _showExportWarningsDialog(
+          result.warnings,
+          wroteV2Backfill: result.wroteV2Backfill,
+        );
         if (proceed != true || !mounted) {
           return;
         }
@@ -191,8 +194,16 @@ class _CharacterDetailScreenState extends ConsumerState<CharacterDetailScreen> {
     }
   }
 
-  Future<bool?> _showExportWarningsDialog(List<String> warnings) {
+  Future<bool?> _showExportWarningsDialog(
+    List<String> warnings, {
+    required bool wroteV2Backfill,
+  }) {
     final colors = DuskThemeColors.of(context);
+    final dialogTitle = wroteV2Backfill ? 'V3 → V2 兼容降级警告' : '导出提示';
+    final dialogIntro =
+        wroteV2Backfill
+            ? '以下字段在 V2 `chara` 兼容块中无法无损表达或已回退处理（完整内容仍保留在 `ccv3` 块中）：'
+            : '导出过程中产生以下提示信息，请确认是否继续保存 PNG：';
     return showDialog<bool>(
       context: context,
       builder: (dialogContext) {
@@ -204,7 +215,7 @@ class _CharacterDetailScreenState extends ConsumerState<CharacterDetailScreen> {
             side: BorderSide(color: colors.borderStrong),
           ),
           title: Text(
-            'V3 → V2 兼容降级警告',
+            dialogTitle,
             style: DuskTypography.title(colors.semanticWarning),
           ),
           content: SingleChildScrollView(
@@ -213,7 +224,7 @@ class _CharacterDetailScreenState extends ConsumerState<CharacterDetailScreen> {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: <Widget>[
                 Text(
-                  '以下字段在 V2 `chara` 兼容块中无法无损表达（完整内容仍保留在 `ccv3` 块中）：',
+                  dialogIntro,
                   style: DuskTypography.bodyCompact(colors.textSecondary),
                 ),
                 const SizedBox(height: DuskSpacing.space3),
@@ -252,6 +263,12 @@ class _CharacterDetailScreenState extends ConsumerState<CharacterDetailScreen> {
   ) async {
     final colors = DuskThemeColors.of(context);
     final selected = Set<String>.from(detail.boundWorldInfoIds);
+    final existingIds = <String>{for (final b in allBooks) b.id};
+    final danglingIds = detail.boundWorldInfoIds
+        .where((id) => !existingIds.contains(id))
+        .toList(growable: false);
+    final totalOptions = allBooks.length + danglingIds.length;
+
     final saved = await showDialog<bool>(
       context: context,
       builder: (dialogContext) {
@@ -270,7 +287,7 @@ class _CharacterDetailScreenState extends ConsumerState<CharacterDetailScreen> {
               content: SizedBox(
                 width: 420,
                 child:
-                    allBooks.isEmpty
+                    totalOptions == 0
                         ? Text(
                           '当前没有可用世界书，请先在「世界书」页面新建。',
                           style: DuskTypography.bodyCompact(
@@ -279,29 +296,60 @@ class _CharacterDetailScreenState extends ConsumerState<CharacterDetailScreen> {
                         )
                         : ListView.builder(
                           shrinkWrap: true,
-                          itemCount: allBooks.length,
+                          itemCount: totalOptions,
                           itemBuilder: (context, index) {
-                            final book = allBooks[index];
-                            final checked = selected.contains(book.id);
+                            if (index < allBooks.length) {
+                              final book = allBooks[index];
+                              final checked = selected.contains(book.id);
+                              return CheckboxListTile(
+                                key: Key('bind_wi_${book.id}'),
+                                value: checked,
+                                onChanged: (value) {
+                                  setDialogState(() {
+                                    if (value == true) {
+                                      selected.add(book.id);
+                                    } else {
+                                      selected.remove(book.id);
+                                    }
+                                  });
+                                },
+                                title: Text(
+                                  book.name,
+                                  style: DuskTypography.subtitle(
+                                    colors.textPrimary,
+                                  ),
+                                ),
+                                subtitle: Text(
+                                  '${book.entryCount} 条目',
+                                  style: DuskTypography.caption(
+                                    colors.textSecondary,
+                                  ),
+                                ),
+                              );
+                            }
+                            final missingId =
+                                danglingIds[index - allBooks.length];
+                            final checked = selected.contains(missingId);
                             return CheckboxListTile(
+                              key: Key('bind_wi_missing_$missingId'),
                               value: checked,
                               onChanged: (value) {
                                 setDialogState(() {
                                   if (value == true) {
-                                    selected.add(book.id);
+                                    selected.add(missingId);
                                   } else {
-                                    selected.remove(book.id);
+                                    selected.remove(missingId);
                                   }
                                 });
                               },
                               title: Text(
-                                book.name,
+                                '已删除或不可用 ($missingId)',
                                 style: DuskTypography.subtitle(
-                                  colors.textPrimary,
+                                  colors.semanticWarning,
                                 ),
                               ),
                               subtitle: Text(
-                                '${book.entryCount} 条目',
+                                '取消勾选可解除此失效绑定',
                                 style: DuskTypography.caption(
                                   colors.textSecondary,
                                 ),
@@ -316,8 +364,9 @@ class _CharacterDetailScreenState extends ConsumerState<CharacterDetailScreen> {
                   variant: DuskPillButtonVariant.subtle,
                   onPressed: () => Navigator.of(dialogContext).pop(false),
                 ),
-                if (allBooks.isNotEmpty)
+                if (totalOptions > 0)
                   DuskPillButton(
+                    key: const Key('char_save_wi_bindings_button'),
                     label: '保存绑定',
                     variant: DuskPillButtonVariant.primary,
                     onPressed: () => Navigator.of(dialogContext).pop(true),
@@ -501,7 +550,6 @@ class _CharacterDetailScreenState extends ConsumerState<CharacterDetailScreen> {
           allBooks: allBooks,
           bottomPadding: bottomPadding,
         ),
-        _ => const SizedBox.shrink(),
       },
     );
   }
@@ -678,7 +726,8 @@ class _CharacterDetailScreenState extends ConsumerState<CharacterDetailScreen> {
                 ),
                 const SizedBox(height: DuskSpacing.space4),
                 _SectionCard(
-                  title: '开场白（共 ${1 + detail.alternateGreetings.length} 个候选）',
+                  title:
+                      '开场白（共 ${(detail.firstMes.trim().isNotEmpty ? 1 : 0) + detail.alternateGreetings.where((g) => g.trim().isNotEmpty).length} 个候选）',
                   content:
                       detail.firstMes.trim().isEmpty
                           ? '（未设置开场白）'

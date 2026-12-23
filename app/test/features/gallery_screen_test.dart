@@ -7,6 +7,7 @@ import 'package:dusk_tavern/core/providers/gallery_provider.dart';
 import 'package:dusk_tavern/core/providers/settings_providers.dart';
 import 'package:dusk_tavern/core/providers/world_info_provider.dart';
 import 'package:dusk_tavern/core/security/credential_store.dart';
+import 'package:dusk_tavern/design_system/tokens/dusk_spacing.dart';
 import 'package:dusk_tavern/src/rust/api/types.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -49,6 +50,8 @@ class _FakeGalleryRepository implements GalleryRepository {
       <String, CharacterDetailDto>{};
   String? lastImportedFilename;
   Uint8List? lastImportedBytes;
+  List<String> nextImportWarnings = const <String>[];
+  CharacterDetailDto? lastSavedCharacter;
   bool? lastExportBackfillFlag;
   List<String> nextExportWarnings = const <String>[];
   String? lastCreatedChatCharId;
@@ -88,6 +91,7 @@ class _FakeGalleryRepository implements GalleryRepository {
   @override
   Future<CharacterDetailDto> upsertCharacter(CharacterDetailDto dto) async {
     _details[dto.id] = dto;
+    lastSavedCharacter = dto;
     return dto;
   }
 
@@ -126,7 +130,7 @@ class _FakeGalleryRepository implements GalleryRepository {
     return ImportCharacterResultDto(
       character: imported,
       embeddedWorldInfoId: 'wi-1',
-      warnings: const <String>[],
+      warnings: nextImportWarnings,
     );
   }
 
@@ -183,6 +187,7 @@ class _FakeGalleryRepository implements GalleryRepository {
 class _FakeWorldInfoRepository implements WorldInfoRepository {
   final Map<String, WorldInfoDto> _books = <String, WorldInfoDto>{};
   WorldInfoDto? lastSavedBook;
+  int listCalls = 0;
 
   void seed(WorldInfoDto book) {
     _books[book.id] = book;
@@ -190,6 +195,7 @@ class _FakeWorldInfoRepository implements WorldInfoRepository {
 
   @override
   Future<List<WorldInfoSummaryDto>> listWorldInfos() async {
+    listCalls += 1;
     return _books.values
         .map(
           (b) => WorldInfoSummaryDto(
@@ -240,10 +246,17 @@ class _FakeWorldInfoRepository implements WorldInfoRepository {
 class _FakeSettingsRepository implements SettingsRepository {
   final List<PersonaDto> _personas = <PersonaDto>[];
   int rebuildCalls = 0;
+  int listPersonasCalls = 0;
+
+  void seedPersona(PersonaDto persona) {
+    _personas.add(persona);
+  }
 
   @override
-  Future<List<PersonaDto>> listPersonas() async =>
-      List<PersonaDto>.unmodifiable(_personas);
+  Future<List<PersonaDto>> listPersonas() async {
+    listPersonasCalls += 1;
+    return List<PersonaDto>.unmodifiable(_personas);
+  }
 
   @override
   Future<PersonaDto> upsertPersona(PersonaDto dto) async {
@@ -304,7 +317,13 @@ class _FakeSettingsRepository implements SettingsRepository {
   }
 }
 
-CharacterDetailDto _sampleChar(String id, String name, List<String> tags) {
+CharacterDetailDto _sampleChar(
+  String id,
+  String name,
+  List<String> tags, {
+  List<String> boundWorldInfoIds = const <String>[],
+  String extensionsJson = '{}',
+}) {
   return CharacterDetailDto(
     id: id,
     rev: BigInt.one,
@@ -324,16 +343,16 @@ CharacterDetailDto _sampleChar(String id, String name, List<String> tags) {
     creatorNotes: '',
     tags: tags,
     sourceSpec: 'chara_card_v3',
-    boundWorldInfoIds: const <String>[],
+    boundWorldInfoIds: boundWorldInfoIds,
     assets: const <CharacterAssetDto>[],
-    extensionsJson: '{}',
+    extensionsJson: extensionsJson,
   );
 }
 
 void main() {
   group('CredentialStore security boundary', () {
     test(
-      'keeps API keys exclusively in SecretStorageBackend and never in SharedPreferences',
+      'keeps API keys exclusively in SecretStorageBackend, supports clearApiKey, and auto-promotes default on delete',
       () async {
         SharedPreferences.setMockInitialValues(<String, Object>{});
         final prefs = await SharedPreferences.getInstance();
@@ -377,6 +396,11 @@ void main() {
         expect(updated.hasApiKey, isTrue);
         expect(await store.readApiKey(saved.id), secretValue);
 
+        // Explicit clearApiKey wipes secret while preserving metadata.
+        final cleared = await store.saveProfile(updated, clearApiKey: true);
+        expect(cleared.hasApiKey, isFalse);
+        expect(await store.readApiKey(saved.id), isNull);
+
         // Adding a second default flips the first profile off default.
         final second = await store.saveProfile(
           const ProviderProfile(
@@ -389,38 +413,63 @@ void main() {
           ),
           apiKey: 'sk-ant-key',
         );
-        final list = await store.listProfiles();
+        var list = await store.listProfiles();
         expect(list.firstWhere((p) => p.id == second.id).isDefault, isTrue);
         expect(list.firstWhere((p) => p.id == saved.id).isDefault, isFalse);
 
-        // Deleting wipes the secret from secure storage.
-        await store.deleteProfile(saved.id);
-        expect(await store.readApiKey(saved.id), isNull);
+        // Deleting the default profile wipes its secret and auto-promotes the remaining one.
+        await store.deleteProfile(second.id);
+        expect(await store.readApiKey(second.id), isNull);
         expect(
           secretBackend.debugSnapshot.containsKey(
-            CredentialStore.secretKeyFor(saved.id),
+            CredentialStore.secretKeyFor(second.id),
           ),
           isFalse,
         );
+        list = await store.listProfiles();
+        expect(list.length, 1);
+        expect(list.single.id, saved.id);
+        expect(list.single.isDefault, isTrue);
       },
     );
 
-    test('rejects invalid URLs and embedded userinfo credentials', () {
-      expect(
-        () => CredentialStore.validateBaseUrl('ftp://invalid.example.com'),
-        throwsArgumentError,
-      );
-      expect(
-        () => CredentialStore.validateBaseUrl(
-          'https://user:pass@api.example.com',
-        ),
-        throwsArgumentError,
-      );
-      expect(
-        CredentialStore.validateBaseUrl('https://api.example.com/v1'),
-        'https://api.example.com/v1',
-      );
-    });
+    test(
+      'rejects invalid URLs, embedded userinfo, query credentials, and URL fragments',
+      () {
+        expect(
+          () => CredentialStore.validateBaseUrl('ftp://invalid.example.com'),
+          throwsArgumentError,
+        );
+        expect(
+          () => CredentialStore.validateBaseUrl(
+            'https://user:pass@api.example.com',
+          ),
+          throwsArgumentError,
+        );
+        expect(
+          () => CredentialStore.validateBaseUrl(
+            'https://generativelanguage.googleapis.com/v1beta?key=AIzaSecret',
+          ),
+          throwsArgumentError,
+        );
+        expect(
+          () => CredentialStore.validateBaseUrl(
+            'https://api.openai.com/v1?api_key=sk-123',
+          ),
+          throwsArgumentError,
+        );
+        expect(
+          () => CredentialStore.validateBaseUrl(
+            'https://api.openai.com/v1#section',
+          ),
+          throwsArgumentError,
+        );
+        expect(
+          CredentialStore.validateBaseUrl('https://api.example.com/v1'),
+          'https://api.example.com/v1',
+        );
+      },
+    );
   });
 
   group('Gallery, Character Detail, World Info, Personas, and Settings UI', () {
@@ -456,11 +505,15 @@ void main() {
     }
 
     testWidgets(
-      'empty gallery shows Dusklight welcome card and imports raw bytes via Rust repository',
+      'empty gallery imports raw bytes, shows import warnings dialog, and invalidates worldInfoListProvider',
       (tester) async {
         SharedPreferences.setMockInitialValues(<String, Object>{});
         final prefs = await SharedPreferences.getInstance();
-        final galleryRepo = _FakeGalleryRepository();
+        final galleryRepo =
+            _FakeGalleryRepository()
+              ..nextImportWarnings = const <String>[
+                'Imported V2 card promoted to V3',
+              ];
         final wiRepo = _FakeWorldInfoRepository();
         final settingsRepo = _FakeSettingsRepository();
         final fileTransfer = _FakeFileTransfer();
@@ -482,30 +535,35 @@ void main() {
           prefs: prefs,
         );
 
+        // Pre-visit World Info so worldInfoListProvider is active and can be invalidated.
+        await tester.tap(find.byKey(const Key('nav_dest_world_info')));
+        await tester.pumpAndSettle();
+        final initialWiCalls = wiRepo.listCalls;
+        expect(initialWiCalls, 1);
+
+        await tester.tap(find.byKey(const Key('nav_dest_gallery')));
+        await tester.pumpAndSettle();
+
         expect(
           find.byKey(const Key('gallery_empty_welcome_card')),
           findsOneWidget,
         );
-        expect(
-          find.byKey(const Key('gallery_empty_import_button')),
-          findsOneWidget,
-        );
-
         await tester.tap(find.byKey(const Key('gallery_empty_import_button')));
         await tester.pumpAndSettle();
 
         expect(galleryRepo.lastImportedFilename, 'lyra.charx');
         expect(galleryRepo.lastImportedBytes, rawCardBytes);
+        expect(find.textContaining('Imported V2 card promoted'), findsOneWidget);
+        await tester.tap(find.text('知道了'));
+        await tester.pumpAndSettle();
+
         expect(find.text('Lyra of Dusk'), findsOneWidget);
-        expect(
-          find.byKey(const Key('gallery_empty_welcome_card')),
-          findsNothing,
-        );
+        expect(wiRepo.listCalls, greaterThan(initialWiCalls));
       },
     );
 
     testWidgets(
-      'gallery search, tag filter, grid/list toggle, and zero BackdropFilter on 20 cards',
+      'mobile gallery with 20 cards keeps BackdropFilter <= 1, enforces 44dp tag chips, and filters cleanly',
       (tester) async {
         SharedPreferences.setMockInitialValues(<String, Object>{});
         final prefs = await SharedPreferences.getInstance();
@@ -535,11 +593,16 @@ void main() {
           fileTransfer: fileTransfer,
           secretBackend: secretBackend,
           prefs: prefs,
+          size: const Size(390, 844),
         );
 
-        // Performance guardrail: zero BackdropFilter inside populated desktop gallery cards.
-        expect(find.byType(BackdropFilter), findsNothing);
-        expect(find.text('Seraphina'), findsOneWidget);
+        // Mobile guardrail: only the floating bottom nav uses BackdropFilter (1 total, 0 on cards).
+        expect(find.byType(BackdropFilter), findsOneWidget);
+
+        // Touch target guardrail: tag filter chip >= 44dp height & width.
+        final tagSize = tester.getSize(find.byKey(const Key('gallery_tag_all')));
+        expect(tagSize.height, greaterThanOrEqualTo(DuskSpacing.minTouchTarget));
+        expect(tagSize.width, greaterThanOrEqualTo(DuskSpacing.minTouchTarget));
 
         // Toggle to list view.
         await tester.tap(find.byKey(const Key('gallery_view_toggle')));
@@ -548,7 +611,7 @@ void main() {
           find.byKey(const Key('gallery_list_item_char-0')),
           findsOneWidget,
         );
-        expect(find.byType(BackdropFilter), findsNothing);
+        expect(find.byType(BackdropFilter), findsOneWidget);
 
         // Filter by tag.
         await tester.tap(find.byKey(const Key('gallery_tag_scifi')));
@@ -570,18 +633,51 @@ void main() {
     );
 
     testWidgets(
-      'character detail exports PNG with V2 backfill warnings and creates chat via go_router',
+      'character detail manages World Info bindings (incl. dangling IDs), exports PNG, starts chat with default persona, and deletes',
       (tester) async {
         SharedPreferences.setMockInitialValues(<String, Object>{});
         final prefs = await SharedPreferences.getInstance();
         final galleryRepo =
             _FakeGalleryRepository()
-              ..seed(_sampleChar('char-1', 'Nyx', const <String>['noir']))
+              ..seed(
+                _sampleChar(
+                  'char-1',
+                  'Nyx',
+                  const <String>['noir'],
+                  boundWorldInfoIds: const <String>['wi-deleted-99'],
+                  extensionsJson: '{"preserve_me":42}',
+                ),
+              )
               ..nextExportWarnings = const <String>[
                 'group_only_greetings omitted from V2 chara chunk',
               ];
-        final wiRepo = _FakeWorldInfoRepository();
-        final settingsRepo = _FakeSettingsRepository();
+        final wiRepo =
+            _FakeWorldInfoRepository()..seed(
+              const WorldInfoDto(
+                id: 'wi-live',
+                name: 'Live Lorebook',
+                description: '',
+                scanDepth: 4,
+                tokenBudget: 1024,
+                recursiveScanning: false,
+                maxRecursionSteps: 3,
+                entries: <WorldInfoEntryDto>[],
+                extensionsJson: '{}',
+                updatedAt: '2026-12-23T10:00:00.000Z',
+              ),
+            );
+        final settingsRepo =
+            _FakeSettingsRepository()..seedPersona(
+              const PersonaDto(
+                id: 'persona-default-1',
+                name: 'ChenDusk',
+                description: 'Traveler',
+                injectionPosition: PersonaInjectionPositionDto.inPrompt,
+                injectionDepth: 2,
+                isDefault: true,
+                updatedAt: '2026-12-23T10:00:00.000Z',
+              ),
+            );
         final fileTransfer = _FakeFileTransfer();
         final secretBackend = InMemorySecretBackend();
 
@@ -595,67 +691,148 @@ void main() {
           prefs: prefs,
         );
 
+        // Preload personas so default persona is available on CharacterDetailScreen.
+        await tester.tap(find.byKey(const Key('nav_dest_settings')));
+        await tester.pumpAndSettle();
+        await tester.tap(find.byKey(const Key('nav_dest_gallery')));
+        await tester.pumpAndSettle();
+
         await tester.tap(find.byKey(const Key('gallery_card_char-1')));
         await tester.pumpAndSettle();
         expect(find.text('Hello from Nyx!'), findsOneWidget);
 
-        // Export PNG with default V2 backfill enabled -> triggers downgrade warnings dialog.
-        await tester.tap(find.byKey(const Key('char_export_png_button')));
+        // 1. Manage World Info bindings: unbind deleted book, bind live book, preserve extensionsJson.
+        await tester.tap(find.byKey(const Key('char_manage_wi_button')));
         await tester.pumpAndSettle();
+        await tester.tap(
+          find.byKey(const Key('bind_wi_missing_wi-deleted-99')),
+        );
+        await tester.tap(find.byKey(const Key('bind_wi_wi-live')));
+        await tester.tap(
+          find.byKey(const Key('char_save_wi_bindings_button')),
+        );
+        await tester.pumpAndSettle();
+
+        expect(galleryRepo.lastSavedCharacter, isNotNull);
+        expect(galleryRepo.lastSavedCharacter!.boundWorldInfoIds, ['wi-live']);
         expect(
-          find.byKey(const Key('export_v2_backfill_switch')),
-          findsOneWidget,
+          galleryRepo.lastSavedCharacter!.extensionsJson,
+          '{"preserve_me":42}',
         );
 
+        // 2. Export PNG with V2 backfill enabled -> shows V3->V2 warning title.
+        await tester.tap(find.byKey(const Key('char_export_png_button')));
+        await tester.pumpAndSettle();
         await tester.tap(find.byKey(const Key('export_confirm_button')));
         await tester.pumpAndSettle();
         expect(galleryRepo.lastExportBackfillFlag, isTrue);
-        expect(find.byKey(const Key('export_warnings_dialog')), findsOneWidget);
-        expect(
-          find.textContaining('group_only_greetings omitted'),
-          findsOneWidget,
-        );
-
+        expect(find.text('V3 → V2 兼容降级警告'), findsOneWidget);
         await tester.tap(
           find.byKey(const Key('export_warnings_proceed_button')),
         );
         await tester.pumpAndSettle();
         expect(fileTransfer.savedFileName, 'Nyx.png');
-        expect(fileTransfer.savedBytes, isNotEmpty);
 
-        // Start a new chat and verify go_router navigates to /chat/:chatId.
+        // 3. Export PNG with V2 backfill disabled -> shows generic '导出提示' title.
+        galleryRepo.nextExportWarnings = const <String>[
+          'Using placeholder avatar PNG',
+        ];
+        await tester.tap(find.byKey(const Key('char_export_png_button')));
+        await tester.pumpAndSettle();
+        await tester.tap(find.byKey(const Key('export_v2_backfill_switch')));
+        await tester.pumpAndSettle();
+        await tester.tap(find.byKey(const Key('export_confirm_button')));
+        await tester.pumpAndSettle();
+        expect(galleryRepo.lastExportBackfillFlag, isFalse);
+        expect(find.text('导出提示'), findsOneWidget);
+        await tester.tap(
+          find.byKey(const Key('export_warnings_proceed_button')),
+        );
+        await tester.pumpAndSettle();
+
+        // 4. Start chat -> passes default personaId and navigates to /chat/:chatId.
         await tester.tap(find.byKey(const Key('char_start_chat_button')));
         await tester.pumpAndSettle();
         expect(galleryRepo.lastCreatedChatCharId, 'char-1');
+        expect(galleryRepo.lastCreatedChatPersonaId, 'persona-default-1');
+        expect(find.text('已创建会话：chat-new-001'), findsOneWidget);
+
+        // 5. Return to detail and delete character.
+        await tester.tap(find.byKey(const Key('nav_dest_gallery')));
+        await tester.pumpAndSettle();
+        await tester.tap(find.byKey(const Key('char_delete_button')));
+        await tester.pumpAndSettle();
+        await tester.tap(find.byKey(const Key('char_delete_confirm_button')));
+        await tester.pumpAndSettle();
         expect(
-          find.byKey(const Key('chat_placeholder_session_id')),
+          find.byKey(const Key('gallery_empty_welcome_card')),
           findsOneWidget,
         );
-        expect(find.text('已创建会话：chat-new-001'), findsOneWidget);
       },
     );
 
     testWidgets(
-      'world info editor edits book budget and entries while preserving extensions',
+      'world info editor guards unsaved changes, validates integers, preserves regex/extensions, and switches books cleanly',
       (tester) async {
         SharedPreferences.setMockInitialValues(<String, Object>{});
         final prefs = await SharedPreferences.getInstance();
         final galleryRepo = _FakeGalleryRepository();
         final wiRepo =
-            _FakeWorldInfoRepository()..seed(
-              const WorldInfoDto(
-                id: 'wi-alpha',
-                name: 'Twilight Lore',
-                description: 'City lore',
-                scanDepth: 4,
-                tokenBudget: 1024,
-                recursiveScanning: false,
-                maxRecursionSteps: 3,
-                entries: <WorldInfoEntryDto>[],
-                extensionsJson: '{"st_meta":"keep_me"}',
-                updatedAt: '2026-12-23T10:00:00.000Z',
-              ),
-            );
+            _FakeWorldInfoRepository()
+              ..seed(
+                const WorldInfoDto(
+                  id: 'wi-alpha',
+                  name: 'Twilight Lore',
+                  description: 'City lore',
+                  scanDepth: 4,
+                  tokenBudget: 1024,
+                  recursiveScanning: false,
+                  maxRecursionSteps: 3,
+                  entries: <WorldInfoEntryDto>[
+                    WorldInfoEntryDto(
+                      uid: 'entry-regex-1',
+                      comment: 'Harbor Guard',
+                      enabled: true,
+                      constant: false,
+                      keys: <String>[r'lantern\s{1,3}guard'],
+                      secondaryKeys: <String>[],
+                      selectiveLogic: SelectiveLogicDto.andAny,
+                      useRegex: true,
+                      caseSensitive: false,
+                      matchWholeWords: false,
+                      content: 'Guards the harbor.',
+                      position: WorldInfoPositionDto.beforeChar,
+                      depth: 4,
+                      role: MessageRoleDto.system,
+                      order: 100,
+                      priority: 10,
+                      probability: 100,
+                      excludeRecursion: false,
+                      preventRecursion: false,
+                      sticky: 2,
+                      cooldown: 1,
+                      delay: 0,
+                      extensionsJson: '{"entry_ext":true}',
+                    ),
+                  ],
+                  extensionsJson: '{"st_meta":"keep_me"}',
+                  updatedAt: '2026-12-23T10:00:00.000Z',
+                ),
+              )
+              ..seed(
+                const WorldInfoDto(
+                  id: 'wi-beta',
+                  name: 'Second Book',
+                  description: 'Another lorebook',
+                  scanDepth: 8,
+                  tokenBudget: 512,
+                  recursiveScanning: false,
+                  maxRecursionSteps: 3,
+                  entries: <WorldInfoEntryDto>[],
+                  extensionsJson: '{}',
+                  updatedAt: '2026-12-23T11:00:00.000Z',
+                ),
+              );
         final settingsRepo = _FakeSettingsRepository();
         final fileTransfer = _FakeFileTransfer();
         final secretBackend = InMemorySecretBackend();
@@ -672,46 +849,67 @@ void main() {
 
         await tester.tap(find.byKey(const Key('nav_dest_world_info')));
         await tester.pumpAndSettle();
-        expect(find.text('Twilight Lore'), findsOneWidget);
-
         await tester.tap(find.byKey(const Key('world_info_card_wi-alpha')));
         await tester.pumpAndSettle();
 
-        await tester.enterText(
-          find.byKey(const Key('world_info_token_budget_field')),
-          '2048',
-        );
-        await tester.tap(find.byKey(const Key('world_info_add_entry_button')));
+        // 1. Edit existing regex entry: verify invalid integer is rejected with error text.
+        await tester.tap(find.byKey(const Key('world_info_entry_card_0')));
         await tester.pumpAndSettle();
+        await tester.enterText(
+          find.byKey(const Key('wi_entry_order_field')),
+          'not-a-number',
+        );
+        await tester.tap(find.byKey(const Key('wi_entry_save_button')));
+        await tester.pumpAndSettle();
+        expect(find.byKey(const Key('wi_entry_validation_error')), findsOneWidget);
 
+        // Fix order and save entry -> regex `{1,3}`, sticky, and extensionsJson stay intact.
         await tester.enterText(
-          find.byKey(const Key('wi_entry_comment_field')),
-          'Lantern Guild',
-        );
-        await tester.enterText(
-          find.byKey(const Key('wi_entry_keys_field')),
-          'lantern, guild',
-        );
-        await tester.enterText(
-          find.byKey(const Key('wi_entry_content_field')),
-          'The Lantern Guild guards the harbor.',
+          find.byKey(const Key('wi_entry_order_field')),
+          '150',
         );
         await tester.tap(find.byKey(const Key('wi_entry_save_button')));
         await tester.pumpAndSettle();
 
+        // 2. Unsaved changes guard blocks accidental back navigation.
+        await tester.tap(find.byKey(const Key('world_info_editor_back')));
+        await tester.pumpAndSettle();
+        expect(find.byKey(const Key('wi_unsaved_dialog')), findsOneWidget);
+        await tester.tap(
+          find.byKey(const Key('wi_unsaved_keep_editing_button')),
+        );
+        await tester.pumpAndSettle();
+        expect(find.byKey(const Key('world_info_save_button')), findsOneWidget);
+
+        // 3. Save book and verify lossless preservation.
+        await tester.enterText(
+          find.byKey(const Key('world_info_token_budget_field')),
+          '2048',
+        );
         await tester.tap(find.byKey(const Key('world_info_save_button')));
         await tester.pumpAndSettle();
 
         expect(wiRepo.lastSavedBook, isNotNull);
         expect(wiRepo.lastSavedBook!.tokenBudget, 2048);
         expect(wiRepo.lastSavedBook!.extensionsJson, '{"st_meta":"keep_me"}');
-        expect(wiRepo.lastSavedBook!.entries.length, 1);
-        expect(wiRepo.lastSavedBook!.entries.first.keys, ['lantern', 'guild']);
+        final savedEntry = wiRepo.lastSavedBook!.entries.single;
+        expect(savedEntry.keys, [r'lantern\s{1,3}guard']);
+        expect(savedEntry.useRegex, isTrue);
+        expect(savedEntry.sticky, 2);
+        expect(savedEntry.order, 150);
+        expect(savedEntry.extensionsJson, '{"entry_ext":true}');
+
+        // 4. Switch to second book cleanly without build-time controller errors.
+        await tester.tap(find.byKey(const Key('world_info_editor_back')));
+        await tester.pumpAndSettle();
+        await tester.tap(find.byKey(const Key('world_info_card_wi-beta')));
+        await tester.pumpAndSettle();
+        expect(find.text('Second Book'), findsOneWidget);
       },
     );
 
     testWidgets(
-      'settings navigates to personas, provider profiles (secure key), and rebuilds local index',
+      'settings rebuilds local index (refreshing personas), manages personas & providers without overwriting default',
       (tester) async {
         SharedPreferences.setMockInitialValues(<String, Object>{});
         final prefs = await SharedPreferences.getInstance();
@@ -733,8 +931,9 @@ void main() {
 
         await tester.tap(find.byKey(const Key('nav_dest_settings')));
         await tester.pumpAndSettle();
+        final personasCallsBeforeRebuild = settingsRepo.listPersonasCalls;
 
-        // 1. Trigger manual local index rebuild.
+        // 1. Trigger manual local index rebuild -> refreshes personaListProvider too.
         final listScrollable =
             find
                 .descendant(
@@ -752,12 +951,12 @@ void main() {
 
         expect(settingsRepo.rebuildCalls, 1);
         expect(
-          find.byKey(const Key('rebuild_index_stats_text')),
-          findsOneWidget,
+          settingsRepo.listPersonasCalls,
+          greaterThan(personasCallsBeforeRebuild),
         );
+        expect(find.byKey(const Key('rebuild_index_stats_text')), findsOneWidget);
         expect(find.textContaining('消息 42'), findsOneWidget);
 
-        // Scroll back to top to open Personas & Providers.
         await tester.scrollUntilVisible(
           find.byKey(const Key('settings_nav_personas')),
           -200,
@@ -765,27 +964,48 @@ void main() {
         );
         await tester.pumpAndSettle();
 
-        // 2. Personas flow.
+        // 2. Personas flow: first defaults to isDefault=true, second defaults to isDefault=false.
         await tester.tap(find.byKey(const Key('settings_nav_personas')));
         await tester.pumpAndSettle();
         await tester.tap(find.byKey(const Key('persona_create_button')));
         await tester.pumpAndSettle();
+        expect(
+          tester
+              .widget<SwitchListTile>(
+                find.byKey(const Key('persona_default_switch')),
+              )
+              .value,
+          isTrue,
+        );
         await tester.enterText(
           find.byKey(const Key('persona_name_field')),
           'ChenDusk',
         );
+        await tester.tap(find.byKey(const Key('persona_save_button')));
+        await tester.pumpAndSettle();
+
+        await tester.tap(find.byKey(const Key('persona_create_button')));
+        await tester.pumpAndSettle();
+        expect(
+          tester
+              .widget<SwitchListTile>(
+                find.byKey(const Key('persona_default_switch')),
+              )
+              .value,
+          isFalse,
+        );
         await tester.enterText(
-          find.byKey(const Key('persona_desc_field')),
-          'A night owl traveler.',
+          find.byKey(const Key('persona_name_field')),
+          'AltPersona',
         );
         await tester.tap(find.byKey(const Key('persona_save_button')));
         await tester.pumpAndSettle();
-        expect(find.text('ChenDusk'), findsOneWidget);
+        expect(find.text('AltPersona'), findsOneWidget);
 
         await tester.tap(find.byKey(const Key('personas_back_button')));
         await tester.pumpAndSettle();
 
-        // 3. Provider profiles flow with secure storage isolation.
+        // 3. Provider profiles flow: query URL rejected, key isolated, 2nd defaults false, delete wipes secret.
         await tester.tap(find.byKey(const Key('settings_nav_providers')));
         await tester.pumpAndSettle();
         await tester.tap(find.byKey(const Key('provider_create_button')));
@@ -793,6 +1013,21 @@ void main() {
         await tester.enterText(
           find.byKey(const Key('provider_name_field')),
           'DeepSeek API',
+        );
+        await tester.enterText(
+          find.byKey(const Key('provider_baseurl_field')),
+          'https://api.deepseek.com/v1?key=leaked',
+        );
+        await tester.tap(find.byKey(const Key('provider_save_button')));
+        await tester.pumpAndSettle();
+        expect(
+          find.byKey(const Key('provider_validation_error')),
+          findsOneWidget,
+        );
+
+        await tester.enterText(
+          find.byKey(const Key('provider_baseurl_field')),
+          'https://api.deepseek.com/v1',
         );
         await tester.enterText(
           find.byKey(const Key('provider_apikey_field')),
@@ -803,7 +1038,6 @@ void main() {
 
         expect(find.text('DeepSeek API'), findsOneWidget);
         expect(find.text('已保存密钥'), findsOneWidget);
-        // Secret must NEVER appear in widget tree or SharedPreferences.
         expect(find.textContaining('sk-live-secret-1234'), findsNothing);
         expect(
           prefs.getString(kProviderProfilesMetaKey) ?? '',
@@ -813,6 +1047,20 @@ void main() {
           secretBackend.debugSnapshot.values,
           contains('sk-live-secret-1234'),
         );
+
+        // Creating a 2nd provider defaults isDefault to false.
+        await tester.tap(find.byKey(const Key('provider_create_button')));
+        await tester.pumpAndSettle();
+        expect(
+          tester
+              .widget<SwitchListTile>(
+                find.byKey(const Key('provider_default_switch')),
+              )
+              .value,
+          isFalse,
+        );
+        await tester.tap(find.text('取消'));
+        await tester.pumpAndSettle();
       },
     );
   });

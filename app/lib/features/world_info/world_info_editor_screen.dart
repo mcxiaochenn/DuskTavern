@@ -12,6 +12,10 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
+const int _kMaxU32 = 0xFFFFFFFF;
+const int _kMinI32 = -0x80000000;
+const int _kMaxI32 = 0x7FFFFFFF;
+
 /// Editor for a single World Info book and its trigger entries.
 class WorldInfoEditorScreen extends ConsumerStatefulWidget {
   const WorldInfoEditorScreen({super.key, required this.bookId});
@@ -35,11 +39,25 @@ class _WorldInfoEditorScreenState extends ConsumerState<WorldInfoEditorScreen> {
   bool _isSaving = false;
 
   @override
+  void initState() {
+    super.initState();
+    final initial = ref.read(worldInfoDetailProvider(widget.bookId));
+    if (initial case AsyncData(:final value)) {
+      _applyBookToControllers(value);
+    }
+  }
+
+  @override
   void didUpdateWidget(covariant WorldInfoEditorScreen oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.bookId != widget.bookId) {
       _loadedSource = null;
+      _entries = <WorldInfoEntryDto>[];
       _dirty = false;
+      final current = ref.read(worldInfoDetailProvider(widget.bookId));
+      if (current case AsyncData(:final value)) {
+        _applyBookToControllers(value);
+      }
     }
   }
 
@@ -52,7 +70,7 @@ class _WorldInfoEditorScreenState extends ConsumerState<WorldInfoEditorScreen> {
     super.dispose();
   }
 
-  void _hydrateFrom(WorldInfoDto book) {
+  void _applyBookToControllers(WorldInfoDto book) {
     if (_loadedSource != null && _loadedSource!.id == book.id) {
       if (_dirty || _loadedSource!.updatedAt == book.updatedAt) {
         return;
@@ -65,6 +83,57 @@ class _WorldInfoEditorScreenState extends ConsumerState<WorldInfoEditorScreen> {
     _tokenBudgetController.text = book.tokenBudget.toString();
     _entries = List<WorldInfoEntryDto>.from(book.entries);
     _dirty = false;
+  }
+
+  Future<bool> _confirmDiscardIfDirty() async {
+    if (!_dirty) {
+      return true;
+    }
+    final colors = DuskThemeColors.of(context);
+    final discard = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) {
+        return AlertDialog(
+          key: const Key('wi_unsaved_dialog'),
+          backgroundColor: colors.surfaceElevated1,
+          shape: DuskRadius.squircle(
+            DuskRadius.lg,
+            side: BorderSide(color: colors.borderStrong),
+          ),
+          title: Text(
+            '放弃未保存的修改？',
+            style: DuskTypography.title(colors.textPrimary),
+          ),
+          content: Text(
+            '当前世界书存在尚未保存的更改，离开后这些修改将丢失。',
+            style: DuskTypography.bodyCompact(colors.textSecondary),
+          ),
+          actions: <Widget>[
+            DuskPillButton(
+              key: const Key('wi_unsaved_keep_editing_button'),
+              label: '继续编辑',
+              variant: DuskPillButtonVariant.subtle,
+              onPressed: () => Navigator.of(dialogContext).pop(false),
+            ),
+            DuskPillButton(
+              key: const Key('wi_discard_confirm_button'),
+              label: '放弃修改',
+              variant: DuskPillButtonVariant.danger,
+              onPressed: () => Navigator.of(dialogContext).pop(true),
+            ),
+          ],
+        );
+      },
+    );
+    return discard == true;
+  }
+
+  Future<void> _handleBackNavigation() async {
+    final allow = await _confirmDiscardIfDirty();
+    if (!allow || !mounted) {
+      return;
+    }
+    context.go(AppRoutes.worldInfo);
   }
 
   Future<void> _saveBook() async {
@@ -81,16 +150,16 @@ class _WorldInfoEditorScreenState extends ConsumerState<WorldInfoEditorScreen> {
     }
     final scanDepth = int.tryParse(_scanDepthController.text.trim());
     final tokenBudget = int.tryParse(_tokenBudgetController.text.trim());
-    if (scanDepth == null || scanDepth < 0) {
+    if (scanDepth == null || scanDepth < 0 || scanDepth > _kMaxU32) {
       ScaffoldMessenger.of(
         context,
-      ).showSnackBar(const SnackBar(content: Text('扫描深度必须为非负整数')));
+      ).showSnackBar(const SnackBar(content: Text('扫描深度必须为 0 ~ 4294967295 的整数')));
       return;
     }
-    if (tokenBudget == null || tokenBudget < 0) {
-      ScaffoldMessenger.of(
-        context,
-      ).showSnackBar(const SnackBar(content: Text('Token 预算必须为非负整数')));
+    if (tokenBudget == null || tokenBudget < 0 || tokenBudget > _kMaxU32) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Token 预算必须为 0 ~ 4294967295 的整数')),
+      );
       return;
     }
 
@@ -205,54 +274,67 @@ class _WorldInfoEditorScreenState extends ConsumerState<WorldInfoEditorScreen> {
   @override
   Widget build(BuildContext context) {
     final colors = DuskThemeColors.of(context);
+    ref.listen<AsyncValue<WorldInfoDto>>(
+      worldInfoDetailProvider(widget.bookId),
+      (_, next) {
+        if (next case AsyncData(:final value)) {
+          setState(() => _applyBookToControllers(value));
+        }
+      },
+    );
     final bookAsync = ref.watch(worldInfoDetailProvider(widget.bookId));
     final bottomPadding =
         MediaQuery.paddingOf(context).bottom + DuskSpacing.space6;
 
-    return SafeArea(
-      bottom: false,
-      child: switch (bookAsync) {
-        AsyncLoading() => const Center(child: CircularProgressIndicator()),
-        AsyncError(:final error) => Center(
-          child: Padding(
-            padding: const EdgeInsets.all(DuskSpacing.pagePaddingHorizontal),
-            child: SquircleCard(
-              borderRadius: DuskRadius.lg,
-              padding: const EdgeInsets.all(DuskSpacing.space5),
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                children: <Widget>[
-                  Text(
-                    '无法加载世界书',
-                    style: DuskTypography.title(colors.semanticDanger),
-                  ),
-                  const SizedBox(height: DuskSpacing.space2),
-                  Text(
-                    _formatError(error),
-                    style: DuskTypography.mono(colors.textSecondary),
-                  ),
-                  const SizedBox(height: DuskSpacing.space4),
-                  DuskPillButton(
-                    label: '返回世界书列表',
-                    icon: Icons.arrow_back,
-                    variant: DuskPillButtonVariant.secondary,
-                    onPressed: () => context.go(AppRoutes.worldInfo),
-                  ),
-                ],
+    return PopScope(
+      canPop: !_dirty,
+      onPopInvokedWithResult: (didPop, _) async {
+        if (didPop) {
+          return;
+        }
+        await _handleBackNavigation();
+      },
+      child: SafeArea(
+        bottom: false,
+        child: switch (bookAsync) {
+          AsyncLoading() => const Center(child: CircularProgressIndicator()),
+          AsyncError(:final error) => Center(
+            child: Padding(
+              padding: const EdgeInsets.all(DuskSpacing.pagePaddingHorizontal),
+              child: SquircleCard(
+                borderRadius: DuskRadius.lg,
+                padding: const EdgeInsets.all(DuskSpacing.space5),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: <Widget>[
+                    Text(
+                      '无法加载世界书',
+                      style: DuskTypography.title(colors.semanticDanger),
+                    ),
+                    const SizedBox(height: DuskSpacing.space2),
+                    Text(
+                      _formatError(error),
+                      style: DuskTypography.mono(colors.textSecondary),
+                    ),
+                    const SizedBox(height: DuskSpacing.space4),
+                    DuskPillButton(
+                      label: '返回世界书列表',
+                      icon: Icons.arrow_back,
+                      variant: DuskPillButtonVariant.secondary,
+                      onPressed: () => context.go(AppRoutes.worldInfo),
+                    ),
+                  ],
+                ),
               ),
             ),
           ),
-        ),
-        AsyncData(:final value) => () {
-          _hydrateFrom(value);
-          return _buildEditorBody(
+          AsyncData() => _buildEditorBody(
             context: context,
             colors: colors,
             bottomPadding: bottomPadding,
-          );
-        }(),
-        _ => const SizedBox.shrink(),
-      },
+          ),
+        },
+      ),
     );
   }
 
@@ -286,7 +368,7 @@ class _WorldInfoEditorScreenState extends ConsumerState<WorldInfoEditorScreen> {
                         minWidth: DuskSpacing.minTouchTarget,
                         minHeight: DuskSpacing.minTouchTarget,
                       ),
-                      onPressed: () => context.go(AppRoutes.worldInfo),
+                      onPressed: _handleBackNavigation,
                       icon: Icon(
                         Icons.arrow_back_rounded,
                         color: colors.textPrimary,
@@ -466,6 +548,10 @@ class _WorldInfoEntryCard extends StatelessWidget {
               IconButton(
                 key: Key('world_info_entry_delete_$index'),
                 tooltip: '删除条目',
+                constraints: const BoxConstraints(
+                  minWidth: DuskSpacing.minTouchTarget,
+                  minHeight: DuskSpacing.minTouchTarget,
+                ),
                 onPressed: onDelete,
                 icon: Icon(
                   Icons.delete_outline_rounded,
@@ -570,15 +656,19 @@ class _WorldInfoEntryDialogState extends State<_WorldInfoEntryDialog> {
   late SelectiveLogicDto _selectiveLogic;
   late WorldInfoPositionDto _position;
   late MessageRoleDto _role;
+  String? _validationError;
 
   @override
   void initState() {
     super.initState();
     final e = widget.initial;
+    final keyJoiner = (e?.useRegex ?? false) ? '\n' : ', ';
     _commentController = TextEditingController(text: e?.comment ?? '');
-    _keysController = TextEditingController(text: e?.keys.join(', ') ?? '');
+    _keysController = TextEditingController(
+      text: e?.keys.join(keyJoiner) ?? '',
+    );
     _secondaryKeysController = TextEditingController(
-      text: e?.secondaryKeys.join(', ') ?? '',
+      text: e?.secondaryKeys.join(keyJoiner) ?? '',
     );
     _contentController = TextEditingController(text: e?.content ?? '');
     _depthController = TextEditingController(text: (e?.depth ?? 4).toString());
@@ -610,9 +700,12 @@ class _WorldInfoEntryDialogState extends State<_WorldInfoEntryDialog> {
     super.dispose();
   }
 
-  List<String> _splitKeys(String raw) {
+  List<String> _splitKeys(String raw, {required bool useRegex}) {
+    // When preserving a regex entry, split only by newline so quantifiers
+    // like `{1,3}` are not broken on commas.
+    final splitter = useRegex ? RegExp(r'\r?\n') : RegExp(r'[,，\n]');
     return raw
-        .split(RegExp(r'[,，\n]'))
+        .split(splitter)
         .map((s) => s.trim())
         .where((s) => s.isNotEmpty)
         .toList(growable: false);
@@ -620,24 +713,40 @@ class _WorldInfoEntryDialogState extends State<_WorldInfoEntryDialog> {
 
   void _submit() {
     final prev = widget.initial;
-    final depth = int.tryParse(_depthController.text.trim()) ?? 4;
-    final order = int.tryParse(_orderController.text.trim()) ?? 100;
-    final priority = int.tryParse(_priorityController.text.trim()) ?? 10;
+    final depth = int.tryParse(_depthController.text.trim());
+    if (depth == null || depth < 0 || depth > _kMaxU32) {
+      setState(() => _validationError = '插入深度必须为 0 ~ 4294967295 的整数');
+      return;
+    }
+    final order = int.tryParse(_orderController.text.trim());
+    if (order == null || order < _kMinI32 || order > _kMaxI32) {
+      setState(() => _validationError = '排序值必须为合法 32 位整数');
+      return;
+    }
+    final priority = int.tryParse(_priorityController.text.trim());
+    if (priority == null || priority < _kMinI32 || priority > _kMaxI32) {
+      setState(() => _validationError = '优先级必须为合法 32 位整数');
+      return;
+    }
 
+    final useRegex = prev?.useRegex ?? false;
     final result = WorldInfoEntryDto(
       uid: prev?.uid ?? '',
       comment: _commentController.text.trim(),
       enabled: _enabled,
       constant: _constant,
-      keys: _splitKeys(_keysController.text),
-      secondaryKeys: _splitKeys(_secondaryKeysController.text),
+      keys: _splitKeys(_keysController.text, useRegex: useRegex),
+      secondaryKeys: _splitKeys(
+        _secondaryKeysController.text,
+        useRegex: useRegex,
+      ),
       selectiveLogic: _selectiveLogic,
-      useRegex: prev?.useRegex ?? false,
+      useRegex: useRegex,
       caseSensitive: _caseSensitive,
       matchWholeWords: _matchWholeWords,
       content: _contentController.text,
       position: _position,
-      depth: depth < 0 ? 0 : depth,
+      depth: depth,
       role: _role,
       order: order,
       priority: priority,
@@ -655,6 +764,7 @@ class _WorldInfoEntryDialogState extends State<_WorldInfoEntryDialog> {
   @override
   Widget build(BuildContext context) {
     final colors = DuskThemeColors.of(context);
+    final isRegexEntry = widget.initial?.useRegex ?? false;
     return AlertDialog(
       backgroundColor: colors.surfaceElevated1,
       shape: DuskRadius.squircle(
@@ -692,15 +802,23 @@ class _WorldInfoEntryDialogState extends State<_WorldInfoEntryDialog> {
               TextField(
                 key: const Key('wi_entry_keys_field'),
                 controller: _keysController,
+                maxLines: isRegexEntry ? 2 : 1,
                 style: DuskTypography.bodyCompact(colors.textPrimary),
-                decoration: _fieldDecoration(colors, '主关键词（逗号分隔，OR 命中）'),
+                decoration: _fieldDecoration(
+                  colors,
+                  isRegexEntry ? '主关键词（正则模式，每行一条）' : '主关键词（逗号分隔，OR 命中）',
+                ),
               ),
               const SizedBox(height: DuskSpacing.space3),
               TextField(
                 key: const Key('wi_entry_secondary_keys_field'),
                 controller: _secondaryKeysController,
+                maxLines: isRegexEntry ? 2 : 1,
                 style: DuskTypography.bodyCompact(colors.textPrimary),
-                decoration: _fieldDecoration(colors, '次级关键词（可选，逗号分隔）'),
+                decoration: _fieldDecoration(
+                  colors,
+                  isRegexEntry ? '次级关键词（可选，每行一条）' : '次级关键词（可选，逗号分隔）',
+                ),
               ),
               const SizedBox(height: DuskSpacing.space3),
               DropdownButtonFormField<SelectiveLogicDto>(
@@ -800,6 +918,7 @@ class _WorldInfoEntryDialogState extends State<_WorldInfoEntryDialog> {
                   SizedBox(
                     width: 88,
                     child: TextField(
+                      key: const Key('wi_entry_order_field'),
                       controller: _orderController,
                       keyboardType: TextInputType.number,
                       style: DuskTypography.mono(colors.textPrimary),
@@ -810,6 +929,7 @@ class _WorldInfoEntryDialogState extends State<_WorldInfoEntryDialog> {
                   SizedBox(
                     width: 88,
                     child: TextField(
+                      key: const Key('wi_entry_priority_field'),
                       controller: _priorityController,
                       keyboardType: TextInputType.number,
                       style: DuskTypography.mono(colors.textPrimary),
@@ -856,6 +976,14 @@ class _WorldInfoEntryDialogState extends State<_WorldInfoEntryDialog> {
                 style: DuskTypography.bodyCompact(colors.textPrimary),
                 decoration: _fieldDecoration(colors, '注入正文内容'),
               ),
+              if (_validationError != null) ...<Widget>[
+                const SizedBox(height: DuskSpacing.space2),
+                Text(
+                  _validationError!,
+                  key: const Key('wi_entry_validation_error'),
+                  style: DuskTypography.caption(colors.semanticDanger),
+                ),
+              ],
             ],
           ),
         ),

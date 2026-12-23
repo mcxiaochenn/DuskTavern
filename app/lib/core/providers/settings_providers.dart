@@ -162,6 +162,9 @@ Future<RebuildStatsDto> triggerRebuildLocalIndex(WidgetRef ref) async {
   final repo = ref.read(settingsRepositoryProvider);
   final stats = await repo.rebuildLocalIndex();
   ref.invalidate(galleryProvider);
+  ref.invalidate(characterDetailProvider);
   ref.invalidate(worldInfoListProvider);
+  ref.invalidate(worldInfoDetailProvider);
+  ref.invalidate(personaListProvider);
   return stats;
 }

@@ -201,7 +201,10 @@ class FlutterSecureSecretBackend implements SecretStorageBackend {
     : _storage =
           storage ??
           const FlutterSecureStorage(
-            aOptions: AndroidOptions(encryptedSharedPreferences: true),
+            aOptions: AndroidOptions(
+              encryptedSharedPreferences: true,
+              resetOnError: true,
+            ),
           );
 
   final FlutterSecureStorage _storage;
@@ -263,8 +266,8 @@ class CredentialStore {
   static String secretKeyFor(String profileId) =>
       '$_kSecretKeyPrefix${profileId.trim()}';
 
-  /// Validates and normalizes an HTTP/HTTPS base URL without embedded userinfo
-  /// or query credentials.
+  /// Validates and normalizes an HTTP/HTTPS base URL without embedded userinfo,
+  /// query string parameters, or URL fragments.
   static String validateBaseUrl(String rawUrl) {
     final trimmed = rawUrl.trim();
     if (trimmed.isEmpty) {
@@ -282,6 +285,16 @@ class CredentialStore {
     }
     if (uri.userInfo.isNotEmpty) {
       throw ArgumentError.value(rawUrl, 'baseUrl', 'API 地址中禁止包含明文凭据（userinfo）');
+    }
+    if (uri.hasQuery || uri.query.isNotEmpty) {
+      throw ArgumentError.value(
+        rawUrl,
+        'baseUrl',
+        'Base URL 禁止携带查询参数（请将 API Key 填写在专用密钥框中）',
+      );
+    }
+    if (uri.hasFragment || uri.fragment.isNotEmpty) {
+      throw ArgumentError.value(rawUrl, 'baseUrl', 'Base URL 禁止包含 URL 片段（#）');
     }
     return trimmed;
   }

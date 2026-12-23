@@ -12,6 +12,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
+const int _kMaxU32 = 0xFFFFFFFF;
+
 /// User Persona management screen under `/settings/personas`.
 class PersonasScreen extends ConsumerStatefulWidget {
   const PersonasScreen({super.key});
@@ -22,9 +24,17 @@ class PersonasScreen extends ConsumerStatefulWidget {
 
 class _PersonasScreenState extends ConsumerState<PersonasScreen> {
   Future<void> _openPersonaEditor({PersonaDto? existing}) async {
+    final currentList = switch (ref.read(personaListProvider)) {
+      AsyncData(:final value) => value,
+      _ => const <PersonaDto>[],
+    };
     final saved = await showDialog<PersonaDto>(
       context: context,
-      builder: (dialogContext) => _PersonaEditorDialog(initial: existing),
+      builder:
+          (dialogContext) => _PersonaEditorDialog(
+            initial: existing,
+            defaultWhenNew: currentList.isEmpty,
+          ),
     );
     if (saved == null || !mounted) {
       return;
@@ -54,9 +64,9 @@ class _PersonasScreenState extends ConsumerState<PersonasScreen> {
       if (!mounted) {
         return;
       }
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('切换默认人设失败：${_formatError(error)}')),
-      );
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(SnackBar(content: Text('切换默认人设失败：${_formatError(error)}')));
     }
   }
 
@@ -86,6 +96,7 @@ class _PersonasScreenState extends ConsumerState<PersonasScreen> {
               onPressed: () => Navigator.of(dialogContext).pop(false),
             ),
             DuskPillButton(
+              key: const Key('persona_delete_confirm_button'),
               label: '删除',
               variant: DuskPillButtonVariant.danger,
               onPressed: () => Navigator.of(dialogContext).pop(true),
@@ -364,9 +375,10 @@ class _PersonasScreenState extends ConsumerState<PersonasScreen> {
 }
 
 class _PersonaEditorDialog extends StatefulWidget {
-  const _PersonaEditorDialog({this.initial});
+  const _PersonaEditorDialog({this.initial, required this.defaultWhenNew});
 
   final PersonaDto? initial;
+  final bool defaultWhenNew;
 
   @override
   State<_PersonaEditorDialog> createState() => _PersonaEditorDialogState();
@@ -379,6 +391,7 @@ class _PersonaEditorDialogState extends State<_PersonaEditorDialog> {
   late PersonaInjectionPositionDto _position;
   late bool _isDefault;
   String? _nameError;
+  String? _depthError;
 
   @override
   void initState() {
@@ -390,7 +403,7 @@ class _PersonaEditorDialogState extends State<_PersonaEditorDialog> {
       text: (p?.injectionDepth ?? 2).toString(),
     );
     _position = p?.injectionPosition ?? PersonaInjectionPositionDto.inPrompt;
-    _isDefault = p?.isDefault ?? (p == null);
+    _isDefault = p?.isDefault ?? widget.defaultWhenNew;
   }
 
   @override
@@ -403,11 +416,26 @@ class _PersonaEditorDialogState extends State<_PersonaEditorDialog> {
 
   void _submit() {
     final name = _nameController.text.trim();
+    String? nameError;
     if (name.isEmpty) {
-      setState(() => _nameError = '人设名称不能为空');
+      nameError = '人设名称不能为空';
+    }
+    final depth = int.tryParse(_depthController.text.trim());
+    String? depthError;
+    if (_position == PersonaInjectionPositionDto.atDepth &&
+        (depth == null || depth < 0 || depth > _kMaxU32)) {
+      depthError = '注入深度必须为 0 ~ 4294967295 的整数';
+    }
+    if (nameError != null || depthError != null) {
+      setState(() {
+        _nameError = nameError;
+        _depthError = depthError;
+      });
       return;
     }
-    final depth = int.tryParse(_depthController.text.trim()) ?? 2;
+
+    final resolvedDepth =
+        depth != null && depth >= 0 && depth <= _kMaxU32 ? depth : 2;
     final prev = widget.initial;
     Navigator.of(context).pop(
       PersonaDto(
@@ -416,9 +444,35 @@ class _PersonaEditorDialogState extends State<_PersonaEditorDialog> {
         avatarBlob: prev?.avatarBlob,
         description: _descController.text.trim(),
         injectionPosition: _position,
-        injectionDepth: depth < 0 ? 0 : depth,
+        injectionDepth: resolvedDepth,
         isDefault: _isDefault,
         updatedAt: prev?.updatedAt ?? '',
+      ),
+    );
+  }
+
+  InputDecoration _inputDecoration(
+    DuskThemeColors colors,
+    String label, {
+    String? errorText,
+  }) {
+    return InputDecoration(
+      labelText: label,
+      labelStyle: DuskTypography.caption(colors.textSecondary),
+      errorText: errorText,
+      filled: true,
+      fillColor: colors.surfaceElevated2,
+      border: OutlineInputBorder(
+        borderRadius: BorderRadius.circular(DuskRadius.sm),
+        borderSide: BorderSide(color: colors.borderSubtle),
+      ),
+      enabledBorder: OutlineInputBorder(
+        borderRadius: BorderRadius.circular(DuskRadius.sm),
+        borderSide: BorderSide(color: colors.borderSubtle),
+      ),
+      focusedBorder: OutlineInputBorder(
+        borderRadius: BorderRadius.circular(DuskRadius.sm),
+        borderSide: BorderSide(color: colors.brandPrimary, width: 1.5),
       ),
     );
   }
@@ -448,11 +502,10 @@ class _PersonaEditorDialogState extends State<_PersonaEditorDialog> {
                 controller: _nameController,
                 autofocus: true,
                 style: DuskTypography.bodyCompact(colors.textPrimary),
-                decoration: InputDecoration(
-                  labelText: '称呼 / 名称 ({{user}})',
+                decoration: _inputDecoration(
+                  colors,
+                  '称呼 / 名称 ({{user}})',
                   errorText: _nameError,
-                  filled: true,
-                  fillColor: colors.surfaceElevated2,
                 ),
               ),
               const SizedBox(height: DuskSpacing.space3),
@@ -461,21 +514,14 @@ class _PersonaEditorDialogState extends State<_PersonaEditorDialog> {
                 controller: _descController,
                 maxLines: 4,
                 style: DuskTypography.bodyCompact(colors.textPrimary),
-                decoration: InputDecoration(
-                  labelText: '人设描述 ({{persona}})',
-                  filled: true,
-                  fillColor: colors.surfaceElevated2,
-                ),
+                decoration: _inputDecoration(colors, '人设描述 ({{persona}})'),
               ),
               const SizedBox(height: DuskSpacing.space3),
               DropdownButtonFormField<PersonaInjectionPositionDto>(
+                key: const Key('persona_position_dropdown'),
                 value: _position,
                 dropdownColor: colors.surfaceElevated2,
-                decoration: InputDecoration(
-                  labelText: '注入位置',
-                  filled: true,
-                  fillColor: colors.surfaceElevated2,
-                ),
+                decoration: _inputDecoration(colors, '注入位置'),
                 items: <DropdownMenuItem<PersonaInjectionPositionDto>>[
                   for (final pos in PersonaInjectionPositionDto.values)
                     DropdownMenuItem<PersonaInjectionPositionDto>(
@@ -488,25 +534,30 @@ class _PersonaEditorDialogState extends State<_PersonaEditorDialog> {
                 ],
                 onChanged: (v) {
                   if (v != null) {
-                    setState(() => _position = v);
+                    setState(() {
+                      _position = v;
+                      _depthError = null;
+                    });
                   }
                 },
               ),
               if (_position == PersonaInjectionPositionDto.atDepth) ...<Widget>[
                 const SizedBox(height: DuskSpacing.space3),
                 TextField(
+                  key: const Key('persona_depth_field'),
                   controller: _depthController,
                   keyboardType: TextInputType.number,
                   style: DuskTypography.mono(colors.textPrimary),
-                  decoration: InputDecoration(
-                    labelText: '注入深度 (depth)',
-                    filled: true,
-                    fillColor: colors.surfaceElevated2,
+                  decoration: _inputDecoration(
+                    colors,
+                    '注入深度 (depth)',
+                    errorText: _depthError,
                   ),
                 ),
               ],
               const SizedBox(height: DuskSpacing.space2),
               SwitchListTile(
+                key: const Key('persona_default_switch'),
                 contentPadding: EdgeInsets.zero,
                 value: _isDefault,
                 onChanged: (v) => setState(() => _isDefault = v),

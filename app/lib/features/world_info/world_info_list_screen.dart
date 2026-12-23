@@ -32,100 +32,16 @@ class _WorldInfoListScreenState extends ConsumerState<WorldInfoListScreen> {
   }
 
   Future<void> _showCreateBookDialog() async {
-    final colors = DuskThemeColors.of(context);
-    final nameController = TextEditingController();
-    final descController = TextEditingController();
-    String? errorText;
-
     final created = await showDialog<WorldInfoDto>(
       context: context,
-      builder: (dialogContext) {
-        return StatefulBuilder(
-          builder: (context, setDialogState) {
-            return AlertDialog(
-              backgroundColor: colors.surfaceElevated1,
-              shape: DuskRadius.squircle(
-                DuskRadius.lg,
-                side: BorderSide(color: colors.borderStrong),
-              ),
-              title: Text(
-                '新建世界书',
-                style: DuskTypography.title(colors.textPrimary),
-              ),
-              content: SizedBox(
-                width: 420,
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: <Widget>[
-                    TextField(
-                      key: const Key('world_info_create_name_field'),
-                      controller: nameController,
-                      autofocus: true,
-                      style: DuskTypography.bodyCompact(colors.textPrimary),
-                      decoration: InputDecoration(
-                        labelText: '世界书名称',
-                        hintText: '例如：暮光城邦设定集',
-                        errorText: errorText,
-                        filled: true,
-                        fillColor: colors.surfaceElevated2,
-                      ),
-                    ),
-                    const SizedBox(height: DuskSpacing.space3),
-                    TextField(
-                      controller: descController,
-                      maxLines: 3,
-                      style: DuskTypography.bodyCompact(colors.textPrimary),
-                      decoration: InputDecoration(
-                        labelText: '简介（可选）',
-                        filled: true,
-                        fillColor: colors.surfaceElevated2,
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-              actions: <Widget>[
-                DuskPillButton(
-                  label: '取消',
-                  variant: DuskPillButtonVariant.subtle,
-                  onPressed: () => Navigator.of(dialogContext).pop(),
-                ),
-                DuskPillButton(
-                  key: const Key('world_info_create_confirm'),
-                  label: '创建',
-                  variant: DuskPillButtonVariant.primary,
-                  onPressed: () async {
-                    final name = nameController.text.trim();
-                    if (name.isEmpty) {
-                      setDialogState(() => errorText = '世界书名称不能为空');
-                      return;
-                    }
-                    try {
-                      final book = await ref
-                          .read(worldInfoListProvider.notifier)
-                          .createBook(
-                            name: name,
-                            description: descController.text.trim(),
-                          );
-                      if (dialogContext.mounted) {
-                        Navigator.of(dialogContext).pop(book);
-                      }
-                    } catch (error) {
-                      setDialogState(() => errorText = _formatError(error));
-                    }
-                  },
-                ),
-              ],
-            );
-          },
-        );
-      },
+      builder:
+          (dialogContext) => _CreateWorldInfoDialog(
+            onCreate:
+                (name, description) => ref
+                    .read(worldInfoListProvider.notifier)
+                    .createBook(name: name, description: description),
+          ),
     );
-
-    nameController.dispose();
-    descController.dispose();
-
     if (created != null && mounted) {
       context.go(AppRoutes.worldInfoDetail(created.id));
     }
@@ -452,5 +368,153 @@ class _WorldInfoListScreenState extends ConsumerState<WorldInfoListScreen> {
           const SizedBox(height: DuskSpacing.space3),
         ],
     ];
+  }
+}
+
+class _CreateWorldInfoDialog extends StatefulWidget {
+  const _CreateWorldInfoDialog({required this.onCreate});
+
+  final Future<WorldInfoDto> Function(String name, String description) onCreate;
+
+  @override
+  State<_CreateWorldInfoDialog> createState() => _CreateWorldInfoDialogState();
+}
+
+class _CreateWorldInfoDialogState extends State<_CreateWorldInfoDialog> {
+  final TextEditingController _nameController = TextEditingController();
+  final TextEditingController _descController = TextEditingController();
+  bool _isSubmitting = false;
+  String? _errorText;
+
+  @override
+  void dispose() {
+    _nameController.dispose();
+    _descController.dispose();
+    super.dispose();
+  }
+
+  Future<void> _submit() async {
+    if (_isSubmitting) {
+      return;
+    }
+    final name = _nameController.text.trim();
+    if (name.isEmpty) {
+      setState(() => _errorText = '世界书名称不能为空');
+      return;
+    }
+    setState(() {
+      _isSubmitting = true;
+      _errorText = null;
+    });
+    try {
+      final book = await widget.onCreate(name, _descController.text.trim());
+      if (!mounted) {
+        return;
+      }
+      Navigator.of(context).pop(book);
+    } catch (error) {
+      if (!mounted) {
+        return;
+      }
+      setState(() {
+        _isSubmitting = false;
+        _errorText =
+            error is DuskError
+                ? '${error.code.name}: ${error.detail}'
+                : error.toString();
+      });
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = DuskThemeColors.of(context);
+    return AlertDialog(
+      backgroundColor: colors.surfaceElevated1,
+      shape: DuskRadius.squircle(
+        DuskRadius.lg,
+        side: BorderSide(color: colors.borderStrong),
+      ),
+      title: Text('新建世界书', style: DuskTypography.title(colors.textPrimary)),
+      content: SizedBox(
+        width: 420,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: <Widget>[
+            TextField(
+              key: const Key('world_info_create_name_field'),
+              controller: _nameController,
+              autofocus: true,
+              enabled: !_isSubmitting,
+              style: DuskTypography.bodyCompact(colors.textPrimary),
+              decoration: InputDecoration(
+                labelText: '世界书名称',
+                hintText: '例如：暮光城邦设定集',
+                errorText: _errorText,
+                filled: true,
+                fillColor: colors.surfaceElevated2,
+                border: OutlineInputBorder(
+                  borderRadius: BorderRadius.circular(DuskRadius.sm),
+                  borderSide: BorderSide(color: colors.borderSubtle),
+                ),
+                enabledBorder: OutlineInputBorder(
+                  borderRadius: BorderRadius.circular(DuskRadius.sm),
+                  borderSide: BorderSide(color: colors.borderSubtle),
+                ),
+                focusedBorder: OutlineInputBorder(
+                  borderRadius: BorderRadius.circular(DuskRadius.sm),
+                  borderSide: BorderSide(
+                    color: colors.brandPrimary,
+                    width: 1.5,
+                  ),
+                ),
+              ),
+            ),
+            const SizedBox(height: DuskSpacing.space3),
+            TextField(
+              controller: _descController,
+              maxLines: 3,
+              enabled: !_isSubmitting,
+              style: DuskTypography.bodyCompact(colors.textPrimary),
+              decoration: InputDecoration(
+                labelText: '简介（可选）',
+                filled: true,
+                fillColor: colors.surfaceElevated2,
+                border: OutlineInputBorder(
+                  borderRadius: BorderRadius.circular(DuskRadius.sm),
+                  borderSide: BorderSide(color: colors.borderSubtle),
+                ),
+                enabledBorder: OutlineInputBorder(
+                  borderRadius: BorderRadius.circular(DuskRadius.sm),
+                  borderSide: BorderSide(color: colors.borderSubtle),
+                ),
+                focusedBorder: OutlineInputBorder(
+                  borderRadius: BorderRadius.circular(DuskRadius.sm),
+                  borderSide: BorderSide(
+                    color: colors.brandPrimary,
+                    width: 1.5,
+                  ),
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+      actions: <Widget>[
+        DuskPillButton(
+          label: '取消',
+          variant: DuskPillButtonVariant.subtle,
+          onPressed: _isSubmitting ? null : () => Navigator.of(context).pop(),
+        ),
+        DuskPillButton(
+          key: const Key('world_info_create_confirm'),
+          label: '创建',
+          variant: DuskPillButtonVariant.primary,
+          isLoading: _isSubmitting,
+          onPressed: _submit,
+        ),
+      ],
+    );
   }
 }

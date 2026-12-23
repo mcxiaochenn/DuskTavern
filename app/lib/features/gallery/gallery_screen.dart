@@ -284,6 +284,10 @@ class _GalleryScreenState extends ConsumerState<GalleryScreen> {
                     : IconButton(
                       key: const Key('gallery_search_clear'),
                       tooltip: '清空搜索',
+                      constraints: const BoxConstraints(
+                        minWidth: DuskSpacing.minTouchTarget,
+                        minHeight: DuskSpacing.minTouchTarget,
+                      ),
                       onPressed: () {
                         _searchController.clear();
                         notifier.setQuery('');
@@ -313,7 +317,7 @@ class _GalleryScreenState extends ConsumerState<GalleryScreen> {
         if (tags.isNotEmpty) ...<Widget>[
           const SizedBox(height: DuskSpacing.space3),
           SizedBox(
-            height: 36,
+            height: DuskSpacing.minTouchTarget,
             child: ListView(
               scrollDirection: Axis.horizontal,
               children: <Widget>[
@@ -612,17 +616,23 @@ class _TagChip extends StatelessWidget {
       child: InkWell(
         customBorder: DuskRadius.pillShape(),
         onTap: onTap,
-        child: Padding(
-          padding: const EdgeInsets.symmetric(
-            horizontal: DuskSpacing.space3,
-            vertical: DuskSpacing.space2,
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(
+            minHeight: DuskSpacing.minTouchTarget,
+            minWidth: DuskSpacing.minTouchTarget,
           ),
-          child: Center(
-            child: Text(
-              label,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: DuskTypography.caption(fg),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(
+              horizontal: DuskSpacing.space4,
+              vertical: DuskSpacing.space2,
+            ),
+            child: Center(
+              child: Text(
+                label,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: DuskTypography.caption(fg),
+              ),
             ),
           ),
         ),
@@ -800,11 +810,22 @@ class CharacterAvatarView extends ConsumerWidget {
 
     final bytesAsync = ref.watch(blobBytesProvider(blob));
     return switch (bytesAsync) {
-      AsyncData(:final value) when value.isNotEmpty => Image.memory(
-        value,
-        fit: BoxFit.cover,
-        gaplessPlayback: true,
-        errorBuilder: (_, _, _) => _AvatarMonogram(name: name, colors: colors),
+      AsyncData(:final value) when value.isNotEmpty => LayoutBuilder(
+        builder: (context, constraints) {
+          final dpr = MediaQuery.devicePixelRatioOf(context);
+          final targetWidth =
+              constraints.hasBoundedWidth && constraints.maxWidth > 0
+                  ? (constraints.maxWidth * dpr).round().clamp(64, 1024)
+                  : 512;
+          return Image.memory(
+            value,
+            fit: BoxFit.cover,
+            cacheWidth: targetWidth,
+            gaplessPlayback: true,
+            errorBuilder:
+                (_, _, _) => _AvatarMonogram(name: name, colors: colors),
+          );
+        },
       ),
       _ => _AvatarMonogram(name: name, colors: colors),
     };

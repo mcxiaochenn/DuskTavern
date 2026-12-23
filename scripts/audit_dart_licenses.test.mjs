@@ -255,6 +255,21 @@ test('allows explicitly reviewed lowercase handle fzyzcjy in MIT LICENSE', () =>
   assert.deepEqual(res.licenses, ['MIT']);
 });
 
+test('allows SPDX-equivalent NON INFRINGEMENT and NON-INFRINGEMENT spellings in MIT LICENSE', () => {
+  const spacedMit = MIT_TEXT.replace(
+    'Copyright (c) 2025 DuskTavern Contributors',
+    'Copyright (c) 2018 Miguel Ruivo',
+  ).replace('NONINFRINGEMENT', 'NON INFRINGEMENT');
+  const spacedRes = classifyLicenseFile(spacedMit, 'LICENSE');
+  assert.equal(spacedRes.ok, true, spacedRes.reason);
+  assert.deepEqual(spacedRes.licenses, ['MIT']);
+
+  const hyphenMit = MIT_TEXT.replace('NONINFRINGEMENT', 'NON-INFRINGEMENT');
+  const hyphenRes = classifyLicenseFile(hyphenMit, 'LICENSE');
+  assert.equal(hyphenRes.ok, true, hyphenRes.reason);
+  assert.deepEqual(hyphenRes.licenses, ['MIT']);
+});
+
 test('rejects forbidden, restricted, and unknown licenses', () => {
   assert.equal(classifyLicenseFile('GNU General Public License Version 3').ok, false);
   assert.equal(classifyLicenseFile('GNU Affero General Public License Version 3').ok, false);

@@ -28,6 +28,10 @@ abstract class CharacterFileTransfer {
   });
 }
 
+/// Maximum single import file size read into memory before handing off to Rust
+/// (matches Rust `.charx` total archive safety budget of 128 MiB).
+const int kMaxImportFileBytes = 128 * 1024 * 1024;
+
 /// Production [CharacterFileTransfer] powered by `file_picker`.
 ///
 /// Uses `withData: false` and reads file bytes asynchronously from the picked
@@ -55,12 +59,20 @@ class FilePickerCharacterTransfer implements CharacterFileTransfer {
     final path = picked.path;
     Uint8List? bytes;
     if (path != null && path.isNotEmpty) {
-      bytes = await File(path).readAsBytes();
+      final file = File(path);
+      final fileLength = await file.length();
+      if (fileLength > kMaxImportFileBytes) {
+        throw const FormatException('所选文件超过 128 MiB 体积上限，无法作为角色卡导入');
+      }
+      bytes = await file.readAsBytes();
     } else if (picked.bytes != null) {
+      if (picked.bytes!.length > kMaxImportFileBytes) {
+        throw const FormatException('所选文件超过 128 MiB 体积上限，无法作为角色卡导入');
+      }
       bytes = picked.bytes;
     }
     if (bytes == null) {
-      return null;
+      throw StateError('无法读取所选文件内容，请确认文件可读后重试');
     }
     final filename = picked.name.trim().isEmpty ? 'character.png' : picked.name;
     return PickedCharacterFile(filename: filename, bytes: bytes);
@@ -87,13 +99,10 @@ class FilePickerCharacterTransfer implements CharacterFileTransfer {
     }
     // On desktop platforms `file_picker.saveFile` returns the chosen path
     // without writing bytes automatically; mobile writes bytes via SAF.
+    // Respect the exact path confirmed by the OS save dialog without mutating
+    // its filename (which could bypass OS overwrite prompts).
     if (!kIsWeb && !Platform.isAndroid && !Platform.isIOS) {
-      final finalPath =
-          outputPath.toLowerCase().endsWith('.png')
-              ? outputPath
-              : '$outputPath.png';
-      await File(finalPath).writeAsBytes(pngBytes, flush: true);
-      return finalPath;
+      await File(outputPath).writeAsBytes(pngBytes, flush: true);
     }
     return outputPath;
   }
@@ -453,7 +462,8 @@ class BlobBytesNotifier extends AsyncNotifier<Uint8List> {
 }
 
 /// Family provider loading verified immutable blob bytes by relative vault path.
-final blobBytesProvider =
-    AsyncNotifierProvider.family<BlobBytesNotifier, Uint8List, String>(
-      BlobBytesNotifier.new,
-    );
+///
+/// Auto-disposes when no avatar widget watches [relPath] to prevent unbounded
+/// Dart heap growth in large character libraries.
+final blobBytesProvider = AsyncNotifierProvider.autoDispose
+    .family<BlobBytesNotifier, Uint8List, String>(BlobBytesNotifier.new);

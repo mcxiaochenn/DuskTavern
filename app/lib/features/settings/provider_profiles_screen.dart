@@ -37,9 +37,17 @@ class ProviderProfilesScreen extends ConsumerStatefulWidget {
 class _ProviderProfilesScreenState
     extends ConsumerState<ProviderProfilesScreen> {
   Future<void> _openProfileEditor({ProviderProfile? existing}) async {
+    final currentList = switch (ref.read(providerProfilesProvider)) {
+      AsyncData(:final value) => value,
+      _ => const <ProviderProfile>[],
+    };
     final result = await showDialog<_ProviderEditorResult>(
       context: context,
-      builder: (dialogContext) => _ProviderProfileDialog(initial: existing),
+      builder:
+          (dialogContext) => _ProviderProfileDialog(
+            initial: existing,
+            defaultWhenNew: currentList.isEmpty,
+          ),
     );
     if (result == null || !mounted) {
       return;
@@ -107,6 +115,7 @@ class _ProviderProfilesScreenState
               onPressed: () => Navigator.of(dialogContext).pop(false),
             ),
             DuskPillButton(
+              key: const Key('provider_delete_confirm_button'),
               label: '删除',
               variant: DuskPillButtonVariant.danger,
               onPressed: () => Navigator.of(dialogContext).pop(true),
@@ -245,9 +254,28 @@ class _ProviderProfilesScreenState
         SquircleCard(
           borderRadius: DuskRadius.lg,
           padding: const EdgeInsets.all(DuskSpacing.space5),
-          child: Text(
-            '加载端点配置失败：${profilesAsync.error}',
-            style: DuskTypography.mono(colors.semanticDanger),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: <Widget>[
+              Text(
+                '加载端点配置失败',
+                style: DuskTypography.title(colors.semanticDanger),
+              ),
+              const SizedBox(height: DuskSpacing.space2),
+              Text(
+                '${profilesAsync.error}',
+                style: DuskTypography.mono(colors.textSecondary),
+              ),
+              const SizedBox(height: DuskSpacing.space4),
+              DuskPillButton(
+                key: const Key('provider_retry_button'),
+                label: '重试',
+                icon: Icons.refresh,
+                variant: DuskPillButtonVariant.secondary,
+                onPressed:
+                    () => ref.read(providerProfilesProvider.notifier).refresh(),
+              ),
+            ],
           ),
         ),
       ];
@@ -407,9 +435,10 @@ class _BadgePill extends StatelessWidget {
 }
 
 class _ProviderProfileDialog extends StatefulWidget {
-  const _ProviderProfileDialog({this.initial});
+  const _ProviderProfileDialog({this.initial, required this.defaultWhenNew});
 
   final ProviderProfile? initial;
+  final bool defaultWhenNew;
 
   @override
   State<_ProviderProfileDialog> createState() => _ProviderProfileDialogState();
@@ -440,7 +469,7 @@ class _ProviderProfileDialogState extends State<_ProviderProfileDialog> {
       text: p?.defaultModelId ?? ProviderProfile.defaultModelHintFor(_kind),
     );
     _apiKeyController = TextEditingController();
-    _isDefault = p?.isDefault ?? (p == null);
+    _isDefault = p?.isDefault ?? widget.defaultWhenNew;
   }
 
   @override
@@ -506,6 +535,35 @@ class _ProviderProfileDialogState extends State<_ProviderProfileDialog> {
     );
   }
 
+  InputDecoration _inputDecoration(
+    DuskThemeColors colors,
+    String label, {
+    String? hintText,
+    Widget? suffixIcon,
+  }) {
+    return InputDecoration(
+      labelText: label,
+      labelStyle: DuskTypography.caption(colors.textSecondary),
+      hintText: hintText,
+      hintStyle: DuskTypography.bodyCompact(colors.textMuted),
+      suffixIcon: suffixIcon,
+      filled: true,
+      fillColor: colors.surfaceElevated2,
+      border: OutlineInputBorder(
+        borderRadius: BorderRadius.circular(DuskRadius.sm),
+        borderSide: BorderSide(color: colors.borderSubtle),
+      ),
+      enabledBorder: OutlineInputBorder(
+        borderRadius: BorderRadius.circular(DuskRadius.sm),
+        borderSide: BorderSide(color: colors.borderSubtle),
+      ),
+      focusedBorder: OutlineInputBorder(
+        borderRadius: BorderRadius.circular(DuskRadius.sm),
+        borderSide: BorderSide(color: colors.brandPrimary, width: 1.5),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final colors = DuskThemeColors.of(context);
@@ -533,11 +591,10 @@ class _ProviderProfileDialogState extends State<_ProviderProfileDialog> {
                 controller: _nameController,
                 autofocus: true,
                 style: DuskTypography.bodyCompact(colors.textPrimary),
-                decoration: InputDecoration(
-                  labelText: '配置名称',
+                decoration: _inputDecoration(
+                  colors,
+                  '配置名称',
                   hintText: '例如：DeepSeek / Claude / 本地 Ollama',
-                  filled: true,
-                  fillColor: colors.surfaceElevated2,
                 ),
               ),
               const SizedBox(height: DuskSpacing.space3),
@@ -545,11 +602,7 @@ class _ProviderProfileDialogState extends State<_ProviderProfileDialog> {
                 key: const Key('provider_kind_dropdown'),
                 value: _kind,
                 dropdownColor: colors.surfaceElevated2,
-                decoration: InputDecoration(
-                  labelText: '接口协议',
-                  filled: true,
-                  fillColor: colors.surfaceElevated2,
-                ),
+                decoration: _inputDecoration(colors, '接口协议'),
                 items: <DropdownMenuItem<LlmProviderKindDto>>[
                   for (final kind in LlmProviderKindDto.values)
                     DropdownMenuItem<LlmProviderKindDto>(
@@ -570,23 +623,19 @@ class _ProviderProfileDialogState extends State<_ProviderProfileDialog> {
               TextField(
                 key: const Key('provider_baseurl_field'),
                 controller: _baseUrlController,
+                autocorrect: false,
+                enableSuggestions: false,
                 style: DuskTypography.mono(colors.textPrimary),
-                decoration: InputDecoration(
-                  labelText: 'Base URL',
-                  filled: true,
-                  fillColor: colors.surfaceElevated2,
-                ),
+                decoration: _inputDecoration(colors, 'Base URL'),
               ),
               const SizedBox(height: DuskSpacing.space3),
               TextField(
                 key: const Key('provider_model_field'),
                 controller: _modelController,
+                autocorrect: false,
+                enableSuggestions: false,
                 style: DuskTypography.mono(colors.textPrimary),
-                decoration: InputDecoration(
-                  labelText: '默认模型 ID',
-                  filled: true,
-                  fillColor: colors.surfaceElevated2,
-                ),
+                decoration: _inputDecoration(colors, '默认模型 ID'),
               ),
               const SizedBox(height: DuskSpacing.space3),
               TextField(
@@ -594,14 +643,19 @@ class _ProviderProfileDialogState extends State<_ProviderProfileDialog> {
                 controller: _apiKeyController,
                 enabled: !_clearApiKey,
                 obscureText: _obscureApiKey,
+                autocorrect: false,
+                enableSuggestions: false,
                 style: DuskTypography.mono(colors.textPrimary),
-                decoration: InputDecoration(
-                  labelText: 'API Key（仅写入本机安全存储）',
+                decoration: _inputDecoration(
+                  colors,
+                  'API Key（仅写入本机安全存储）',
                   hintText: editingExistingKey ? '留空将保持已保存密钥不变' : 'sk-...',
-                  filled: true,
-                  fillColor: colors.surfaceElevated2,
                   suffixIcon: IconButton(
                     tooltip: _obscureApiKey ? '显示密钥' : '隐藏密钥',
+                    constraints: const BoxConstraints(
+                      minWidth: DuskSpacing.minTouchTarget,
+                      minHeight: DuskSpacing.minTouchTarget,
+                    ),
                     onPressed:
                         () => setState(() => _obscureApiKey = !_obscureApiKey),
                     icon: Icon(
@@ -628,6 +682,7 @@ class _ProviderProfileDialogState extends State<_ProviderProfileDialog> {
               ],
               const SizedBox(height: DuskSpacing.space1),
               SwitchListTile(
+                key: const Key('provider_default_switch'),
                 contentPadding: EdgeInsets.zero,
                 value: _isDefault,
                 onChanged: (v) => setState(() => _isDefault = v),
@@ -640,6 +695,7 @@ class _ProviderProfileDialogState extends State<_ProviderProfileDialog> {
                 const SizedBox(height: DuskSpacing.space2),
                 Text(
                   _errorText!,
+                  key: const Key('provider_validation_error'),
                   style: DuskTypography.caption(colors.semanticDanger),
                 ),
               ],
