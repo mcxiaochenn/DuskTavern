@@ -635,7 +635,11 @@ void main() {
           'Guest 5',
         );
         await tester.pumpAndSettle();
-        expect(find.text('Guest 5'), findsOneWidget);
+        expect(
+          find.byKey(const Key('gallery_list_item_char-5')),
+          findsOneWidget,
+        );
+        expect(find.byKey(const Key('gallery_list_item_char-0')), findsNothing);
         expect(find.text('Seraphina'), findsNothing);
       },
     );

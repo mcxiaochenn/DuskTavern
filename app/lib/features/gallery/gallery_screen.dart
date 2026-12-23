@@ -59,6 +59,7 @@ class _GalleryScreenState extends ConsumerState<GalleryScreen> {
       if (!mounted) {
         return;
       }
+      setState(() => _isImporting = false);
       final embeddedNote =
           result.embeddedWorldInfoId != null ? '（已自动提取内嵌世界书）' : '';
       ScaffoldMessenger.of(context).showSnackBar(

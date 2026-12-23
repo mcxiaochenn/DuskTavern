@@ -152,6 +152,7 @@ class _CharacterDetailScreenState extends ConsumerState<CharacterDetailScreen> {
       }
 
       if (result.warnings.isNotEmpty) {
+        setState(() => _isExporting = false);
         final proceed = await _showExportWarningsDialog(
           result.warnings,
           wroteV2Backfill: result.wroteV2Backfill,
@@ -159,6 +160,7 @@ class _CharacterDetailScreenState extends ConsumerState<CharacterDetailScreen> {
         if (proceed != true || !mounted) {
           return;
         }
+        setState(() => _isExporting = true);
       }
 
       final sanitized = detail.name.trim().replaceAll(
