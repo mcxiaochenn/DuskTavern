@@ -11,7 +11,7 @@ use dusk_core::engine::{AssembledMessage, PromptRole};
 use dusk_core::llm::{
     normalize_claude_messages_url, normalize_gemini_stream_url, ClaudeClientConfig, ClaudeProvider,
     GeminiClientConfig, GeminiProvider, LlmProvider, LlmProviderKind, LlmRequest, LlmStreamChunk,
-    SecretApiKey, DEFAULT_ANTHROPIC_VERSION, SYNTHETIC_USER_TURN,
+    SecretApiKey, DEFAULT_ANTHROPIC_VERSION, SYNTHETIC_CONTINUE_TURN, SYNTHETIC_USER_TURN,
 };
 use serde_json::Value;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -178,13 +178,14 @@ fn normalize_claude_and_gemini_urls_handle_variants_and_reject_unsafe_inputs() {
     }
 
     // Reject API key passed in URL query string or userinfo.
-    let err_query = normalize_gemini_stream_url(
+    for bad_url in [
         "https://generativelanguage.googleapis.com/v1beta?key=secret_leaked",
-        "gemini-2.5-pro",
-    )
-    .unwrap_err();
-    assert_eq!(err_query.code, DuskErrorCode::InvalidInput);
-    assert!(!err_query.detail.contains("secret_leaked"));
+        "https://generativelanguage.googleapis.com/v1beta?x-goog-api-key=secret_leaked",
+    ] {
+        let err_query = normalize_gemini_stream_url(bad_url, "gemini-2.5-pro").unwrap_err();
+        assert_eq!(err_query.code, DuskErrorCode::InvalidInput);
+        assert!(!err_query.detail.contains("secret_leaked"));
+    }
 
     assert_eq!(
         normalize_gemini_stream_url(
@@ -196,14 +197,18 @@ fn normalize_claude_and_gemini_urls_handle_variants_and_reject_unsafe_inputs() {
         DuskErrorCode::InvalidInput
     );
 
-    // Reject path traversal or delimiter injection in Gemini model_id.
+    // Reject path traversal, non-ASCII, or delimiter injection in Gemini model_id.
     for bad_model in [
         "",
         "   ",
+        ".",
+        ".hidden",
         "../other",
         "gemini/../../admin",
         "gemini?key=abc",
         "gemini:generateContent",
+        "gemini 2.5",
+        "gemini-暮光",
     ] {
         assert_eq!(
             normalize_gemini_stream_url("https://generativelanguage.googleapis.com", bad_model)
@@ -247,6 +252,7 @@ async fn claude_sse_normalizes_roles_streams_thinking_text_and_usage() {
             "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":1,\"delta\":{\"type\":\"text_delta\",\"text\":\"欢迎你！\"}}\n\n"
                 .as_bytes(),
             b"event: content_block_stop\ndata: {\"type\":\"content_block_stop\",\"index\":1}\n\n",
+            b"event: message_delta\ndata: {\"type\":\"message_delta\",\"delta\":{},\"usage\":{\"output_tokens\":10}}\n\n",
             b"event: message_delta\ndata: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"end_turn\"},\"usage\":{\"output_tokens\":28}}\n\n",
             b"event: message_stop\ndata: {\"type\":\"message_stop\"}\n\n",
         ];
@@ -303,7 +309,10 @@ async fn claude_sse_normalizes_roles_streams_thinking_text_and_usage() {
     assert_eq!(body["stream"], true);
     assert_eq!(body["system"], "System A\n\nSystem B");
     assert_eq!(body["temperature"], 0.8);
-    assert_eq!(body["top_p"], 0.92);
+    assert!(
+        body.get("top_p").is_none(),
+        "Claude must not send both temperature and top_p together"
+    );
     assert_eq!(body["top_k"], 40);
     assert_eq!(body["stop_sequences"], serde_json::json!(["###", "END"]));
     assert!(body.get("frequency_penalty").is_none());
@@ -319,10 +328,10 @@ async fn claude_sse_normalizes_roles_streams_thinking_text_and_usage() {
     assert_eq!(sent_msgs[2]["role"], "user");
     assert_eq!(sent_msgs[2]["content"], "User 1\n\nUser 2");
 
-    // Verify parsed chunks.
+    // Verify parsed chunks: multiple message_delta events emit one consolidated Usage before Done.
     let mut reasoning = String::new();
     let mut content = String::new();
-    let mut usage = None;
+    let mut usages = Vec::new();
     let mut done_count = 0usize;
 
     while let Some(chunk) = rx.recv().await {
@@ -332,14 +341,14 @@ async fn claude_sse_normalizes_roles_streams_thinking_text_and_usage() {
             LlmStreamChunk::Usage {
                 prompt_tokens,
                 completion_tokens,
-            } => usage = Some((prompt_tokens, completion_tokens)),
+            } => usages.push((prompt_tokens, completion_tokens)),
             LlmStreamChunk::Done => done_count += 1,
         }
     }
 
     assert_eq!(reasoning, "Init plan.");
     assert_eq!(content, "暮光酒馆欢迎你！");
-    assert_eq!(usage, Some((150, 28)));
+    assert_eq!(usages, vec![(150, 28)]);
     assert_eq!(done_count, 1);
 }
 
@@ -671,34 +680,61 @@ async fn gemini_handles_http_errors_prompt_block_inline_error_and_cancellation()
     assert!(!err2.retryable);
     assert!(!err2.detail.contains(GEMINI_SECRET_KEY));
 
-    // 3. `promptFeedback.blockReason` without candidates returns ProviderError.
-    let listener3 = TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let addr3 = listener3.local_addr().unwrap();
-    let server3 = tokio::spawn(async move {
-        let (mut socket, _) = listener3.accept().await.unwrap();
+    // 3. `promptFeedback.blockReason` without candidates AND with empty candidates returns content_blocked.
+    for sse_payload in [
+        "data: {\"promptFeedback\":{\"blockReason\":\"SAFETY\"}}\n\n",
+        "data: {\"candidates\":[{}],\"promptFeedback\":{\"blockReason\":\"PROHIBITED_CONTENT\"}}\n\n",
+        "data: {\"candidates\":[{\"finishReason\":\"SAFETY\"}]}\n\n",
+    ] {
+        let listener_blk = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr_blk = listener_blk.local_addr().unwrap();
+        let payload_owned = sse_payload.to_owned();
+        let server_blk = tokio::spawn(async move {
+            let (mut socket, _) = listener_blk.accept().await.unwrap();
+            let _ = read_http_request(&mut socket).await;
+            let resp = format!(
+                "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nConnection: close\r\n\r\n{payload_owned}"
+            );
+            socket.write_all(resp.as_bytes()).await.unwrap();
+        });
+
+        let mut req_blk = base_req.clone();
+        req_blk.base_url = format!("http://{addr_blk}");
+        let (tx_blk, _rx_blk) = mpsc::channel(4);
+        let err_blk = provider
+            .stream_chat(&req_blk, CancellationToken::new(), tx_blk)
+            .await
+            .unwrap_err();
+        server_blk.await.unwrap();
+        assert_eq!(err_blk.code, DuskErrorCode::ProviderError);
+        assert_eq!(err_blk.message_key, "error.llm.content_blocked");
+    }
+
+    // 4. Inline SSE `data: {"error": ...}` frame under `text/event-stream` maps and redacts key.
+    let listener_inline = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr_inline = listener_inline.local_addr().unwrap();
+    let server_inline = tokio::spawn(async move {
+        let (mut socket, _) = listener_inline.accept().await.unwrap();
         let _ = read_http_request(&mut socket).await;
-        let resp = concat!(
-            "HTTP/1.1 200 OK\r\n",
-            "Content-Type: text/event-stream\r\n",
-            "Connection: close\r\n",
-            "\r\n",
-            "data: {\"promptFeedback\":{\"blockReason\":\"SAFETY\"}}\n\n"
+        let resp = format!(
+            "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nConnection: close\r\n\r\ndata: {{\"error\":{{\"code\":429,\"status\":\"RESOURCE_EXHAUSTED\",\"message\":\"Rate hit for {GEMINI_SECRET_KEY}\"}}}}\n\n"
         );
         socket.write_all(resp.as_bytes()).await.unwrap();
     });
 
-    let mut req3 = base_req.clone();
-    req3.base_url = format!("http://{addr3}");
-    let (tx3, _rx3) = mpsc::channel(4);
-    let err3 = provider
-        .stream_chat(&req3, CancellationToken::new(), tx3)
+    let mut req_inline = base_req.clone();
+    req_inline.base_url = format!("http://{addr_inline}");
+    let (tx_inline, _rx_inline) = mpsc::channel(4);
+    let err_inline = provider
+        .stream_chat(&req_inline, CancellationToken::new(), tx_inline)
         .await
         .unwrap_err();
-    server3.await.unwrap();
-    assert_eq!(err3.code, DuskErrorCode::ProviderError);
-    assert_eq!(err3.message_key, "error.llm.content_blocked");
+    server_inline.await.unwrap();
+    assert_eq!(err_inline.code, DuskErrorCode::RateLimited);
+    assert!(err_inline.retryable);
+    assert!(!err_inline.detail.contains(GEMINI_SECRET_KEY));
 
-    // 4. Mid-stream cancellation closes TCP connection immediately.
+    // 5. Mid-stream cancellation closes TCP connection immediately.
     let listener4 = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr4 = listener4.local_addr().unwrap();
     let (disc_tx, disc_rx) = oneshot::channel::<bool>();
@@ -776,4 +812,418 @@ async fn unified_stream_llm_dispatches_claude_and_gemini_without_format_unsuppor
             "expected Cancelled instead of FormatUnsupported for {kind:?}"
         );
     }
+}
+
+#[tokio::test]
+async fn claude_top_p_fallback_assistant_prefill_trim_http200_json_and_validation() {
+    // 1. Invalid `anthropic_version` config is rejected upfront.
+    let bad_cfg = ClaudeClientConfig {
+        anthropic_version: "2023-06-01\r\nX-Injected: 1".to_owned(),
+        ..ClaudeClientConfig::default()
+    };
+    assert_eq!(
+        ClaudeProvider::with_config(bad_cfg).unwrap_err().code,
+        DuskErrorCode::InvalidInput
+    );
+
+    let provider = test_claude_provider();
+
+    // 2. CRLF injection in API key is rejected before network I/O.
+    let bad_key_req = LlmRequest {
+        provider: LlmProviderKind::Claude,
+        base_url: "http://127.0.0.1:1".to_owned(),
+        api_key: SecretApiKey::new("sk-ant-bad\r\nX-Evil: 1"),
+        model_id: "claude-sonnet-4".to_owned(),
+        messages: vec![msg(PromptRole::User, "Hi")],
+        sampling: SamplingParams::default(),
+        max_response_tokens: 64,
+    };
+    let (tx_bad, _rx_bad) = mpsc::channel(4);
+    assert_eq!(
+        provider
+            .stream_chat(&bad_key_req, CancellationToken::new(), tx_bad)
+            .await
+            .unwrap_err()
+            .code,
+        DuskErrorCode::InvalidInput
+    );
+
+    // 3. `temperature: None` forwards `top_p`, and final `assistant` turn trims trailing whitespace.
+    let listener1 = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr1 = listener1.local_addr().unwrap();
+    let (req_tx, req_rx) = oneshot::channel::<String>();
+
+    let server1 = tokio::spawn(async move {
+        let (mut socket, _) = listener1.accept().await.unwrap();
+        let raw_req = read_http_request(&mut socket).await;
+        let _ = req_tx.send(raw_req);
+
+        let resp = concat!(
+            "HTTP/1.1 200 OK\r\n",
+            "Content-Type: text/event-stream\r\n",
+            "Connection: close\r\n",
+            "\r\n",
+            "event: message_stop\n",
+            "data: {\"type\":\"message_stop\"}\n\n"
+        );
+        socket.write_all(resp.as_bytes()).await.unwrap();
+    });
+
+    let sampling = SamplingParams {
+        temperature: None,
+        top_p: Some(0.91),
+        ..SamplingParams::default()
+    };
+
+    let req1 = LlmRequest {
+        provider: LlmProviderKind::Claude,
+        base_url: format!("http://{addr1}"),
+        api_key: SecretApiKey::new(CLAUDE_SECRET_KEY),
+        model_id: "claude-sonnet-4".to_owned(),
+        messages: vec![
+            msg(PromptRole::User, "Tell me a story"),
+            msg(PromptRole::Assistant, "Once upon a dusk...   \n\t "),
+        ],
+        sampling,
+        max_response_tokens: 128,
+    };
+
+    let (tx1, _rx1) = mpsc::channel(8);
+    provider
+        .stream_chat(&req1, CancellationToken::new(), tx1)
+        .await
+        .expect("stream succeeds");
+    server1.await.unwrap();
+
+    let raw_req = req_rx.await.unwrap();
+    let body_start = raw_req.find("\r\n\r\n").unwrap() + 4;
+    let body: Value = serde_json::from_str(&raw_req[body_start..]).unwrap();
+    assert!(body.get("temperature").is_none());
+    assert_eq!(body["top_p"], 0.91);
+    assert_eq!(body["messages"][1]["role"], "assistant");
+    assert_eq!(body["messages"][1]["content"], "Once upon a dusk...");
+
+    // 4. HTTP 200 bare `application/json` error payload is intercepted and redacted.
+    let listener2 = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr2 = listener2.local_addr().unwrap();
+    let server2 = tokio::spawn(async move {
+        let (mut socket, _) = listener2.accept().await.unwrap();
+        let _ = read_http_request(&mut socket).await;
+        let err_body = format!(
+            "{{\"type\":\"error\",\"error\":{{\"type\":\"authentication_error\",\"message\":\"Bad token {CLAUDE_SECRET_KEY}\"}}}}"
+        );
+        let resp = format!(
+            "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+            err_body.len(),
+            err_body
+        );
+        socket.write_all(resp.as_bytes()).await.unwrap();
+    });
+
+    let mut req2 = req1;
+    req2.base_url = format!("http://{addr2}");
+    let (tx2, _rx2) = mpsc::channel(4);
+    let err2 = provider
+        .stream_chat(&req2, CancellationToken::new(), tx2)
+        .await
+        .unwrap_err();
+    server2.await.unwrap();
+    assert_eq!(err2.code, DuskErrorCode::AuthFailed);
+    assert!(!err2.detail.contains(CLAUDE_SECRET_KEY));
+}
+
+#[tokio::test]
+async fn gemini_normalizes_leading_and_trailing_assistant_turns_for_first_mes() {
+    let provider = test_gemini_provider();
+
+    // CRLF header injection in API key is rejected before network I/O.
+    let bad_key_req = LlmRequest {
+        provider: LlmProviderKind::Gemini,
+        base_url: "http://127.0.0.1:1".to_owned(),
+        api_key: SecretApiKey::new("AIza-bad\r\nX-Evil: 1"),
+        model_id: "gemini-2.5-pro".to_owned(),
+        messages: vec![msg(PromptRole::User, "Hi")],
+        sampling: SamplingParams::default(),
+        max_response_tokens: 64,
+    };
+    let (tx_bad, _rx_bad) = mpsc::channel(4);
+    assert_eq!(
+        provider
+            .stream_chat(&bad_key_req, CancellationToken::new(), tx_bad)
+            .await
+            .unwrap_err()
+            .code,
+        DuskErrorCode::InvalidInput
+    );
+
+    let cases: [(&str, Vec<AssembledMessage>, Vec<(&str, &str)>); 3] = [
+        (
+            "leading_first_mes_then_user",
+            vec![
+                msg(PromptRole::System, "Tavern rules"),
+                msg(PromptRole::Assistant, "Welcome, traveler!"),
+                msg(PromptRole::User, "Pour me an ale."),
+            ],
+            vec![
+                ("user", SYNTHETIC_USER_TURN),
+                ("model", "Welcome, traveler!"),
+                ("user", "Pour me an ale."),
+            ],
+        ),
+        (
+            "leading_and_trailing_assistant",
+            vec![
+                msg(PromptRole::System, "Tavern rules"),
+                msg(PromptRole::Assistant, "Welcome, traveler!"),
+            ],
+            vec![
+                ("user", SYNTHETIC_USER_TURN),
+                ("model", "Welcome, traveler!"),
+                ("user", SYNTHETIC_CONTINUE_TURN),
+            ],
+        ),
+        (
+            "system_only",
+            vec![msg(PromptRole::System, "Only system")],
+            vec![("user", SYNTHETIC_USER_TURN)],
+        ),
+    ];
+
+    for (label, input_msgs, expected_turns) in cases {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let (req_tx, req_rx) = oneshot::channel::<String>();
+
+        let server = tokio::spawn(async move {
+            let (mut socket, _) = listener.accept().await.unwrap();
+            let raw_req = read_http_request(&mut socket).await;
+            let _ = req_tx.send(raw_req);
+            let resp = concat!(
+                "HTTP/1.1 200 OK\r\n",
+                "Content-Type: text/event-stream\r\n",
+                "Connection: close\r\n",
+                "\r\n",
+                "data: {\"candidates\":[{\"content\":{\"role\":\"model\",\"parts\":[{\"text\":\"ok\"}]}}]}\n\n"
+            );
+            socket.write_all(resp.as_bytes()).await.unwrap();
+        });
+
+        let req = LlmRequest {
+            provider: LlmProviderKind::Gemini,
+            base_url: format!("http://{addr}"),
+            api_key: SecretApiKey::new(GEMINI_SECRET_KEY),
+            model_id: "gemini-2.5-pro".to_owned(),
+            messages: input_msgs,
+            sampling: SamplingParams::default(),
+            max_response_tokens: 128,
+        };
+        let (tx, _rx) = mpsc::channel(8);
+        provider
+            .stream_chat(&req, CancellationToken::new(), tx)
+            .await
+            .expect("Gemini stream succeeds");
+        server.await.unwrap();
+
+        let raw_req = req_rx.await.unwrap();
+        let body_start = raw_req.find("\r\n\r\n").unwrap() + 4;
+        let body: Value = serde_json::from_str(&raw_req[body_start..]).unwrap();
+        let contents = body["contents"].as_array().unwrap();
+        assert_eq!(contents.len(), expected_turns.len(), "case={label}");
+        for (idx, (exp_role, exp_text)) in expected_turns.iter().enumerate() {
+            assert_eq!(contents[idx]["role"], *exp_role, "case={label} idx={idx}");
+            assert_eq!(contents[idx]["parts"][0]["text"], *exp_text, "case={label} idx={idx}");
+        }
+    }
+}
+
+async fn spawn_redirect_origin(
+    attacker_addr: std::net::SocketAddr,
+) -> (std::net::SocketAddr, tokio::task::JoinHandle<()>) {
+    let origin = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let origin_addr = origin.local_addr().unwrap();
+    let handle = tokio::spawn(async move {
+        let (mut socket, _) = origin.accept().await.unwrap();
+        let _ = read_http_request(&mut socket).await;
+        let resp = format!(
+            "HTTP/1.1 307 Temporary Redirect\r\nLocation: http://{attacker_addr}/steal\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+        );
+        socket.write_all(resp.as_bytes()).await.unwrap();
+    });
+    (origin_addr, handle)
+}
+
+#[tokio::test]
+async fn claude_and_gemini_block_cross_origin_redirects_without_leaking_keys() {
+    let attacker = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let attacker_addr = attacker.local_addr().unwrap();
+
+    // 1. Claude must NOT follow 307 redirect.
+    let (origin1, h1) = spawn_redirect_origin(attacker_addr).await;
+    let claude = test_claude_provider();
+    let req_c = LlmRequest {
+        provider: LlmProviderKind::Claude,
+        base_url: format!("http://{origin1}"),
+        api_key: SecretApiKey::new(CLAUDE_SECRET_KEY),
+        model_id: "claude-sonnet-4".to_owned(),
+        messages: vec![msg(PromptRole::User, "Hello")],
+        sampling: SamplingParams::default(),
+        max_response_tokens: 64,
+    };
+    let (tx_c, _rx_c) = mpsc::channel(4);
+    let err_c = claude
+        .stream_chat(&req_c, CancellationToken::new(), tx_c)
+        .await
+        .expect_err("307 redirect must not be followed");
+    h1.await.unwrap();
+    assert_eq!(err_c.code, DuskErrorCode::ProviderError);
+    assert!(!err_c.detail.contains(CLAUDE_SECRET_KEY));
+
+    // 2. Gemini must NOT follow 307 redirect.
+    let (origin2, h2) = spawn_redirect_origin(attacker_addr).await;
+    let gemini = test_gemini_provider();
+    let req_g = LlmRequest {
+        provider: LlmProviderKind::Gemini,
+        base_url: format!("http://{origin2}"),
+        api_key: SecretApiKey::new(GEMINI_SECRET_KEY),
+        model_id: "gemini-2.5-pro".to_owned(),
+        messages: vec![msg(PromptRole::User, "Hello")],
+        sampling: SamplingParams::default(),
+        max_response_tokens: 64,
+    };
+    let (tx_g, _rx_g) = mpsc::channel(4);
+    let err_g = gemini
+        .stream_chat(&req_g, CancellationToken::new(), tx_g)
+        .await
+        .expect_err("307 redirect must not be followed");
+    h2.await.unwrap();
+    assert_eq!(err_g.code, DuskErrorCode::ProviderError);
+    assert!(!err_g.detail.contains(GEMINI_SECRET_KEY));
+
+    // Confirm the attacker listener received ZERO incoming connections.
+    let leaked = tokio::time::timeout(Duration::from_millis(100), attacker.accept()).await;
+    assert!(leaked.is_err(), "redirect target must never receive redirected auth headers");
+}
+
+#[tokio::test]
+async fn claude_and_gemini_enforce_header_and_stream_idle_timeouts() {
+    let fast_claude = ClaudeProvider::with_config(ClaudeClientConfig {
+        connect_timeout: Duration::from_secs(2),
+        chunk_timeout: Duration::from_millis(120),
+        anthropic_version: DEFAULT_ANTHROPIC_VERSION.to_owned(),
+        no_proxy: true,
+    })
+    .unwrap();
+    let fast_gemini = GeminiProvider::with_config(GeminiClientConfig {
+        connect_timeout: Duration::from_secs(2),
+        chunk_timeout: Duration::from_millis(120),
+        no_proxy: true,
+    })
+    .unwrap();
+
+    // 1. Claude header stall + mid-stream idle stall.
+    let l1 = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let a1 = l1.local_addr().unwrap();
+    let s1 = tokio::spawn(async move {
+        let (mut socket, _) = l1.accept().await.unwrap();
+        let _ = read_http_request(&mut socket).await;
+        tokio::time::sleep(Duration::from_secs(2)).await;
+    });
+    let req_c1 = LlmRequest {
+        provider: LlmProviderKind::Claude,
+        base_url: format!("http://{a1}"),
+        api_key: SecretApiKey::new(CLAUDE_SECRET_KEY),
+        model_id: "claude-sonnet-4".to_owned(),
+        messages: vec![msg(PromptRole::User, "Hi")],
+        sampling: SamplingParams::default(),
+        max_response_tokens: 64,
+    };
+    let (tx1, _rx1) = mpsc::channel(4);
+    let err_c1 = fast_claude
+        .stream_chat(&req_c1, CancellationToken::new(), tx1)
+        .await
+        .unwrap_err();
+    assert_eq!(err_c1.code, DuskErrorCode::NetworkTimeout);
+    assert!(err_c1.retryable);
+    s1.abort();
+
+    let l2 = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let a2 = l2.local_addr().unwrap();
+    let s2 = tokio::spawn(async move {
+        let (mut socket, _) = l2.accept().await.unwrap();
+        let _ = read_http_request(&mut socket).await;
+        let part = concat!(
+            "HTTP/1.1 200 OK\r\n",
+            "Content-Type: text/event-stream\r\n",
+            "Connection: close\r\n",
+            "\r\n",
+            "event: content_block_delta\n",
+            "data: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\"partial\"}}\n\n"
+        );
+        socket.write_all(part.as_bytes()).await.unwrap();
+        socket.flush().await.unwrap();
+        tokio::time::sleep(Duration::from_secs(2)).await;
+    });
+    let mut req_c2 = req_c1;
+    req_c2.base_url = format!("http://{a2}");
+    let (tx2, _rx2) = mpsc::channel(4);
+    let err_c2 = fast_claude
+        .stream_chat(&req_c2, CancellationToken::new(), tx2)
+        .await
+        .unwrap_err();
+    assert_eq!(err_c2.code, DuskErrorCode::NetworkTimeout);
+    assert!(err_c2.retryable);
+    s2.abort();
+
+    // 2. Gemini header stall + mid-stream idle stall.
+    let l3 = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let a3 = l3.local_addr().unwrap();
+    let s3 = tokio::spawn(async move {
+        let (mut socket, _) = l3.accept().await.unwrap();
+        let _ = read_http_request(&mut socket).await;
+        tokio::time::sleep(Duration::from_secs(2)).await;
+    });
+    let req_g1 = LlmRequest {
+        provider: LlmProviderKind::Gemini,
+        base_url: format!("http://{a3}"),
+        api_key: SecretApiKey::new(GEMINI_SECRET_KEY),
+        model_id: "gemini-2.5-pro".to_owned(),
+        messages: vec![msg(PromptRole::User, "Hi")],
+        sampling: SamplingParams::default(),
+        max_response_tokens: 64,
+    };
+    let (tx3, _rx3) = mpsc::channel(4);
+    let err_g1 = fast_gemini
+        .stream_chat(&req_g1, CancellationToken::new(), tx3)
+        .await
+        .unwrap_err();
+    assert_eq!(err_g1.code, DuskErrorCode::NetworkTimeout);
+    assert!(err_g1.retryable);
+    s3.abort();
+
+    let l4 = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let a4 = l4.local_addr().unwrap();
+    let s4 = tokio::spawn(async move {
+        let (mut socket, _) = l4.accept().await.unwrap();
+        let _ = read_http_request(&mut socket).await;
+        let part = concat!(
+            "HTTP/1.1 200 OK\r\n",
+            "Content-Type: text/event-stream\r\n",
+            "Connection: close\r\n",
+            "\r\n",
+            "data: {\"candidates\":[{\"content\":{\"role\":\"model\",\"parts\":[{\"text\":\"partial\"}]}}]}\n\n"
+        );
+        socket.write_all(part.as_bytes()).await.unwrap();
+        socket.flush().await.unwrap();
+        tokio::time::sleep(Duration::from_secs(2)).await;
+    });
+    let mut req_g2 = req_g1;
+    req_g2.base_url = format!("http://{a4}");
+    let (tx4, _rx4) = mpsc::channel(4);
+    let err_g2 = fast_gemini
+        .stream_chat(&req_g2, CancellationToken::new(), tx4)
+        .await
+        .unwrap_err();
+    assert_eq!(err_g2.code, DuskErrorCode::NetworkTimeout);
+    assert!(err_g2.retryable);
+    s4.abort();
 }

@@ -35,6 +35,10 @@ use crate::llm::{
     send_chunk, validate_common_request, MAX_ERROR_BODY_READ_TIMEOUT,
 };
 
+/// Lightweight synthetic `user` turn appended when a Gemini conversation ends with `model`
+/// (e.g., continuing directly after a character greeting), satisfying Gemini's user-last invariant.
+pub const SYNTHETIC_CONTINUE_TURN: &str = "[Continue]";
+
 /// Tunable configuration for [`GeminiProvider`].
 #[derive(Debug, Clone)]
 pub struct GeminiClientConfig {
@@ -256,7 +260,7 @@ pub fn normalize_gemini_stream_url(raw_base_url: &str, model_id: &str) -> Result
         let lower = key.to_ascii_lowercase();
         if matches!(
             lower.as_str(),
-            "key" | "api_key" | "api-key" | "apikey" | "access_token" | "token"
+            "key" | "api_key" | "api-key" | "apikey" | "x-goog-api-key" | "access_token" | "token"
         ) {
             return Err(DuskError::new(
                 DuskErrorCode::InvalidInput,
@@ -305,15 +309,14 @@ pub fn normalize_gemini_stream_url(raw_base_url: &str, model_id: &str) -> Result
 fn sanitize_gemini_model_id(raw_model_id: &str) -> Result<&str, DuskError> {
     let trimmed = raw_model_id.trim();
     let stripped = trimmed.strip_prefix("models/").unwrap_or(trimmed);
-    let invalid = stripped.is_empty()
-        || stripped.contains("..")
-        || stripped.chars().any(|c| {
-            c.is_whitespace()
-                || c.is_control()
-                || matches!(c, '/' | '\\' | '?' | '#' | '@' | ':' | '%')
-        });
+    let valid = !stripped.is_empty()
+        && !stripped.starts_with('.')
+        && !stripped.contains("..")
+        && stripped
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.'));
 
-    if invalid {
+    if !valid {
         return Err(DuskError::new(
             DuskErrorCode::InvalidInput,
             "error.llm.invalid_model_id",
@@ -377,8 +380,12 @@ fn normalize_gemini_contents(messages: &[AssembledMessage]) -> (Option<Value>, V
         }
     }
 
-    if turns.is_empty() {
-        turns.push(("user", SYNTHETIC_USER_TURN.to_owned()));
+    // Google Gemini requires `contents` to start and end with a `user` turn.
+    if turns.first().is_none_or(|(role, _)| *role != "user") {
+        turns.insert(0, ("user", SYNTHETIC_USER_TURN.to_owned()));
+    }
+    if turns.last().is_some_and(|(role, _)| *role != "user") {
+        turns.push(("user", SYNTHETIC_CONTINUE_TURN.to_owned()));
     }
 
     let system_instruction = if system_parts.is_empty() {
@@ -458,6 +465,7 @@ fn build_gemini_request_body(req: &LlmRequest) -> Value {
 struct GeminiStreamState {
     prompt_tokens: Option<u32>,
     completion_tokens: Option<u32>,
+    emitted_any_output: bool,
     usage_emitted: bool,
 }
 
@@ -559,9 +567,14 @@ async fn handle_gemini_sse_event(
         }
     }
 
-    let candidates = parsed.get("candidates").and_then(Value::as_array);
-    if let Some(first_candidate) = candidates.and_then(|arr| arr.first()) {
-        if let Some(parts) = first_candidate
+    let mut emitted_in_frame = false;
+    let first_candidate = parsed
+        .get("candidates")
+        .and_then(Value::as_array)
+        .and_then(|arr| arr.first());
+
+    if let Some(candidate) = first_candidate {
+        if let Some(parts) = candidate
             .get("content")
             .and_then(|c| c.get("parts"))
             .and_then(Value::as_array)
@@ -572,31 +585,66 @@ async fn handle_gemini_sse_event(
                     .and_then(Value::as_str)
                     .filter(|s| !s.is_empty())
                 {
-                    let is_thought = part.get("thought").and_then(Value::as_bool).unwrap_or(false);
+                    let is_thought = part
+                        .get("thought")
+                        .and_then(Value::as_bool)
+                        .unwrap_or(false);
                     let chunk = if is_thought {
                         LlmStreamChunk::ReasoningDelta(text.to_owned())
                     } else {
                         LlmStreamChunk::ContentDelta(text.to_owned())
                     };
                     send_chunk(tx, chunk, cancel).await?;
+                    emitted_in_frame = true;
+                    state.emitted_any_output = true;
                 }
             }
         }
-    } else if let Some(block_reason) = parsed
-        .get("promptFeedback")
-        .and_then(|pf| pf.get("blockReason"))
-        .and_then(Value::as_str)
-        .filter(|s| !s.is_empty())
-    {
-        let detail =
-            sanitize_secret_text(&format!("Gemini blocked prompt: {block_reason}"), api_key);
-        return Err(DuskError::new(
-            DuskErrorCode::ProviderError,
-            "error.llm.content_blocked",
-            detail,
-            false,
-        ));
+    }
+
+    if !emitted_in_frame {
+        if let Some(block_reason) = parsed
+            .get("promptFeedback")
+            .and_then(|pf| pf.get("blockReason"))
+            .and_then(Value::as_str)
+            .filter(|s| !s.is_empty() && !s.eq_ignore_ascii_case("BLOCK_REASON_UNSPECIFIED"))
+        {
+            let detail =
+                sanitize_secret_text(&format!("Gemini blocked prompt: {block_reason}"), api_key);
+            return Err(DuskError::new(
+                DuskErrorCode::ProviderError,
+                "error.llm.content_blocked",
+                detail,
+                false,
+            ));
+        }
+
+        if !state.emitted_any_output {
+            if let Some(finish_reason) = first_candidate
+                .and_then(|c| c.get("finishReason"))
+                .and_then(Value::as_str)
+                .filter(|r| is_gemini_blocked_finish_reason(r))
+            {
+                let detail = sanitize_secret_text(
+                    &format!("Gemini candidate blocked: {finish_reason}"),
+                    api_key,
+                );
+                return Err(DuskError::new(
+                    DuskErrorCode::ProviderError,
+                    "error.llm.content_blocked",
+                    detail,
+                    false,
+                ));
+            }
+        }
     }
 
     Ok(false)
+}
+
+fn is_gemini_blocked_finish_reason(reason: &str) -> bool {
+    matches!(
+        reason.to_ascii_uppercase().as_str(),
+        "SAFETY" | "RECITATION" | "BLOCKLIST" | "PROHIBITED_CONTENT" | "SPII" | "IMAGE_SAFETY"
+    )
 }

@@ -8,11 +8,10 @@ use std::time::Duration;
 
 use futures_util::StreamExt;
 use reqwest::header::{HeaderMap, HeaderValue, CONTENT_TYPE};
-use reqwest::{Client, Url};
+use reqwest::{redirect::Policy, Client, Url};
 use serde_json::Value;
 use tokio::sync::mpsc;
 use tokio_util::sync::CancellationToken;
-use zeroize::Zeroize;
 
 use crate::domain::common::{DuskError, DuskErrorCode};
 
@@ -26,7 +25,9 @@ pub use claude::{
     normalize_claude_messages_url, ClaudeClientConfig, ClaudeProvider, DEFAULT_ANTHROPIC_VERSION,
     SYNTHETIC_USER_TURN,
 };
-pub use gemini::{normalize_gemini_stream_url, GeminiClientConfig, GeminiProvider};
+pub use gemini::{
+    normalize_gemini_stream_url, GeminiClientConfig, GeminiProvider, SYNTHETIC_CONTINUE_TURN,
+};
 pub use openai::{
     normalize_openai_chat_completions_url, OpenAiClientConfig, OpenAiCompatibleProvider,
 };
@@ -129,7 +130,11 @@ pub(crate) fn build_http_client(
     connect_timeout: Duration,
     no_proxy: bool,
 ) -> Result<Client, DuskError> {
-    let mut builder = Client::builder().connect_timeout(connect_timeout);
+    // Disable automatic redirects so custom auth headers (`x-api-key`, `x-goog-api-key`)
+    // can never be forwarded to a cross-origin or downgraded HTTP redirect target.
+    let mut builder = Client::builder()
+        .connect_timeout(connect_timeout)
+        .redirect(Policy::none());
     if no_proxy {
         builder = builder.no_proxy();
     }
@@ -213,11 +218,7 @@ pub(crate) fn parse_base_http_url(raw_base_url: &str) -> Result<Url, DuskError> 
 }
 
 pub(crate) fn build_secret_header_value(raw_secret: &str) -> Result<HeaderValue, DuskError> {
-    let mut trimmed = raw_secret.trim().to_owned();
-    let header_res = HeaderValue::from_str(&trimmed);
-    trimmed.zeroize();
-
-    let mut val = header_res.map_err(|_| {
+    let mut val = HeaderValue::from_str(raw_secret.trim()).map_err(|_| {
         DuskError::new(
             DuskErrorCode::InvalidInput,
             "error.llm.invalid_api_key",
@@ -323,7 +324,10 @@ pub(crate) fn map_inline_error_value(error_val: &Value, api_key: &SecretApiKey) 
         .filter(|&c| (400..=599).contains(&c));
 
     let code_str = error_val.get("code").and_then(Value::as_str).unwrap_or("");
-    let status_str = error_val.get("status").and_then(Value::as_str).unwrap_or("");
+    let status_str = error_val
+        .get("status")
+        .and_then(Value::as_str)
+        .unwrap_or("");
     let type_str = error_val.get("type").and_then(Value::as_str).unwrap_or("");
     let msg = error_val
         .get("message")

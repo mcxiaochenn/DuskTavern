@@ -1,8 +1,8 @@
 //! Anthropic Claude Messages API native SSE streaming adapter (`/v1/messages`).
 //!
 //! Aligned with `docs/ST_COMPAT_SPEC.md` §6.2 and `docs/plans/v0.1-mvp-plan.md` Task V1-6:
-//! - Sends `x-api-key` (marked sensitive & zeroized after header construction) and
-//!   `anthropic-version: 2023-06-01`.
+//! - Sends `x-api-key` (marked sensitive, built directly from borrowed secret without extra
+//!   heap copies) and `anthropic-version: 2023-06-01`.
 //! - Consolidates all `System` prompt blocks into the top-level `system` field.
 //! - Merges consecutive same-role messages and guarantees the first non-system turn has
 //!   `role: "user"` (prepending [`SYNTHETIC_USER_TURN`] if the conversation begins with an
@@ -339,6 +339,14 @@ fn normalize_claude_messages(messages: &[AssembledMessage]) -> (Option<String>, 
         turns.insert(0, ("user", SYNTHETIC_USER_TURN.to_owned()));
     }
 
+    // Anthropic rejects a final `assistant` turn (prefill/continuation) ending in whitespace.
+    if let Some((last_role, last_content)) = turns.last_mut() {
+        if *last_role == "assistant" {
+            let trimmed_len = last_content.trim_end().len();
+            last_content.truncate(trimmed_len);
+        }
+    }
+
     let system = if system_parts.is_empty() {
         None
     } else {
@@ -389,10 +397,11 @@ fn build_claude_request_body(req: &LlmRequest) -> Value {
     body.insert("messages".to_owned(), Value::Array(messages));
 
     // Forward only standard Anthropic Messages API sampling parameters.
+    // Modern Claude 4.x models reject requests that specify both `temperature` and `top_p`,
+    // so prefer finite `temperature` and fall back to finite `top_p` only when omitted.
     if let Some(temp) = req.sampling.temperature.filter(|v| v.is_finite()) {
         body.insert("temperature".to_owned(), json!(temp));
-    }
-    if let Some(top_p) = req.sampling.top_p.filter(|v| v.is_finite()) {
+    } else if let Some(top_p) = req.sampling.top_p.filter(|v| v.is_finite()) {
         body.insert("top_p".to_owned(), json!(top_p));
     }
     if let Some(top_k) = req.sampling.top_k.filter(|&v| v > 0) {
@@ -602,16 +611,6 @@ async fn handle_claude_sse_event(
                     .and_then(|v| u32::try_from(v).ok())
                 {
                     state.latest_output_tokens = Some(out);
-                    state.usage_emitted = true;
-                    send_chunk(
-                        tx,
-                        LlmStreamChunk::Usage {
-                            prompt_tokens: state.prompt_tokens.unwrap_or(0),
-                            completion_tokens: out,
-                        },
-                        cancel,
-                    )
-                    .await?;
                 }
             }
         }
