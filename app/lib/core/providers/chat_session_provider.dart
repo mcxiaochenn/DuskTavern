@@ -651,9 +651,7 @@ class ChatSessionNotifier extends AsyncNotifier<ChatSessionState> {
         repoToCancel != null &&
         jobIdToCancel != null &&
         jobIdToCancel.isNotEmpty) {
-      unawaited(
-        repoToCancel.cancelJob(jobIdToCancel).catchError((_) => false),
-      );
+      unawaited(repoToCancel.cancelJob(jobIdToCancel).catchError((_) => false));
     }
 
     final pendingCompleter = _activeCompleter;
