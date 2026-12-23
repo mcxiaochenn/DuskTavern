@@ -536,13 +536,14 @@ async fn openai_handles_eof_without_done_and_inline_error_event() {
 fn think_tag_splitter_cjk_boundaries_and_false_prefixes() {
     let mut splitter = ThinkTagSplitter::new();
     let chunks = ["暮光<thi", "<think>思绪中</t", "hink>酒馆", "结尾<th"];
+    let mut segs = Vec::new();
+    for c in chunks {
+        segs.extend(splitter.push(c));
+    }
+    segs.extend(splitter.finish());
     let mut reasoning = String::new();
     let mut content = String::new();
-    for seg in chunks
-        .into_iter()
-        .flat_map(|c| splitter.push(c))
-        .chain(splitter.finish())
-    {
+    for seg in segs {
         match seg {
             SplitSegment::Reasoning(s) => reasoning.push_str(&s),
             SplitSegment::Content(s) => content.push_str(&s),
