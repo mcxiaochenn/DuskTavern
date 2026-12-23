@@ -1,0 +1,167 @@
+import 'package:dusk_tavern/core/providers/core_provider.dart';
+import 'package:dusk_tavern/core/providers/gallery_provider.dart';
+import 'package:dusk_tavern/core/providers/world_info_provider.dart';
+import 'package:dusk_tavern/core/security/credential_store.dart';
+import 'package:dusk_tavern/src/rust/api/entities.dart' as rust_entities;
+import 'package:dusk_tavern/src/rust/api/types.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+
+/// Overridable Rust FFI gateway for Personas and local index maintenance.
+abstract class SettingsRepository {
+  Future<List<PersonaDto>> listPersonas();
+
+  Future<PersonaDto> upsertPersona(PersonaDto dto);
+
+  Future<void> deletePersona(String id);
+
+  Future<RebuildStatsDto> rebuildLocalIndex();
+}
+
+/// Production [SettingsRepository] delegating to Rust `dusk_core` via FRB.
+class RustSettingsRepository implements SettingsRepository {
+  const RustSettingsRepository();
+
+  @override
+  Future<List<PersonaDto>> listPersonas() => rust_entities.listPersonas();
+
+  @override
+  Future<PersonaDto> upsertPersona(PersonaDto dto) =>
+      rust_entities.upsertPersona(dto: dto);
+
+  @override
+  Future<void> deletePersona(String id) => rust_entities.deletePersona(id: id);
+
+  @override
+  Future<RebuildStatsDto> rebuildLocalIndex() =>
+      rust_entities.rebuildLocalIndex();
+}
+
+/// Overridable repository provider for Persona and index diagnostics operations.
+final settingsRepositoryProvider = Provider<SettingsRepository>((ref) {
+  return const RustSettingsRepository();
+});
+
+/// Hand-written Riverpod 3.x async notifier backing User Personas.
+class PersonaListNotifier extends AsyncNotifier<List<PersonaDto>> {
+  @override
+  Future<List<PersonaDto>> build() async {
+    await ref.watch(coreStatusProvider.future);
+    final repo = ref.watch(settingsRepositoryProvider);
+    return repo.listPersonas();
+  }
+
+  /// Reloads personas from `vault/personas/`.
+  Future<void> refresh() async {
+    final repo = ref.read(settingsRepositoryProvider);
+    state = await AsyncValue.guard(() => repo.listPersonas());
+  }
+
+  /// Creates or updates a User Persona and refreshes the list.
+  Future<PersonaDto> savePersona(PersonaDto dto) async {
+    final repo = ref.read(settingsRepositoryProvider);
+    final saved = await repo.upsertPersona(dto);
+    await refresh();
+    return saved;
+  }
+
+  /// Marks [persona] as the sole default persona.
+  Future<PersonaDto> setDefaultPersona(PersonaDto persona) {
+    return savePersona(
+      PersonaDto(
+        id: persona.id,
+        name: persona.name,
+        avatarBlob: persona.avatarBlob,
+        description: persona.description,
+        injectionPosition: persona.injectionPosition,
+        injectionDepth: persona.injectionDepth,
+        isDefault: true,
+        updatedAt: persona.updatedAt,
+      ),
+    );
+  }
+
+  /// Soft-deletes a User Persona and refreshes the list.
+  Future<void> removePersona(String id) async {
+    final repo = ref.read(settingsRepositoryProvider);
+    await repo.deletePersona(id);
+    await refresh();
+  }
+}
+
+/// Global provider for User Personas.
+final personaListProvider =
+    AsyncNotifierProvider<PersonaListNotifier, List<PersonaDto>>(
+      PersonaListNotifier.new,
+    );
+
+/// Hand-written Riverpod 3.x async notifier backing LLM Provider Profiles.
+///
+/// Non-sensitive metadata lives in `SharedPreferences`; secret API keys live
+/// exclusively in [CredentialStore]'s secure backend and are never exposed in
+/// [ProviderProfile] state objects.
+class ProviderProfilesNotifier extends AsyncNotifier<List<ProviderProfile>> {
+  @override
+  Future<List<ProviderProfile>> build() async {
+    final store = ref.watch(credentialStoreProvider);
+    return store.listProfiles();
+  }
+
+  /// Reloads profiles and re-hydrates key-presence indicators.
+  Future<void> refresh() async {
+    final store = ref.read(credentialStoreProvider);
+    state = await AsyncValue.guard(() => store.listProfiles());
+  }
+
+  /// Creates or updates a provider profile and optionally writes/clears its
+  /// secret API key in platform secure storage.
+  Future<ProviderProfile> saveProfile(
+    ProviderProfile profile, {
+    String? apiKey,
+    bool clearApiKey = false,
+  }) async {
+    final store = ref.read(credentialStoreProvider);
+    final saved = await store.saveProfile(
+      profile,
+      apiKey: apiKey,
+      clearApiKey: clearApiKey,
+    );
+    await refresh();
+    return saved;
+  }
+
+  /// Marks [profileId] as the default LLM provider profile.
+  Future<void> setDefault(String profileId) async {
+    final store = ref.read(credentialStoreProvider);
+    await store.setDefaultProfile(profileId);
+    await refresh();
+  }
+
+  /// Deletes a provider profile and wipes its secret API key from secure storage.
+  Future<void> deleteProfile(String profileId) async {
+    final store = ref.read(credentialStoreProvider);
+    await store.deleteProfile(profileId);
+    await refresh();
+  }
+
+  /// Reads the API key transiently for runtime FFI injection.
+  Future<String?> readApiKey(String profileId) {
+    final store = ref.read(credentialStoreProvider);
+    return store.readApiKey(profileId);
+  }
+}
+
+/// Global provider for configured LLM provider profiles.
+final providerProfilesProvider =
+    AsyncNotifierProvider<ProviderProfilesNotifier, List<ProviderProfile>>(
+      ProviderProfilesNotifier.new,
+    );
+
+/// Rebuilds `local/index.db` from `vault/` via Rust and invalidates derived
+/// index-backed providers so UI lists reflect the rebuilt index immediately.
+Future<RebuildStatsDto> triggerRebuildLocalIndex(WidgetRef ref) async {
+  final repo = ref.read(settingsRepositoryProvider);
+  final stats = await repo.rebuildLocalIndex();
+  ref.invalidate(galleryProvider);
+  ref.invalidate(worldInfoListProvider);
+  return stats;
+}

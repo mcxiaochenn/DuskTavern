@@ -1,9 +1,14 @@
 import 'dart:async';
+import 'dart:typed_data';
 
 import 'package:dusk_tavern/app.dart';
 import 'package:dusk_tavern/core/providers/appearance_provider.dart';
 import 'package:dusk_tavern/core/providers/core_provider.dart';
+import 'package:dusk_tavern/core/providers/gallery_provider.dart';
+import 'package:dusk_tavern/core/providers/settings_providers.dart';
+import 'package:dusk_tavern/core/providers/world_info_provider.dart';
 import 'package:dusk_tavern/core/router/adaptive_scaffold.dart';
+import 'package:dusk_tavern/core/security/credential_store.dart';
 import 'package:dusk_tavern/design_system/widgets/dusk_glass_surface.dart';
 import 'package:dusk_tavern/features/settings/settings_screen.dart';
 import 'package:dusk_tavern/src/rust/api/types.dart';
@@ -53,6 +58,95 @@ class _CountingCoreStatusNotifier extends CoreStatusNotifier {
   }
 }
 
+class _StubGalleryRepo implements GalleryRepository {
+  @override
+  Future<List<CharacterSummaryDto>> listCharacters({
+    String? query,
+    String? tag,
+  }) async => const <CharacterSummaryDto>[
+    CharacterSummaryDto(
+      id: 'char-stub-1',
+      name: 'Aria',
+      tags: <String>['fantasy'],
+      updatedHlc: '1000-0000-dev',
+    ),
+  ];
+
+  @override
+  Future<CharacterDetailDto> getCharacter(String id) =>
+      throw UnimplementedError();
+
+  @override
+  Future<CharacterDetailDto> upsertCharacter(CharacterDetailDto dto) =>
+      throw UnimplementedError();
+
+  @override
+  Future<ImportCharacterResultDto> importCharacterBytes({
+    required String filename,
+    required Uint8List bytes,
+  }) => throw UnimplementedError();
+
+  @override
+  Future<ExportPngResultDto> exportCharacterPng({
+    required String id,
+    required bool writeV2Backfill,
+  }) => throw UnimplementedError();
+
+  @override
+  Future<void> deleteCharacter(String id) async {}
+
+  @override
+  Future<Uint8List> getBlobBytes(String relPath) async => Uint8List(0);
+
+  @override
+  Future<ChatMetaDto> createChat({
+    required String characterId,
+    String? personaId,
+    String? presetId,
+  }) => throw UnimplementedError();
+}
+
+class _StubWorldInfoRepo implements WorldInfoRepository {
+  @override
+  Future<List<WorldInfoSummaryDto>> listWorldInfos() async =>
+      const <WorldInfoSummaryDto>[];
+
+  @override
+  Future<WorldInfoDto> getWorldInfo(String id) => throw UnimplementedError();
+
+  @override
+  Future<WorldInfoDto> upsertWorldInfo(WorldInfoDto dto) =>
+      throw UnimplementedError();
+
+  @override
+  Future<void> deleteWorldInfo(String id) async {}
+}
+
+class _StubSettingsRepo implements SettingsRepository {
+  @override
+  Future<List<PersonaDto>> listPersonas() async => const <PersonaDto>[];
+
+  @override
+  Future<PersonaDto> upsertPersona(PersonaDto dto) =>
+      throw UnimplementedError();
+
+  @override
+  Future<void> deletePersona(String id) async {}
+
+  @override
+  Future<RebuildStatsDto> rebuildLocalIndex() async => const RebuildStatsDto(
+    characters: 1,
+    personas: 0,
+    worldInfos: 0,
+    presets: 0,
+    chats: 0,
+    groupChats: 0,
+    messagesIndexed: 0,
+    conflicts: 0,
+    rebuiltAt: '2026-12-23T00:00:00.000Z',
+  );
+}
+
 void main() {
   Future<void> pumpApp(
     WidgetTester tester, {
@@ -77,6 +171,12 @@ void main() {
         overrides: [
           if (prefs != null) sharedPreferencesProvider.overrideWithValue(prefs),
           coreStatusProvider.overrideWith(_MockCoreStatusNotifier.new),
+          galleryRepositoryProvider.overrideWithValue(_StubGalleryRepo()),
+          worldInfoRepositoryProvider.overrideWithValue(_StubWorldInfoRepo()),
+          settingsRepositoryProvider.overrideWithValue(_StubSettingsRepo()),
+          secretStorageBackendProvider.overrideWithValue(
+            InMemorySecretBackend(),
+          ),
           if (streamFactory != null)
             heartbeatStreamFactoryProvider.overrideWithValue(streamFactory),
           if (cancelCallback != null)
@@ -221,7 +321,7 @@ void main() {
 
       await tester.tap(find.byKey(const Key('nav_dest_world_info')));
       await tester.pumpAndSettle();
-      expect(find.text('世界书条目编辑与递归关键词匹配引擎将在后续版本接入。'), findsOneWidget);
+      expect(find.text('管理常驻设定与关键词触发条目，动态注入 Prompt 上下文。'), findsOneWidget);
 
       await tester.tap(find.byKey(const Key('nav_dest_settings')));
       await tester.pumpAndSettle();
@@ -242,6 +342,12 @@ void main() {
             coreStatusProvider.overrideWith(
               () => _CountingCoreStatusNotifier(() => buildCount++),
             ),
+            galleryRepositoryProvider.overrideWithValue(_StubGalleryRepo()),
+            worldInfoRepositoryProvider.overrideWithValue(_StubWorldInfoRepo()),
+            settingsRepositoryProvider.overrideWithValue(_StubSettingsRepo()),
+            secretStorageBackendProvider.overrideWithValue(
+              InMemorySecretBackend(),
+            ),
           ],
           child: const DuskTavernApp(),
         ),
@@ -252,27 +358,39 @@ void main() {
       expect(buildCount, 1);
     });
 
-    testWidgets('placeholder scroll views include mobile nav clearance', (
+    testWidgets('top-level scroll views include mobile nav clearance', (
       tester,
     ) async {
       await pumpApp(tester, size: const Size(390, 420));
 
-      for (final navKey in <String>[
-        'nav_dest_gallery',
-        'nav_dest_chat',
-        'nav_dest_world_info',
-      ]) {
-        await tester.tap(find.byKey(Key(navKey)));
-        await tester.pumpAndSettle();
-        final scrollView = tester.widget<SingleChildScrollView>(
-          find.byType(SingleChildScrollView).last,
-        );
-        final resolved = scrollView.padding!.resolve(TextDirection.ltr);
-        expect(
-          resolved.bottom,
-          greaterThanOrEqualTo(DuskBreakpoints.mobileNavClearance),
-        );
-      }
+      // Gallery uses CustomScrollView whose last SliverPadding holds bottom clearance.
+      final galleryPadding = tester.widget<SliverPadding>(
+        find.byType(SliverPadding).last,
+      );
+      expect(
+        galleryPadding.padding.resolve(TextDirection.ltr).bottom,
+        greaterThanOrEqualTo(DuskBreakpoints.mobileNavClearance),
+      );
+
+      // Chat placeholder uses SingleChildScrollView.
+      await tester.tap(find.byKey(const Key('nav_dest_chat')));
+      await tester.pumpAndSettle();
+      final chatScroll = tester.widget<SingleChildScrollView>(
+        find.byType(SingleChildScrollView).last,
+      );
+      expect(
+        chatScroll.padding!.resolve(TextDirection.ltr).bottom,
+        greaterThanOrEqualTo(DuskBreakpoints.mobileNavClearance),
+      );
+
+      // World Info uses ListView with explicit bottom padding.
+      await tester.tap(find.byKey(const Key('nav_dest_world_info')));
+      await tester.pumpAndSettle();
+      final wiList = tester.widget<ListView>(find.byType(ListView).last);
+      expect(
+        wiList.padding!.resolve(TextDirection.ltr).bottom,
+        greaterThanOrEqualTo(DuskBreakpoints.mobileNavClearance),
+      );
     });
 
     testWidgets('nav item and option pill avoid duplicated semantic labels', (
@@ -315,6 +433,7 @@ void main() {
         ThemeMode.dark,
       );
 
+      await tester.ensureVisible(find.byKey(const Key('theme_mode_light')));
       await tester.tap(find.byKey(const Key('theme_mode_light')));
       await tester.pumpAndSettle();
       expect(
@@ -322,6 +441,9 @@ void main() {
         ThemeMode.light,
       );
 
+      await tester.ensureVisible(
+        find.byKey(const Key('glass_quality_low_overhead')),
+      );
       await tester.tap(find.byKey(const Key('glass_quality_low_overhead')));
       await tester.pumpAndSettle();
       expect(find.byType(BackdropFilter), findsNothing);
@@ -351,6 +473,20 @@ void main() {
       await tester.tap(find.byKey(const Key('nav_dest_settings')));
       await tester.pumpAndSettle();
 
+      final listScrollable =
+          find
+              .descendant(
+                of: find.byType(ListView),
+                matching: find.byType(Scrollable),
+              )
+              .first;
+      await tester.scrollUntilVisible(
+        find.byKey(const Key('refresh_core_status')),
+        200,
+        scrollable: listScrollable,
+      );
+      await tester.pumpAndSettle();
+
       expect(find.text('v0.1.0'), findsOneWidget);
       expect(find.text('diag-device-01'), findsOneWidget);
       expect(find.text('1'), findsOneWidget);
@@ -359,13 +495,6 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.text('2'), findsOneWidget);
 
-      final listScrollable =
-          find
-              .descendant(
-                of: find.byType(ListView),
-                matching: find.byType(Scrollable),
-              )
-              .first;
       await tester.scrollUntilVisible(
         find.byKey(const Key('heartbeat_toggle')),
         200,
