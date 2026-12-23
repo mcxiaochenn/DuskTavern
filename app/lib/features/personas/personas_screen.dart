@@ -34,16 +34,16 @@ class _PersonasScreenState extends ConsumerState<PersonasScreen> {
       if (!mounted) {
         return;
       }
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('已保存人设「${saved.name}」')),
-      );
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(SnackBar(content: Text('已保存人设「${saved.name}」')));
     } catch (error) {
       if (!mounted) {
         return;
       }
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('保存失败：${_formatError(error)}')),
-      );
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(SnackBar(content: Text('保存失败：${_formatError(error)}')));
     }
   }
 
@@ -103,9 +103,9 @@ class _PersonasScreenState extends ConsumerState<PersonasScreen> {
       if (!mounted) {
         return;
       }
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('删除失败：${_formatError(error)}')),
-      );
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(SnackBar(content: Text('删除失败：${_formatError(error)}')));
     }
   }
 
@@ -224,7 +224,8 @@ class _PersonasScreenState extends ConsumerState<PersonasScreen> {
                 label: '重试',
                 icon: Icons.refresh,
                 variant: DuskPillButtonVariant.secondary,
-                onPressed: () => ref.read(personaListProvider.notifier).refresh(),
+                onPressed:
+                    () => ref.read(personaListProvider.notifier).refresh(),
               ),
             ],
           ),

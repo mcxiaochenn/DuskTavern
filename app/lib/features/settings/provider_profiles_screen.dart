@@ -62,9 +62,9 @@ class _ProviderProfilesScreenState
       if (!mounted) {
         return;
       }
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('保存失败：$error')),
-      );
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(SnackBar(content: Text('保存失败：$error')));
     }
   }
 
@@ -75,9 +75,9 @@ class _ProviderProfilesScreenState
       if (!mounted) {
         return;
       }
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('设置默认端点失败：$error')),
-      );
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(SnackBar(content: Text('设置默认端点失败：$error')));
     }
   }
 
@@ -126,9 +126,9 @@ class _ProviderProfilesScreenState
       if (!mounted) {
         return;
       }
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('删除失败：$error')),
-      );
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(SnackBar(content: Text('删除失败：$error')));
     }
   }
 
@@ -266,10 +266,7 @@ class _ProviderProfilesScreenState
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: <Widget>[
-              Text(
-                '尚未配置模型端点',
-                style: DuskTypography.title(colors.textPrimary),
-              ),
+              Text('尚未配置模型端点', style: DuskTypography.title(colors.textPrimary)),
               const SizedBox(height: DuskSpacing.space2),
               Text(
                 '支持 OpenAI 兼容接口、Google Gemini 与 Anthropic Claude 原生 SSE 流式协议。',
@@ -600,8 +597,7 @@ class _ProviderProfileDialogState extends State<_ProviderProfileDialog> {
                 style: DuskTypography.mono(colors.textPrimary),
                 decoration: InputDecoration(
                   labelText: 'API Key（仅写入本机安全存储）',
-                  hintText:
-                      editingExistingKey ? '留空将保持已保存密钥不变' : 'sk-...',
+                  hintText: editingExistingKey ? '留空将保持已保存密钥不变' : 'sk-...',
                   filled: true,
                   fillColor: colors.surfaceElevated2,
                   suffixIcon: IconButton(

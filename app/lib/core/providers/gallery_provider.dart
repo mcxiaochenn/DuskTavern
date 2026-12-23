@@ -253,8 +253,7 @@ class GalleryFilterNotifier extends Notifier<GalleryFilterState> {
   void selectTag(String? tag) {
     final normalized = tag?.trim();
     state = state.copyWith(
-      selectedTag:
-          normalized == null || normalized.isEmpty ? null : normalized,
+      selectedTag: normalized == null || normalized.isEmpty ? null : normalized,
     );
   }
 
@@ -379,7 +378,9 @@ final availableGalleryTagsProvider = Provider<List<String>>((ref) {
       }
     }
   }
-  final sorted = unique.toList()..sort((a, b) => a.toLowerCase().compareTo(b.toLowerCase()));
+  final sorted =
+      unique.toList()
+        ..sort((a, b) => a.toLowerCase().compareTo(b.toLowerCase()));
   return List<String>.unmodifiable(sorted);
 });
 

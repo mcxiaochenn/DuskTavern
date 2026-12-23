@@ -62,9 +62,7 @@ class _GalleryScreenState extends ConsumerState<GalleryScreen> {
       final embeddedNote =
           result.embeddedWorldInfoId != null ? '（已自动提取内嵌世界书）' : '';
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text('已导入角色「${result.character.name}」$embeddedNote'),
-        ),
+        SnackBar(content: Text('已导入角色「${result.character.name}」$embeddedNote')),
       );
       if (result.warnings.isNotEmpty) {
         await _showImportWarningsDialog(result.character.name, result.warnings);
@@ -73,9 +71,9 @@ class _GalleryScreenState extends ConsumerState<GalleryScreen> {
       if (!mounted) {
         return;
       }
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('导入失败：${_formatError(error)}')),
-      );
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(SnackBar(content: Text('导入失败：${_formatError(error)}')));
     } finally {
       if (mounted) {
         setState(() => _isImporting = false);
@@ -392,7 +390,8 @@ class _GalleryScreenState extends ConsumerState<GalleryScreen> {
                     label: '重试',
                     icon: Icons.refresh,
                     variant: DuskPillButtonVariant.secondary,
-                    onPressed: () => ref.read(galleryProvider.notifier).refresh(),
+                    onPressed:
+                        () => ref.read(galleryProvider.notifier).refresh(),
                   ),
                 ],
               ),
@@ -538,7 +537,8 @@ class _GalleryScreenState extends ConsumerState<GalleryScreen> {
           ),
           sliver: SliverList.separated(
             itemCount: filtered.length,
-            separatorBuilder: (_, _) => const SizedBox(height: DuskSpacing.space3),
+            separatorBuilder:
+                (_, _) => const SizedBox(height: DuskSpacing.space3),
             itemBuilder: (context, index) {
               final character = filtered[index];
               return _CharacterListTile(
@@ -673,8 +673,7 @@ class _CharacterGridCard extends StatelessWidget {
                     spacing: DuskSpacing.space1,
                     runSpacing: DuskSpacing.space1,
                     children: <Widget>[
-                      for (final tag in visibleTags)
-                        _MiniTagBadge(label: tag),
+                      for (final tag in visibleTags) _MiniTagBadge(label: tag),
                     ],
                   ),
                 ],
@@ -822,7 +821,9 @@ class _AvatarMonogram extends StatelessWidget {
   Widget build(BuildContext context) {
     final trimmed = name.trim();
     final initial =
-        trimmed.isEmpty ? '?' : String.fromCharCode(trimmed.runes.first).toUpperCase();
+        trimmed.isEmpty
+            ? '?'
+            : String.fromCharCode(trimmed.runes.first).toUpperCase();
     final bg = Color.alphaBlend(
       colors.brandTintSubtle,
       colors.surfaceElevated2,

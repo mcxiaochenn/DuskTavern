@@ -174,9 +174,9 @@ class _WorldInfoListScreenState extends ConsumerState<WorldInfoListScreen> {
       if (!mounted) {
         return;
       }
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('删除失败：${_formatError(error)}')),
-      );
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(SnackBar(content: Text('删除失败：${_formatError(error)}')));
     }
   }
 
@@ -327,10 +327,7 @@ class _WorldInfoListScreenState extends ConsumerState<WorldInfoListScreen> {
                 ),
               ),
               const SizedBox(height: DuskSpacing.space4),
-              Text(
-                '尚无世界书',
-                style: DuskTypography.title(colors.textPrimary),
-              ),
+              Text('尚无世界书', style: DuskTypography.title(colors.textPrimary)),
               const SizedBox(height: DuskSpacing.space2),
               Text(
                 '新建独立世界书，或导入含内嵌设定集的角色卡时自动提取。',

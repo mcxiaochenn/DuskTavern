@@ -60,9 +60,9 @@ class _CharacterDetailScreenState extends ConsumerState<CharacterDetailScreen> {
       if (!mounted) {
         return;
       }
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('创建对话失败：${_formatError(error)}')),
-      );
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(SnackBar(content: Text('创建对话失败：${_formatError(error)}')));
     } finally {
       if (mounted) {
         setState(() => _isStartingChat = false);
@@ -106,7 +106,8 @@ class _CharacterDetailScreenState extends ConsumerState<CharacterDetailScreen> {
                     contentPadding: EdgeInsets.zero,
                     value: writeV2Backfill,
                     onChanged:
-                        (value) => setDialogState(() => writeV2Backfill = value),
+                        (value) =>
+                            setDialogState(() => writeV2Backfill = value),
                     title: Text(
                       '写入 V2 兼容块（chara 回填）',
                       style: DuskTypography.subtitle(colors.textPrimary),
@@ -157,9 +158,10 @@ class _CharacterDetailScreenState extends ConsumerState<CharacterDetailScreen> {
         }
       }
 
-      final sanitized = detail.name
-          .trim()
-          .replaceAll(RegExp(r'[\\/:*?"<>|]+'), '_');
+      final sanitized = detail.name.trim().replaceAll(
+        RegExp(r'[\\/:*?"<>|]+'),
+        '_',
+      );
       final suggested = sanitized.isEmpty ? detail.id : sanitized;
       final savedPath = await ref
           .read(characterFileTransferProvider)
@@ -171,17 +173,17 @@ class _CharacterDetailScreenState extends ConsumerState<CharacterDetailScreen> {
         return;
       }
       if (savedPath != null) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('角色卡 PNG 已保存：$savedPath')),
-        );
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(SnackBar(content: Text('角色卡 PNG 已保存：$savedPath')));
       }
     } catch (error) {
       if (!mounted) {
         return;
       }
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('导出失败：${_formatError(error)}')),
-      );
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(SnackBar(content: Text('导出失败：${_formatError(error)}')));
     } finally {
       if (mounted) {
         setState(() => _isExporting = false);
@@ -364,16 +366,16 @@ class _CharacterDetailScreenState extends ConsumerState<CharacterDetailScreen> {
       if (!mounted) {
         return;
       }
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('已更新角色绑定的世界书')),
-      );
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(const SnackBar(content: Text('已更新角色绑定的世界书')));
     } catch (error) {
       if (!mounted) {
         return;
       }
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('保存绑定失败：${_formatError(error)}')),
-      );
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(SnackBar(content: Text('保存绑定失败：${_formatError(error)}')));
     }
   }
 
@@ -420,9 +422,7 @@ class _CharacterDetailScreenState extends ConsumerState<CharacterDetailScreen> {
     }
     setState(() => _isDeleting = true);
     try {
-      await ref
-          .read(galleryProvider.notifier)
-          .deleteCharacterById(detail.id);
+      await ref.read(galleryProvider.notifier).deleteCharacterById(detail.id);
       if (!mounted) {
         return;
       }
@@ -431,9 +431,9 @@ class _CharacterDetailScreenState extends ConsumerState<CharacterDetailScreen> {
       if (!mounted) {
         return;
       }
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('删除失败：${_formatError(error)}')),
-      );
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(SnackBar(content: Text('删除失败：${_formatError(error)}')));
     } finally {
       if (mounted) {
         setState(() => _isDeleting = false);
@@ -608,7 +608,9 @@ class _CharacterDetailScreenState extends ConsumerState<CharacterDetailScreen> {
                                   ),
                                 ),
                                 if (detail.nickname != null &&
-                                    detail.nickname!.trim().isNotEmpty) ...<Widget>[
+                                    detail.nickname!
+                                        .trim()
+                                        .isNotEmpty) ...<Widget>[
                                   const SizedBox(height: DuskSpacing.space1),
                                   Text(
                                     '昵称：${detail.nickname}',
@@ -625,7 +627,9 @@ class _CharacterDetailScreenState extends ConsumerState<CharacterDetailScreen> {
                                     _MetaPill(label: detail.sourceSpec),
                                     if (detail.creator.trim().isNotEmpty)
                                       _MetaPill(label: '作者 ${detail.creator}'),
-                                    if (detail.characterVersion.trim().isNotEmpty)
+                                    if (detail.characterVersion
+                                        .trim()
+                                        .isNotEmpty)
                                       _MetaPill(
                                         label: 'v${detail.characterVersion}',
                                       ),
@@ -674,8 +678,7 @@ class _CharacterDetailScreenState extends ConsumerState<CharacterDetailScreen> {
                 ),
                 const SizedBox(height: DuskSpacing.space4),
                 _SectionCard(
-                  title:
-                      '开场白（共 ${1 + detail.alternateGreetings.length} 个候选）',
+                  title: '开场白（共 ${1 + detail.alternateGreetings.length} 个候选）',
                   content:
                       detail.firstMes.trim().isEmpty
                           ? '（未设置开场白）'
@@ -714,7 +717,8 @@ class _CharacterDetailScreenState extends ConsumerState<CharacterDetailScreen> {
                             icon: Icons.menu_book_outlined,
                             variant: DuskPillButtonVariant.subtle,
                             onPressed:
-                                () => _manageWorldInfoBindings(detail, allBooks),
+                                () =>
+                                    _manageWorldInfoBindings(detail, allBooks),
                           ),
                         ],
                       ),
@@ -833,7 +837,10 @@ class _SectionCard extends StatelessWidget {
         children: <Widget>[
           Text(title, style: DuskTypography.title(colors.textPrimary)),
           const SizedBox(height: DuskSpacing.space3),
-          SelectableText(content, style: DuskTypography.body(colors.textPrimary)),
+          SelectableText(
+            content,
+            style: DuskTypography.body(colors.textPrimary),
+          ),
         ],
       ),
     );

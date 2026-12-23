@@ -74,23 +74,23 @@ class _WorldInfoEditorScreenState extends ConsumerState<WorldInfoEditorScreen> {
     }
     final name = _nameController.text.trim();
     if (name.isEmpty) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('世界书名称不能为空')),
-      );
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(const SnackBar(content: Text('世界书名称不能为空')));
       return;
     }
     final scanDepth = int.tryParse(_scanDepthController.text.trim());
     final tokenBudget = int.tryParse(_tokenBudgetController.text.trim());
     if (scanDepth == null || scanDepth < 0) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('扫描深度必须为非负整数')),
-      );
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(const SnackBar(content: Text('扫描深度必须为非负整数')));
       return;
     }
     if (tokenBudget == null || tokenBudget < 0) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Token 预算必须为非负整数')),
-      );
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(const SnackBar(content: Text('Token 预算必须为非负整数')));
       return;
     }
 
@@ -120,16 +120,16 @@ class _WorldInfoEditorScreenState extends ConsumerState<WorldInfoEditorScreen> {
         _entries = List<WorldInfoEntryDto>.from(saved.entries);
         _dirty = false;
       });
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('世界书已保存')),
-      );
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(const SnackBar(content: Text('世界书已保存')));
     } catch (error) {
       if (!mounted) {
         return;
       }
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('保存失败：${_formatError(error)}')),
-      );
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(SnackBar(content: Text('保存失败：${_formatError(error)}')));
     } finally {
       if (mounted) {
         setState(() => _isSaving = false);
@@ -520,11 +520,7 @@ class _WorldInfoEntryCard extends StatelessWidget {
 }
 
 class _EntryChip extends StatelessWidget {
-  const _EntryChip({
-    required this.label,
-    required this.fg,
-    required this.tint,
-  });
+  const _EntryChip({required this.label, required this.fg, required this.tint});
 
   final String label;
   final Color fg;

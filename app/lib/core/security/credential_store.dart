@@ -224,7 +224,8 @@ class InMemorySecretBackend implements SecretStorageBackend {
 
   final Map<String, String> _values;
 
-  Map<String, String> get debugSnapshot => Map<String, String>.unmodifiable(_values);
+  Map<String, String> get debugSnapshot =>
+      Map<String, String>.unmodifiable(_values);
 
   @override
   Future<String?> read(String key) async => _values[key];
@@ -280,25 +281,23 @@ class CredentialStore {
       );
     }
     if (uri.userInfo.isNotEmpty) {
-      throw ArgumentError.value(
-        rawUrl,
-        'baseUrl',
-        'API 地址中禁止包含明文凭据（userinfo）',
-      );
+      throw ArgumentError.value(rawUrl, 'baseUrl', 'API 地址中禁止包含明文凭据（userinfo）');
     }
     return trimmed;
   }
 
   /// Generates a unique local profile identifier without external dependencies.
   static String generateProfileId() {
-    final nowMicros = DateTime.now().toUtc().microsecondsSinceEpoch.toRadixString(
-      16,
-    );
+    final nowMicros = DateTime.now()
+        .toUtc()
+        .microsecondsSinceEpoch
+        .toRadixString(16);
     final rng = Random.secure();
-    final suffix = List<String>.generate(
-      4,
-      (_) => rng.nextInt(0x10000).toRadixString(16).padLeft(4, '0'),
-    ).join();
+    final suffix =
+        List<String>.generate(
+          4,
+          (_) => rng.nextInt(0x10000).toRadixString(16).padLeft(4, '0'),
+        ).join();
     return 'prof_$nowMicros$suffix';
   }
 
@@ -398,9 +397,7 @@ class CredentialStore {
         );
         replaced = true;
       } else {
-        updatedList.add(
-          wantsDefault ? item.copyWith(isDefault: false) : item,
-        );
+        updatedList.add(wantsDefault ? item.copyWith(isDefault: false) : item);
       }
     }
 
@@ -458,8 +455,9 @@ class CredentialStore {
       return;
     }
     await _secretBackend.delete(secretKeyFor(trimmed));
-    final remaining =
-        _loadMetadata().where((p) => p.id != trimmed).toList(growable: true);
+    final remaining = _loadMetadata()
+        .where((p) => p.id != trimmed)
+        .toList(growable: true);
     if (remaining.isNotEmpty && !remaining.any((p) => p.isDefault)) {
       remaining[0] = remaining[0].copyWith(isDefault: true);
     }

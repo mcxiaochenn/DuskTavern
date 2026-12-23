@@ -304,11 +304,7 @@ class _FakeSettingsRepository implements SettingsRepository {
   }
 }
 
-CharacterDetailDto _sampleChar(
-  String id,
-  String name,
-  List<String> tags,
-) {
+CharacterDetailDto _sampleChar(String id, String name, List<String> tags) {
   return CharacterDetailDto(
     id: id,
     rev: BigInt.one,
@@ -415,7 +411,9 @@ void main() {
         throwsArgumentError,
       );
       expect(
-        () => CredentialStore.validateBaseUrl('https://user:pass@api.example.com'),
+        () => CredentialStore.validateBaseUrl(
+          'https://user:pass@api.example.com',
+        ),
         throwsArgumentError,
       );
       expect(
@@ -522,7 +520,9 @@ void main() {
             _sampleChar(
               'char-$i',
               i == 0 ? 'Seraphina' : 'Guest $i',
-              i == 0 ? const <String>['scifi', 'captain'] : const <String>['tavern'],
+              i == 0
+                  ? const <String>['scifi', 'captain']
+                  : const <String>['tavern'],
             ),
           );
         }
@@ -544,7 +544,10 @@ void main() {
         // Toggle to list view.
         await tester.tap(find.byKey(const Key('gallery_view_toggle')));
         await tester.pumpAndSettle();
-        expect(find.byKey(const Key('gallery_list_item_char-0')), findsOneWidget);
+        expect(
+          find.byKey(const Key('gallery_list_item_char-0')),
+          findsOneWidget,
+        );
         expect(find.byType(BackdropFilter), findsNothing);
 
         // Filter by tag.
@@ -571,11 +574,12 @@ void main() {
       (tester) async {
         SharedPreferences.setMockInitialValues(<String, Object>{});
         final prefs = await SharedPreferences.getInstance();
-        final galleryRepo = _FakeGalleryRepository()
-          ..seed(_sampleChar('char-1', 'Nyx', const <String>['noir']))
-          ..nextExportWarnings = const <String>[
-            'group_only_greetings omitted from V2 chara chunk',
-          ];
+        final galleryRepo =
+            _FakeGalleryRepository()
+              ..seed(_sampleChar('char-1', 'Nyx', const <String>['noir']))
+              ..nextExportWarnings = const <String>[
+                'group_only_greetings omitted from V2 chara chunk',
+              ];
         final wiRepo = _FakeWorldInfoRepository();
         final settingsRepo = _FakeSettingsRepository();
         final fileTransfer = _FakeFileTransfer();
@@ -637,21 +641,21 @@ void main() {
         SharedPreferences.setMockInitialValues(<String, Object>{});
         final prefs = await SharedPreferences.getInstance();
         final galleryRepo = _FakeGalleryRepository();
-        final wiRepo = _FakeWorldInfoRepository()
-          ..seed(
-            const WorldInfoDto(
-              id: 'wi-alpha',
-              name: 'Twilight Lore',
-              description: 'City lore',
-              scanDepth: 4,
-              tokenBudget: 1024,
-              recursiveScanning: false,
-              maxRecursionSteps: 3,
-              entries: <WorldInfoEntryDto>[],
-              extensionsJson: '{"st_meta":"keep_me"}',
-              updatedAt: '2026-12-23T10:00:00.000Z',
-            ),
-          );
+        final wiRepo =
+            _FakeWorldInfoRepository()..seed(
+              const WorldInfoDto(
+                id: 'wi-alpha',
+                name: 'Twilight Lore',
+                description: 'City lore',
+                scanDepth: 4,
+                tokenBudget: 1024,
+                recursiveScanning: false,
+                maxRecursionSteps: 3,
+                entries: <WorldInfoEntryDto>[],
+                extensionsJson: '{"st_meta":"keep_me"}',
+                updatedAt: '2026-12-23T10:00:00.000Z',
+              ),
+            );
         final settingsRepo = _FakeSettingsRepository();
         final fileTransfer = _FakeFileTransfer();
         final secretBackend = InMemorySecretBackend();
@@ -747,7 +751,10 @@ void main() {
         await tester.pumpAndSettle();
 
         expect(settingsRepo.rebuildCalls, 1);
-        expect(find.byKey(const Key('rebuild_index_stats_text')), findsOneWidget);
+        expect(
+          find.byKey(const Key('rebuild_index_stats_text')),
+          findsOneWidget,
+        );
         expect(find.textContaining('消息 42'), findsOneWidget);
 
         // Scroll back to top to open Personas & Providers.
@@ -802,7 +809,10 @@ void main() {
           prefs.getString(kProviderProfilesMetaKey) ?? '',
           isNot(contains('sk-live-secret-1234')),
         );
-        expect(secretBackend.debugSnapshot.values, contains('sk-live-secret-1234'));
+        expect(
+          secretBackend.debugSnapshot.values,
+          contains('sk-live-secret-1234'),
+        );
       },
     );
   });
