@@ -297,12 +297,7 @@ fn find_ascii_ignore_case(haystack: &str, needle: &str) -> Option<usize> {
     if n.is_empty() || h.len() < n.len() {
         return None;
     }
-    for start in 0..=(h.len() - n.len()) {
-        if h[start..start + n.len()].eq_ignore_ascii_case(n) {
-            return Some(start);
-        }
-    }
-    None
+    (0..=(h.len() - n.len())).find(|&start| h[start..start + n.len()].eq_ignore_ascii_case(n))
 }
 
 /// Returns the longest strict suffix length (`0..needle.len()`) of `haystack` that matches
@@ -311,10 +306,8 @@ fn trailing_ascii_prefix_overlap(haystack: &str, needle: &str) -> usize {
     let h = haystack.as_bytes();
     let n = needle.as_bytes();
     let max_len = h.len().min(n.len().saturating_sub(1));
-    for len in (1..=max_len).rev() {
-        if h[h.len() - len..].eq_ignore_ascii_case(&n[..len]) {
-            return len;
-        }
-    }
-    0
+    (1..=max_len)
+        .rev()
+        .find(|&len| h[h.len() - len..].eq_ignore_ascii_case(&n[..len]))
+        .unwrap_or(0)
 }

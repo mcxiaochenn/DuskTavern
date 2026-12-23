@@ -1,9 +1,10 @@
 //! Unified LLM provider trait, request/chunk contracts, secret key wrapper, and error redaction.
 //!
-//! Security invariants (`AGENTS.md` §3 & `docs/ARCHITECTURE.md` §5):
+//! Security invariants (`AGENTS.md` §3 & `docs/ARCHITECTURE.md` §4.4 / §5):
 //! - [`SecretApiKey`] zeroizes its buffer on drop and redacts itself in `Debug` output.
-//! - All HTTP/transport errors pass through [`sanitize_secret_text`] so neither API keys
-//!   nor `Authorization` / `x-api-key` headers can ever leak into logs or [`DuskError::detail`].
+//! - All HTTP/transport errors pass through [`sanitize_secret_text`] so API keys,
+//!   `Authorization` / `x-api-key` / `x-goog-api-key` / `Cookie` headers, URL userinfo,
+//!   and credential query parameters can never leak into logs or [`DuskError::detail`].
 
 use std::fmt;
 use std::future::Future;
@@ -102,23 +103,28 @@ pub fn cancelled_error() -> DuskError {
     )
 }
 
-/// Redacts `api_key` and common auth token patterns from `text`, truncating to a safe byte bound.
+/// Redacts `api_key`, auth headers (`Authorization`, `x-api-key`, `x-goog-api-key`, `Cookie`),
+/// `Bearer` tokens, URL userinfo credentials, and credential query parameters from `text`,
+/// truncating safely at a UTF-8 boundary.
 pub fn sanitize_secret_text(text: &str, api_key: &SecretApiKey) -> String {
     let mut sanitized = text.to_owned();
 
     let raw = api_key.expose_secret();
-    if !raw.is_empty() {
-        sanitized = sanitized.replace(raw, "[REDACTED]");
-    }
     let trimmed = raw.trim();
-    if !trimmed.is_empty() && trimmed != raw {
-        sanitized = sanitized.replace(trimmed, "[REDACTED]");
+    if !trimmed.is_empty() {
+        sanitized = sanitized.replace(raw, "[REDACTED]");
+        if trimmed != raw {
+            sanitized = sanitized.replace(trimmed, "[REDACTED]");
+        }
     }
 
+    sanitized = redact_url_userinfo(&sanitized);
     sanitized = redact_bearer_tokens(&sanitized);
     sanitized = redact_header_values(&sanitized, "authorization:");
     sanitized = redact_header_values(&sanitized, "x-api-key:");
     sanitized = redact_header_values(&sanitized, "x-goog-api-key:");
+    sanitized = redact_header_values(&sanitized, "set-cookie:");
+    sanitized = redact_header_values(&sanitized, "cookie:");
     sanitized = redact_query_keys(&sanitized);
 
     truncate_utf8(&sanitized, MAX_ERROR_DETAIL_BYTES)
@@ -196,9 +202,41 @@ pub fn map_reqwest_error(err: &reqwest::Error, api_key: &SecretApiKey) -> DuskEr
     }
 }
 
+fn redact_url_userinfo(input: &str) -> String {
+    if !input.contains("://") {
+        return input.to_owned();
+    }
+    let mut out = String::with_capacity(input.len());
+    let mut cursor = 0usize;
+
+    while cursor < input.len() {
+        let Some(rel) = input[cursor..].find("://") else {
+            out.push_str(&input[cursor..]);
+            break;
+        };
+        let authority_start = cursor + rel + 3;
+        out.push_str(&input[cursor..authority_start]);
+
+        let authority_end = input[authority_start..]
+            .find(|c: char| c.is_whitespace() || matches!(c, '/' | '?' | '#' | '"' | '\'' | ')'))
+            .map_or(input.len(), |offset| authority_start + offset);
+        let authority = &input[authority_start..authority_end];
+
+        if let Some(at_pos) = authority.rfind('@') {
+            out.push_str("[REDACTED]@");
+            out.push_str(&authority[at_pos + 1..]);
+        } else {
+            out.push_str(authority);
+        }
+        cursor = authority_end;
+    }
+
+    out
+}
+
 fn redact_bearer_tokens(input: &str) -> String {
     let lower = input.to_ascii_lowercase();
-    let needle = "bearer ";
+    let needle = "bearer";
     if !lower.contains(needle) {
         return input.to_owned();
     }
@@ -211,7 +249,23 @@ fn redact_bearer_tokens(input: &str) -> String {
             break;
         };
         let match_start = cursor + rel;
-        let token_start = match_start + needle.len();
+        let after_word = match_start + needle.len();
+        let left_boundary_ok =
+            match_start == 0 || !input.as_bytes()[match_start - 1].is_ascii_alphanumeric();
+
+        // Require at least one horizontal whitespace (` ` or `\t`) after `bearer`.
+        let ws_len = input[after_word..]
+            .bytes()
+            .take_while(|&b| b == b' ' || b == b'\t')
+            .count();
+
+        if !left_boundary_ok || ws_len == 0 {
+            out.push_str(&input[cursor..after_word]);
+            cursor = after_word;
+            continue;
+        }
+
+        let token_start = after_word + ws_len;
         out.push_str(&input[cursor..token_start]);
 
         let token_end = input[token_start..]
@@ -241,8 +295,18 @@ fn redact_header_values(input: &str, header_prefix_lower: &str) -> String {
         };
         let match_start = cursor + rel;
         let val_start = match_start + header_prefix_lower.len();
-        out.push_str(&input[cursor..val_start]);
+        let left_boundary_ok = match_start == 0
+            || !matches!(
+                input.as_bytes()[match_start - 1],
+                b'a'..=b'z' | b'A'..=b'Z' | b'0'..=b'9' | b'-' | b'_'
+            );
+        if !left_boundary_ok {
+            out.push_str(&input[cursor..val_start]);
+            cursor = val_start;
+            continue;
+        }
 
+        out.push_str(&input[cursor..val_start]);
         let line_end = input[val_start..]
             .find(['\r', '\n'])
             .map_or(input.len(), |offset| val_start + offset);
@@ -253,14 +317,19 @@ fn redact_header_values(input: &str, header_prefix_lower: &str) -> String {
 }
 
 fn redact_query_keys(input: &str) -> String {
-    // Redact `key=<val>` / `api_key=<val>` query params if any transport error embeds a URL.
-    let lower = input.to_ascii_lowercase();
     let mut out = input.to_owned();
-    for param in ["api_key=", "key="] {
-        if !lower.contains(param) {
+    for param in [
+        "access_token=",
+        "api_key=",
+        "api-key=",
+        "apikey=",
+        "token=",
+        "key=",
+    ] {
+        let cur_lower = out.to_ascii_lowercase();
+        if !cur_lower.contains(param) {
             continue;
         }
-        let cur_lower = out.to_ascii_lowercase();
         let mut rebuilt = String::with_capacity(out.len());
         let mut cursor = 0usize;
         while cursor < out.len() {

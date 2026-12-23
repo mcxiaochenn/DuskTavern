@@ -3,6 +3,8 @@
 //! Aligned with `docs/ARCHITECTURE.md` §4–§5, `docs/ST_COMPAT_SPEC.md` §6.2,
 //! and Milestone v0.1 Task V1-5 (OpenAI-compatible SSE; Gemini/Claude follow in Task V1-6).
 
+use std::sync::{Mutex, OnceLock};
+
 use tokio::sync::mpsc;
 use tokio_util::sync::CancellationToken;
 
@@ -23,10 +25,29 @@ pub use stream::{
     SplitSegment, SseEvent, SseParser, ThinkTagSplitter, MAX_SSE_EVENT_BYTES, MAX_SSE_LINE_BYTES,
 };
 
+fn shared_openai_provider() -> Result<OpenAiCompatibleProvider, DuskError> {
+    static SHARED: OnceLock<Mutex<Option<OpenAiCompatibleProvider>>> = OnceLock::new();
+    let cache = SHARED.get_or_init(|| Mutex::new(None));
+    let mut guard = cache.lock().map_err(|_| {
+        DuskError::new(
+            DuskErrorCode::InternalError,
+            "error.llm.client_cache_poisoned",
+            "internal HTTP client cache mutex poisoned",
+            false,
+        )
+    })?;
+    if let Some(provider) = guard.as_ref() {
+        return Ok(provider.clone());
+    }
+    let created = OpenAiCompatibleProvider::new()?;
+    *guard = Some(created.clone());
+    Ok(created)
+}
+
 /// Unified streaming dispatch entry point across configured LLM providers.
 ///
-/// OpenAI-compatible streaming is implemented in Task V1-5; native Gemini and Claude
-/// adapters will be wired into this dispatcher in Task V1-6.
+/// Reuses a shared HTTP/TLS connection pool for OpenAI-compatible requests.
+/// Native Gemini and Claude adapters will be wired into this dispatcher in Task V1-6.
 pub async fn stream_llm(
     req: LlmRequest,
     cancel: CancellationToken,
@@ -34,7 +55,7 @@ pub async fn stream_llm(
 ) -> Result<(), DuskError> {
     match req.provider {
         LlmProviderKind::OpenAiCompatible => {
-            let provider = OpenAiCompatibleProvider::new()?;
+            let provider = shared_openai_provider()?;
             provider.stream_chat(&req, cancel, tx).await
         }
         LlmProviderKind::Gemini | LlmProviderKind::Claude => Err(DuskError::new(

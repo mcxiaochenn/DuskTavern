@@ -10,7 +10,7 @@ use dusk_core::engine::{AssembledMessage, PromptRole};
 use dusk_core::llm::{
     normalize_openai_chat_completions_url, sanitize_secret_text, LlmProvider, LlmProviderKind,
     LlmRequest, LlmStreamChunk, OpenAiClientConfig, OpenAiCompatibleProvider, SecretApiKey,
-    SplitSegment, SseParser, ThinkTagSplitter, MAX_SSE_LINE_BYTES,
+    SplitSegment, SseParser, ThinkTagSplitter, MAX_SSE_EVENT_BYTES, MAX_SSE_LINE_BYTES,
 };
 use serde_json::Value;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -401,7 +401,7 @@ async fn openai_http_errors_map_status_codes_and_redact_api_key() {
 async fn openai_mid_stream_cancellation_aborts_immediately_without_key_leak() {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap();
-    let (disconnect_tx, disconnect_rx) = oneshot::channel::<()>();
+    let (disconnect_tx, disconnect_rx) = oneshot::channel::<bool>();
 
     let server = tokio::spawn(async move {
         let (mut socket, _) = listener.accept().await.unwrap();
@@ -419,8 +419,11 @@ async fn openai_mid_stream_cancellation_aborts_immediately_without_key_leak() {
 
         // Wait for the client to drop the TCP connection upon cancellation.
         let mut probe = [0u8; 16];
-        let _ = tokio::time::timeout(Duration::from_secs(3), socket.read(&mut probe)).await;
-        let _ = disconnect_tx.send(());
+        let disconnected = matches!(
+            tokio::time::timeout(Duration::from_secs(3), socket.read(&mut probe)).await,
+            Ok(Ok(0)) | Ok(Err(_))
+        );
+        let _ = disconnect_tx.send(disconnected);
     });
 
     let provider = test_provider();
@@ -457,10 +460,11 @@ async fn openai_mid_stream_cancellation_aborts_immediately_without_key_leak() {
     assert!(!remaining.contains(&LlmStreamChunk::Done));
 
     // Confirm TCP stream was closed by the client promptly.
-    tokio::time::timeout(Duration::from_secs(2), disconnect_rx)
+    let disconnected = tokio::time::timeout(Duration::from_secs(2), disconnect_rx)
         .await
         .expect("server observes TCP disconnect")
         .unwrap();
+    assert!(disconnected, "expected client TCP disconnect on cancel");
     server.await.unwrap();
 }
 
@@ -526,4 +530,316 @@ async fn openai_handles_eof_without_done_and_inline_error_event() {
     assert_eq!(err.code, DuskErrorCode::RateLimited);
     assert!(err.retryable);
     assert!(!err.detail.contains(TEST_SECRET_KEY));
+}
+
+#[test]
+fn think_tag_splitter_cjk_boundaries_and_false_prefixes() {
+    let mut splitter = ThinkTagSplitter::new();
+    let chunks = ["暮光<thi", "<think>思绪中</t", "hink>酒馆", "结尾<th"];
+    let mut reasoning = String::new();
+    let mut content = String::new();
+    for seg in chunks
+        .into_iter()
+        .flat_map(|c| splitter.push(c))
+        .chain(splitter.finish())
+    {
+        match seg {
+            SplitSegment::Reasoning(s) => reasoning.push_str(&s),
+            SplitSegment::Content(s) => content.push_str(&s),
+        }
+    }
+    assert_eq!(reasoning, "思绪中");
+    assert_eq!(content, "暮光<thi酒馆结尾<th");
+}
+
+#[test]
+fn sse_parser_rejects_oversized_event_payload() {
+    let mut parser = SseParser::new();
+    let chunk_line = format!("data: {}\n", "x".repeat(1024 * 1024));
+    let mut rejected = false;
+    for _ in 0..=(MAX_SSE_EVENT_BYTES / (1024 * 1024) + 1) {
+        match parser.push_bytes(chunk_line.as_bytes()) {
+            Ok(_) => {}
+            Err(err) => {
+                assert_eq!(err.code, DuskErrorCode::FormatCorrupted);
+                assert_eq!(err.message_key, "error.llm.sse_frame_too_large");
+                rejected = true;
+                break;
+            }
+        }
+    }
+    assert!(rejected, "expected MAX_SSE_EVENT_BYTES overflow error");
+}
+
+#[test]
+fn url_userinfo_rejection_fragment_stripping_and_deep_redaction() {
+    let err = normalize_openai_chat_completions_url("https://alice:secret@proxy.example.com/v1")
+        .unwrap_err();
+    assert_eq!(err.code, DuskErrorCode::InvalidInput);
+    assert!(!err.detail.contains("secret"));
+
+    let stripped = normalize_openai_chat_completions_url("https://api.openai.com/v1#frag")
+        .expect("strip fragment");
+    assert_eq!(
+        stripped.as_str(),
+        "https://api.openai.com/v1/chat/completions"
+    );
+
+    // Multi-space/tab Bearer, Cookie/Set-Cookie, URL userinfo, and query token keys.
+    let key = SecretApiKey::new("   "); // whitespace-only key must not corrupt normal spaces
+    let cleaned = sanitize_secret_text(
+        "err   https://user:pw123@host/v1?access_token=at_1&apikey=ak_2\nBearer  \t tok_multi\nCookie: sid=xyz\nSet-Cookie: auth=abc",
+        &key,
+    );
+    assert!(cleaned.starts_with("err   https://[REDACTED]@host/v1?"));
+    assert!(!cleaned.contains("pw123"));
+    assert!(!cleaned.contains("at_1"));
+    assert!(!cleaned.contains("ak_2"));
+    assert!(!cleaned.contains("tok_multi"));
+    assert!(!cleaned.contains("sid=xyz"));
+    assert!(!cleaned.contains("auth=abc"));
+}
+
+#[tokio::test]
+async fn openai_null_fallbacks_empty_key_and_non_finite_sampling_filter() {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let (req_tx, req_rx) = oneshot::channel::<String>();
+
+    let server = tokio::spawn(async move {
+        let (mut socket, _) = listener.accept().await.unwrap();
+        let raw_req = read_http_request(&mut socket).await;
+        let _ = req_tx.send(raw_req);
+
+        let resp = concat!(
+            "HTTP/1.1 200 OK\r\n",
+            "Content-Type: text/event-stream\r\n",
+            "Connection: close\r\n",
+            "\r\n",
+            "data: {\"choices\":[{\"delta\":{\"reasoning_content\":null,\"reasoning\":\"Alt reason\"}}]}\n\n",
+            "data: {\"choices\":[{\"delta\":{\"content\":\"Hi\"}}]}\n\n",
+            "data: {\"choices\":[],\"usage\":{\"prompt_tokens\":null,\"input_tokens\":11,\"completion_tokens\":null,\"output_tokens\":7}}\n\n",
+            "data: [DONE]\n\n"
+        );
+        socket.write_all(resp.as_bytes()).await.unwrap();
+    });
+
+    let mut req = sample_request(format!("http://{addr}"));
+    req.api_key = SecretApiKey::new("   ");
+    req.model_id = "  trimmed-model  ".to_owned();
+    req.sampling.temperature = Some(f64::NAN);
+    req.sampling.top_p = Some(f64::INFINITY);
+    req.sampling.stop_sequences = vec!["".to_owned(), "END".to_owned()];
+
+    let provider = test_provider();
+    let (tx, mut rx) = mpsc::channel(16);
+    provider
+        .stream_chat(&req, CancellationToken::new(), tx)
+        .await
+        .expect("stream succeeds");
+    server.await.unwrap();
+
+    let raw_req = req_rx.await.unwrap();
+    assert!(
+        !raw_req.to_ascii_lowercase().contains("authorization:"),
+        "empty API key must omit Authorization header"
+    );
+    let body_start = raw_req.find("\r\n\r\n").unwrap() + 4;
+    let body_json: Value = serde_json::from_str(&raw_req[body_start..]).unwrap();
+    assert_eq!(body_json["model"], "trimmed-model");
+    assert!(body_json.get("temperature").is_none());
+    assert!(body_json.get("top_p").is_none());
+    assert_eq!(body_json["stop"], serde_json::json!(["END"]));
+
+    let mut chunks = Vec::new();
+    while let Some(c) = rx.recv().await {
+        chunks.push(c);
+    }
+    assert_eq!(
+        chunks,
+        vec![
+            LlmStreamChunk::ReasoningDelta("Alt reason".to_owned()),
+            LlmStreamChunk::ContentDelta("Hi".to_owned()),
+            LlmStreamChunk::Usage {
+                prompt_tokens: 11,
+                completion_tokens: 7,
+            },
+            LlmStreamChunk::Done,
+        ]
+    );
+
+    // Invalid CRLF header injection in API key must fail before any network call.
+    let mut bad_key_req = sample_request(format!("http://{addr}"));
+    bad_key_req.api_key = SecretApiKey::new("sk-bad\r\nX-Injected: 1");
+    let (tx2, _rx2) = mpsc::channel(4);
+    let err = provider
+        .stream_chat(&bad_key_req, CancellationToken::new(), tx2)
+        .await
+        .unwrap_err();
+    assert_eq!(err.code, DuskErrorCode::InvalidInput);
+}
+
+#[tokio::test]
+async fn openai_response_header_timeout_and_stream_idle_timeout() {
+    let fast_provider = OpenAiCompatibleProvider::with_config(OpenAiClientConfig {
+        connect_timeout: Duration::from_secs(2),
+        chunk_timeout: Duration::from_millis(120),
+        include_stream_usage: true,
+        no_proxy: true,
+    })
+    .unwrap();
+
+    // 1. Stall before sending HTTP response headers.
+    let listener1 = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr1 = listener1.local_addr().unwrap();
+    let server1 = tokio::spawn(async move {
+        let (mut socket, _) = listener1.accept().await.unwrap();
+        let _ = read_http_request(&mut socket).await;
+        tokio::time::sleep(Duration::from_secs(2)).await;
+    });
+
+    let req1 = sample_request(format!("http://{addr1}"));
+    let (tx1, _rx1) = mpsc::channel(4);
+    let err1 = fast_provider
+        .stream_chat(&req1, CancellationToken::new(), tx1)
+        .await
+        .expect_err("header stall must time out");
+    assert_eq!(err1.code, DuskErrorCode::NetworkTimeout);
+    assert!(err1.retryable);
+    server1.abort();
+
+    // 2. Send headers + 1 chunk, then stall mid-stream.
+    let listener2 = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr2 = listener2.local_addr().unwrap();
+    let server2 = tokio::spawn(async move {
+        let (mut socket, _) = listener2.accept().await.unwrap();
+        let _ = read_http_request(&mut socket).await;
+        let part = concat!(
+            "HTTP/1.1 200 OK\r\n",
+            "Content-Type: text/event-stream\r\n",
+            "Connection: close\r\n",
+            "\r\n",
+            "data: {\"choices\":[{\"delta\":{\"content\":\"partial\"}}]}\n\n"
+        );
+        socket.write_all(part.as_bytes()).await.unwrap();
+        socket.flush().await.unwrap();
+        tokio::time::sleep(Duration::from_secs(2)).await;
+    });
+
+    let req2 = sample_request(format!("http://{addr2}"));
+    let (tx2, _rx2) = mpsc::channel(4);
+    let err2 = fast_provider
+        .stream_chat(&req2, CancellationToken::new(), tx2)
+        .await
+        .expect_err("mid-stream stall must time out");
+    assert_eq!(err2.code, DuskErrorCode::NetworkTimeout);
+    assert!(err2.retryable);
+    server2.abort();
+}
+
+#[tokio::test]
+async fn openai_http200_json_error_sse_error_event_malformed_json_and_pre_cancel() {
+    let provider = test_provider();
+
+    // 1. Pre-cancelled token aborts before touching the network.
+    let pre_cancel = CancellationToken::new();
+    pre_cancel.cancel();
+    let (tx0, _rx0) = mpsc::channel(4);
+    let err0 = provider
+        .stream_chat(
+            &sample_request("http://127.0.0.1:1".to_owned()),
+            pre_cancel,
+            tx0,
+        )
+        .await
+        .unwrap_err();
+    assert_eq!(err0.code, DuskErrorCode::Cancelled);
+
+    // 2. HTTP 200 with bare `application/json` error body (no `data:` prefix) must NOT succeed.
+    let listener1 = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr1 = listener1.local_addr().unwrap();
+    let server1 = tokio::spawn(async move {
+        let (mut socket, _) = listener1.accept().await.unwrap();
+        let _ = read_http_request(&mut socket).await;
+        let body = format!(
+            "{{\"error\":{{\"type\":\"authentication_error\",\"code\":\"invalid_api_key\",\"message\":\"Bad key {TEST_SECRET_KEY}\"}}}}"
+        );
+        let resp = format!(
+            "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+            body.len(),
+            body
+        );
+        socket.write_all(resp.as_bytes()).await.unwrap();
+    });
+    let (tx1, _rx1) = mpsc::channel(4);
+    let err1 = provider
+        .stream_chat(
+            &sample_request(format!("http://{addr1}")),
+            CancellationToken::new(),
+            tx1,
+        )
+        .await
+        .unwrap_err();
+    server1.await.unwrap();
+    assert_eq!(err1.code, DuskErrorCode::AuthFailed);
+    assert!(!err1.retryable);
+    assert!(!err1.detail.contains(TEST_SECRET_KEY));
+
+    // 3. Explicit SSE `event: error` with string `rate_limit_exceeded` code.
+    let listener2 = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr2 = listener2.local_addr().unwrap();
+    let server2 = tokio::spawn(async move {
+        let (mut socket, _) = listener2.accept().await.unwrap();
+        let _ = read_http_request(&mut socket).await;
+        let resp = concat!(
+            "HTTP/1.1 200 OK\r\n",
+            "Content-Type: text/event-stream\r\n",
+            "Connection: close\r\n",
+            "\r\n",
+            "event: error\n",
+            "data: {\"code\":\"rate_limit_exceeded\",\"message\":\"Too many requests\"}\n\n"
+        );
+        socket.write_all(resp.as_bytes()).await.unwrap();
+    });
+    let (tx2, _rx2) = mpsc::channel(4);
+    let err2 = provider
+        .stream_chat(
+            &sample_request(format!("http://{addr2}")),
+            CancellationToken::new(),
+            tx2,
+        )
+        .await
+        .unwrap_err();
+    server2.await.unwrap();
+    assert_eq!(err2.code, DuskErrorCode::RateLimited);
+    assert!(err2.retryable);
+
+    // 4. Malformed SSE JSON returns FormatCorrupted and never emits `Done`.
+    let listener3 = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr3 = listener3.local_addr().unwrap();
+    let server3 = tokio::spawn(async move {
+        let (mut socket, _) = listener3.accept().await.unwrap();
+        let _ = read_http_request(&mut socket).await;
+        let resp = concat!(
+            "HTTP/1.1 200 OK\r\n",
+            "Content-Type: text/event-stream\r\n",
+            "Connection: close\r\n",
+            "\r\n",
+            "data: {not-valid-json\n\n"
+        );
+        socket.write_all(resp.as_bytes()).await.unwrap();
+    });
+    let (tx3, mut rx3) = mpsc::channel(4);
+    let err3 = provider
+        .stream_chat(
+            &sample_request(format!("http://{addr3}")),
+            CancellationToken::new(),
+            tx3,
+        )
+        .await
+        .unwrap_err();
+    server3.await.unwrap();
+    assert_eq!(err3.code, DuskErrorCode::FormatCorrupted);
+    let emitted: Vec<LlmStreamChunk> = std::iter::from_fn(|| rx3.try_recv().ok()).collect();
+    assert!(!emitted.contains(&LlmStreamChunk::Done));
 }

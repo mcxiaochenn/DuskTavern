@@ -2,11 +2,12 @@
 //!
 //! Aligned with `docs/ST_COMPAT_SPEC.md` §6.2 and `docs/plans/v0.1-mvp-plan.md` Task V1-5:
 //! - Uses `reqwest` with `rustls-tls-webpki-roots` (Android arm64 ready without OpenSSL).
-//! - Normalizes user-supplied `base_url` values without duplicating `/v1`.
+//! - Normalizes user-supplied `base_url` values without duplicating `/v1`, rejecting embedded
+//!   userinfo credentials.
 //! - Streams `delta.reasoning_content` (and `delta.reasoning`) plus inline `<think>...</think>`
 //!   tag splitting into unified [`LlmStreamChunk`] events.
-//! - Enforces cooperative [`CancellationToken`] termination across connect, header, error-body,
-//!   and streaming phases, immediately dropping the underlying TCP stream on cancel.
+//! - Enforces cooperative [`CancellationToken`] termination and timeouts across connect,
+//!   response-header, error-body, and streaming phases, immediately dropping the TCP stream.
 
 use std::time::Duration;
 
@@ -30,11 +31,14 @@ use crate::llm::stream::{SplitSegment, SseParser, ThinkTagSplitter};
 /// Default TCP/TLS connect timeout.
 pub const DEFAULT_CONNECT_TIMEOUT: Duration = Duration::from_secs(15);
 
-/// Default idle read timeout between consecutive SSE chunks.
+/// Default idle timeout waiting for response headers or the next SSE chunk.
 pub const DEFAULT_CHUNK_TIMEOUT: Duration = Duration::from_secs(120);
 
-/// Maximum bytes read from a non-2xx HTTP error response body to avoid OOM.
+/// Maximum bytes read from an error or unexpected JSON response body to avoid OOM.
 const MAX_ERROR_BODY_BYTES: usize = 64 * 1024;
+
+/// Hard upper bound on total time spent draining a non-streaming error response body.
+const MAX_ERROR_BODY_READ_TIMEOUT: Duration = Duration::from_secs(5);
 
 /// Tunable configuration for [`OpenAiCompatibleProvider`].
 #[derive(Debug, Clone)]
@@ -104,7 +108,7 @@ impl OpenAiCompatibleProvider {
         let headers = build_request_headers(&req.api_key)?;
 
         debug!(
-            model_id = %req.model_id,
+            model_id = %req.model_id.trim(),
             message_count = req.messages.len(),
             "starting OpenAI-compatible SSE stream"
         );
@@ -121,21 +125,38 @@ impl OpenAiCompatibleProvider {
             _ = cancel.cancelled() => {
                 return Err(cancelled_error());
             }
-            res = send_fut => {
-                res.map_err(|err| map_reqwest_error(&err, &req.api_key))?
+            timed = tokio::time::timeout(self.config.chunk_timeout, send_fut) => {
+                match timed {
+                    Ok(res) => res.map_err(|err| map_reqwest_error(&err, &req.api_key))?,
+                    Err(_) => {
+                        return Err(DuskError::new(
+                            DuskErrorCode::NetworkTimeout,
+                            "error.llm.timeout",
+                            "timed out waiting for upstream response headers",
+                            true,
+                        ));
+                    }
+                }
             }
         };
 
         let status = response.status();
+        let err_read_budget = self.config.chunk_timeout.min(MAX_ERROR_BODY_READ_TIMEOUT);
+
         if !status.is_success() {
-            let err_body =
-                read_bounded_error_body(response, &cancel, self.config.chunk_timeout, &req.api_key)
-                    .await?;
+            let err_body = read_bounded_error_body(response, &cancel, err_read_budget).await?;
             return Err(map_http_status_error(
                 status.as_u16(),
                 &err_body,
                 &req.api_key,
             ));
+        }
+
+        // Guard against OpenAI-compatible relays that return HTTP 200 with a bare
+        // `application/json` error payload instead of an `text/event-stream` SSE body.
+        if is_json_content_type(response.headers()) {
+            let body = read_bounded_error_body(response, &cancel, err_read_budget).await?;
+            return Err(handle_unexpected_json_response(&body, &req.api_key));
         }
 
         let mut byte_stream = response.bytes_stream();
@@ -174,8 +195,15 @@ impl OpenAiCompatibleProvider {
             let events = sse_parser.push_bytes(&bytes)?;
 
             for ev in events {
-                if handle_sse_data(&ev.data, &req.api_key, &mut think_splitter, &tx, &cancel)
-                    .await?
+                if handle_sse_data(
+                    ev.event.as_deref(),
+                    &ev.data,
+                    &req.api_key,
+                    &mut think_splitter,
+                    &tx,
+                    &cancel,
+                )
+                .await?
                 {
                     done_emitted = true;
                     break;
@@ -190,8 +218,15 @@ impl OpenAiCompatibleProvider {
         if !done_emitted {
             let trailing_events = sse_parser.finish()?;
             for ev in trailing_events {
-                if handle_sse_data(&ev.data, &req.api_key, &mut think_splitter, &tx, &cancel)
-                    .await?
+                if handle_sse_data(
+                    ev.event.as_deref(),
+                    &ev.data,
+                    &req.api_key,
+                    &mut think_splitter,
+                    &tx,
+                    &cancel,
+                )
+                .await?
                 {
                     done_emitted = true;
                     break;
@@ -220,6 +255,9 @@ impl LlmProvider for OpenAiCompatibleProvider {
 }
 
 /// Normalizes an OpenAI-compatible `base_url` into the exact `/chat/completions` endpoint URL.
+///
+/// Rejects empty strings, non-HTTP(S) schemes, missing hosts, and embedded userinfo credentials.
+/// Strips any URL fragment.
 ///
 /// Examples:
 /// - `https://api.openai.com` -> `https://api.openai.com/v1/chat/completions`
@@ -255,6 +293,15 @@ pub fn normalize_openai_chat_completions_url(raw_base_url: &str) -> Result<Url, 
         ));
     }
 
+    if !url.username().is_empty() || url.password().is_some() {
+        return Err(DuskError::new(
+            DuskErrorCode::InvalidInput,
+            "error.llm.invalid_base_url",
+            "base_url must not contain embedded userinfo credentials",
+            false,
+        ));
+    }
+
     let clean_path = url.path().trim_end_matches('/');
     let new_path = if clean_path.ends_with("/chat/completions") {
         clean_path.to_owned()
@@ -267,6 +314,7 @@ pub fn normalize_openai_chat_completions_url(raw_base_url: &str) -> Result<Url, 
     };
 
     url.set_path(&new_path);
+    url.set_fragment(None);
     Ok(url)
 }
 
@@ -354,7 +402,10 @@ fn build_request_body(req: &LlmRequest, include_stream_usage: bool) -> Value {
         .collect();
 
     let mut body = Map::new();
-    body.insert("model".to_owned(), Value::String(req.model_id.clone()));
+    body.insert(
+        "model".to_owned(),
+        Value::String(req.model_id.trim().to_owned()),
+    );
     body.insert("messages".to_owned(), Value::Array(messages));
     body.insert("stream".to_owned(), Value::Bool(true));
     body.insert(
@@ -363,10 +414,7 @@ fn build_request_body(req: &LlmRequest, include_stream_usage: bool) -> Value {
     );
 
     if include_stream_usage {
-        body.insert(
-            "stream_options".to_owned(),
-            json!({ "include_usage": true }),
-        );
+        body.insert("stream_options".to_owned(), json!({ "include_usage": true }));
     }
 
     // Forward only standard OpenAI Chat Completions sampling fields (finite values only).
@@ -382,21 +430,39 @@ fn build_request_body(req: &LlmRequest, include_stream_usage: bool) -> Value {
     if let Some(pp) = req.sampling.presence_penalty.filter(|v| v.is_finite()) {
         body.insert("presence_penalty".to_owned(), json!(pp));
     }
-    if !req.sampling.stop_sequences.is_empty() {
-        body.insert("stop".to_owned(), json!(req.sampling.stop_sequences));
+    let stops: Vec<&str> = req
+        .sampling
+        .stop_sequences
+        .iter()
+        .map(String::as_str)
+        .filter(|s| !s.is_empty())
+        .collect();
+    if !stops.is_empty() {
+        body.insert("stop".to_owned(), json!(stops));
     }
 
     Value::Object(body)
 }
 
+fn is_json_content_type(headers: &HeaderMap) -> bool {
+    let Some(val) = headers.get(CONTENT_TYPE).and_then(|v| v.to_str().ok()) else {
+        return false;
+    };
+    let lower = val.to_ascii_lowercase();
+    lower.contains("application/json") && !lower.contains("text/event-stream")
+}
+
+/// Reads up to `MAX_ERROR_BODY_BYTES` from a non-streaming response body within a total deadline.
+/// On timeout or mid-body read error, returns whatever snippet was already collected so callers
+/// preserve the original HTTP status code instead of masking it with a generic transport error.
 async fn read_bounded_error_body(
     response: reqwest::Response,
     cancel: &CancellationToken,
-    chunk_timeout: Duration,
-    api_key: &SecretApiKey,
+    total_timeout: Duration,
 ) -> Result<String, DuskError> {
     let mut stream = response.bytes_stream();
     let mut collected = Vec::new();
+    let deadline = tokio::time::Instant::now() + total_timeout;
 
     loop {
         let next = tokio::select! {
@@ -405,7 +471,7 @@ async fn read_bounded_error_body(
                 drop(stream);
                 return Err(cancelled_error());
             }
-            timed = tokio::time::timeout(chunk_timeout, stream.next()) => {
+            timed = tokio::time::timeout_at(deadline, stream.next()) => {
                 match timed {
                     Ok(item) => item,
                     Err(_) => break,
@@ -417,9 +483,8 @@ async fn read_bounded_error_body(
             break;
         };
 
-        let chunk = match chunk_res {
-            Ok(c) => c,
-            Err(err) => return Err(map_reqwest_error(&err, api_key)),
+        let Ok(chunk) = chunk_res else {
+            break;
         };
 
         let remaining = MAX_ERROR_BODY_BYTES.saturating_sub(collected.len());
@@ -436,16 +501,90 @@ async fn read_bounded_error_body(
     Ok(String::from_utf8_lossy(&collected).into_owned())
 }
 
-/// Processes one SSE `data` payload. Returns `Ok(true)` when `[DONE]` was received.
+fn handle_unexpected_json_response(body: &str, api_key: &SecretApiKey) -> DuskError {
+    if let Ok(parsed) = serde_json::from_str::<Value>(body) {
+        if let Some(error_obj) = parsed.get("error").filter(|v| !v.is_null()) {
+            return map_inline_error_value(error_obj, api_key);
+        }
+    }
+    let snippet = sanitize_secret_text(body.trim(), api_key);
+    let detail = if snippet.is_empty() {
+        "upstream returned application/json instead of text/event-stream".to_owned()
+    } else {
+        format!("upstream returned application/json instead of text/event-stream: {snippet}")
+    };
+    DuskError::new(
+        DuskErrorCode::FormatUnsupported,
+        "error.llm.unexpected_content_type",
+        detail,
+        false,
+    )
+}
+
+fn map_inline_error_value(error_val: &Value, api_key: &SecretApiKey) -> DuskError {
+    let numeric_status = error_val
+        .get("code")
+        .and_then(Value::as_u64)
+        .or_else(|| error_val.get("status").and_then(Value::as_u64))
+        .and_then(|c| u16::try_from(c).ok())
+        .filter(|&c| (400..=599).contains(&c));
+
+    let code_str = error_val
+        .get("code")
+        .and_then(Value::as_str)
+        .unwrap_or("");
+    let type_str = error_val
+        .get("type")
+        .and_then(Value::as_str)
+        .unwrap_or("");
+    let msg = error_val
+        .get("message")
+        .and_then(Value::as_str)
+        .map(ToOwned::to_owned)
+        .unwrap_or_else(|| error_val.to_string());
+
+    let status_hint = numeric_status
+        .unwrap_or_else(|| infer_status_from_error_labels(code_str, type_str));
+    map_http_status_error(status_hint, &msg, api_key)
+}
+
+fn infer_status_from_error_labels(code: &str, err_type: &str) -> u16 {
+    let combined = format!("{code} {err_type}").to_ascii_lowercase();
+    if combined.contains("invalid_api_key")
+        || combined.contains("authentication")
+        || combined.contains("unauthorized")
+        || combined.contains("permission")
+    {
+        401
+    } else if combined.contains("rate_limit")
+        || combined.contains("quota")
+        || combined.contains("too_many_requests")
+    {
+        429
+    } else if combined.contains("timeout") {
+        504
+    } else if combined.contains("invalid_request") || combined.contains("bad_request") {
+        400
+    } else {
+        502
+    }
+}
+
+/// Processes one SSE event's `data` payload. Returns `Ok(true)` when `[DONE]` was received.
 async fn handle_sse_data(
+    event_name: Option<&str>,
     raw_data: &str,
     api_key: &SecretApiKey,
     think_splitter: &mut ThinkTagSplitter,
     tx: &mpsc::Sender<LlmStreamChunk>,
     cancel: &CancellationToken,
 ) -> Result<bool, DuskError> {
+    let is_error_event = event_name.is_some_and(|e| e.eq_ignore_ascii_case("error"));
     let data = raw_data.trim();
     if data.is_empty() {
+        if is_error_event {
+            return Err(map_http_status_error(502, "upstream SSE error event", api_key));
+        }
         return Ok(false);
     }
 
@@ -455,46 +594,41 @@ async fn handle_sse_data(
         return Ok(true);
     }
 
-    let parsed: Value = serde_json::from_str(data).map_err(|err| {
-        let detail = sanitize_secret_text(&format!("malformed OpenAI SSE JSON: {err}"), api_key);
-        DuskError::new(
-            DuskErrorCode::FormatCorrupted,
-            "error.llm.invalid_sse_json",
-            detail,
-            false,
-        )
-    })?;
+    let parsed: Value = match serde_json::from_str(data) {
+        Ok(val) => val,
+        Err(err) => {
+            if is_error_event {
+                return Err(map_http_status_error(502, data, api_key));
+            }
+            let detail =
+                sanitize_secret_text(&format!("malformed OpenAI SSE JSON: {err}"), api_key);
+            return Err(DuskError::new(
+                DuskErrorCode::FormatCorrupted,
+                "error.llm.invalid_sse_json",
+                detail,
+                false,
+            ));
+        }
+    };
 
     if let Some(error_obj) = parsed.get("error").filter(|v| !v.is_null()) {
-        let status_hint = error_obj
-            .get("code")
-            .and_then(Value::as_u64)
-            .and_then(|c| u16::try_from(c).ok())
-            .or_else(|| {
-                error_obj
-                    .get("status")
-                    .and_then(Value::as_u64)
-                    .and_then(|c| u16::try_from(c).ok())
-            })
-            .unwrap_or(502);
-        let msg = error_obj
-            .get("message")
-            .and_then(Value::as_str)
-            .map(ToOwned::to_owned)
-            .unwrap_or_else(|| error_obj.to_string());
-        return Err(map_http_status_error(status_hint, &msg, api_key));
+        return Err(map_inline_error_value(error_obj, api_key));
+    }
+
+    if is_error_event {
+        return Err(map_inline_error_value(&parsed, api_key));
     }
 
     if let Some(usage) = parsed.get("usage").and_then(Value::as_object) {
         let prompt_tokens = usage
             .get("prompt_tokens")
-            .or_else(|| usage.get("input_tokens"))
             .and_then(Value::as_u64)
+            .or_else(|| usage.get("input_tokens").and_then(Value::as_u64))
             .and_then(|v| u32::try_from(v).ok());
         let completion_tokens = usage
             .get("completion_tokens")
-            .or_else(|| usage.get("output_tokens"))
             .and_then(Value::as_u64)
+            .or_else(|| usage.get("output_tokens").and_then(Value::as_u64))
             .and_then(|v| u32::try_from(v).ok());
 
         if let (Some(p), Some(c)) = (prompt_tokens, completion_tokens) {
@@ -517,15 +651,21 @@ async fn handle_sse_data(
         .and_then(|choice| choice.get("delta"))
         .and_then(Value::as_object)
     {
-        if let Some(reasoning) = delta
+        let reasoning = delta
             .get("reasoning_content")
-            .or_else(|| delta.get("reasoning"))
             .and_then(Value::as_str)
             .filter(|s| !s.is_empty())
-        {
+            .or_else(|| {
+                delta
+                    .get("reasoning")
+                    .and_then(Value::as_str)
+                    .filter(|s| !s.is_empty())
+            });
+
+        if let Some(reasoning_text) = reasoning {
             send_chunk(
                 tx,
-                LlmStreamChunk::ReasoningDelta(reasoning.to_owned()),
+                LlmStreamChunk::ReasoningDelta(reasoning_text.to_owned()),
                 cancel,
             )
             .await?;
