@@ -1305,8 +1305,10 @@ void main() {
         final raceRepo =
             _FakeChatRepository()
               ..seedChat(storedChat)
-              ..onStreamSendMessage = (_) => streamCtrl.stream
-              ..onStreamRegenerateSwipe = (_) => const Stream.empty();
+              ..onStreamSendMessage =
+                  (_) =>
+                      streamCtrl.stream
+                        ..onStreamRegenerateSwipe = (_) => const Stream.empty();
 
         final container = await pumpChatApp(
           tester,
