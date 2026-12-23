@@ -1031,7 +1031,10 @@ async fn gemini_normalizes_leading_and_trailing_assistant_turns_for_first_mes() 
         assert_eq!(contents.len(), expected_turns.len(), "case={label}");
         for (idx, (exp_role, exp_text)) in expected_turns.iter().enumerate() {
             assert_eq!(contents[idx]["role"], *exp_role, "case={label} idx={idx}");
-            assert_eq!(contents[idx]["parts"][0]["text"], *exp_text, "case={label} idx={idx}");
+            assert_eq!(
+                contents[idx]["parts"][0]["text"], *exp_text,
+                "case={label} idx={idx}"
+            );
         }
     }
 }
@@ -1101,7 +1104,10 @@ async fn claude_and_gemini_block_cross_origin_redirects_without_leaking_keys() {
 
     // Confirm the attacker listener received ZERO incoming connections.
     let leaked = tokio::time::timeout(Duration::from_millis(100), attacker.accept()).await;
-    assert!(leaked.is_err(), "redirect target must never receive redirected auth headers");
+    assert!(
+        leaked.is_err(),
+        "redirect target must never receive redirected auth headers"
+    );
 }
 
 #[tokio::test]
