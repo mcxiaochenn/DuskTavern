@@ -96,8 +96,12 @@ class _AdaptiveScaffoldState extends ConsumerState<AdaptiveScaffold> {
       final isKeyboardOpen = MediaQuery.viewInsetsOf(context).bottom > 0;
       final hideNav = isKeyboardOpen || widget.hideMobileBottomNav;
       final mediaQuery = MediaQuery.of(context);
+      // Keep shell MediaQuery.padding independent of route-level nav hiding so
+      // offstage IndexedStack ListViews never receive a padding mutation in the
+      // same frame as a branch switch (avoids Flutter RenderSliverPadding
+      // relayout assertion). Immersive screens like ChatScreen read viewPadding.
       final adjustedPadding =
-          hideNav
+          isKeyboardOpen
               ? mediaQuery.padding
               : mediaQuery.padding.copyWith(
                 bottom:

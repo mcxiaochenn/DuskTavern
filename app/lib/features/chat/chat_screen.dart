@@ -241,6 +241,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
     return ColoredBox(
       color: colors.surfaceBase,
       child: SafeArea(
+        bottom: false,
         child: switch (sessionAsync) {
           AsyncLoading() => Center(
             child: CircularProgressIndicator(color: colors.brandPrimary),
@@ -630,6 +631,12 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
           onSend: _handleSend,
           onStop: notifier.stopGeneration,
           onConfigureProvider: () => context.go(AppRoutes.settingsProviders),
+        ),
+        SizedBox(
+          height:
+              MediaQuery.viewInsetsOf(context).bottom > 0
+                  ? 0
+                  : MediaQuery.viewPaddingOf(context).bottom,
         ),
       ],
     );

@@ -1256,8 +1256,31 @@ void main() {
         expect(throwingRepo.sendRequests, isEmpty);
         expect(find.byKey(const Key('chat_error_banner')), findsOneWidget);
         expect(find.text('Preserve my draft text!'), findsOneWidget);
+      },
+    );
 
-        // 2. Rapid concurrent sendMessage calls coalesce into 1 request; cancel before started fires cancelJob on started; trailing user retry passes targetMsgId=null.
+    testWidgets(
+      'deduplicates rapid send, cancels before started, and retries trailing user message',
+      (tester) async {
+        SharedPreferences.setMockInitialValues(<String, Object>{});
+        final prefs = await SharedPreferences.getInstance();
+        final baseSecrets = InMemorySecretBackend();
+        final setupStore = CredentialStore(
+          secretBackend: baseSecrets,
+          preferences: prefs,
+        );
+        await setupStore.saveProfile(
+          const ProviderProfile(
+            id: 'prof-1',
+            name: 'OpenAI',
+            providerKind: LlmProviderKindDto.openAiCompatible,
+            baseUrl: 'https://api.openai.com/v1',
+            defaultModelId: 'gpt-4o-mini',
+            isDefault: true,
+          ),
+          apiKey: 'sk-guard-test',
+        );
+
         final gate = Completer<void>();
         final streamCtrl = StreamController<ChatStreamEventDto>();
         addTearDown(() async {
