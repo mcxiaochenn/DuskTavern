@@ -436,7 +436,10 @@ async fn openai_mid_stream_cancellation_aborts_immediately_without_key_leak() {
         .await
         .expect("receive first chunk promptly")
         .expect("stream yielded first chunk");
-    assert_eq!(first, LlmStreamChunk::ContentDelta("First chunk".to_owned()));
+    assert_eq!(
+        first,
+        LlmStreamChunk::ContentDelta("First chunk".to_owned())
+    );
 
     cancel_trigger.cancel();
 

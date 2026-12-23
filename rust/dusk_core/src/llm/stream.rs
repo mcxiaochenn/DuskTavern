@@ -104,14 +104,13 @@ impl SseParser {
                 ));
             }
 
-            let consume_delim = if self.buf[pos] == b'\r'
-                && pos + 1 < self.buf.len()
-                && self.buf[pos + 1] == b'\n'
-            {
-                2
-            } else {
-                1
-            };
+            let consume_delim =
+                if self.buf[pos] == b'\r' && pos + 1 < self.buf.len() && self.buf[pos + 1] == b'\n'
+                {
+                    2
+                } else {
+                    1
+                };
 
             let line_bytes = self.buf.split_to(pos);
             self.buf.advance(consume_delim);

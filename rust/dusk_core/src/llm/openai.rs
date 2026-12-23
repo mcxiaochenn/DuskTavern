@@ -174,14 +174,8 @@ impl OpenAiCompatibleProvider {
             let events = sse_parser.push_bytes(&bytes)?;
 
             for ev in events {
-                if handle_sse_data(
-                    &ev.data,
-                    &req.api_key,
-                    &mut think_splitter,
-                    &tx,
-                    &cancel,
-                )
-                .await?
+                if handle_sse_data(&ev.data, &req.api_key, &mut think_splitter, &tx, &cancel)
+                    .await?
                 {
                     done_emitted = true;
                     break;
@@ -196,14 +190,8 @@ impl OpenAiCompatibleProvider {
         if !done_emitted {
             let trailing_events = sse_parser.finish()?;
             for ev in trailing_events {
-                if handle_sse_data(
-                    &ev.data,
-                    &req.api_key,
-                    &mut think_splitter,
-                    &tx,
-                    &cancel,
-                )
-                .await?
+                if handle_sse_data(&ev.data, &req.api_key, &mut think_splitter, &tx, &cancel)
+                    .await?
                 {
                     done_emitted = true;
                     break;
@@ -286,7 +274,10 @@ fn has_trailing_version_segment(clean_path: &str) -> bool {
     let Some(last_seg) = clean_path.rsplit('/').next() else {
         return false;
     };
-    let Some(digits) = last_seg.strip_prefix('v').or_else(|| last_seg.strip_prefix('V')) else {
+    let Some(digits) = last_seg
+        .strip_prefix('v')
+        .or_else(|| last_seg.strip_prefix('V'))
+    else {
         return false;
     };
     !digits.is_empty() && digits.bytes().all(|b| b.is_ascii_digit())
@@ -372,7 +363,10 @@ fn build_request_body(req: &LlmRequest, include_stream_usage: bool) -> Value {
     );
 
     if include_stream_usage {
-        body.insert("stream_options".to_owned(), json!({ "include_usage": true }));
+        body.insert(
+            "stream_options".to_owned(),
+            json!({ "include_usage": true }),
+        );
     }
 
     // Forward only standard OpenAI Chat Completions sampling fields (finite values only).
