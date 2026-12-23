@@ -42,8 +42,10 @@ fn tokenizer_ascii_cjk_emoji_and_monotonicity() {
     let cjk = estimate_tokens("暮光酒馆角色扮演世界书测试");
     assert!(cjk >= 12);
 
-    let emoji = estimate_tokens("🌙✨");
-    assert!(emoji >= 4);
+    let emoji_mixed = estimate_tokens("🌙✨"); // U+1F319 (supplementary=2) + U+2728 (BMP=1)
+    assert_eq!(emoji_mixed, 3);
+    let emoji_supplementary = estimate_tokens("🌙🚀"); // two supplementary-plane emojis = 4
+    assert_eq!(emoji_supplementary, 4);
 
     let combined = estimate_tokens(
         "Hello tavern, pour me a cup of dusklight tea. 暮光酒馆角色扮演世界书测试 🌙✨",
@@ -822,4 +824,381 @@ fn prompt_build_from_chat_messages_and_input_validation() {
     let tz_err = build_prompt(&bad_tz).unwrap_err();
     assert_eq!(tz_err.code, DuskErrorCode::InvalidInput);
     assert_eq!(tz_err.message_key, "error.engine.invalid_utc_offset");
+}
+
+#[test]
+fn macro_nested_comments_spaced_comments_and_triple_braces() {
+    let ctx = MacroContext {
+        char_name: "Seraphina",
+        user_name: "Dusk",
+        ..MacroContext::default()
+    };
+
+    // Nested macro inside comment and leading-space comment are stripped cleanly.
+    assert_eq!(
+        expand_macros("A{{// outer {{char}} {{user}} }}B{{ // spaced {{char}} }}C", &ctx),
+        "ABC"
+    );
+
+    // Unclosed comment preserves trailing text verbatim without panicking.
+    assert_eq!(
+        expand_macros("keep {{// unclosed {{char}}", &ctx),
+        "keep {{// unclosed {{char}}"
+    );
+
+    // Triple and quadruple braces peel leading literal `{` consistently.
+    assert_eq!(expand_macros("{{{char}}}", &ctx), "{Seraphina}");
+    assert_eq!(expand_macros("{{{{char}}}}", &ctx), "{{Seraphina}}");
+}
+
+#[test]
+fn world_info_whole_word_retry_loop_accented_latin_and_constant_regex() {
+    // First occurrence inside "scatter" fails boundary; scanner must retry and hit "cat".
+    let mut retry_entry = make_entry("wi-retry", &["cat"], "Hit on second occurrence.");
+    retry_entry.match_whole_words = true;
+
+    // Accented Latin boundary: "caf" must NOT match "café", while "café" matches standalone.
+    let mut latin_miss = make_entry("wi-latin-miss", &["caf"], "Must not match café.");
+    latin_miss.match_whole_words = true;
+    let mut latin_hit = make_entry("wi-latin-hit", &["café"], "Matches café.");
+    latin_hit.match_whole_words = true;
+
+    // Constant entry with `use_regex = true` still activates without RegexUnsupported diagnostic.
+    let mut const_regex = make_entry("wi-const-regex", &["/unused/i"], "Always active.");
+    const_regex.constant = true;
+    const_regex.use_regex = true;
+
+    let book = WorldInfoData {
+        name: "Edge Book".to_owned(),
+        entries: vec![retry_entry, latin_miss, latin_hit, const_regex],
+        ..WorldInfoData::default()
+    };
+
+    let history = ["They scatter near a cat outside the café."];
+    let eval = evaluate_world_info(&WorldInfoScanInput {
+        books: &[book],
+        history_texts: &history,
+        character_description: "",
+        character_personality: "",
+        scenario: "",
+        persona: "",
+        author_note: "",
+        config: WorldInfoScanConfig::default(),
+    });
+
+    let uids: Vec<&str> = eval.activated.iter().map(|e| e.uid.as_str()).collect();
+    assert_eq!(uids, vec!["wi-retry", "wi-latin-hit", "wi-const-regex"]);
+    assert!(eval.diagnostics.is_empty());
+}
+
+#[test]
+fn world_info_multi_book_independent_and_global_override_budgets() {
+    let mut a_small = make_entry("a-keep", &["magic"], "Short rule.");
+    a_small.priority = 100;
+    let mut a_big = make_entry("a-skip", &["magic"], &"Oversized book A lore ".repeat(20));
+    a_big.priority = 10;
+
+    let mut b_entry = make_entry("b-keep", &["magic"], "Book B medium lore entry.");
+    b_entry.priority = 50;
+
+    let book_a = WorldInfoData {
+        name: "Book A".to_owned(),
+        token_budget: estimate_tokens(&a_small.content),
+        entries: vec![a_small.clone(), a_big],
+        ..WorldInfoData::default()
+    };
+    let book_b = WorldInfoData {
+        name: "Book B".to_owned(),
+        token_budget: 2048,
+        entries: vec![b_entry.clone()],
+        ..WorldInfoData::default()
+    };
+
+    let history = ["magic"];
+
+    // Without override: Book B's large budget must NOT let Book A exceed its own tight cap.
+    let independent = evaluate_world_info(&WorldInfoScanInput {
+        books: &[book_a.clone(), book_b.clone()],
+        history_texts: &history,
+        character_description: "",
+        character_personality: "",
+        scenario: "",
+        persona: "",
+        author_note: "",
+        config: WorldInfoScanConfig::default(),
+    });
+    let ind_uids: Vec<&str> = independent.activated.iter().map(|e| e.uid.as_str()).collect();
+    assert_eq!(ind_uids, vec!["a-keep", "b-keep"]);
+    assert_eq!(independent.skipped_budget_uids, vec!["a-skip"]);
+
+    // With explicit global override: both books compete globally by priority under the global cap.
+    let global_cap = estimate_tokens(&a_small.content);
+    let global = evaluate_world_info(&WorldInfoScanInput {
+        books: &[book_a, book_b],
+        history_texts: &history,
+        character_description: "",
+        character_personality: "",
+        scenario: "",
+        persona: "",
+        author_note: "",
+        config: WorldInfoScanConfig {
+            token_budget_override: Some(global_cap),
+            ..WorldInfoScanConfig::default()
+        },
+    });
+    let global_uids: Vec<&str> = global.activated.iter().map(|e| e.uid.as_str()).collect();
+    assert_eq!(global_uids, vec!["a-keep"]);
+    assert_eq!(global.skipped_budget_uids, vec!["b-keep", "a-skip"]);
+}
+
+#[test]
+fn prompt_build_contiguous_history_suffix_and_oversized_fixed_blocks() {
+    let mut preset = PresetData::default();
+    preset.prompt_order[0] = PromptOrderItem::block(
+        "main_system",
+        PromptBlockKind::System,
+        MessageRole::System,
+        "Sys.",
+    );
+
+    let sys_cost = estimate_chat_message_tokens("Sys.");
+    let short_old = "Old.";
+    let huge_mid = "Middle turn that intentionally blows past remaining history budget ".repeat(8);
+    let short_new = "New.";
+
+    // Budget fits `Sys.` + `short_new` + `short_old`, but NOT `huge_mid`.
+    // Trimmer must stop at `huge_mid` and NEVER skip it to pull `short_old`.
+    preset.max_response_tokens = 100;
+    preset.max_context_tokens = 100
+        + sys_cost
+        + estimate_chat_message_tokens(short_new)
+        + estimate_chat_message_tokens(short_old);
+
+    let history = vec![
+        PromptHistoryMessage::new(PromptRole::User, short_old),
+        PromptHistoryMessage::new(PromptRole::Assistant, huge_mid.clone()),
+        PromptHistoryMessage::new(PromptRole::User, short_new),
+    ];
+
+    let out = build_prompt(&PromptAssemblyInput {
+        preset: preset.clone(),
+        history: history.clone(),
+        ..PromptAssemblyInput::default()
+    })
+    .expect("build_prompt succeeds");
+
+    assert_eq!(out.trimmed_history_count, 2);
+    let kept: Vec<&str> = out
+        .messages
+        .iter()
+        .filter(|m| m.source_tag == "chat_history")
+        .map(|m| m.content.as_str())
+        .collect();
+    assert_eq!(kept, vec![short_new]);
+
+    // Extreme case: fixed blocks alone exceed available prompt budget -> no underflow,
+    // system block preserved intact, all history turns trimmed cleanly.
+    let mut tiny_preset = preset;
+    tiny_preset.max_response_tokens = 10;
+    tiny_preset.max_context_tokens = 11; // available_prompt_budget = 1 < sys_cost
+    let extreme = build_prompt(&PromptAssemblyInput {
+        preset: tiny_preset,
+        history,
+        ..PromptAssemblyInput::default()
+    })
+    .expect("build_prompt does not underflow");
+
+    assert_eq!(extreme.trimmed_history_count, 3);
+    assert_eq!(extreme.messages.len(), 1);
+    assert_eq!(extreme.messages[0].source_tag, "main_system");
+}
+
+#[test]
+fn prompt_build_depth_anchoring_after_history_trimming() {
+    let mut preset = PresetData::default();
+    let m0 = "Turn 0 very old message trimmed out.";
+    let m1 = "Turn 1 kept older.";
+    let m2 = "Turn 2 kept newest.";
+
+    let mut wi_depth = make_entry("wi-trimmed-d5", &[], "Clamped depth after trim.");
+    wi_depth.constant = true;
+    wi_depth.position = WorldInfoPosition::AtDepth;
+    wi_depth.depth = 5;
+
+    let author_note = AuthorNote {
+        content: "AN at depth 1.".to_owned(),
+        depth: 1,
+        role: MessageRole::System,
+        enabled: true,
+    };
+
+    let fixed_cost = estimate_chat_message_tokens(&wi_depth.content)
+        + estimate_chat_message_tokens(&author_note.content);
+    let keep_two = estimate_chat_message_tokens(m1) + estimate_chat_message_tokens(m2);
+    preset.max_response_tokens = 50;
+    preset.max_context_tokens = 50 + fixed_cost + keep_two;
+
+    let book = WorldInfoData {
+        name: "Trim Depth Book".to_owned(),
+        entries: vec![wi_depth],
+        ..WorldInfoData::default()
+    };
+
+    let out = build_prompt(&PromptAssemblyInput {
+        preset,
+        world_infos: vec![book],
+        author_note: Some(author_note),
+        history: vec![
+            PromptHistoryMessage::new(PromptRole::User, m0),
+            PromptHistoryMessage::new(PromptRole::Assistant, m1),
+            PromptHistoryMessage::new(PromptRole::User, m2),
+        ],
+        ..PromptAssemblyInput::default()
+    })
+    .expect("build_prompt succeeds");
+
+    assert_eq!(out.trimmed_history_count, 1);
+    let pairs: Vec<(&str, &str)> = out
+        .messages
+        .iter()
+        .map(|m| (m.source_tag.as_str(), m.content.as_str()))
+        .collect();
+    assert_eq!(
+        pairs,
+        vec![
+            ("world_info:wi-trimmed-d5", "Clamped depth after trim."),
+            ("chat_history", m1),
+            ("author_note", "AN at depth 1."),
+            ("chat_history", m2),
+        ]
+    );
+}
+
+#[test]
+fn prompt_build_scans_expanded_static_fields_not_comments() {
+    let character = CharacterData {
+        name: "Lyra".to_owned(),
+        scenario: "{{char}} guards the astral gate.".to_owned(),
+        ..CharacterData::default()
+    };
+    let author_note = AuthorNote {
+        content: "{{// hidden keyword: dragon}} Keep the pace brisk.".to_owned(),
+        depth: 0,
+        role: MessageRole::System,
+        enabled: true,
+    };
+
+    let wi_lyra = make_entry("wi-lyra", &["Lyra"], "Triggered via expanded {{char}}.");
+    let wi_dragon = make_entry("wi-dragon", &["dragon"], "Must NOT trigger from comment.");
+
+    let book = WorldInfoData {
+        name: "Static Scan Book".to_owned(),
+        entries: vec![wi_lyra, wi_dragon],
+        ..WorldInfoData::default()
+    };
+
+    let out = build_prompt(&PromptAssemblyInput {
+        character,
+        world_infos: vec![book],
+        author_note: Some(author_note),
+        world_info_config: WorldInfoScanConfig {
+            include_scenario: true,
+            include_author_note: true,
+            ..WorldInfoScanConfig::default()
+        },
+        ..PromptAssemblyInput::default()
+    })
+    .expect("build_prompt succeeds");
+
+    assert_eq!(out.activated_world_info_uids, vec!["wi-lyra"]);
+}
+
+#[test]
+fn prompt_build_explicit_markers_disabled_wi_budget_and_duplicate_idempotency() {
+    // Disable `world_info_before` and include duplicate `world_info_after` + explicit
+    // `char_system_prompt` and `author_note` markers.
+    let mut wi_before_disabled = PromptOrderItem::marker("world_info_before");
+    wi_before_disabled.enabled = false;
+
+    let preset = PresetData {
+        prompt_order: vec![
+            PromptOrderItem::block(
+                "main_system",
+                PromptBlockKind::System,
+                MessageRole::System,
+                "Main sys.",
+            ),
+            PromptOrderItem::marker("char_system_prompt"),
+            wi_before_disabled,
+            PromptOrderItem::marker("world_info_after"),
+            PromptOrderItem::marker("world_info_after"), // duplicate marker must be idempotent
+            PromptOrderItem::marker("author_note"),
+            PromptOrderItem::marker("author_note"), // duplicate marker must be idempotent
+            PromptOrderItem::marker("chat_history"),
+        ],
+        ..PresetData::default()
+    };
+
+    let character = CharacterData {
+        name: "Lyra".to_owned(),
+        system_prompt: "Char sys.".to_owned(),
+        ..CharacterData::default()
+    };
+
+    // High-priority BeforeChar entry would exhaust the tight budget if evaluated despite
+    // `world_info_before` being disabled; AfterChar entry must still fit and activate!
+    let mut wi_before = make_entry("wi-before-disabled", &["tea"], "Expensive before entry.");
+    wi_before.position = WorldInfoPosition::BeforeChar;
+    wi_before.priority = 999;
+
+    let mut wi_after = make_entry("wi-after-enabled", &["tea"], "After fits!");
+    wi_after.position = WorldInfoPosition::AfterChar;
+    wi_after.priority = 10;
+
+    let mut wi_before_an = make_entry("wi-before-an", &["tea"], "Before AN.");
+    wi_before_an.position = WorldInfoPosition::BeforeAn;
+    wi_before_an.priority = 10;
+
+    let tight_budget = estimate_tokens(&wi_after.content) + estimate_tokens(&wi_before_an.content);
+    let book = WorldInfoData {
+        name: "Marker Gate Book".to_owned(),
+        token_budget: tight_budget,
+        entries: vec![wi_before, wi_after, wi_before_an],
+        ..WorldInfoData::default()
+    };
+
+    let author_note = AuthorNote {
+        content: "Explicit AN slot.".to_owned(),
+        depth: 2,
+        role: MessageRole::System,
+        enabled: true,
+    };
+
+    let out = build_prompt(&PromptAssemblyInput {
+        preset,
+        character,
+        world_infos: vec![book],
+        author_note: Some(author_note),
+        history: vec![PromptHistoryMessage::new(PromptRole::User, "Pass the tea.")],
+        ..PromptAssemblyInput::default()
+    })
+    .expect("build_prompt succeeds");
+
+    let tags: Vec<&str> = out.messages.iter().map(|m| m.source_tag.as_str()).collect();
+    assert_eq!(
+        tags,
+        vec![
+            "main_system",
+            "char_system_prompt",
+            "world_info:wi-after-enabled",
+            "world_info:wi-before-an",
+            "author_note",
+            "chat_history",
+        ]
+    );
+    assert_eq!(
+        out.activated_world_info_uids,
+        vec!["wi-after-enabled", "wi-before-an"]
+    );
+    assert!(out.skipped_budget_uids.is_empty());
 }

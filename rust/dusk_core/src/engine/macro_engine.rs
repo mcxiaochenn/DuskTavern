@@ -111,11 +111,19 @@ pub fn expand_macros_with_rng<R: Rng + ?Sized>(
         let after_open = open_idx + 2;
         let tail = &template[after_open..];
 
-        // Comment macro `{{// ...}}` consumes until the first closing `}}` without splitting
-        // on inner `{{` sequences.
-        if tail.starts_with("//") {
-            if let Some(rel_close) = tail.find("}}") {
-                cursor = after_open + rel_close + 2;
+        // Peel off extra leading `{` so triple braces like `{{{char}}}` emit `{<char>}`
+        // consistently with `{{{{char}}}}` -> `{{<char>}}`.
+        if tail.starts_with('{') {
+            out.push('{');
+            cursor = open_idx + 1;
+            continue;
+        }
+
+        // Comment macro `{{// ...}}` (allowing optional leading whitespace like `{{ // ...}}`)
+        // supports nested `{{...}}` sequences inside comments via balanced delimiter depth tracking.
+        if tail.trim_start().starts_with("//") {
+            if let Some(comment_end) = find_balanced_comment_end(template, after_open) {
+                cursor = comment_end;
                 continue;
             }
             // Unclosed comment macro: preserve verbatim to avoid silently truncating text.
@@ -177,6 +185,32 @@ enum MacroResolution<'a> {
     ReplaceRef(&'a str),
     Trim,
     KeepLiteral,
+}
+
+/// Finds the byte index right after the closing `}}` of a `{{// ...}}` comment macro,
+/// tracking nested `{{` / `}}` pairs so comments mentioning macros like `{{// note {{char}} }}`
+/// are stripped completely.
+fn find_balanced_comment_end(template: &str, after_open: usize) -> Option<usize> {
+    let bytes = template.as_bytes();
+    let mut pos = after_open;
+    let mut depth: usize = 1;
+
+    while pos + 1 < bytes.len() {
+        if bytes[pos] == b'{' && bytes[pos + 1] == b'{' {
+            depth = depth.saturating_add(1);
+            pos += 2;
+        } else if bytes[pos] == b'}' && bytes[pos + 1] == b'}' {
+            depth -= 1;
+            pos += 2;
+            if depth == 0 {
+                return Some(pos);
+            }
+        } else {
+            pos += 1;
+        }
+    }
+
+    None
 }
 
 fn resolve_macro<'a, R: Rng + ?Sized>(

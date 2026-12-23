@@ -249,48 +249,9 @@ pub fn build_prompt(input: &PromptAssemblyInput) -> Result<PromptAssemblyOutput,
         rng_seed: input.rng_seed,
     };
 
-    // 1. Evaluate World Info against the full active history (before history trimming).
-    let history_texts: Vec<&str> = input.history.iter().map(|m| m.content.as_str()).collect();
-    let author_note_raw = input
-        .author_note
-        .as_ref()
-        .filter(|an| an.enabled)
-        .map(|an| an.content.as_str())
-        .unwrap_or("");
-
-    let wi_scan_input = WorldInfoScanInput {
-        books: &input.world_infos,
-        history_texts: &history_texts,
-        character_description: &input.character.description,
-        character_personality: &input.character.personality,
-        scenario: &input.character.scenario,
-        persona: persona_raw,
-        author_note: author_note_raw,
-        config: input.world_info_config.clone(),
-    };
-
-    let wi_eval = evaluate_world_info_with_expander(&wi_scan_input, |raw| {
-        expand_macros_with_rng(raw, &macro_ctx, &mut rng)
-    });
-
-    // Partition activated World Info entries by insertion position while preserving `order` ASC.
-    let mut wi_before_char: Vec<&ActivatedWorldInfoEntry> = Vec::new();
-    let mut wi_after_char: Vec<&ActivatedWorldInfoEntry> = Vec::new();
-    let mut wi_before_an: Vec<&ActivatedWorldInfoEntry> = Vec::new();
-    let mut wi_after_an: Vec<&ActivatedWorldInfoEntry> = Vec::new();
-    let mut wi_at_depth: Vec<&ActivatedWorldInfoEntry> = Vec::new();
-
-    for entry in &wi_eval.activated {
-        match entry.position {
-            WorldInfoPosition::BeforeChar => wi_before_char.push(entry),
-            WorldInfoPosition::AfterChar => wi_after_char.push(entry),
-            WorldInfoPosition::BeforeAn => wi_before_an.push(entry),
-            WorldInfoPosition::AfterAn => wi_after_an.push(entry),
-            WorldInfoPosition::AtDepth => wi_at_depth.push(entry),
-        }
-    }
-
-    // 2. Expand core character, persona, and author's note blocks once.
+    // 1. Expand static character, persona, and author's note fields first (never chat_history)
+    //    so optional World Info extra-source scans operate on expanded text (stripping `{{// ...}}`
+    //    comments and resolving `{{char}}` / `{{user}}`) without double-expanding history.
     let expanded_char_system =
         expand_non_empty(&input.character.system_prompt, &macro_ctx, &mut rng);
     let expanded_description = expand_non_empty(&input.character.description, &macro_ctx, &mut rng);
@@ -326,6 +287,12 @@ pub fn build_prompt(input: &PromptAssemblyInput) -> Result<PromptAssemblyOutput,
 
     let default_an_depth = input.author_note.as_ref().map(|an| an.depth).unwrap_or(4);
 
+    let has_wi_before_marker = input.preset.prompt_order.iter().any(|item| {
+        item.enabled && item.kind == PromptBlockKind::Marker && item.id == "world_info_before"
+    });
+    let has_wi_after_marker = input.preset.prompt_order.iter().any(|item| {
+        item.enabled && item.kind == PromptBlockKind::Marker && item.id == "world_info_after"
+    });
     let has_explicit_an_marker = input.preset.prompt_order.iter().any(|item| {
         item.enabled && item.kind == PromptBlockKind::Marker && item.id == "author_note"
     });
@@ -335,6 +302,65 @@ pub fn build_prompt(input: &PromptAssemblyInput) -> Result<PromptAssemblyOutput,
     let has_chat_history_marker = input.preset.prompt_order.iter().any(|item| {
         item.enabled && item.kind == PromptBlockKind::Marker && item.id == "chat_history"
     });
+
+    // 2. Evaluate World Info against full verbatim history + expanded static fields.
+    //    Only positions that have an enabled emission slot compete for the World Info token budget.
+    let history_texts: Vec<&str> = input.history.iter().map(|m| m.content.as_str()).collect();
+    let mut wi_config = input.world_info_config.clone();
+    let mut enabled_positions = vec![
+        WorldInfoPosition::BeforeAn,
+        WorldInfoPosition::AfterAn,
+        WorldInfoPosition::AtDepth,
+    ];
+    if has_wi_before_marker {
+        enabled_positions.push(WorldInfoPosition::BeforeChar);
+    }
+    if has_wi_after_marker {
+        enabled_positions.push(WorldInfoPosition::AfterChar);
+    }
+    wi_config.allowed_positions = Some(match wi_config.allowed_positions {
+        Some(caller_allowed) => caller_allowed
+            .into_iter()
+            .filter(|pos| enabled_positions.contains(pos))
+            .collect(),
+        None => enabled_positions,
+    });
+
+    let author_note_scanned = expanded_author_note
+        .as_ref()
+        .map_or("", |(_, _, content)| content.as_str());
+
+    let wi_scan_input = WorldInfoScanInput {
+        books: &input.world_infos,
+        history_texts: &history_texts,
+        character_description: expanded_description.as_deref().unwrap_or(""),
+        character_personality: expanded_personality.as_deref().unwrap_or(""),
+        scenario: expanded_scenario.as_deref().unwrap_or(""),
+        persona: expanded_persona.as_deref().unwrap_or(""),
+        author_note: author_note_scanned,
+        config: wi_config,
+    };
+
+    let wi_eval = evaluate_world_info_with_expander(&wi_scan_input, |raw| {
+        expand_macros_with_rng(raw, &macro_ctx, &mut rng)
+    });
+
+    // Partition activated World Info entries by insertion position while preserving `order` ASC.
+    let mut wi_before_char: Vec<&ActivatedWorldInfoEntry> = Vec::new();
+    let mut wi_after_char: Vec<&ActivatedWorldInfoEntry> = Vec::new();
+    let mut wi_before_an: Vec<&ActivatedWorldInfoEntry> = Vec::new();
+    let mut wi_after_an: Vec<&ActivatedWorldInfoEntry> = Vec::new();
+    let mut wi_at_depth: Vec<&ActivatedWorldInfoEntry> = Vec::new();
+
+    for entry in &wi_eval.activated {
+        match entry.position {
+            WorldInfoPosition::BeforeChar => wi_before_char.push(entry),
+            WorldInfoPosition::AfterChar => wi_after_char.push(entry),
+            WorldInfoPosition::BeforeAn => wi_before_an.push(entry),
+            WorldInfoPosition::AfterAn => wi_after_an.push(entry),
+            WorldInfoPosition::AtDepth => wi_at_depth.push(entry),
+        }
+    }
 
     // 3. Build depth-anchored injections (`AtDepth` World Info, Author's Note + BeforeAn/AfterAn
     //    unless placed at an explicit `"author_note"` marker, and `PersonaInjectionPosition::AtDepth`).
@@ -483,13 +509,15 @@ pub fn build_prompt(input: &PromptAssemblyInput) -> Result<PromptAssemblyOutput,
                     }
                 }
                 "world_info_before" => {
-                    wi_before_emitted = true;
-                    if !wi_before_char.is_empty() {
-                        let msgs = wi_before_char
-                            .iter()
-                            .map(|wi| world_info_to_message(wi))
-                            .collect();
-                        slots.push(PromptSlot::Messages(msgs));
+                    if !wi_before_emitted {
+                        wi_before_emitted = true;
+                        if !wi_before_char.is_empty() {
+                            let msgs = wi_before_char
+                                .iter()
+                                .map(|wi| world_info_to_message(wi))
+                                .collect();
+                            slots.push(PromptSlot::Messages(msgs));
+                        }
                     }
                 }
                 "persona" => {
@@ -531,13 +559,15 @@ pub fn build_prompt(input: &PromptAssemblyInput) -> Result<PromptAssemblyOutput,
                     }
                 }
                 "world_info_after" => {
-                    wi_after_emitted = true;
-                    if !wi_after_char.is_empty() {
-                        let msgs = wi_after_char
-                            .iter()
-                            .map(|wi| world_info_to_message(wi))
-                            .collect();
-                        slots.push(PromptSlot::Messages(msgs));
+                    if !wi_after_emitted {
+                        wi_after_emitted = true;
+                        if !wi_after_char.is_empty() {
+                            let msgs = wi_after_char
+                                .iter()
+                                .map(|wi| world_info_to_message(wi))
+                                .collect();
+                            slots.push(PromptSlot::Messages(msgs));
+                        }
                     }
                 }
                 "dialogue_examples" => {
@@ -550,23 +580,25 @@ pub fn build_prompt(input: &PromptAssemblyInput) -> Result<PromptAssemblyOutput,
                     }
                 }
                 "author_note" => {
-                    wi_an_emitted = true;
-                    let mut an_msgs = Vec::new();
-                    for wi in &wi_before_an {
-                        an_msgs.push(world_info_to_message(wi));
-                    }
-                    if let Some((_, role, content)) = &expanded_author_note {
-                        an_msgs.push(AssembledMessage {
-                            role: *role,
-                            content: content.clone(),
-                            source_tag: "author_note".to_owned(),
-                        });
-                    }
-                    for wi in &wi_after_an {
-                        an_msgs.push(world_info_to_message(wi));
-                    }
-                    if !an_msgs.is_empty() {
-                        slots.push(PromptSlot::Messages(an_msgs));
+                    if !wi_an_emitted {
+                        wi_an_emitted = true;
+                        let mut an_msgs = Vec::new();
+                        for wi in &wi_before_an {
+                            an_msgs.push(world_info_to_message(wi));
+                        }
+                        if let Some((_, role, content)) = &expanded_author_note {
+                            an_msgs.push(AssembledMessage {
+                                role: *role,
+                                content: content.clone(),
+                                source_tag: "author_note".to_owned(),
+                            });
+                        }
+                        for wi in &wi_after_an {
+                            an_msgs.push(world_info_to_message(wi));
+                        }
+                        if !an_msgs.is_empty() {
+                            slots.push(PromptSlot::Messages(an_msgs));
+                        }
                     }
                 }
                 "chat_history" => {
@@ -622,19 +654,17 @@ pub fn build_prompt(input: &PromptAssemblyInput) -> Result<PromptAssemblyOutput,
     };
 
     // 7. Merge depth injections into the kept history slice.
-    let history_with_depth = weave_depth_injections(kept_history, depth_injections);
+    let mut history_with_depth = Some(weave_depth_injections(kept_history, depth_injections));
 
     // 8. Flatten all slots into the final ordered message list.
     let mut final_messages: Vec<AssembledMessage> = Vec::new();
-    let mut depth_block_emitted = false;
 
     for slot in slots {
         match slot {
             PromptSlot::Messages(msgs) => final_messages.extend(msgs),
             PromptSlot::ChatHistoryPlaceholder => {
-                if !depth_block_emitted {
-                    final_messages.extend(history_with_depth.clone());
-                    depth_block_emitted = true;
+                if let Some(depth_msgs) = history_with_depth.take() {
+                    final_messages.extend(depth_msgs);
                 }
             }
         }
@@ -642,8 +672,8 @@ pub fn build_prompt(input: &PromptAssemblyInput) -> Result<PromptAssemblyOutput,
 
     // If `chat_history` marker was omitted/disabled but depth injections exist, still emit them
     // so activated AtDepth World Info or Author's Note are not silently dropped.
-    if !depth_block_emitted && !history_with_depth.is_empty() {
-        final_messages.extend(history_with_depth);
+    if let Some(remaining_depth_msgs) = history_with_depth.take() {
+        final_messages.extend(remaining_depth_msgs);
     }
 
     let estimated_prompt_tokens = final_messages.iter().fold(0u32, |acc, msg| {

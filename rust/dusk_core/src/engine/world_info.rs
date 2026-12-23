@@ -14,15 +14,20 @@
 use crate::domain::common::DuskErrorCode;
 use crate::domain::world_info::{SelectiveLogic, WorldInfoData, WorldInfoEntry, WorldInfoPosition};
 use crate::domain::MessageRole;
-use crate::engine::tokenizer::estimate_tokens;
+use crate::engine::tokenizer::{estimate_tokens, is_cjk_char};
 use crate::engine::EngineDiagnostic;
 
 /// Scan configuration controlling which extra context blocks participate in keyword matching
-/// and optional overrides for scan depth / token budget.
+/// and optional overrides for scan depth, token budget, and allowed insertion positions.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct WorldInfoScanConfig {
     pub scan_depth_override: Option<u32>,
+    /// When `Some(cap)`, enforces a single global token budget across all books.
+    /// When `None`, each book independently enforces its own `book.token_budget`.
     pub token_budget_override: Option<u32>,
+    /// Optional whitelist of insertion positions to evaluate (e.g., when a preset disables
+    /// `world_info_before` or `world_info_after`). `None` evaluates all positions.
+    pub allowed_positions: Option<Vec<WorldInfoPosition>>,
     pub include_character_description: bool,
     pub include_character_personality: bool,
     pub include_scenario: bool,
@@ -89,6 +94,12 @@ pub fn evaluate_world_info(input: &WorldInfoScanInput<'_>) -> WorldInfoEvaluatio
 
 /// Evaluates World Info books, expanding each matched candidate's content via `expand_content`
 /// before calculating its token cost against the token budget.
+///
+/// Budget model:
+/// - If `config.token_budget_override` is `Some(global_cap)`, all books compete globally under
+///   `global_cap` ordered by `(constant DESC, priority DESC, order ASC, book_index ASC, entry_index ASC)`.
+/// - If `config.token_budget_override` is `None`, each book independently enforces its own
+///   `book.token_budget` so one book with a larger budget cannot bypass another book's cap.
 pub fn evaluate_world_info_with_expander<F>(
     input: &WorldInfoScanInput<'_>,
     mut expand_content: F,
@@ -100,21 +111,39 @@ where
         input
             .books
             .iter()
-            .map(|b| b.token_budget)
-            .max()
-            .unwrap_or(0)
+            .fold(0u32, |acc, book| acc.saturating_add(book.token_budget))
     });
 
     let mut diagnostics = Vec::new();
     let mut matched: Vec<MatchedCandidate<'_>> = Vec::new();
 
     for (book_index, book) in input.books.iter().enumerate() {
-        let effective_depth = input.config.scan_depth_override.unwrap_or(book.scan_depth);
-        let haystack = build_scan_haystack(input, effective_depth);
-        let haystack_lower = haystack.to_lowercase();
+        let position_allowed = |pos: WorldInfoPosition| {
+            input
+                .config
+                .allowed_positions
+                .as_ref()
+                .is_none_or(|allowed| allowed.contains(&pos))
+        };
+
+        let needs_haystack = book.entries.iter().any(|entry| {
+            entry.enabled
+                && !entry.constant
+                && !entry.use_regex
+                && position_allowed(entry.position)
+        });
+
+        let (haystack, haystack_lower) = if needs_haystack {
+            let effective_depth = input.config.scan_depth_override.unwrap_or(book.scan_depth);
+            let raw = build_scan_haystack(input, effective_depth);
+            let lower = raw.to_lowercase();
+            (raw, lower)
+        } else {
+            (String::new(), String::new())
+        };
 
         for (entry_index, entry) in book.entries.iter().enumerate() {
-            if !entry.enabled {
+            if !entry.enabled || !position_allowed(entry.position) {
                 continue;
             }
 
@@ -168,6 +197,7 @@ where
     let mut activated = Vec::new();
     let mut skipped_budget_uids = Vec::new();
     let mut used_tokens: u32 = 0;
+    let mut book_used_tokens: Vec<u32> = vec![0; input.books.len()];
 
     for cand in matched {
         let expanded_content = expand_content(&cand.entry.content);
@@ -175,9 +205,20 @@ where
             continue;
         }
         let tokens = estimate_tokens(&expanded_content);
-        let next_total = used_tokens.saturating_add(tokens);
-        if next_total <= effective_token_budget {
-            used_tokens = next_total;
+
+        let fits_budget = if let Some(global_cap) = input.config.token_budget_override {
+            used_tokens.saturating_add(tokens) <= global_cap
+        } else {
+            let book_cap = input.books.get(cand.book_index).map_or(0, |b| b.token_budget);
+            let book_used = book_used_tokens.get(cand.book_index).copied().unwrap_or(0);
+            book_used.saturating_add(tokens) <= book_cap
+        };
+
+        if fits_budget {
+            used_tokens = used_tokens.saturating_add(tokens);
+            if let Some(slot) = book_used_tokens.get_mut(cand.book_index) {
+                *slot = slot.saturating_add(tokens);
+            }
             activated.push(ActivatedWorldInfoEntry {
                 uid: cand.uid,
                 content: expanded_content,
@@ -287,7 +328,7 @@ fn entry_matches(entry: &WorldInfoEntry, haystack: &str, haystack_lower: &str) -
         return true;
     }
 
-    let mut matcher = |key: &&str| {
+    let matcher = |key: &&str| {
         matches_keyword(
             haystack,
             haystack_lower,
@@ -298,10 +339,10 @@ fn entry_matches(entry: &WorldInfoEntry, haystack: &str, haystack_lower: &str) -
     };
 
     match entry.selective_logic {
-        SelectiveLogic::AndAny => secondary_keys.iter().any(&mut matcher),
-        SelectiveLogic::AndAll => secondary_keys.iter().all(&mut matcher),
-        SelectiveLogic::NotAny => !secondary_keys.iter().any(&mut matcher),
-        SelectiveLogic::NotAll => !secondary_keys.iter().all(&mut matcher),
+        SelectiveLogic::AndAny => secondary_keys.iter().any(matcher),
+        SelectiveLogic::AndAll => secondary_keys.iter().all(matcher),
+        SelectiveLogic::NotAny => !secondary_keys.iter().any(matcher),
+        SelectiveLogic::NotAll => !secondary_keys.iter().all(matcher),
     }
 }
 
@@ -333,10 +374,10 @@ fn matches_prepared(haystack: &str, needle: &str, match_whole_words: bool) -> bo
         return haystack.contains(needle);
     }
 
-    let check_left = needle.chars().next().is_some_and(is_ascii_word_char);
-    let check_right = needle.chars().last().is_some_and(is_ascii_word_char);
+    let check_left = needle.chars().next().is_some_and(is_non_cjk_word_char);
+    let check_right = needle.chars().last().is_some_and(is_non_cjk_word_char);
 
-    // Pure CJK or non-ASCII-word-bounded keywords use exact substring matching.
+    // Pure CJK or non-word-bounded keywords use exact substring matching.
     if !check_left && !check_right {
         return haystack.contains(needle);
     }
@@ -353,12 +394,12 @@ fn matches_prepared(haystack: &str, needle: &str, match_whole_words: bool) -> bo
             || haystack[..start]
                 .chars()
                 .next_back()
-                .is_none_or(|c| !is_ascii_word_char(c));
+                .is_none_or(|c| !is_non_cjk_word_char(c));
         let right_ok = !check_right
             || haystack[end..]
                 .chars()
                 .next()
-                .is_none_or(|c| !is_ascii_word_char(c));
+                .is_none_or(|c| !is_non_cjk_word_char(c));
 
         if left_ok && right_ok {
             return true;
@@ -372,6 +413,9 @@ fn matches_prepared(haystack: &str, needle: &str, match_whole_words: bool) -> bo
     false
 }
 
-fn is_ascii_word_char(c: char) -> bool {
-    c.is_ascii_alphanumeric() || c == '_'
+/// Returns `true` for ASCII / non-CJK alphanumeric word characters and `_`.
+/// CJK characters return `false` so CJK-adjacent non-CJK keywords (e.g. `魔法mana光辉`)
+/// still match cleanly while accented Latin words (e.g. `café`) respect word boundaries.
+fn is_non_cjk_word_char(c: char) -> bool {
+    c == '_' || (c.is_alphanumeric() && !is_cjk_char(c))
 }
