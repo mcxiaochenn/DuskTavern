@@ -1,0 +1,926 @@
+import 'package:dusk_tavern/core/providers/appearance_provider.dart';
+import 'package:dusk_tavern/core/providers/chat_session_provider.dart';
+import 'package:dusk_tavern/core/providers/gallery_provider.dart';
+import 'package:dusk_tavern/core/providers/settings_providers.dart';
+import 'package:dusk_tavern/core/router/app_router.dart';
+import 'package:dusk_tavern/core/security/credential_store.dart';
+import 'package:dusk_tavern/design_system/theme/dusk_theme.dart';
+import 'package:dusk_tavern/design_system/tokens/dusk_radius.dart';
+import 'package:dusk_tavern/design_system/tokens/dusk_spacing.dart';
+import 'package:dusk_tavern/design_system/tokens/dusk_typography.dart';
+import 'package:dusk_tavern/design_system/widgets/dusk_glass_surface.dart';
+import 'package:dusk_tavern/design_system/widgets/dusk_pill_button.dart';
+import 'package:dusk_tavern/design_system/widgets/squircle_card.dart';
+import 'package:dusk_tavern/features/chat/widgets/author_note_sheet.dart';
+import 'package:dusk_tavern/features/chat/widgets/composer_dock.dart';
+import 'package:dusk_tavern/features/chat/widgets/message_bubble.dart';
+import 'package:dusk_tavern/features/gallery/gallery_screen.dart';
+import 'package:dusk_tavern/src/rust/api/types.dart';
+import 'package:dusk_tavern/src/rust/domain/common.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
+
+/// Immersive Dusklight Glass single-character chat stage (`/chat/:chatId`).
+///
+/// Performance guardrail (`AGENTS.md` §4.2, `DESIGN_SYSTEM.md` §5.2):
+/// - Exactly TWO frosted glass surfaces exist on screen simultaneously in
+///   `full` / `balanced` quality: top bar (`GlassTier.standard`) + bottom
+///   composer dock (`GlassTier.standard`).
+/// - Message items inside `ListView.builder` NEVER use `BackdropFilter`.
+/// - In `GlassQuality.lowOverhead`, zero `BackdropFilter` nodes are mounted.
+class ChatScreen extends ConsumerStatefulWidget {
+  const ChatScreen({super.key, required this.chatId});
+
+  final String chatId;
+
+  @override
+  ConsumerState<ChatScreen> createState() => _ChatScreenState();
+}
+
+class _ChatScreenState extends ConsumerState<ChatScreen> {
+  final TextEditingController _composerController = TextEditingController();
+  final FocusNode _composerFocusNode = FocusNode();
+  final ScrollController _scrollController = ScrollController();
+
+  @override
+  void dispose() {
+    _composerController.dispose();
+    _composerFocusNode.dispose();
+    _scrollController.dispose();
+    super.dispose();
+  }
+
+  void _scrollToBottomIfNearEnd({bool force = false}) {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || !_scrollController.hasClients) {
+        return;
+      }
+      final position = _scrollController.position;
+      final distanceFromBottom = position.maxScrollExtent - position.pixels;
+      if (force || distanceFromBottom <= 160) {
+        _scrollController.jumpTo(position.maxScrollExtent);
+      }
+    });
+  }
+
+  ProviderProfile? _resolveDefaultProvider(List<ProviderProfile> profiles) {
+    if (profiles.isEmpty) {
+      return null;
+    }
+    for (final profile in profiles) {
+      if (profile.isDefault) {
+        return profile;
+      }
+    }
+    return profiles.first;
+  }
+
+  Future<void> _handleSend() async {
+    final text = _composerController.text.trim();
+    if (text.isEmpty) {
+      return;
+    }
+    await ref
+        .read(chatSessionProvider(widget.chatId).notifier)
+        .sendMessage(
+          text,
+          onAccepted: () {
+            if (mounted) {
+              _composerController.clear();
+              _scrollToBottomIfNearEnd(force: true);
+            }
+          },
+        );
+  }
+
+  Future<void> _openAuthorNoteSheet(
+    ChatSessionState session,
+    GlassQuality quality,
+    ProviderProfile? activeProvider,
+  ) async {
+    await showModalBottomSheet<bool>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: Colors.transparent,
+      builder: (sheetContext) {
+        return AuthorNoteSheet(
+          initialNote: session.meta.authorNote,
+          quality: quality,
+          session: session,
+          activeProvider: activeProvider,
+          onSave: (note) async {
+            await ref
+                .read(chatSessionProvider(widget.chatId).notifier)
+                .saveAuthorNote(note);
+          },
+          onSwitchBranch: (leafMsgId) async {
+            await ref
+                .read(chatSessionProvider(widget.chatId).notifier)
+                .switchBranch(leafMsgId);
+          },
+        );
+      },
+    );
+  }
+
+  Future<void> _openEditDialog(ChatMessageDto msg, int swipeIndex) async {
+    if (swipeIndex < 0 || swipeIndex >= msg.swipes.length) {
+      return;
+    }
+    final edited = await showDialog<String>(
+      context: context,
+      builder:
+          (dialogContext) => _EditMessageDialog(
+            initialContent: msg.swipes[swipeIndex].content,
+          ),
+    );
+    if (edited == null || !mounted) {
+      return;
+    }
+    try {
+      await ref
+          .read(chatSessionProvider(widget.chatId).notifier)
+          .editMessage(
+            msgId: msg.id,
+            swipeIndex: swipeIndex,
+            newContent: edited,
+          );
+    } catch (error) {
+      if (mounted) {
+        final detail = error is DuskError ? formatChatError(error) : '$error';
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(SnackBar(content: Text('编辑消息失败：$detail')));
+      }
+    }
+  }
+
+  Future<void> _confirmDeleteMessage(ChatMessageDto msg) async {
+    final colors = DuskThemeColors.of(context);
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) {
+        return AlertDialog(
+          key: const Key('delete_message_dialog'),
+          backgroundColor: colors.surfaceElevated1,
+          shape: DuskRadius.squircle(
+            DuskRadius.lg,
+            side: BorderSide(color: colors.borderStrong),
+          ),
+          title: Text('删除消息', style: DuskTypography.title(colors.textPrimary)),
+          content: Text(
+            '确定要软删除这条来自「${msg.speakerName}」的消息吗？如删除当前叶节点，会话会自动回锚到上一有效消息。',
+            style: DuskTypography.bodyCompact(colors.textSecondary),
+          ),
+          actions: <Widget>[
+            DuskPillButton(
+              label: '取消',
+              variant: DuskPillButtonVariant.subtle,
+              onPressed: () => Navigator.of(dialogContext).pop(false),
+            ),
+            DuskPillButton(
+              key: const Key('delete_message_confirm_button'),
+              label: '确认删除',
+              variant: DuskPillButtonVariant.danger,
+              onPressed: () => Navigator.of(dialogContext).pop(true),
+            ),
+          ],
+        );
+      },
+    );
+    if (confirmed != true || !mounted) {
+      return;
+    }
+    try {
+      await ref
+          .read(chatSessionProvider(widget.chatId).notifier)
+          .deleteMessage(msg.id);
+    } catch (error) {
+      if (mounted) {
+        final detail = error is DuskError ? formatChatError(error) : '$error';
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(SnackBar(content: Text('删除消息失败：$detail')));
+      }
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = DuskThemeColors.of(context);
+    final appearance = ref.watch(appearanceProvider);
+    final sessionAsync = ref.watch(chatSessionProvider(widget.chatId));
+    final profiles = switch (ref.watch(providerProfilesProvider)) {
+      AsyncData(:final value) => value,
+      _ => const <ProviderProfile>[],
+    };
+    final activeProvider = _resolveDefaultProvider(profiles);
+
+    ref.listen<AsyncValue<ChatSessionState>>(
+      chatSessionProvider(widget.chatId),
+      (prev, next) {
+        final prevLen = switch (prev) {
+          AsyncData(:final value) => value.activePathMessages.length,
+          _ => 0,
+        };
+        final nextData = switch (next) {
+          AsyncData(:final value) => value,
+          _ => null,
+        };
+        if (nextData == null) {
+          return;
+        }
+        if (nextData.activePathMessages.length > prevLen ||
+            nextData.isStreaming) {
+          _scrollToBottomIfNearEnd();
+        }
+      },
+    );
+
+    return ColoredBox(
+      color: colors.surfaceBase,
+      child: SafeArea(
+        bottom: false,
+        child: switch (sessionAsync) {
+          AsyncLoading() => Center(
+            child: CircularProgressIndicator(color: colors.brandPrimary),
+          ),
+          AsyncError(:final error) => _ChatErrorFallback(
+            error: error,
+            onBack: () => context.go(AppRoutes.chat),
+            onRetry:
+                () =>
+                    ref
+                        .read(chatSessionProvider(widget.chatId).notifier)
+                        .refresh(),
+          ),
+          AsyncData(:final value) => _buildStage(
+            context,
+            session: value,
+            quality: appearance.glassQuality,
+            activeProvider: activeProvider,
+          ),
+        },
+      ),
+    );
+  }
+
+  Widget _buildStage(
+    BuildContext context, {
+    required ChatSessionState session,
+    required GlassQuality quality,
+    required ProviderProfile? activeProvider,
+  }) {
+    final colors = DuskThemeColors.of(context);
+    final characterAsync = ref.watch(
+      characterDetailProvider(session.meta.characterId),
+    );
+    final characterDetail = switch (characterAsync) {
+      AsyncData(:final value) => value,
+      _ => null,
+    };
+    final charName = characterDetail?.name ?? session.meta.title;
+    final charAvatarBlob = characterDetail?.avatarBlob;
+    final notifier = ref.read(chatSessionProvider(widget.chatId).notifier);
+
+    final pendingParentMsg =
+        session.pendingBranchParentId == null
+            ? null
+            : session.findMessageById(session.pendingBranchParentId!);
+
+    final showAppendedPendingUser =
+        session.isStreaming &&
+        session.streamingTargetMsgId == null &&
+        session.pendingUserContent != null;
+    final showAppendedStreamingAssistant =
+        session.isStreaming && session.streamingTargetMsgId == null;
+
+    final baseCount = session.activePathMessages.length;
+    final totalItems =
+        baseCount +
+        (showAppendedPendingUser ? 1 : 0) +
+        (showAppendedStreamingAssistant ? 1 : 0);
+
+    final leafCount = session.allLeafBranches().length;
+    final hasRecoverableBranches = session.hasRecoverableBranches;
+
+    return Column(
+      children: <Widget>[
+        Padding(
+          padding: const EdgeInsets.fromLTRB(
+            DuskSpacing.pagePaddingHorizontal,
+            DuskSpacing.space2,
+            DuskSpacing.pagePaddingHorizontal,
+            DuskSpacing.space2,
+          ),
+          child: Center(
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(
+                maxWidth: DuskSpacing.maxReadingWidth,
+              ),
+              child: DuskGlassSurface(
+                key: const Key('chat_top_glass_bar'),
+                tier: GlassTier.standard,
+                quality: quality,
+                borderRadius: DuskRadius.lg,
+                padding: const EdgeInsets.symmetric(
+                  horizontal: DuskSpacing.space2,
+                  vertical: DuskSpacing.space1,
+                ),
+                child: Row(
+                  children: <Widget>[
+                    IconButton(
+                      key: const Key('chat_back_button'),
+                      tooltip: '返回对话列表',
+                      constraints: const BoxConstraints(
+                        minWidth: DuskSpacing.minTouchTarget,
+                        minHeight: DuskSpacing.minTouchTarget,
+                      ),
+                      onPressed: () => context.go(AppRoutes.chat),
+                      icon: Icon(
+                        Icons.arrow_back_rounded,
+                        color: colors.textPrimary,
+                      ),
+                    ),
+                    const SizedBox(width: DuskSpacing.space1),
+                    ClipPath(
+                      clipper: DuskRadius.clipper(
+                        DuskRadius.squircle(DuskRadius.sm),
+                      ),
+                      child: SizedBox(
+                        width: 36,
+                        height: 36,
+                        child: CharacterAvatarView(
+                          name: charName,
+                          avatarBlob: charAvatarBlob,
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: DuskSpacing.space3),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        mainAxisSize: MainAxisSize.min,
+                        children: <Widget>[
+                          Text(
+                            session.meta.title.trim().isNotEmpty
+                                ? session.meta.title
+                                : charName,
+                            key: const Key('chat_stage_title'),
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: DuskTypography.subtitle(colors.textPrimary),
+                          ),
+                          Text(
+                            _buildSubtitle(
+                              session: session,
+                              activeProvider: activeProvider,
+                              leafCount: leafCount,
+                              hasRecoverableBranches: hasRecoverableBranches,
+                            ),
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: DuskTypography.caption(
+                              session.isStreaming
+                                  ? colors.semanticInfo
+                                  : colors.textSecondary,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                    IconButton(
+                      key: const Key('chat_author_note_button'),
+                      tooltip: '作者注释与会话设置',
+                      constraints: const BoxConstraints(
+                        minWidth: DuskSpacing.minTouchTarget,
+                        minHeight: DuskSpacing.minTouchTarget,
+                      ),
+                      onPressed:
+                          () => _openAuthorNoteSheet(
+                            session,
+                            quality,
+                            activeProvider,
+                          ),
+                      icon: Stack(
+                        clipBehavior: Clip.none,
+                        children: <Widget>[
+                          Icon(
+                            Icons.edit_note_rounded,
+                            color:
+                                session.meta.authorNote.enabled
+                                    ? colors.brandPrimary
+                                    : colors.textSecondary,
+                          ),
+                          if (session.meta.authorNote.enabled)
+                            Positioned(
+                              right: -2,
+                              top: -2,
+                              child: Container(
+                                width: 8,
+                                height: 8,
+                                decoration: BoxDecoration(
+                                  color: colors.brandPrimary,
+                                  shape: BoxShape.circle,
+                                ),
+                              ),
+                            ),
+                        ],
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ),
+        if (session.lastError != null)
+          Padding(
+            padding: const EdgeInsets.fromLTRB(
+              DuskSpacing.pagePaddingHorizontal,
+              0,
+              DuskSpacing.pagePaddingHorizontal,
+              DuskSpacing.space2,
+            ),
+            child: Center(
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(
+                  maxWidth: DuskSpacing.maxReadingWidth,
+                ),
+                child: _ChatErrorBanner(
+                  error: session.lastError!,
+                  canRetry:
+                      !session.isStreaming &&
+                      session.activeLeafMessage != null &&
+                      (session.lastError!.retryable ||
+                          session.activeLeafMessage?.role ==
+                              MessageRoleDto.user),
+                  onRetry: () => notifier.regenerateLast(),
+                  onDismiss: notifier.clearError,
+                ),
+              ),
+            ),
+          ),
+        Expanded(
+          child: Center(
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(
+                maxWidth: DuskSpacing.maxReadingWidth,
+              ),
+              child:
+                  totalItems == 0
+                      ? _EmptyConversationPlaceholder(characterName: charName)
+                      : ListView.builder(
+                        key: const Key('chat_message_list'),
+                        controller: _scrollController,
+                        padding: const EdgeInsets.fromLTRB(
+                          DuskSpacing.pagePaddingHorizontal,
+                          DuskSpacing.space2,
+                          DuskSpacing.pagePaddingHorizontal,
+                          DuskSpacing.space4,
+                        ),
+                        itemCount: totalItems,
+                        itemBuilder: (context, index) {
+                          if (index < baseCount) {
+                            final msg = session.activePathMessages[index];
+                            final prevRole =
+                                index > 0
+                                    ? session.activePathMessages[index - 1].role
+                                    : null;
+                            final topGap =
+                                prevRole == null
+                                    ? 0.0
+                                    : prevRole == msg.role
+                                    ? DuskSpacing.messageGapSameRole
+                                    : DuskSpacing.messageGapOtherRole;
+
+                            final isStreamingInPlace =
+                                session.isStreaming &&
+                                session.streamingTargetMsgId == msg.id;
+
+                            final safeSwipeIdx =
+                                msg.swipes.isEmpty
+                                    ? 0
+                                    : msg.activeSwipe.clamp(
+                                      0,
+                                      msg.swipes.length - 1,
+                                    );
+                            final activeSwipe =
+                                msg.swipes.isEmpty
+                                    ? null
+                                    : msg.swipes[safeSwipeIdx];
+
+                            final isActiveLeaf =
+                                msg.id == session.activeLeafMsgId;
+                            final canRegenAssistant =
+                                msg.role == MessageRoleDto.assistant;
+                            final canRetryTrailingUser =
+                                msg.role == MessageRoleDto.user && isActiveLeaf;
+
+                            return Padding(
+                              padding: EdgeInsets.only(top: topGap),
+                              child: MessageBubble(
+                                key: ValueKey<String>(msg.id),
+                                msgId: msg.id,
+                                role: msg.role,
+                                speakerName: msg.speakerName,
+                                content:
+                                    isStreamingInPlace
+                                        ? session.streamingContent
+                                        : (activeSwipe?.content ?? ''),
+                                reasoning:
+                                    isStreamingInPlace
+                                        ? session.streamingReasoning
+                                        : activeSwipe?.reasoning,
+                                model: activeSwipe?.model,
+                                avatarBlob:
+                                    msg.role == MessageRoleDto.assistant
+                                        ? charAvatarBlob
+                                        : null,
+                                activeSwipe: safeSwipeIdx,
+                                swipeCount: msg.swipes.length,
+                                siblingBranches: session.siblingBranchesFor(
+                                  msg.id,
+                                ),
+                                isStreaming: isStreamingInPlace,
+                                actionsDisabled: session.isStreaming,
+                                canRegenerate:
+                                    canRegenAssistant || canRetryTrailingUser,
+                                regenerateTooltip:
+                                    canRetryTrailingUser ? '重试生成回复' : '重新生成',
+                                onSwitchSwipe:
+                                    msg.swipes.length > 1
+                                        ? (nextIdx) => notifier.switchSwipe(
+                                          msg.id,
+                                          nextIdx,
+                                        )
+                                        : null,
+                                onSwitchBranch:
+                                    (leafId) => notifier.switchBranch(leafId),
+                                onRegenerate:
+                                    canRegenAssistant
+                                        ? () => notifier.regenerateLast(
+                                          targetMsgId: msg.id,
+                                        )
+                                        : canRetryTrailingUser
+                                        ? () => notifier.regenerateLast()
+                                        : null,
+                                onForkFromHere:
+                                    () =>
+                                        notifier.setPendingBranchParent(msg.id),
+                                onEdit:
+                                    msg.swipes.isNotEmpty
+                                        ? () =>
+                                            _openEditDialog(msg, safeSwipeIdx)
+                                        : null,
+                                onDelete: () => _confirmDeleteMessage(msg),
+                              ),
+                            );
+                          }
+
+                          final extraIdx = index - baseCount;
+                          if (showAppendedPendingUser && extraIdx == 0) {
+                            return Padding(
+                              padding: const EdgeInsets.only(
+                                top: DuskSpacing.messageGapOtherRole,
+                              ),
+                              child: MessageBubble(
+                                key: const ValueKey<String>('pending_user_msg'),
+                                msgId: 'pending_user',
+                                role: MessageRoleDto.user,
+                                speakerName: '你',
+                                content: session.pendingUserContent!,
+                                actionsDisabled: true,
+                              ),
+                            );
+                          }
+
+                          return Padding(
+                            padding: const EdgeInsets.only(
+                              top: DuskSpacing.messageGapOtherRole,
+                            ),
+                            child: MessageBubble(
+                              key: const ValueKey<String>(
+                                'streaming_assistant_msg',
+                              ),
+                              msgId: 'streaming_assistant',
+                              role: MessageRoleDto.assistant,
+                              speakerName: charName,
+                              content: session.streamingContent,
+                              reasoning: session.streamingReasoning,
+                              avatarBlob: charAvatarBlob,
+                              model: activeProvider?.defaultModelId,
+                              isStreaming: true,
+                              actionsDisabled: true,
+                            ),
+                          );
+                        },
+                      ),
+            ),
+          ),
+        ),
+        ComposerDock(
+          controller: _composerController,
+          focusNode: _composerFocusNode,
+          quality: quality,
+          isStreaming: session.isStreaming,
+          activeProvider: activeProvider,
+          pendingBranchLabel: pendingParentMsg?.speakerName,
+          onClearPendingBranch: () => notifier.setPendingBranchParent(null),
+          onSend: _handleSend,
+          onStop: notifier.stopGeneration,
+          onConfigureProvider: () => context.go(AppRoutes.settingsProviders),
+        ),
+        SizedBox(
+          height:
+              MediaQuery.viewInsetsOf(context).bottom > 0
+                  ? 0
+                  : MediaQuery.viewPaddingOf(context).bottom,
+        ),
+      ],
+    );
+  }
+
+  static String _buildSubtitle({
+    required ChatSessionState session,
+    required ProviderProfile? activeProvider,
+    required int leafCount,
+    required bool hasRecoverableBranches,
+  }) {
+    if (session.isStreaming) {
+      return '正在流式生成回复…';
+    }
+    final parts = <String>[];
+    if (activeProvider != null) {
+      parts.add(activeProvider.defaultModelId);
+    } else {
+      parts.add('未配置模型');
+    }
+    if (leafCount > 1) {
+      parts.add('$leafCount 条分支');
+    } else if (hasRecoverableBranches) {
+      parts.add('可恢复下游分支');
+    }
+    if (session.meta.authorNote.enabled) {
+      parts.add('作者注释已启用');
+    }
+    return parts.join(' · ');
+  }
+}
+
+class _EmptyConversationPlaceholder extends StatelessWidget {
+  const _EmptyConversationPlaceholder({required this.characterName});
+
+  final String characterName;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = DuskThemeColors.of(context);
+    return Center(
+      child: Padding(
+        padding: const EdgeInsets.all(DuskSpacing.space6),
+        child: SquircleCard(
+          borderRadius: DuskRadius.lg,
+          padding: const EdgeInsets.all(DuskSpacing.space5),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: <Widget>[
+              Icon(
+                Icons.auto_awesome_outlined,
+                size: 28,
+                color: colors.brandPrimary,
+              ),
+              const SizedBox(height: DuskSpacing.space3),
+              Text(
+                '与 $characterName 开始对话',
+                style: DuskTypography.title(colors.textPrimary),
+              ),
+              const SizedBox(height: DuskSpacing.space2),
+              Text(
+                '在下方输入第一句话即可开始流式角色扮演，或点击右上角设置作者注释。',
+                textAlign: TextAlign.center,
+                style: DuskTypography.bodyCompact(colors.textSecondary),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _ChatErrorBanner extends StatelessWidget {
+  const _ChatErrorBanner({
+    required this.error,
+    required this.canRetry,
+    required this.onRetry,
+    required this.onDismiss,
+  });
+
+  final DuskError error;
+  final bool canRetry;
+  final VoidCallback onRetry;
+  final VoidCallback onDismiss;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = DuskThemeColors.of(context);
+    final isCancelled = error.code == DuskErrorCode.cancelled;
+    final accent = isCancelled ? colors.semanticInfo : colors.semanticDanger;
+    final tint =
+        isCancelled ? colors.semanticInfoTint : colors.semanticDangerTint;
+
+    return SquircleCard(
+      key: const Key('chat_error_banner'),
+      borderRadius: DuskRadius.md,
+      color: Color.alphaBlend(tint, colors.surfaceElevated1),
+      borderColor: accent,
+      padding: const EdgeInsets.symmetric(
+        horizontal: DuskSpacing.space3,
+        vertical: DuskSpacing.space2,
+      ),
+      child: Row(
+        children: <Widget>[
+          Icon(
+            isCancelled
+                ? Icons.stop_circle_outlined
+                : Icons.error_outline_rounded,
+            size: 18,
+            color: accent,
+          ),
+          const SizedBox(width: DuskSpacing.space2),
+          Expanded(
+            child: Text(
+              formatChatError(error),
+              style: DuskTypography.bodyCompact(colors.textPrimary),
+            ),
+          ),
+          if (canRetry) ...<Widget>[
+            const SizedBox(width: DuskSpacing.space2),
+            DuskPillButton(
+              key: const Key('chat_error_retry_button'),
+              label: '重试',
+              variant: DuskPillButtonVariant.subtle,
+              padding: const EdgeInsets.symmetric(
+                horizontal: DuskSpacing.space3,
+                vertical: DuskSpacing.space1,
+              ),
+              onPressed: onRetry,
+            ),
+          ],
+          IconButton(
+            key: const Key('chat_error_dismiss_button'),
+            tooltip: '关闭提示',
+            constraints: const BoxConstraints(
+              minWidth: DuskSpacing.minTouchTarget,
+              minHeight: DuskSpacing.minTouchTarget,
+            ),
+            onPressed: onDismiss,
+            icon: Icon(Icons.close_rounded, size: 18, color: colors.textMuted),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _ChatErrorFallback extends StatelessWidget {
+  const _ChatErrorFallback({
+    required this.error,
+    required this.onBack,
+    required this.onRetry,
+  });
+
+  final Object error;
+  final VoidCallback onBack;
+  final VoidCallback onRetry;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = DuskThemeColors.of(context);
+    final err = error;
+    final detail = err is DuskError ? formatChatError(err) : '$err';
+
+    return Center(
+      child: Padding(
+        padding: const EdgeInsets.all(DuskSpacing.space5),
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 480),
+          child: SquircleCard(
+            borderRadius: DuskRadius.lg,
+            padding: const EdgeInsets.all(DuskSpacing.space5),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: <Widget>[
+                Icon(
+                  Icons.error_outline_rounded,
+                  size: 32,
+                  color: colors.semanticDanger,
+                ),
+                const SizedBox(height: DuskSpacing.space3),
+                Text(
+                  '无法打开此会话',
+                  style: DuskTypography.title(colors.textPrimary),
+                ),
+                const SizedBox(height: DuskSpacing.space2),
+                Text(
+                  detail,
+                  textAlign: TextAlign.center,
+                  style: DuskTypography.bodyCompact(colors.textSecondary),
+                ),
+                const SizedBox(height: DuskSpacing.space4),
+                Row(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: <Widget>[
+                    DuskPillButton(
+                      label: '返回列表',
+                      variant: DuskPillButtonVariant.subtle,
+                      onPressed: onBack,
+                    ),
+                    const SizedBox(width: DuskSpacing.space2),
+                    DuskPillButton(
+                      label: '重试',
+                      icon: Icons.refresh_rounded,
+                      onPressed: onRetry,
+                    ),
+                  ],
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _EditMessageDialog extends StatefulWidget {
+  const _EditMessageDialog({required this.initialContent});
+
+  final String initialContent;
+
+  @override
+  State<_EditMessageDialog> createState() => _EditMessageDialogState();
+}
+
+class _EditMessageDialogState extends State<_EditMessageDialog> {
+  late final TextEditingController _controller;
+
+  @override
+  void initState() {
+    super.initState();
+    _controller = TextEditingController(text: widget.initialContent);
+  }
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = DuskThemeColors.of(context);
+    return AlertDialog(
+      key: const Key('edit_message_dialog'),
+      scrollable: true,
+      backgroundColor: colors.surfaceElevated1,
+      shape: DuskRadius.squircle(
+        DuskRadius.lg,
+        side: BorderSide(color: colors.borderStrong),
+      ),
+      title: Text('编辑消息内容', style: DuskTypography.title(colors.textPrimary)),
+      content: SizedBox(
+        width: 520,
+        child: TextField(
+          key: const Key('edit_message_field'),
+          controller: _controller,
+          minLines: 4,
+          maxLines: 12,
+          style: DuskTypography.bodyCompact(colors.textPrimary),
+          decoration: InputDecoration(
+            filled: true,
+            fillColor: colors.surfaceBase,
+            border: OutlineInputBorder(
+              borderRadius: BorderRadius.circular(DuskRadius.sm),
+              borderSide: BorderSide(color: colors.borderSubtle),
+            ),
+          ),
+        ),
+      ),
+      actions: <Widget>[
+        DuskPillButton(
+          label: '取消',
+          variant: DuskPillButtonVariant.subtle,
+          onPressed: () => Navigator.of(context).pop(),
+        ),
+        DuskPillButton(
+          key: const Key('edit_message_save_button'),
+          label: '保存修改',
+          onPressed: () => Navigator.of(context).pop(_controller.text),
+        ),
+      ],
+    );
+  }
+}

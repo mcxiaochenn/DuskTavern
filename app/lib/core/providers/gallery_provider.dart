@@ -1,5 +1,6 @@
 import 'dart:io';
 
+import 'package:dusk_tavern/core/providers/chat_session_provider.dart';
 import 'package:dusk_tavern/core/providers/core_provider.dart';
 import 'package:dusk_tavern/core/providers/world_info_provider.dart';
 import 'package:dusk_tavern/src/rust/api/chat.dart' as rust_chat;
@@ -352,13 +353,15 @@ class GalleryNotifier extends AsyncNotifier<List<CharacterSummaryDto>> {
     required String characterId,
     String? personaId,
     String? presetId,
-  }) {
+  }) async {
     final repo = ref.read(galleryRepositoryProvider);
-    return repo.createChat(
+    final meta = await repo.createChat(
       characterId: characterId,
       personaId: personaId,
       presetId: presetId,
     );
+    ref.invalidate(chatListProvider);
+    return meta;
   }
 }
 

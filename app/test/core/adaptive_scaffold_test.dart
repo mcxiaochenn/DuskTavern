@@ -3,6 +3,7 @@ import 'dart:typed_data';
 
 import 'package:dusk_tavern/app.dart';
 import 'package:dusk_tavern/core/providers/appearance_provider.dart';
+import 'package:dusk_tavern/core/providers/chat_session_provider.dart';
 import 'package:dusk_tavern/core/providers/core_provider.dart';
 import 'package:dusk_tavern/core/providers/gallery_provider.dart';
 import 'package:dusk_tavern/core/providers/settings_providers.dart';
@@ -147,6 +148,69 @@ class _StubSettingsRepo implements SettingsRepository {
   );
 }
 
+class _StubChatRepo implements ChatRepository {
+  @override
+  Future<List<ChatSummaryDto>> listChats({String? characterId}) async =>
+      const <ChatSummaryDto>[];
+
+  @override
+  Future<ChatMetaDto> createChat({
+    required String characterId,
+    String? personaId,
+    String? presetId,
+  }) => throw UnimplementedError();
+
+  @override
+  Future<void> deleteChat(String chatId) async {}
+
+  @override
+  Future<ChatTreeDto> getChatTree(String chatId) => throw UnimplementedError();
+
+  @override
+  Stream<ChatStreamEventDto> streamSendMessage(SendMessageRequestDto req) =>
+      const Stream<ChatStreamEventDto>.empty();
+
+  @override
+  Stream<ChatStreamEventDto> streamRegenerateSwipe(RegenerateRequestDto req) =>
+      const Stream<ChatStreamEventDto>.empty();
+
+  @override
+  Future<ChatMessageDto> editMessageContent({
+    required String chatId,
+    required String msgId,
+    required int swipeIndex,
+    required String newContent,
+  }) => throw UnimplementedError();
+
+  @override
+  Future<void> deleteMessageSoft({
+    required String chatId,
+    required String msgId,
+  }) async {}
+
+  @override
+  Future<void> setActiveBranch({
+    required String chatId,
+    required String leafMsgId,
+  }) async {}
+
+  @override
+  Future<void> setActiveSwipe({
+    required String chatId,
+    required String msgId,
+    required int swipeIndex,
+  }) async {}
+
+  @override
+  Future<ChatMetaDto> updateAuthorNote({
+    required String chatId,
+    required AuthorNoteDto note,
+  }) => throw UnimplementedError();
+
+  @override
+  Future<bool> cancelJob(String jobId) async => true;
+}
+
 void main() {
   Future<void> pumpApp(
     WidgetTester tester, {
@@ -172,6 +236,7 @@ void main() {
           if (prefs != null) sharedPreferencesProvider.overrideWithValue(prefs),
           coreStatusProvider.overrideWith(_MockCoreStatusNotifier.new),
           galleryRepositoryProvider.overrideWithValue(_StubGalleryRepo()),
+          chatRepositoryProvider.overrideWithValue(_StubChatRepo()),
           worldInfoRepositoryProvider.overrideWithValue(_StubWorldInfoRepo()),
           settingsRepositoryProvider.overrideWithValue(_StubSettingsRepo()),
           secretStorageBackendProvider.overrideWithValue(
@@ -314,10 +379,7 @@ void main() {
 
       await tester.tap(find.byKey(const Key('nav_dest_chat')));
       await tester.pumpAndSettle();
-      expect(
-        find.text('流式对话与分支树舞台将在后续版本开放。消息列表严格保持零毛玻璃开销以保障高刷流畅度。'),
-        findsOneWidget,
-      );
+      expect(find.text('本地流式角色扮演会话与分支历史'), findsOneWidget);
 
       await tester.tap(find.byKey(const Key('nav_dest_world_info')));
       await tester.pumpAndSettle();
@@ -343,6 +405,7 @@ void main() {
               () => _CountingCoreStatusNotifier(() => buildCount++),
             ),
             galleryRepositoryProvider.overrideWithValue(_StubGalleryRepo()),
+            chatRepositoryProvider.overrideWithValue(_StubChatRepo()),
             worldInfoRepositoryProvider.overrideWithValue(_StubWorldInfoRepo()),
             settingsRepositoryProvider.overrideWithValue(_StubSettingsRepo()),
             secretStorageBackendProvider.overrideWithValue(
@@ -372,14 +435,12 @@ void main() {
         greaterThanOrEqualTo(DuskBreakpoints.mobileNavClearance),
       );
 
-      // Chat placeholder uses SingleChildScrollView.
+      // Chat list uses ListView with explicit bottom padding.
       await tester.tap(find.byKey(const Key('nav_dest_chat')));
       await tester.pumpAndSettle();
-      final chatScroll = tester.widget<SingleChildScrollView>(
-        find.byType(SingleChildScrollView).last,
-      );
+      final chatList = tester.widget<ListView>(find.byType(ListView).last);
       expect(
-        chatScroll.padding!.resolve(TextDirection.ltr).bottom,
+        chatList.padding!.resolve(TextDirection.ltr).bottom,
         greaterThanOrEqualTo(DuskBreakpoints.mobileNavClearance),
       );
 

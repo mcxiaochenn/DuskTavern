@@ -1,3 +1,4 @@
+import 'package:dusk_tavern/core/providers/chat_session_provider.dart';
 import 'package:dusk_tavern/core/providers/core_provider.dart';
 import 'package:dusk_tavern/core/providers/gallery_provider.dart';
 import 'package:dusk_tavern/core/providers/world_info_provider.dart';
@@ -166,5 +167,7 @@ Future<RebuildStatsDto> triggerRebuildLocalIndex(WidgetRef ref) async {
   ref.invalidate(worldInfoListProvider);
   ref.invalidate(worldInfoDetailProvider);
   ref.invalidate(personaListProvider);
+  ref.invalidate(chatListProvider);
+  ref.invalidate(chatSessionProvider);
   return stats;
 }

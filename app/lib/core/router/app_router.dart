@@ -1,5 +1,6 @@
 import 'package:dusk_tavern/core/router/adaptive_scaffold.dart';
-import 'package:dusk_tavern/features/chat/chat_placeholder_screen.dart';
+import 'package:dusk_tavern/features/chat/chat_list_screen.dart';
+import 'package:dusk_tavern/features/chat/chat_screen.dart';
 import 'package:dusk_tavern/features/gallery/character_detail_screen.dart';
 import 'package:dusk_tavern/features/gallery/gallery_screen.dart';
 import 'package:dusk_tavern/features/personas/personas_screen.dart';
@@ -39,7 +40,15 @@ GoRouter createAppRouter({String initialLocation = AppRoutes.gallery}) {
     routes: <RouteBase>[
       StatefulShellRoute.indexedStack(
         builder: (context, state, navigationShell) {
-          return AdaptiveScaffold(navigationShell: navigationShell);
+          final segments = state.uri.pathSegments;
+          final isImmersiveChat =
+              segments.length >= 2 &&
+              segments.first == 'chat' &&
+              segments[1].isNotEmpty;
+          return AdaptiveScaffold(
+            navigationShell: navigationShell,
+            hideMobileBottomNav: isImmersiveChat,
+          );
         },
         branches: <StatefulShellBranch>[
           StatefulShellBranch(
@@ -66,13 +75,16 @@ GoRouter createAppRouter({String initialLocation = AppRoutes.gallery}) {
             routes: <RouteBase>[
               GoRoute(
                 path: AppRoutes.chat,
-                builder: (context, state) => const ChatPlaceholderScreen(),
+                builder: (context, state) => const ChatListScreen(),
                 routes: <RouteBase>[
                   GoRoute(
                     path: ':chatId',
                     builder: (context, state) {
-                      final chatId = state.pathParameters['chatId'];
-                      return ChatPlaceholderScreen(chatId: chatId);
+                      final chatId = state.pathParameters['chatId'] ?? '';
+                      return ChatScreen(
+                        key: ValueKey<String>(chatId),
+                        chatId: chatId,
+                      );
                     },
                   ),
                 ],

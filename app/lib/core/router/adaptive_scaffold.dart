@@ -63,9 +63,14 @@ const List<_NavDestinationSpec> _destinations = <_NavDestinationSpec>[
 /// - Tablet (`600–1023dp`): collapsible `76dp` navigation rail.
 /// - Desktop (`>= 1024dp`): fixed `72dp` navigation rail.
 class AdaptiveScaffold extends ConsumerStatefulWidget {
-  const AdaptiveScaffold({super.key, required this.navigationShell});
+  const AdaptiveScaffold({
+    super.key,
+    required this.navigationShell,
+    this.hideMobileBottomNav = false,
+  });
 
   final StatefulNavigationShell navigationShell;
+  final bool hideMobileBottomNav;
 
   @override
   ConsumerState<AdaptiveScaffold> createState() => _AdaptiveScaffoldState();
@@ -89,7 +94,12 @@ class _AdaptiveScaffoldState extends ConsumerState<AdaptiveScaffold> {
 
     if (width < DuskBreakpoints.tablet) {
       final isKeyboardOpen = MediaQuery.viewInsetsOf(context).bottom > 0;
+      final hideNav = isKeyboardOpen || widget.hideMobileBottomNav;
       final mediaQuery = MediaQuery.of(context);
+      // Keep shell MediaQuery.padding independent of route-level nav hiding so
+      // offstage IndexedStack ListViews never receive a padding mutation in the
+      // same frame as a branch switch (avoids Flutter RenderSliverPadding
+      // relayout assertion). Immersive screens like ChatScreen read viewPadding.
       final adjustedPadding =
           isKeyboardOpen
               ? mediaQuery.padding
@@ -109,7 +119,7 @@ class _AdaptiveScaffoldState extends ConsumerState<AdaptiveScaffold> {
                 child: widget.navigationShell,
               ),
             ),
-            if (!isKeyboardOpen)
+            if (!hideNav)
               Positioned(
                 left: DuskSpacing.space4,
                 right: DuskSpacing.space4,

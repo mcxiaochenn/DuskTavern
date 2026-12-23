@@ -2,6 +2,7 @@ import 'dart:typed_data';
 
 import 'package:dusk_tavern/app.dart';
 import 'package:dusk_tavern/core/providers/appearance_provider.dart';
+import 'package:dusk_tavern/core/providers/chat_session_provider.dart';
 import 'package:dusk_tavern/core/providers/core_provider.dart';
 import 'package:dusk_tavern/core/providers/gallery_provider.dart';
 import 'package:dusk_tavern/core/providers/settings_providers.dart';
@@ -317,6 +318,110 @@ class _FakeSettingsRepository implements SettingsRepository {
   }
 }
 
+class _FakeChatRepository implements ChatRepository {
+  @override
+  Future<List<ChatSummaryDto>> listChats({String? characterId}) async =>
+      const <ChatSummaryDto>[];
+
+  @override
+  Future<ChatMetaDto> createChat({
+    required String characterId,
+    String? personaId,
+    String? presetId,
+  }) => throw UnimplementedError();
+
+  @override
+  Future<void> deleteChat(String chatId) async {}
+
+  @override
+  Future<ChatTreeDto> getChatTree(String chatId) async {
+    return ChatTreeDto(
+      meta: ChatMetaDto(
+        id: chatId,
+        title: 'Nyx',
+        characterId: 'char-1',
+        personaId: 'persona-default-1',
+        extraWorldInfoIds: const <String>[],
+        activeLeafMsgId: 'msg-1',
+        authorNote: const AuthorNoteDto(
+          content: '',
+          depth: 4,
+          role: MessageRoleDto.system,
+          enabled: false,
+        ),
+        messageCount: BigInt.one,
+        lastMessagePreview: 'Welcome back',
+        updatedAt: '2026-12-23T12:01:00.000Z',
+      ),
+      messages: <ChatMessageDto>[
+        ChatMessageDto(
+          id: 'msg-1',
+          rev: BigInt.one,
+          createdAt: '2026-12-23T12:01:00.000Z',
+          updatedAt: '2026-12-23T12:01:00.000Z',
+          role: MessageRoleDto.assistant,
+          speakerId: 'char-1',
+          speakerName: 'Nyx',
+          activeSwipe: 0,
+          swipes: const <MessageSwipeDto>[
+            MessageSwipeDto(
+              swipeId: 'sw-1',
+              content: 'Welcome back',
+              createdAt: '2026-12-23T12:01:00.000Z',
+            ),
+          ],
+        ),
+      ],
+      activeLeafMsgId: 'msg-1',
+      activePathIds: const <String>['msg-1'],
+    );
+  }
+
+  @override
+  Stream<ChatStreamEventDto> streamSendMessage(SendMessageRequestDto req) =>
+      const Stream<ChatStreamEventDto>.empty();
+
+  @override
+  Stream<ChatStreamEventDto> streamRegenerateSwipe(RegenerateRequestDto req) =>
+      const Stream<ChatStreamEventDto>.empty();
+
+  @override
+  Future<ChatMessageDto> editMessageContent({
+    required String chatId,
+    required String msgId,
+    required int swipeIndex,
+    required String newContent,
+  }) => throw UnimplementedError();
+
+  @override
+  Future<void> deleteMessageSoft({
+    required String chatId,
+    required String msgId,
+  }) async {}
+
+  @override
+  Future<void> setActiveBranch({
+    required String chatId,
+    required String leafMsgId,
+  }) async {}
+
+  @override
+  Future<void> setActiveSwipe({
+    required String chatId,
+    required String msgId,
+    required int swipeIndex,
+  }) async {}
+
+  @override
+  Future<ChatMetaDto> updateAuthorNote({
+    required String chatId,
+    required AuthorNoteDto note,
+  }) => throw UnimplementedError();
+
+  @override
+  Future<bool> cancelJob(String jobId) async => true;
+}
+
 CharacterDetailDto _sampleChar(
   String id,
   String name,
@@ -493,6 +598,7 @@ void main() {
             sharedPreferencesProvider.overrideWithValue(prefs),
             coreStatusProvider.overrideWith(_FakeCoreStatusNotifier.new),
             galleryRepositoryProvider.overrideWithValue(galleryRepo),
+            chatRepositoryProvider.overrideWithValue(_FakeChatRepository()),
             worldInfoRepositoryProvider.overrideWithValue(wiRepo),
             settingsRepositoryProvider.overrideWithValue(settingsRepo),
             characterFileTransferProvider.overrideWithValue(fileTransfer),
@@ -770,7 +876,9 @@ void main() {
         await tester.pumpAndSettle();
         expect(galleryRepo.lastCreatedChatCharId, 'char-1');
         expect(galleryRepo.lastCreatedChatPersonaId, 'persona-default-1');
-        expect(find.text('已创建会话：chat-new-001'), findsOneWidget);
+        expect(find.byKey(const Key('chat_top_glass_bar')), findsOneWidget);
+        expect(find.byKey(const Key('chat_composer_dock')), findsOneWidget);
+        expect(find.text('Welcome back'), findsOneWidget);
 
         // 5. Return to detail and delete character.
         await tester.tap(find.byKey(const Key('nav_dest_gallery')));
