@@ -3,10 +3,482 @@
 
 // ignore_for_file: invalid_use_of_internal_member, unused_import, unnecessary_import
 
+import '../domain/common.dart';
 import '../frb_generated.dart';
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
-// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`
+// These functions are ignored because they are not marked as `pub`: `content_delta`, `done`, `error`, `reasoning_delta`, `started`, `usage`
+// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`
+
+/// Per-chat Author's Note configuration DTO.
+class AuthorNoteDto {
+  final String content;
+  final int depth;
+  final MessageRoleDto role;
+  final bool enabled;
+
+  const AuthorNoteDto({
+    required this.content,
+    required this.depth,
+    required this.role,
+    required this.enabled,
+  });
+
+  @override
+  int get hashCode =>
+      content.hashCode ^ depth.hashCode ^ role.hashCode ^ enabled.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is AuthorNoteDto &&
+          runtimeType == other.runtimeType &&
+          content == other.content &&
+          depth == other.depth &&
+          role == other.role &&
+          enabled == other.enabled;
+}
+
+/// Binary asset descriptor attached to a character card.
+class CharacterAssetDto {
+  final String assetType;
+  final String name;
+  final String blobPath;
+  final String ext;
+
+  const CharacterAssetDto({
+    required this.assetType,
+    required this.name,
+    required this.blobPath,
+    required this.ext,
+  });
+
+  @override
+  int get hashCode =>
+      assetType.hashCode ^ name.hashCode ^ blobPath.hashCode ^ ext.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is CharacterAssetDto &&
+          runtimeType == other.runtimeType &&
+          assetType == other.assetType &&
+          name == other.name &&
+          blobPath == other.blobPath &&
+          ext == other.ext;
+}
+
+/// Full character detail DTO loaded directly from `vault/characters/<id>.json`.
+class CharacterDetailDto {
+  final String id;
+  final BigInt rev;
+  final String updatedAt;
+  final String name;
+  final String? nickname;
+  final String? avatarBlob;
+  final String description;
+  final String personality;
+  final String scenario;
+  final String firstMes;
+  final String mesExample;
+  final String systemPrompt;
+  final String postHistoryInstructions;
+  final List<String> alternateGreetings;
+  final List<String> groupOnlyGreetings;
+  final String creator;
+  final String characterVersion;
+  final String creatorNotes;
+  final List<String> tags;
+  final String sourceSpec;
+  final List<String> boundWorldInfoIds;
+  final List<CharacterAssetDto> assets;
+
+  /// Compact JSON object string preserving unrecognized community `extensions`.
+  final String extensionsJson;
+
+  const CharacterDetailDto({
+    required this.id,
+    required this.rev,
+    required this.updatedAt,
+    required this.name,
+    this.nickname,
+    this.avatarBlob,
+    required this.description,
+    required this.personality,
+    required this.scenario,
+    required this.firstMes,
+    required this.mesExample,
+    required this.systemPrompt,
+    required this.postHistoryInstructions,
+    required this.alternateGreetings,
+    required this.groupOnlyGreetings,
+    required this.creator,
+    required this.characterVersion,
+    required this.creatorNotes,
+    required this.tags,
+    required this.sourceSpec,
+    required this.boundWorldInfoIds,
+    required this.assets,
+    required this.extensionsJson,
+  });
+
+  @override
+  int get hashCode =>
+      id.hashCode ^
+      rev.hashCode ^
+      updatedAt.hashCode ^
+      name.hashCode ^
+      nickname.hashCode ^
+      avatarBlob.hashCode ^
+      description.hashCode ^
+      personality.hashCode ^
+      scenario.hashCode ^
+      firstMes.hashCode ^
+      mesExample.hashCode ^
+      systemPrompt.hashCode ^
+      postHistoryInstructions.hashCode ^
+      alternateGreetings.hashCode ^
+      groupOnlyGreetings.hashCode ^
+      creator.hashCode ^
+      characterVersion.hashCode ^
+      creatorNotes.hashCode ^
+      tags.hashCode ^
+      sourceSpec.hashCode ^
+      boundWorldInfoIds.hashCode ^
+      assets.hashCode ^
+      extensionsJson.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is CharacterDetailDto &&
+          runtimeType == other.runtimeType &&
+          id == other.id &&
+          rev == other.rev &&
+          updatedAt == other.updatedAt &&
+          name == other.name &&
+          nickname == other.nickname &&
+          avatarBlob == other.avatarBlob &&
+          description == other.description &&
+          personality == other.personality &&
+          scenario == other.scenario &&
+          firstMes == other.firstMes &&
+          mesExample == other.mesExample &&
+          systemPrompt == other.systemPrompt &&
+          postHistoryInstructions == other.postHistoryInstructions &&
+          alternateGreetings == other.alternateGreetings &&
+          groupOnlyGreetings == other.groupOnlyGreetings &&
+          creator == other.creator &&
+          characterVersion == other.characterVersion &&
+          creatorNotes == other.creatorNotes &&
+          tags == other.tags &&
+          sourceSpec == other.sourceSpec &&
+          boundWorldInfoIds == other.boundWorldInfoIds &&
+          assets == other.assets &&
+          extensionsJson == other.extensionsJson;
+}
+
+/// Lightweight character card summary for Gallery lists.
+class CharacterSummaryDto {
+  final String id;
+  final String name;
+  final String? avatarBlob;
+  final List<String> tags;
+  final String updatedHlc;
+
+  const CharacterSummaryDto({
+    required this.id,
+    required this.name,
+    this.avatarBlob,
+    required this.tags,
+    required this.updatedHlc,
+  });
+
+  @override
+  int get hashCode =>
+      id.hashCode ^
+      name.hashCode ^
+      avatarBlob.hashCode ^
+      tags.hashCode ^
+      updatedHlc.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is CharacterSummaryDto &&
+          runtimeType == other.runtimeType &&
+          id == other.id &&
+          name == other.name &&
+          avatarBlob == other.avatarBlob &&
+          tags == other.tags &&
+          updatedHlc == other.updatedHlc;
+}
+
+/// Single message node in a chat tree.
+class ChatMessageDto {
+  final String id;
+  final String? parentId;
+  final BigInt rev;
+  final String createdAt;
+  final String updatedAt;
+  final MessageRoleDto role;
+  final String? speakerId;
+  final String speakerName;
+  final int activeSwipe;
+  final List<MessageSwipeDto> swipes;
+
+  const ChatMessageDto({
+    required this.id,
+    this.parentId,
+    required this.rev,
+    required this.createdAt,
+    required this.updatedAt,
+    required this.role,
+    this.speakerId,
+    required this.speakerName,
+    required this.activeSwipe,
+    required this.swipes,
+  });
+
+  @override
+  int get hashCode =>
+      id.hashCode ^
+      parentId.hashCode ^
+      rev.hashCode ^
+      createdAt.hashCode ^
+      updatedAt.hashCode ^
+      role.hashCode ^
+      speakerId.hashCode ^
+      speakerName.hashCode ^
+      activeSwipe.hashCode ^
+      swipes.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is ChatMessageDto &&
+          runtimeType == other.runtimeType &&
+          id == other.id &&
+          parentId == other.parentId &&
+          rev == other.rev &&
+          createdAt == other.createdAt &&
+          updatedAt == other.updatedAt &&
+          role == other.role &&
+          speakerId == other.speakerId &&
+          speakerName == other.speakerName &&
+          activeSwipe == other.activeSwipe &&
+          swipes == other.swipes;
+}
+
+/// Single-character chat metadata DTO.
+class ChatMetaDto {
+  final String id;
+  final String title;
+  final String characterId;
+  final String? personaId;
+  final String? presetId;
+  final List<String> extraWorldInfoIds;
+  final String? activeLeafMsgId;
+  final AuthorNoteDto authorNote;
+  final BigInt messageCount;
+  final String lastMessagePreview;
+  final String updatedAt;
+
+  const ChatMetaDto({
+    required this.id,
+    required this.title,
+    required this.characterId,
+    this.personaId,
+    this.presetId,
+    required this.extraWorldInfoIds,
+    this.activeLeafMsgId,
+    required this.authorNote,
+    required this.messageCount,
+    required this.lastMessagePreview,
+    required this.updatedAt,
+  });
+
+  @override
+  int get hashCode =>
+      id.hashCode ^
+      title.hashCode ^
+      characterId.hashCode ^
+      personaId.hashCode ^
+      presetId.hashCode ^
+      extraWorldInfoIds.hashCode ^
+      activeLeafMsgId.hashCode ^
+      authorNote.hashCode ^
+      messageCount.hashCode ^
+      lastMessagePreview.hashCode ^
+      updatedAt.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is ChatMetaDto &&
+          runtimeType == other.runtimeType &&
+          id == other.id &&
+          title == other.title &&
+          characterId == other.characterId &&
+          personaId == other.personaId &&
+          presetId == other.presetId &&
+          extraWorldInfoIds == other.extraWorldInfoIds &&
+          activeLeafMsgId == other.activeLeafMsgId &&
+          authorNote == other.authorNote &&
+          messageCount == other.messageCount &&
+          lastMessagePreview == other.lastMessagePreview &&
+          updatedAt == other.updatedAt;
+}
+
+/// Incremental chat generation event streamed from Rust to Flutter.
+class ChatStreamEventDto {
+  final ChatStreamEventKindDto kind;
+  final String jobId;
+  final String chatId;
+  final String? userMsgId;
+  final String? assistantMsgId;
+  final int? swipeIndex;
+  final String? delta;
+  final int? promptTokens;
+  final int? completionTokens;
+  final int? estimatedPromptTokens;
+  final List<String> activatedWorldInfoUids;
+  final int? trimmedHistoryCount;
+  final DuskError? error;
+
+  const ChatStreamEventDto({
+    required this.kind,
+    required this.jobId,
+    required this.chatId,
+    this.userMsgId,
+    this.assistantMsgId,
+    this.swipeIndex,
+    this.delta,
+    this.promptTokens,
+    this.completionTokens,
+    this.estimatedPromptTokens,
+    required this.activatedWorldInfoUids,
+    this.trimmedHistoryCount,
+    this.error,
+  });
+
+  @override
+  int get hashCode =>
+      kind.hashCode ^
+      jobId.hashCode ^
+      chatId.hashCode ^
+      userMsgId.hashCode ^
+      assistantMsgId.hashCode ^
+      swipeIndex.hashCode ^
+      delta.hashCode ^
+      promptTokens.hashCode ^
+      completionTokens.hashCode ^
+      estimatedPromptTokens.hashCode ^
+      activatedWorldInfoUids.hashCode ^
+      trimmedHistoryCount.hashCode ^
+      error.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is ChatStreamEventDto &&
+          runtimeType == other.runtimeType &&
+          kind == other.kind &&
+          jobId == other.jobId &&
+          chatId == other.chatId &&
+          userMsgId == other.userMsgId &&
+          assistantMsgId == other.assistantMsgId &&
+          swipeIndex == other.swipeIndex &&
+          delta == other.delta &&
+          promptTokens == other.promptTokens &&
+          completionTokens == other.completionTokens &&
+          estimatedPromptTokens == other.estimatedPromptTokens &&
+          activatedWorldInfoUids == other.activatedWorldInfoUids &&
+          trimmedHistoryCount == other.trimmedHistoryCount &&
+          error == other.error;
+}
+
+/// Discriminator for flat [`ChatStreamEventDto`] frames emitted over FRB `StreamSink`.
+enum ChatStreamEventKindDto {
+  started,
+  reasoningDelta,
+  contentDelta,
+  usage,
+  done,
+  error,
+}
+
+/// Lightweight chat summary for the chat list screen.
+class ChatSummaryDto {
+  final String id;
+  final String title;
+  final String characterId;
+  final BigInt messageCount;
+  final String lastMessagePreview;
+  final String updatedHlc;
+
+  const ChatSummaryDto({
+    required this.id,
+    required this.title,
+    required this.characterId,
+    required this.messageCount,
+    required this.lastMessagePreview,
+    required this.updatedHlc,
+  });
+
+  @override
+  int get hashCode =>
+      id.hashCode ^
+      title.hashCode ^
+      characterId.hashCode ^
+      messageCount.hashCode ^
+      lastMessagePreview.hashCode ^
+      updatedHlc.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is ChatSummaryDto &&
+          runtimeType == other.runtimeType &&
+          id == other.id &&
+          title == other.title &&
+          characterId == other.characterId &&
+          messageCount == other.messageCount &&
+          lastMessagePreview == other.lastMessagePreview &&
+          updatedHlc == other.updatedHlc;
+}
+
+/// Complete chat metadata, non-deleted message nodes, and resolved linear active branch path.
+class ChatTreeDto {
+  final ChatMetaDto meta;
+  final List<ChatMessageDto> messages;
+  final String? activeLeafMsgId;
+  final List<String> activePathIds;
+
+  const ChatTreeDto({
+    required this.meta,
+    required this.messages,
+    this.activeLeafMsgId,
+    required this.activePathIds,
+  });
+
+  @override
+  int get hashCode =>
+      meta.hashCode ^
+      messages.hashCode ^
+      activeLeafMsgId.hashCode ^
+      activePathIds.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is ChatTreeDto &&
+          runtimeType == other.runtimeType &&
+          meta == other.meta &&
+          messages == other.messages &&
+          activeLeafMsgId == other.activeLeafMsgId &&
+          activePathIds == other.activePathIds;
+}
 
 /// Periodic heartbeat event emitted via `StreamSink` for FFI smoke verification.
 class CoreHeartbeat {
@@ -95,4 +567,648 @@ class CoreStatus {
           coreVersion == other.coreVersion &&
           deviceId == other.deviceId &&
           activeJobs == other.activeJobs;
+}
+
+/// Result returned after exporting a character card to PNG bytes.
+class ExportPngResultDto {
+  final Uint8List pngBytes;
+  final List<String> warnings;
+  final bool wroteV2Backfill;
+
+  const ExportPngResultDto({
+    required this.pngBytes,
+    required this.warnings,
+    required this.wroteV2Backfill,
+  });
+
+  @override
+  int get hashCode =>
+      pngBytes.hashCode ^ warnings.hashCode ^ wroteV2Backfill.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is ExportPngResultDto &&
+          runtimeType == other.runtimeType &&
+          pngBytes == other.pngBytes &&
+          warnings == other.warnings &&
+          wroteV2Backfill == other.wroteV2Backfill;
+}
+
+/// Result returned after importing a PNG / JSON / `.charx` character card.
+class ImportCharacterResultDto {
+  final CharacterDetailDto character;
+  final String? embeddedWorldInfoId;
+  final List<String> warnings;
+
+  const ImportCharacterResultDto({
+    required this.character,
+    this.embeddedWorldInfoId,
+    required this.warnings,
+  });
+
+  @override
+  int get hashCode =>
+      character.hashCode ^ embeddedWorldInfoId.hashCode ^ warnings.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is ImportCharacterResultDto &&
+          runtimeType == other.runtimeType &&
+          character == other.character &&
+          embeddedWorldInfoId == other.embeddedWorldInfoId &&
+          warnings == other.warnings;
+}
+
+/// LLM wire protocol family mirrored across the FFI boundary.
+enum LlmProviderKindDto { openAiCompatible, gemini, claude }
+
+/// Role enum mirrored across the FFI boundary.
+enum MessageRoleDto { system, user, assistant }
+
+/// Single swipe candidate belonging to a [`ChatMessageDto`].
+class MessageSwipeDto {
+  final String swipeId;
+  final String content;
+  final String? reasoning;
+  final String? model;
+  final int? tokenCount;
+  final String createdAt;
+
+  const MessageSwipeDto({
+    required this.swipeId,
+    required this.content,
+    this.reasoning,
+    this.model,
+    this.tokenCount,
+    required this.createdAt,
+  });
+
+  @override
+  int get hashCode =>
+      swipeId.hashCode ^
+      content.hashCode ^
+      reasoning.hashCode ^
+      model.hashCode ^
+      tokenCount.hashCode ^
+      createdAt.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is MessageSwipeDto &&
+          runtimeType == other.runtimeType &&
+          swipeId == other.swipeId &&
+          content == other.content &&
+          reasoning == other.reasoning &&
+          model == other.model &&
+          tokenCount == other.tokenCount &&
+          createdAt == other.createdAt;
+}
+
+/// User Persona DTO persisted at `vault/personas/<id>.json`.
+class PersonaDto {
+  final String id;
+  final String name;
+  final String? avatarBlob;
+  final String description;
+  final PersonaInjectionPositionDto injectionPosition;
+  final int injectionDepth;
+  final bool isDefault;
+  final String updatedAt;
+
+  const PersonaDto({
+    required this.id,
+    required this.name,
+    this.avatarBlob,
+    required this.description,
+    required this.injectionPosition,
+    required this.injectionDepth,
+    required this.isDefault,
+    required this.updatedAt,
+  });
+
+  @override
+  int get hashCode =>
+      id.hashCode ^
+      name.hashCode ^
+      avatarBlob.hashCode ^
+      description.hashCode ^
+      injectionPosition.hashCode ^
+      injectionDepth.hashCode ^
+      isDefault.hashCode ^
+      updatedAt.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is PersonaDto &&
+          runtimeType == other.runtimeType &&
+          id == other.id &&
+          name == other.name &&
+          avatarBlob == other.avatarBlob &&
+          description == other.description &&
+          injectionPosition == other.injectionPosition &&
+          injectionDepth == other.injectionDepth &&
+          isDefault == other.isDefault &&
+          updatedAt == other.updatedAt;
+}
+
+/// Persona injection placement mode mirrored across the FFI boundary.
+enum PersonaInjectionPositionDto {
+  inPrompt,
+  atDepth,
+  topOfPrompt,
+  bottomOfPrompt,
+}
+
+/// Model & Prompt Preset DTO persisted at `vault/presets/<id>.json`.
+class PresetDto {
+  final String id;
+  final String name;
+  final String providerProfileRef;
+  final String modelId;
+  final int maxContextTokens;
+  final int maxResponseTokens;
+  final SamplingParamsDto sampling;
+  final List<PromptOrderItemDto> promptOrder;
+  final String extensionsJson;
+  final String updatedAt;
+
+  const PresetDto({
+    required this.id,
+    required this.name,
+    required this.providerProfileRef,
+    required this.modelId,
+    required this.maxContextTokens,
+    required this.maxResponseTokens,
+    required this.sampling,
+    required this.promptOrder,
+    required this.extensionsJson,
+    required this.updatedAt,
+  });
+
+  @override
+  int get hashCode =>
+      id.hashCode ^
+      name.hashCode ^
+      providerProfileRef.hashCode ^
+      modelId.hashCode ^
+      maxContextTokens.hashCode ^
+      maxResponseTokens.hashCode ^
+      sampling.hashCode ^
+      promptOrder.hashCode ^
+      extensionsJson.hashCode ^
+      updatedAt.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is PresetDto &&
+          runtimeType == other.runtimeType &&
+          id == other.id &&
+          name == other.name &&
+          providerProfileRef == other.providerProfileRef &&
+          modelId == other.modelId &&
+          maxContextTokens == other.maxContextTokens &&
+          maxResponseTokens == other.maxResponseTokens &&
+          sampling == other.sampling &&
+          promptOrder == other.promptOrder &&
+          extensionsJson == other.extensionsJson &&
+          updatedAt == other.updatedAt;
+}
+
+/// Preset prompt-order block kind mirrored across the FFI boundary.
+enum PromptBlockKindDto { system, marker, custom }
+
+/// Single prompt-order block inside a [`PresetDto`].
+class PromptOrderItemDto {
+  final String id;
+  final PromptBlockKindDto kind;
+  final bool enabled;
+  final MessageRoleDto? role;
+  final String? content;
+
+  const PromptOrderItemDto({
+    required this.id,
+    required this.kind,
+    required this.enabled,
+    this.role,
+    this.content,
+  });
+
+  @override
+  int get hashCode =>
+      id.hashCode ^
+      kind.hashCode ^
+      enabled.hashCode ^
+      role.hashCode ^
+      content.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is PromptOrderItemDto &&
+          runtimeType == other.runtimeType &&
+          id == other.id &&
+          kind == other.kind &&
+          enabled == other.enabled &&
+          role == other.role &&
+          content == other.content;
+}
+
+/// Summary statistics returned by `rebuild_local_index`.
+class RebuildStatsDto {
+  final int characters;
+  final int personas;
+  final int worldInfos;
+  final int presets;
+  final int chats;
+  final int groupChats;
+  final int messagesIndexed;
+  final int conflicts;
+  final String rebuiltAt;
+
+  const RebuildStatsDto({
+    required this.characters,
+    required this.personas,
+    required this.worldInfos,
+    required this.presets,
+    required this.chats,
+    required this.groupChats,
+    required this.messagesIndexed,
+    required this.conflicts,
+    required this.rebuiltAt,
+  });
+
+  @override
+  int get hashCode =>
+      characters.hashCode ^
+      personas.hashCode ^
+      worldInfos.hashCode ^
+      presets.hashCode ^
+      chats.hashCode ^
+      groupChats.hashCode ^
+      messagesIndexed.hashCode ^
+      conflicts.hashCode ^
+      rebuiltAt.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is RebuildStatsDto &&
+          runtimeType == other.runtimeType &&
+          characters == other.characters &&
+          personas == other.personas &&
+          worldInfos == other.worldInfos &&
+          presets == other.presets &&
+          chats == other.chats &&
+          groupChats == other.groupChats &&
+          messagesIndexed == other.messagesIndexed &&
+          conflicts == other.conflicts &&
+          rebuiltAt == other.rebuiltAt;
+}
+
+/// Request payload for `stream_regenerate_swipe`.
+class RegenerateRequestDto {
+  final String chatId;
+  final String? targetMsgId;
+  final LlmProviderKindDto provider;
+  final String baseUrl;
+  final String apiKey;
+  final String modelId;
+  final int? utcOffsetSeconds;
+
+  const RegenerateRequestDto({
+    required this.chatId,
+    this.targetMsgId,
+    required this.provider,
+    required this.baseUrl,
+    required this.apiKey,
+    required this.modelId,
+    this.utcOffsetSeconds,
+  });
+
+  @override
+  int get hashCode =>
+      chatId.hashCode ^
+      targetMsgId.hashCode ^
+      provider.hashCode ^
+      baseUrl.hashCode ^
+      apiKey.hashCode ^
+      modelId.hashCode ^
+      utcOffsetSeconds.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is RegenerateRequestDto &&
+          runtimeType == other.runtimeType &&
+          chatId == other.chatId &&
+          targetMsgId == other.targetMsgId &&
+          provider == other.provider &&
+          baseUrl == other.baseUrl &&
+          apiKey == other.apiKey &&
+          modelId == other.modelId &&
+          utcOffsetSeconds == other.utcOffsetSeconds;
+}
+
+/// Sampling hyperparameters DTO inside a [`PresetDto`].
+class SamplingParamsDto {
+  final double? temperature;
+  final double? topP;
+  final int? topK;
+  final double? minP;
+  final double? frequencyPenalty;
+  final double? presencePenalty;
+  final double? repetitionPenalty;
+  final List<String> stopSequences;
+
+  const SamplingParamsDto({
+    this.temperature,
+    this.topP,
+    this.topK,
+    this.minP,
+    this.frequencyPenalty,
+    this.presencePenalty,
+    this.repetitionPenalty,
+    required this.stopSequences,
+  });
+
+  @override
+  int get hashCode =>
+      temperature.hashCode ^
+      topP.hashCode ^
+      topK.hashCode ^
+      minP.hashCode ^
+      frequencyPenalty.hashCode ^
+      presencePenalty.hashCode ^
+      repetitionPenalty.hashCode ^
+      stopSequences.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is SamplingParamsDto &&
+          runtimeType == other.runtimeType &&
+          temperature == other.temperature &&
+          topP == other.topP &&
+          topK == other.topK &&
+          minP == other.minP &&
+          frequencyPenalty == other.frequencyPenalty &&
+          presencePenalty == other.presencePenalty &&
+          repetitionPenalty == other.repetitionPenalty &&
+          stopSequences == other.stopSequences;
+}
+
+/// World Info secondary key logic mirrored across the FFI boundary.
+enum SelectiveLogicDto { andAny, andAll, notAny, notAll }
+
+/// Request payload for `stream_send_message`.
+///
+/// `api_key` is injected transiently from platform secure storage and immediately wrapped
+/// in `SecretApiKey` (`ZeroizeOnDrop`) inside Rust; it is redacted in `Debug`, never
+/// serialized via Serde, and never written to `vault/`, `local/`, or logs.
+class SendMessageRequestDto {
+  final String chatId;
+  final String userContent;
+  final String? parentMsgId;
+  final LlmProviderKindDto provider;
+  final String baseUrl;
+  final String apiKey;
+  final String modelId;
+  final int? utcOffsetSeconds;
+
+  const SendMessageRequestDto({
+    required this.chatId,
+    required this.userContent,
+    this.parentMsgId,
+    required this.provider,
+    required this.baseUrl,
+    required this.apiKey,
+    required this.modelId,
+    this.utcOffsetSeconds,
+  });
+
+  @override
+  int get hashCode =>
+      chatId.hashCode ^
+      userContent.hashCode ^
+      parentMsgId.hashCode ^
+      provider.hashCode ^
+      baseUrl.hashCode ^
+      apiKey.hashCode ^
+      modelId.hashCode ^
+      utcOffsetSeconds.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is SendMessageRequestDto &&
+          runtimeType == other.runtimeType &&
+          chatId == other.chatId &&
+          userContent == other.userContent &&
+          parentMsgId == other.parentMsgId &&
+          provider == other.provider &&
+          baseUrl == other.baseUrl &&
+          apiKey == other.apiKey &&
+          modelId == other.modelId &&
+          utcOffsetSeconds == other.utcOffsetSeconds;
+}
+
+/// Full World Info (Lorebook) DTO persisted at `vault/world_info/<id>.json`.
+class WorldInfoDto {
+  final String id;
+  final String name;
+  final String description;
+  final int scanDepth;
+  final int tokenBudget;
+  final bool recursiveScanning;
+  final int maxRecursionSteps;
+  final List<WorldInfoEntryDto> entries;
+  final String extensionsJson;
+  final String updatedAt;
+
+  const WorldInfoDto({
+    required this.id,
+    required this.name,
+    required this.description,
+    required this.scanDepth,
+    required this.tokenBudget,
+    required this.recursiveScanning,
+    required this.maxRecursionSteps,
+    required this.entries,
+    required this.extensionsJson,
+    required this.updatedAt,
+  });
+
+  @override
+  int get hashCode =>
+      id.hashCode ^
+      name.hashCode ^
+      description.hashCode ^
+      scanDepth.hashCode ^
+      tokenBudget.hashCode ^
+      recursiveScanning.hashCode ^
+      maxRecursionSteps.hashCode ^
+      entries.hashCode ^
+      extensionsJson.hashCode ^
+      updatedAt.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is WorldInfoDto &&
+          runtimeType == other.runtimeType &&
+          id == other.id &&
+          name == other.name &&
+          description == other.description &&
+          scanDepth == other.scanDepth &&
+          tokenBudget == other.tokenBudget &&
+          recursiveScanning == other.recursiveScanning &&
+          maxRecursionSteps == other.maxRecursionSteps &&
+          entries == other.entries &&
+          extensionsJson == other.extensionsJson &&
+          updatedAt == other.updatedAt;
+}
+
+/// Single World Info entry DTO.
+class WorldInfoEntryDto {
+  final String uid;
+  final String comment;
+  final bool enabled;
+  final bool constant;
+  final List<String> keys;
+  final List<String> secondaryKeys;
+  final SelectiveLogicDto selectiveLogic;
+  final bool useRegex;
+  final bool caseSensitive;
+  final bool matchWholeWords;
+  final String content;
+  final WorldInfoPositionDto position;
+  final int depth;
+  final MessageRoleDto role;
+  final int order;
+  final int priority;
+  final int probability;
+  final bool excludeRecursion;
+  final bool preventRecursion;
+  final int sticky;
+  final int cooldown;
+  final int delay;
+  final String extensionsJson;
+
+  const WorldInfoEntryDto({
+    required this.uid,
+    required this.comment,
+    required this.enabled,
+    required this.constant,
+    required this.keys,
+    required this.secondaryKeys,
+    required this.selectiveLogic,
+    required this.useRegex,
+    required this.caseSensitive,
+    required this.matchWholeWords,
+    required this.content,
+    required this.position,
+    required this.depth,
+    required this.role,
+    required this.order,
+    required this.priority,
+    required this.probability,
+    required this.excludeRecursion,
+    required this.preventRecursion,
+    required this.sticky,
+    required this.cooldown,
+    required this.delay,
+    required this.extensionsJson,
+  });
+
+  @override
+  int get hashCode =>
+      uid.hashCode ^
+      comment.hashCode ^
+      enabled.hashCode ^
+      constant.hashCode ^
+      keys.hashCode ^
+      secondaryKeys.hashCode ^
+      selectiveLogic.hashCode ^
+      useRegex.hashCode ^
+      caseSensitive.hashCode ^
+      matchWholeWords.hashCode ^
+      content.hashCode ^
+      position.hashCode ^
+      depth.hashCode ^
+      role.hashCode ^
+      order.hashCode ^
+      priority.hashCode ^
+      probability.hashCode ^
+      excludeRecursion.hashCode ^
+      preventRecursion.hashCode ^
+      sticky.hashCode ^
+      cooldown.hashCode ^
+      delay.hashCode ^
+      extensionsJson.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is WorldInfoEntryDto &&
+          runtimeType == other.runtimeType &&
+          uid == other.uid &&
+          comment == other.comment &&
+          enabled == other.enabled &&
+          constant == other.constant &&
+          keys == other.keys &&
+          secondaryKeys == other.secondaryKeys &&
+          selectiveLogic == other.selectiveLogic &&
+          useRegex == other.useRegex &&
+          caseSensitive == other.caseSensitive &&
+          matchWholeWords == other.matchWholeWords &&
+          content == other.content &&
+          position == other.position &&
+          depth == other.depth &&
+          role == other.role &&
+          order == other.order &&
+          priority == other.priority &&
+          probability == other.probability &&
+          excludeRecursion == other.excludeRecursion &&
+          preventRecursion == other.preventRecursion &&
+          sticky == other.sticky &&
+          cooldown == other.cooldown &&
+          delay == other.delay &&
+          extensionsJson == other.extensionsJson;
+}
+
+/// World Info insertion anchor mirrored across the FFI boundary.
+enum WorldInfoPositionDto { beforeChar, afterChar, beforeAn, afterAn, atDepth }
+
+/// Lightweight World Info summary for list views.
+class WorldInfoSummaryDto {
+  final String id;
+  final String name;
+  final int entryCount;
+  final String updatedHlc;
+
+  const WorldInfoSummaryDto({
+    required this.id,
+    required this.name,
+    required this.entryCount,
+    required this.updatedHlc,
+  });
+
+  @override
+  int get hashCode =>
+      id.hashCode ^ name.hashCode ^ entryCount.hashCode ^ updatedHlc.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is WorldInfoSummaryDto &&
+          runtimeType == other.runtimeType &&
+          id == other.id &&
+          name == other.name &&
+          entryCount == other.entryCount &&
+          updatedHlc == other.updatedHlc;
 }

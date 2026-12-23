@@ -1,10 +1,11 @@
-//! Core lifecycle, cooperative cancellation, and heartbeat stream APIs.
+//! Core lifecycle, StorageEngine/HLC runtime session, cooperative cancellation,
+//! and heartbeat stream APIs.
 
 use std::collections::HashMap;
 use std::fs::{self, OpenOptions};
 use std::io::Write;
-use std::path::Path;
-use std::sync::{Mutex, OnceLock};
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use tokio_util::sync::CancellationToken;
@@ -13,35 +14,80 @@ use uuid::Uuid;
 
 use crate::api::types::{CoreHeartbeat, CoreInitConfig, CoreStatus};
 use crate::domain::common::{DuskError, DuskErrorCode};
+use crate::domain::{rfc3339_ms, HlcClock, Timestamp};
 use crate::frb_generated::StreamSink;
+use crate::storage::vault::atomic_write_bytes;
+use crate::storage::StorageEngine;
 
 const DEVICE_FILE_NAME: &str = "device.json";
 
-#[derive(Debug, Clone)]
-#[allow(dead_code)]
-struct CoreSession {
-    vault_dir: String,
-    local_dir: String,
-    device_id: String,
-    app_version: String,
+#[flutter_rust_bridge::frb(ignore)]
+pub(crate) struct CoreRuntime {
+    #[allow(dead_code)]
+    pub(crate) vault_dir: PathBuf,
+    #[allow(dead_code)]
+    pub(crate) local_dir: PathBuf,
+    pub(crate) device_id: String,
+    #[allow(dead_code)]
+    pub(crate) app_version: String,
+    pub(crate) storage: StorageEngine,
+    hlc: Mutex<HlcClock>,
+    pub(crate) persona_default_lock: Mutex<()>,
+}
+
+impl CoreRuntime {
+    pub(crate) fn next_hlc_and_now(&self) -> Result<(String, Timestamp), DuskError> {
+        let now = rfc3339_ms::truncate_to_millis(Timestamp::now());
+        let mut clock = self.hlc.lock().map_err(|_| lock_error("hlc"))?;
+        let hlc = clock.tick_local(now.as_millisecond())?;
+        Ok((hlc, now))
+    }
 }
 
 #[flutter_rust_bridge::frb(ignore)]
-struct CoreState {
-    session: Mutex<Option<CoreSession>>,
+pub(crate) struct CoreState {
+    session: Mutex<Option<Arc<CoreRuntime>>>,
     jobs: Mutex<HashMap<String, CancellationToken>>,
 }
 
 impl CoreState {
-    fn new() -> Self {
+    pub(crate) fn new() -> Self {
         Self {
             session: Mutex::new(None),
             jobs: Mutex::new(HashMap::new()),
         }
     }
+
+    pub(crate) fn runtime(&self) -> Result<Arc<CoreRuntime>, DuskError> {
+        let guard = self.session.lock().map_err(|_| lock_error("session"))?;
+        guard.as_ref().cloned().ok_or_else(|| {
+            DuskError::new(
+                DuskErrorCode::InvalidInput,
+                "error.core.not_initialized",
+                "dusk_core must be initialized via init_core before calling business APIs",
+                false,
+            )
+        })
+    }
+
+    pub(crate) fn register_job(
+        &self,
+    ) -> Result<(String, CancellationToken, JobGuard<'_>), DuskError> {
+        let job_id = Uuid::new_v4().to_string();
+        let token = CancellationToken::new();
+        {
+            let mut jobs = self.jobs.lock().map_err(|_| lock_error("jobs"))?;
+            jobs.insert(job_id.clone(), token.clone());
+        }
+        let guard = JobGuard {
+            state: self,
+            job_id: job_id.clone(),
+        };
+        Ok((job_id, token, guard))
+    }
 }
 
-fn global_state() -> &'static CoreState {
+pub(crate) fn global_state() -> &'static CoreState {
     static STATE: OnceLock<CoreState> = OnceLock::new();
     STATE.get_or_init(CoreState::new)
 }
@@ -55,7 +101,7 @@ fn lock_error(context: &str) -> DuskError {
     )
 }
 
-fn build_status(session: Option<&CoreSession>, active_jobs: usize) -> CoreStatus {
+fn build_status(session: Option<&Arc<CoreRuntime>>, active_jobs: usize) -> CoreStatus {
     let active_jobs = u32::try_from(active_jobs).unwrap_or(u32::MAX);
     match session {
         Some(sess) => CoreStatus {
@@ -137,42 +183,26 @@ fn ensure_writable_dir(dir_path: &Path, label: &str) -> Result<(), DuskError> {
 }
 
 fn parse_device_id_json(raw: &str) -> Result<String, DuskError> {
-    let key = "\"device_id\"";
-    let key_pos = raw.find(key).ok_or_else(|| {
+    let parsed: serde_json::Value = serde_json::from_str(raw).map_err(|err| {
         DuskError::new(
             DuskErrorCode::FormatCorrupted,
             "error.core.device_file_corrupted",
-            "local/device.json is missing device_id field",
+            format!("local/device.json is not valid JSON: {err}"),
             false,
         )
     })?;
-    let after_key = &raw[key_pos + key.len()..];
-    let colon_pos = after_key.find(':').ok_or_else(|| {
-        DuskError::new(
-            DuskErrorCode::FormatCorrupted,
-            "error.core.device_file_corrupted",
-            "local/device.json has invalid syntax after device_id",
-            false,
-        )
-    })?;
-    let after_colon = after_key[colon_pos + 1..].trim_start();
-    let rest = after_colon.strip_prefix('"').ok_or_else(|| {
-        DuskError::new(
-            DuskErrorCode::FormatCorrupted,
-            "error.core.device_file_corrupted",
-            "local/device.json device_id must be a JSON string",
-            false,
-        )
-    })?;
-    let end_quote = rest.find('"').ok_or_else(|| {
-        DuskError::new(
-            DuskErrorCode::FormatCorrupted,
-            "error.core.device_file_corrupted",
-            "local/device.json has unterminated device_id string",
-            false,
-        )
-    })?;
-    let candidate = rest[..end_quote].trim();
+    let candidate = parsed
+        .get("device_id")
+        .and_then(serde_json::Value::as_str)
+        .ok_or_else(|| {
+            DuskError::new(
+                DuskErrorCode::FormatCorrupted,
+                "error.core.device_file_corrupted",
+                "local/device.json is missing string device_id field",
+                false,
+            )
+        })?
+        .trim();
     Uuid::parse_str(candidate).map_err(|_| {
         DuskError::new(
             DuskErrorCode::FormatCorrupted,
@@ -182,41 +212,6 @@ fn parse_device_id_json(raw: &str) -> Result<String, DuskError> {
         )
     })?;
     Ok(candidate.to_string())
-}
-
-fn atomic_write_file(target: &Path, content: &[u8], label: &str) -> Result<(), DuskError> {
-    let tmp_name = format!(
-        "{}.tmp.{}",
-        target
-            .file_name()
-            .and_then(|n| n.to_str())
-            .unwrap_or("file"),
-        Uuid::new_v4()
-    );
-    let tmp_path = target.with_file_name(tmp_name);
-
-    let write_res = (|| {
-        let mut file = OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(&tmp_path)?;
-        file.write_all(content)?;
-        file.sync_all()?;
-        drop(file);
-        fs::rename(&tmp_path, target)
-    })();
-
-    if let Err(err) = write_res {
-        let _ = fs::remove_file(&tmp_path);
-        return Err(DuskError::new(
-            DuskErrorCode::IoFailure,
-            "error.core.persist_device_failed",
-            format!("failed to atomically write {label}: {err}"),
-            false,
-        ));
-    }
-
-    Ok(())
 }
 
 fn resolve_or_persist_device_id(local_dir: &Path, requested: &str) -> Result<String, DuskError> {
@@ -240,11 +235,12 @@ fn resolve_or_persist_device_id(local_dir: &Path, requested: &str) -> Result<Str
 
     let generated = Uuid::new_v4().to_string();
     let payload = format!("{{\n  \"schema_version\": 1,\n  \"device_id\": \"{generated}\"\n}}\n");
-    atomic_write_file(&device_file, payload.as_bytes(), DEVICE_FILE_NAME)?;
+    atomic_write_bytes(&device_file, payload.as_bytes(), DEVICE_FILE_NAME)?;
     Ok(generated)
 }
 
-struct JobGuard<'a> {
+#[flutter_rust_bridge::frb(ignore)]
+pub(crate) struct JobGuard<'a> {
     state: &'a CoreState,
     job_id: String,
 }
@@ -257,7 +253,10 @@ impl Drop for JobGuard<'_> {
     }
 }
 
-fn init_core_in(state: &CoreState, config: CoreInitConfig) -> Result<CoreStatus, DuskError> {
+pub(crate) fn init_core_in(
+    state: &CoreState,
+    config: CoreInitConfig,
+) -> Result<CoreStatus, DuskError> {
     let vault_dir = config.vault_dir.trim();
     let local_dir = config.local_dir.trim();
     if vault_dir.is_empty() || local_dir.is_empty() {
@@ -276,28 +275,33 @@ fn init_core_in(state: &CoreState, config: CoreInitConfig) -> Result<CoreStatus,
         return Ok(build_status(Some(existing), active_jobs));
     }
 
-    let vault_path = Path::new(vault_dir);
-    let local_path = Path::new(local_dir);
-    ensure_writable_dir(vault_path, "vault_dir")?;
-    ensure_writable_dir(local_path, "local_dir")?;
+    let vault_path = PathBuf::from(vault_dir);
+    let local_path = PathBuf::from(local_dir);
+    ensure_writable_dir(&vault_path, "vault_dir")?;
+    ensure_writable_dir(&local_path, "local_dir")?;
 
-    let device_id = resolve_or_persist_device_id(local_path, &config.device_id)?;
+    let device_id = resolve_or_persist_device_id(&local_path, &config.device_id)?;
+    let storage = StorageEngine::open(vault_path.clone(), local_path.clone())?;
+    let hlc = HlcClock::try_new(device_id.clone())?;
 
-    let session = CoreSession {
-        vault_dir: vault_dir.to_string(),
-        local_dir: local_dir.to_string(),
+    let runtime = Arc::new(CoreRuntime {
+        vault_dir: vault_path,
+        local_dir: local_path,
         device_id,
         app_version: config.app_version.trim().to_string(),
-    };
+        storage,
+        hlc: Mutex::new(hlc),
+        persona_default_lock: Mutex::new(()),
+    });
 
     info!(
         core_version = env!("CARGO_PKG_VERSION"),
-        device_id = %session.device_id,
-        "dusk_core initialized"
+        device_id = %runtime.device_id,
+        "dusk_core initialized with StorageEngine"
     );
 
-    let status = build_status(Some(&session), active_jobs);
-    *session_guard = Some(session);
+    let status = build_status(Some(&runtime), active_jobs);
+    *session_guard = Some(runtime);
     Ok(status)
 }
 
@@ -307,7 +311,7 @@ fn get_core_status_in(state: &CoreState) -> Result<CoreStatus, DuskError> {
     Ok(build_status(session_guard.as_ref(), active_jobs))
 }
 
-fn cancel_job_in(state: &CoreState, job_id: &str) -> Result<bool, DuskError> {
+pub(crate) fn cancel_job_in(state: &CoreState, job_id: &str) -> Result<bool, DuskError> {
     let normalized = job_id.trim();
     if normalized.is_empty() {
         return Err(DuskError::new(
@@ -351,18 +355,7 @@ where
         ));
     }
 
-    let job_id = Uuid::new_v4().to_string();
-    let token = CancellationToken::new();
-
-    {
-        let mut jobs = state.jobs.lock().map_err(|_| lock_error("jobs"))?;
-        jobs.insert(job_id.clone(), token.clone());
-    }
-
-    let _guard = JobGuard {
-        state,
-        job_id: job_id.clone(),
-    };
+    let (job_id, token, _guard) = state.register_job()?;
 
     let mut ticker = tokio::time::interval(Duration::from_millis(interval_ms));
     let mut seq: u64 = 0;
@@ -396,8 +389,9 @@ where
 ///
 /// Creates and verifies writable `vault_dir` / `local_dir` directories, loads
 /// or atomically persists a stable UUIDv4 `device_id` at `local/device.json`
-/// when `config.device_id` is empty, and returns the existing [`CoreStatus`] on
-/// subsequent calls without panicking.
+/// when `config.device_id` is empty, opens [`StorageEngine`] (automatically
+/// rebuilding `local/index.db` when missing or corrupted), and returns the
+/// existing [`CoreStatus`] on subsequent calls without panicking.
 pub async fn init_core(config: CoreInitConfig) -> Result<CoreStatus, DuskError> {
     init_core_in(global_state(), config)
 }
@@ -492,21 +486,30 @@ mod tests {
     }
 
     #[test]
-    fn init_core_creates_dirs_and_persists_stable_device_id() {
+    fn init_core_creates_dirs_storage_and_persists_stable_device_id() {
         let tmp = TempDirGuard::new("dusk-init-persist");
         let state_first = CoreState::new();
         let first = init_core_in(&state_first, tmp.config("")).expect("first init should succeed");
         assert!(first.initialized);
         assert!(Uuid::parse_str(&first.device_id).is_ok());
         assert!(tmp.root.join("vault").is_dir());
+        assert!(tmp
+            .root
+            .join("vault")
+            .join("meta")
+            .join("vault.json")
+            .is_file());
         assert!(tmp.root.join("local").is_dir());
         assert!(tmp.root.join("local").join(DEVICE_FILE_NAME).is_file());
+        assert!(tmp.root.join("local").join("index.db").is_file());
 
-        // Simulate process restart with a fresh CoreState pointing at the same directories
+        // Corrupt index.db and simulate restart: StorageEngine::open self-heals automatically.
+        fs::write(tmp.root.join("local").join("index.db"), b"not-sqlite").expect("corrupt index");
         let state_second = CoreState::new();
         let second =
-            init_core_in(&state_second, tmp.config("")).expect("restart init should succeed");
+            init_core_in(&state_second, tmp.config("")).expect("restart init should self-heal");
         assert_eq!(second.device_id, first.device_id);
+        assert!(state_second.runtime().is_ok());
     }
 
     #[test]
