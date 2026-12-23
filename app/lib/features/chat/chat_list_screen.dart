@@ -344,7 +344,8 @@ class _ChatListErrorView extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final colors = DuskThemeColors.of(context);
-    final detail = error is DuskError ? formatChatError(error) : '$error';
+    final err = error;
+    final detail = err is DuskError ? formatChatError(err) : '$err';
 
     return ListView(
       padding: EdgeInsets.fromLTRB(
