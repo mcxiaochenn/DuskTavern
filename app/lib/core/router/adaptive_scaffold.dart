@@ -63,9 +63,14 @@ const List<_NavDestinationSpec> _destinations = <_NavDestinationSpec>[
 /// - Tablet (`600–1023dp`): collapsible `76dp` navigation rail.
 /// - Desktop (`>= 1024dp`): fixed `72dp` navigation rail.
 class AdaptiveScaffold extends ConsumerStatefulWidget {
-  const AdaptiveScaffold({super.key, required this.navigationShell});
+  const AdaptiveScaffold({
+    super.key,
+    required this.navigationShell,
+    this.hideMobileBottomNav = false,
+  });
 
   final StatefulNavigationShell navigationShell;
+  final bool hideMobileBottomNav;
 
   @override
   ConsumerState<AdaptiveScaffold> createState() => _AdaptiveScaffoldState();
@@ -89,9 +94,10 @@ class _AdaptiveScaffoldState extends ConsumerState<AdaptiveScaffold> {
 
     if (width < DuskBreakpoints.tablet) {
       final isKeyboardOpen = MediaQuery.viewInsetsOf(context).bottom > 0;
+      final hideNav = isKeyboardOpen || widget.hideMobileBottomNav;
       final mediaQuery = MediaQuery.of(context);
       final adjustedPadding =
-          isKeyboardOpen
+          hideNav
               ? mediaQuery.padding
               : mediaQuery.padding.copyWith(
                 bottom:
@@ -109,7 +115,7 @@ class _AdaptiveScaffoldState extends ConsumerState<AdaptiveScaffold> {
                 child: widget.navigationShell,
               ),
             ),
-            if (!isKeyboardOpen)
+            if (!hideNav)
               Positioned(
                 left: DuskSpacing.space4,
                 right: DuskSpacing.space4,

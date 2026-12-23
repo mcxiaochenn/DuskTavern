@@ -1,6 +1,7 @@
 import 'dart:typed_data';
 
 import 'package:dusk_tavern/app.dart';
+import 'package:dusk_tavern/core/providers/chat_session_provider.dart';
 import 'package:dusk_tavern/core/providers/core_provider.dart';
 import 'package:dusk_tavern/core/providers/gallery_provider.dart';
 import 'package:dusk_tavern/core/providers/settings_providers.dart';
@@ -105,6 +106,69 @@ class _EmptySettingsRepo implements SettingsRepository {
   );
 }
 
+class _EmptyChatRepo implements ChatRepository {
+  @override
+  Future<List<ChatSummaryDto>> listChats({String? characterId}) async =>
+      const <ChatSummaryDto>[];
+
+  @override
+  Future<ChatMetaDto> createChat({
+    required String characterId,
+    String? personaId,
+    String? presetId,
+  }) => throw UnimplementedError();
+
+  @override
+  Future<void> deleteChat(String chatId) async {}
+
+  @override
+  Future<ChatTreeDto> getChatTree(String chatId) => throw UnimplementedError();
+
+  @override
+  Stream<ChatStreamEventDto> streamSendMessage(SendMessageRequestDto req) =>
+      const Stream<ChatStreamEventDto>.empty();
+
+  @override
+  Stream<ChatStreamEventDto> streamRegenerateSwipe(RegenerateRequestDto req) =>
+      const Stream<ChatStreamEventDto>.empty();
+
+  @override
+  Future<ChatMessageDto> editMessageContent({
+    required String chatId,
+    required String msgId,
+    required int swipeIndex,
+    required String newContent,
+  }) => throw UnimplementedError();
+
+  @override
+  Future<void> deleteMessageSoft({
+    required String chatId,
+    required String msgId,
+  }) async {}
+
+  @override
+  Future<void> setActiveBranch({
+    required String chatId,
+    required String leafMsgId,
+  }) async {}
+
+  @override
+  Future<void> setActiveSwipe({
+    required String chatId,
+    required String msgId,
+    required int swipeIndex,
+  }) async {}
+
+  @override
+  Future<ChatMetaDto> updateAuthorNote({
+    required String chatId,
+    required AuthorNoteDto note,
+  }) => throw UnimplementedError();
+
+  @override
+  Future<bool> cancelJob(String jobId) async => true;
+}
+
 void main() {
   testWidgets('App launches into DuskTavern shell smoke test', (
     WidgetTester tester,
@@ -114,6 +178,7 @@ void main() {
         overrides: [
           coreStatusProvider.overrideWith(_MockCoreStatusNotifier.new),
           galleryRepositoryProvider.overrideWithValue(_EmptyGalleryRepo()),
+          chatRepositoryProvider.overrideWithValue(_EmptyChatRepo()),
           worldInfoRepositoryProvider.overrideWithValue(_EmptyWorldInfoRepo()),
           settingsRepositoryProvider.overrideWithValue(_EmptySettingsRepo()),
           secretStorageBackendProvider.overrideWithValue(

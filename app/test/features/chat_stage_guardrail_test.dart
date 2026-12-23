@@ -1,0 +1,1111 @@
+import 'dart:async';
+import 'dart:typed_data';
+
+import 'package:dusk_tavern/app.dart';
+import 'package:dusk_tavern/core/providers/appearance_provider.dart';
+import 'package:dusk_tavern/core/providers/chat_session_provider.dart';
+import 'package:dusk_tavern/core/providers/core_provider.dart';
+import 'package:dusk_tavern/core/providers/gallery_provider.dart';
+import 'package:dusk_tavern/core/providers/settings_providers.dart';
+import 'package:dusk_tavern/core/providers/world_info_provider.dart';
+import 'package:dusk_tavern/core/router/app_router.dart';
+import 'package:dusk_tavern/core/security/credential_store.dart';
+import 'package:dusk_tavern/design_system/widgets/dusk_glass_surface.dart';
+import 'package:dusk_tavern/src/rust/api/types.dart';
+import 'package:dusk_tavern/src/rust/domain/common.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+
+class _MockCoreStatusNotifier extends CoreStatusNotifier {
+  @override
+  Future<CoreStatus> build() async {
+    return const CoreStatus(
+      initialized: true,
+      coreVersion: '0.1.0',
+      deviceId: 'v1-9-guardrail-device',
+      activeJobs: 0,
+    );
+  }
+}
+
+class _StubGalleryRepo implements GalleryRepository {
+  @override
+  Future<List<CharacterSummaryDto>> listCharacters({
+    String? query,
+    String? tag,
+  }) async => const <CharacterSummaryDto>[
+    CharacterSummaryDto(
+      id: 'char-lyra',
+      name: 'Lyra',
+      tags: <String>['tavern'],
+      updatedHlc: '1000-0000-dev',
+    ),
+  ];
+
+  @override
+  Future<CharacterDetailDto> getCharacter(String id) async {
+    return CharacterDetailDto(
+      id: id,
+      rev: BigInt.one,
+      updatedAt: '2026-12-23T12:00:00.000Z',
+      name: 'Lyra',
+      description: 'Archivist at Dusk Tavern.',
+      personality: 'Calm',
+      scenario: 'Lantern Room',
+      firstMes: 'Welcome back.',
+      mesExample: '',
+      systemPrompt: '',
+      postHistoryInstructions: '',
+      alternateGreetings: const <String>[],
+      groupOnlyGreetings: const <String>[],
+      creator: 'Tester',
+      characterVersion: '1.0',
+      creatorNotes: '',
+      tags: const <String>['tavern'],
+      sourceSpec: 'chara_card_v3',
+      boundWorldInfoIds: const <String>[],
+      assets: const <CharacterAssetDto>[],
+      extensionsJson: '{}',
+    );
+  }
+
+  @override
+  Future<CharacterDetailDto> upsertCharacter(CharacterDetailDto dto) =>
+      throw UnimplementedError();
+
+  @override
+  Future<ImportCharacterResultDto> importCharacterBytes({
+    required String filename,
+    required Uint8List bytes,
+  }) => throw UnimplementedError();
+
+  @override
+  Future<ExportPngResultDto> exportCharacterPng({
+    required String id,
+    required bool writeV2Backfill,
+  }) => throw UnimplementedError();
+
+  @override
+  Future<void> deleteCharacter(String id) async {}
+
+  @override
+  Future<Uint8List> getBlobBytes(String relPath) async => Uint8List(0);
+
+  @override
+  Future<ChatMetaDto> createChat({
+    required String characterId,
+    String? personaId,
+    String? presetId,
+  }) => throw UnimplementedError();
+}
+
+class _StubWorldInfoRepo implements WorldInfoRepository {
+  @override
+  Future<List<WorldInfoSummaryDto>> listWorldInfos() async =>
+      const <WorldInfoSummaryDto>[];
+
+  @override
+  Future<WorldInfoDto> getWorldInfo(String id) => throw UnimplementedError();
+
+  @override
+  Future<WorldInfoDto> upsertWorldInfo(WorldInfoDto dto) =>
+      throw UnimplementedError();
+
+  @override
+  Future<void> deleteWorldInfo(String id) async {}
+}
+
+class _StubSettingsRepo implements SettingsRepository {
+  @override
+  Future<List<PersonaDto>> listPersonas() async => const <PersonaDto>[];
+
+  @override
+  Future<PersonaDto> upsertPersona(PersonaDto dto) =>
+      throw UnimplementedError();
+
+  @override
+  Future<void> deletePersona(String id) async {}
+
+  @override
+  Future<RebuildStatsDto> rebuildLocalIndex() async => const RebuildStatsDto(
+    characters: 1,
+    personas: 0,
+    worldInfos: 0,
+    presets: 0,
+    chats: 1,
+    groupChats: 0,
+    messagesIndexed: 100,
+    conflicts: 0,
+    rebuiltAt: '2026-12-23T12:00:00.000Z',
+  );
+}
+
+class _FakeChatRepository implements ChatRepository {
+  final Map<String, _StoredChat> _chats = <String, _StoredChat>{};
+  final List<SendMessageRequestDto> sendRequests = <SendMessageRequestDto>[];
+  final List<RegenerateRequestDto> regenRequests = <RegenerateRequestDto>[];
+  final List<String> cancelledJobIds = <String>[];
+  final List<String> deletedChatIds = <String>[];
+  AuthorNoteDto? lastUpdatedAuthorNote;
+
+  Stream<ChatStreamEventDto> Function(SendMessageRequestDto req)?
+  onStreamSendMessage;
+  Stream<ChatStreamEventDto> Function(RegenerateRequestDto req)?
+  onStreamRegenerateSwipe;
+
+  void seedChat(_StoredChat chat) {
+    _chats[chat.meta.id] = chat;
+  }
+
+  @override
+  Future<List<ChatSummaryDto>> listChats({String? characterId}) async {
+    return _chats.values
+        .where(
+          (c) =>
+              characterId == null ||
+              characterId.isEmpty ||
+              c.meta.characterId == characterId,
+        )
+        .map(
+          (c) => ChatSummaryDto(
+            id: c.meta.id,
+            title: c.meta.title,
+            characterId: c.meta.characterId,
+            messageCount: BigInt.from(c.messages.length),
+            lastMessagePreview: c.meta.lastMessagePreview,
+            updatedHlc: c.meta.updatedAt,
+          ),
+        )
+        .toList(growable: false);
+  }
+
+  @override
+  Future<ChatMetaDto> createChat({
+    required String characterId,
+    String? personaId,
+    String? presetId,
+  }) => throw UnimplementedError();
+
+  @override
+  Future<void> deleteChat(String chatId) async {
+    deletedChatIds.add(chatId);
+    _chats.remove(chatId);
+  }
+
+  @override
+  Future<ChatTreeDto> getChatTree(String chatId) async {
+    final stored = _chats[chatId];
+    if (stored == null) {
+      throw DuskError(
+        code: DuskErrorCode.notFound,
+        messageKey: 'error.chat.not_found',
+        detail: 'Chat $chatId not found',
+        retryable: false,
+      );
+    }
+    return stored.toTreeDto();
+  }
+
+  @override
+  Stream<ChatStreamEventDto> streamSendMessage(SendMessageRequestDto req) {
+    sendRequests.add(req);
+    if (onStreamSendMessage != null) {
+      return onStreamSendMessage!(req);
+    }
+    return const Stream<ChatStreamEventDto>.empty();
+  }
+
+  @override
+  Stream<ChatStreamEventDto> streamRegenerateSwipe(RegenerateRequestDto req) {
+    regenRequests.add(req);
+    if (onStreamRegenerateSwipe != null) {
+      return onStreamRegenerateSwipe!(req);
+    }
+    return const Stream<ChatStreamEventDto>.empty();
+  }
+
+  @override
+  Future<ChatMessageDto> editMessageContent({
+    required String chatId,
+    required String msgId,
+    required int swipeIndex,
+    required String newContent,
+  }) async {
+    final stored = _chats[chatId]!;
+    final idx = stored.messages.indexWhere((m) => m.id == msgId);
+    final orig = stored.messages[idx];
+    final swipes = List<MessageSwipeDto>.from(orig.swipes);
+    final oldSwipe = swipes[swipeIndex];
+    swipes[swipeIndex] = MessageSwipeDto(
+      swipeId: oldSwipe.swipeId,
+      content: newContent,
+      reasoning: oldSwipe.reasoning,
+      model: oldSwipe.model,
+      tokenCount: oldSwipe.tokenCount,
+      createdAt: oldSwipe.createdAt,
+    );
+    final updated = ChatMessageDto(
+      id: orig.id,
+      parentId: orig.parentId,
+      rev: orig.rev + BigInt.one,
+      createdAt: orig.createdAt,
+      updatedAt: '2026-12-23T12:30:00.000Z',
+      role: orig.role,
+      speakerId: orig.speakerId,
+      speakerName: orig.speakerName,
+      activeSwipe: orig.activeSwipe,
+      swipes: swipes,
+    );
+    stored.messages[idx] = updated;
+    return updated;
+  }
+
+  @override
+  Future<void> deleteMessageSoft({
+    required String chatId,
+    required String msgId,
+  }) async {
+    final stored = _chats[chatId]!;
+    final target = stored.messages.firstWhere((m) => m.id == msgId);
+    stored.messages.removeWhere((m) => m.id == msgId);
+    if (stored.activeLeafMsgId == msgId) {
+      stored.activeLeafMsgId = target.parentId;
+    }
+  }
+
+  @override
+  Future<void> setActiveBranch({
+    required String chatId,
+    required String leafMsgId,
+  }) async {
+    _chats[chatId]!.activeLeafMsgId = leafMsgId;
+  }
+
+  @override
+  Future<void> setActiveSwipe({
+    required String chatId,
+    required String msgId,
+    required int swipeIndex,
+  }) async {
+    final stored = _chats[chatId]!;
+    final idx = stored.messages.indexWhere((m) => m.id == msgId);
+    final orig = stored.messages[idx];
+    stored.messages[idx] = ChatMessageDto(
+      id: orig.id,
+      parentId: orig.parentId,
+      rev: orig.rev,
+      createdAt: orig.createdAt,
+      updatedAt: orig.updatedAt,
+      role: orig.role,
+      speakerId: orig.speakerId,
+      speakerName: orig.speakerName,
+      activeSwipe: swipeIndex,
+      swipes: orig.swipes,
+    );
+  }
+
+  @override
+  Future<ChatMetaDto> updateAuthorNote({
+    required String chatId,
+    required AuthorNoteDto note,
+  }) async {
+    lastUpdatedAuthorNote = note;
+    final stored = _chats[chatId]!;
+    stored.meta = ChatMetaDto(
+      id: stored.meta.id,
+      title: stored.meta.title,
+      characterId: stored.meta.characterId,
+      personaId: stored.meta.personaId,
+      presetId: stored.meta.presetId,
+      extraWorldInfoIds: stored.meta.extraWorldInfoIds,
+      activeLeafMsgId: stored.activeLeafMsgId,
+      authorNote: note,
+      messageCount: BigInt.from(stored.messages.length),
+      lastMessagePreview: stored.meta.lastMessagePreview,
+      updatedAt: '2026-12-23T12:40:00.000Z',
+    );
+    return stored.meta;
+  }
+
+  @override
+  Future<bool> cancelJob(String jobId) async {
+    cancelledJobIds.add(jobId);
+    return true;
+  }
+}
+
+class _StoredChat {
+  _StoredChat({
+    required this.meta,
+    required this.messages,
+    required this.activeLeafMsgId,
+  });
+
+  ChatMetaDto meta;
+  final List<ChatMessageDto> messages;
+  String? activeLeafMsgId;
+
+  ChatTreeDto toTreeDto() {
+    final byId = <String, ChatMessageDto>{for (final m in messages) m.id: m};
+    final path = <String>[];
+    var cursor = activeLeafMsgId;
+    final visited = <String>{};
+    while (cursor != null && visited.add(cursor)) {
+      final node = byId[cursor];
+      if (node == null) {
+        break;
+      }
+      path.add(node.id);
+      cursor = node.parentId;
+    }
+    return ChatTreeDto(
+      meta: meta,
+      messages: List<ChatMessageDto>.unmodifiable(messages),
+      activeLeafMsgId: activeLeafMsgId,
+      activePathIds: path.reversed.toList(growable: false),
+    );
+  }
+}
+
+_StoredChat _buildHundredMessageChat(String chatId) {
+  final messages = <ChatMessageDto>[];
+  String? parentId;
+  for (var i = 1; i <= 100; i++) {
+    final id = 'msg-$i';
+    final isAssistant = i.isOdd;
+    messages.add(
+      ChatMessageDto(
+        id: id,
+        parentId: parentId,
+        rev: BigInt.one,
+        createdAt: '2026-12-23T12:00:00.000Z',
+        updatedAt: '2026-12-23T12:00:00.000Z',
+        role: isAssistant ? MessageRoleDto.assistant : MessageRoleDto.user,
+        speakerId: isAssistant ? 'char-lyra' : 'user-1',
+        speakerName: isAssistant ? 'Lyra' : 'ChenDusk',
+        activeSwipe: 0,
+        swipes: <MessageSwipeDto>[
+          MessageSwipeDto(
+            swipeId: 'sw-$i',
+            content:
+                isAssistant
+                    ? '**Turn $i** — Lantern glow flickers.\n\n`code_$i`'
+                    : 'User line $i from the tavern table.',
+            reasoning: isAssistant ? 'Thinking through turn $i' : null,
+            model: isAssistant ? 'gpt-4o-mini' : null,
+            createdAt: '2026-12-23T12:00:00.000Z',
+          ),
+        ],
+      ),
+    );
+    parentId = id;
+  }
+
+  return _StoredChat(
+    meta: ChatMetaDto(
+      id: chatId,
+      title: 'Lyra — 100 Turns',
+      characterId: 'char-lyra',
+      extraWorldInfoIds: const <String>[],
+      activeLeafMsgId: 'msg-100',
+      authorNote: const AuthorNoteDto(
+        content: '',
+        depth: 4,
+        role: MessageRoleDto.system,
+        enabled: false,
+      ),
+      messageCount: BigInt.from(100),
+      lastMessagePreview: 'User line 100',
+      updatedAt: '2026-12-23T12:00:00.000Z',
+    ),
+    messages: messages,
+    activeLeafMsgId: 'msg-100',
+  );
+}
+
+void main() {
+  Future<ProviderContainer> pumpChatApp(
+    WidgetTester tester, {
+    required _FakeChatRepository chatRepo,
+    required InMemorySecretBackend secretBackend,
+    required SharedPreferences prefs,
+    required String initialLocation,
+    Size size = const Size(390, 844),
+    Duration throttle = const Duration(milliseconds: 40),
+  }) async {
+    tester.view.physicalSize = size;
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+
+    final router = createAppRouter(initialLocation: initialLocation);
+    addTearDown(router.dispose);
+
+    final container = ProviderContainer(
+      overrides: [
+        sharedPreferencesProvider.overrideWithValue(prefs),
+        coreStatusProvider.overrideWith(_MockCoreStatusNotifier.new),
+        galleryRepositoryProvider.overrideWithValue(_StubGalleryRepo()),
+        worldInfoRepositoryProvider.overrideWithValue(_StubWorldInfoRepo()),
+        settingsRepositoryProvider.overrideWithValue(_StubSettingsRepo()),
+        chatRepositoryProvider.overrideWithValue(chatRepo),
+        secretStorageBackendProvider.overrideWithValue(secretBackend),
+        chatStreamThrottleDurationProvider.overrideWithValue(throttle),
+        appRouterProvider.overrideWithValue(router),
+      ],
+    );
+    addTearDown(container.dispose);
+
+    await tester.pumpWidget(
+      UncontrolledProviderScope(
+        container: container,
+        child: const DuskTavernApp(),
+      ),
+    );
+    await tester.pumpAndSettle();
+    return container;
+  }
+
+  group('Dusklight Glass BackdropFilter Performance Guardrail (100 Messages)', () {
+    testWidgets(
+      'mobile 100-message chat keeps BackdropFilter <= 2 in full/balanced and 0 in lowOverhead',
+      (tester) async {
+        SharedPreferences.setMockInitialValues(<String, Object>{});
+        final prefs = await SharedPreferences.getInstance();
+        final secretBackend = InMemorySecretBackend();
+        final chatRepo =
+            _FakeChatRepository()
+              ..seedChat(_buildHundredMessageChat('chat-100'));
+
+        final container = await pumpChatApp(
+          tester,
+          chatRepo: chatRepo,
+          secretBackend: secretBackend,
+          prefs: prefs,
+          initialLocation: AppRoutes.chatDetail('chat-100'),
+          size: const Size(390, 844),
+        );
+
+        expect(find.byKey(const Key('chat_top_glass_bar')), findsOneWidget);
+        expect(find.byKey(const Key('chat_composer_dock')), findsOneWidget);
+        // Immersive mobile chat hides the floating bottom nav bar so chrome stays lean.
+        expect(find.byKey(const Key('mobile_bottom_nav')), findsNothing);
+
+        // GlassQuality.full: strictly <= 2 BackdropFilter nodes across 100 messages.
+        expect(
+          find.byType(BackdropFilter).evaluate().length,
+          lessThanOrEqualTo(2),
+        );
+        expect(find.byType(BackdropFilter).evaluate().length, 2);
+
+        // Scroll deeply through the 100-message list and re-verify zero per-bubble blur.
+        await tester.drag(
+          find.byKey(const Key('chat_message_list')),
+          const Offset(0, -1800),
+        );
+        await tester.pumpAndSettle();
+        expect(
+          find.byType(BackdropFilter).evaluate().length,
+          lessThanOrEqualTo(2),
+        );
+
+        // GlassQuality.balanced: still <= 2 BackdropFilter nodes.
+        await container
+            .read(appearanceProvider.notifier)
+            .setGlassQuality(GlassQuality.balanced);
+        await tester.pumpAndSettle();
+        expect(
+          find.byType(BackdropFilter).evaluate().length,
+          lessThanOrEqualTo(2),
+        );
+
+        // GlassQuality.lowOverhead: zero BackdropFilter nodes on screen.
+        await container
+            .read(appearanceProvider.notifier)
+            .setGlassQuality(GlassQuality.lowOverhead);
+        await tester.pumpAndSettle();
+        expect(find.byType(BackdropFilter), findsNothing);
+      },
+    );
+
+    testWidgets(
+      'desktop 100-message chat keeps BackdropFilter <= 2 in full and 0 in lowOverhead',
+      (tester) async {
+        SharedPreferences.setMockInitialValues(<String, Object>{});
+        final prefs = await SharedPreferences.getInstance();
+        final secretBackend = InMemorySecretBackend();
+        final chatRepo =
+            _FakeChatRepository()
+              ..seedChat(_buildHundredMessageChat('chat-100'));
+
+        final container = await pumpChatApp(
+          tester,
+          chatRepo: chatRepo,
+          secretBackend: secretBackend,
+          prefs: prefs,
+          initialLocation: AppRoutes.chatDetail('chat-100'),
+          size: const Size(1280, 800),
+        );
+
+        expect(find.byKey(const Key('desktop_nav_rail')), findsOneWidget);
+        expect(
+          find.byType(BackdropFilter).evaluate().length,
+          lessThanOrEqualTo(2),
+        );
+
+        await container
+            .read(appearanceProvider.notifier)
+            .setGlassQuality(GlassQuality.lowOverhead);
+        await tester.pumpAndSettle();
+        expect(find.byType(BackdropFilter), findsNothing);
+      },
+    );
+  });
+
+  group('Streaming Throttling, Reasoning, Cancel, and Credential Isolation', () {
+    testWidgets(
+      'coalesces rapid SSE deltas, expands reasoning, cancels via cancelJob, and never leaks API key',
+      (tester) async {
+        SharedPreferences.setMockInitialValues(<String, Object>{});
+        final prefs = await SharedPreferences.getInstance();
+        final secretBackend = InMemorySecretBackend();
+        const liveSecret = 'sk-chat-transient-secret-999';
+
+        final store = CredentialStore(
+          secretBackend: secretBackend,
+          preferences: prefs,
+        );
+        await store.saveProfile(
+          const ProviderProfile(
+            id: 'prof-main',
+            name: 'OpenAI Primary',
+            providerKind: LlmProviderKindDto.openAiCompatible,
+            baseUrl: 'https://api.openai.com/v1',
+            defaultModelId: 'gpt-4o-mini',
+            isDefault: true,
+          ),
+          apiKey: liveSecret,
+        );
+
+        final streamController = StreamController<ChatStreamEventDto>();
+        addTearDown(() async {
+          if (!streamController.isClosed) {
+            await streamController.close();
+          }
+        });
+
+        final chatRepo =
+            _FakeChatRepository()
+              ..seedChat(
+                _StoredChat(
+                  meta: ChatMetaDto(
+                    id: 'chat-stream',
+                    title: 'Lyra',
+                    characterId: 'char-lyra',
+                    extraWorldInfoIds: const <String>[],
+                    activeLeafMsgId: 'm0',
+                    authorNote: const AuthorNoteDto(
+                      content: '',
+                      depth: 4,
+                      role: MessageRoleDto.system,
+                      enabled: false,
+                    ),
+                    messageCount: BigInt.one,
+                    lastMessagePreview: 'Welcome back.',
+                    updatedAt: '2026-12-23T12:00:00.000Z',
+                  ),
+                  messages: <ChatMessageDto>[
+                    ChatMessageDto(
+                      id: 'm0',
+                      rev: BigInt.one,
+                      createdAt: '2026-12-23T12:00:00.000Z',
+                      updatedAt: '2026-12-23T12:00:00.000Z',
+                      role: MessageRoleDto.assistant,
+                      speakerId: 'char-lyra',
+                      speakerName: 'Lyra',
+                      activeSwipe: 0,
+                      swipes: const <MessageSwipeDto>[
+                        MessageSwipeDto(
+                          swipeId: 'sw-0',
+                          content: 'Welcome back.',
+                          createdAt: '2026-12-23T12:00:00.000Z',
+                        ),
+                      ],
+                    ),
+                  ],
+                  activeLeafMsgId: 'm0',
+                ),
+              )
+              ..onStreamSendMessage = (_) => streamController.stream;
+
+        await pumpChatApp(
+          tester,
+          chatRepo: chatRepo,
+          secretBackend: secretBackend,
+          prefs: prefs,
+          initialLocation: AppRoutes.chatDetail('chat-stream'),
+          throttle: const Duration(milliseconds: 40),
+        );
+
+        await tester.enterText(
+          find.byKey(const Key('chat_composer_input')),
+          'Tell me a secret story.',
+        );
+        await tester.pump();
+        await tester.tap(find.byKey(const Key('chat_send_button')));
+        await tester.pump();
+
+        expect(chatRepo.sendRequests.length, 1);
+        expect(chatRepo.sendRequests.single.apiKey, liveSecret);
+        expect(chatRepo.sendRequests.single.utcOffsetSeconds, isNotNull);
+        expect(find.textContaining(liveSecret), findsNothing);
+        expect(find.byKey(const Key('chat_stop_button')), findsOneWidget);
+
+        streamController.add(
+          const ChatStreamEventDto(
+            kind: ChatStreamEventKindDto.started,
+            jobId: 'job-stream-1',
+            chatId: 'chat-stream',
+            userMsgId: 'm1',
+            assistantMsgId: 'm2',
+            swipeIndex: 0,
+            estimatedPromptTokens: 256,
+            activatedWorldInfoUids: <String>['wi-e1'],
+          ),
+        );
+        // Burst 10 reasoning + 10 content deltas rapidly inside one throttle window.
+        for (var i = 0; i < 10; i++) {
+          streamController.add(
+            ChatStreamEventDto(
+              kind: ChatStreamEventKindDto.reasoningDelta,
+              jobId: 'job-stream-1',
+              chatId: 'chat-stream',
+              delta: 'R$i ',
+              activatedWorldInfoUids: const <String>[],
+            ),
+          );
+          streamController.add(
+            ChatStreamEventDto(
+              kind: ChatStreamEventKindDto.contentDelta,
+              jobId: 'job-stream-1',
+              chatId: 'chat-stream',
+              delta: 'Word$i ',
+              activatedWorldInfoUids: const <String>[],
+            ),
+          );
+        }
+
+        // Before the 40ms throttle elapses, buffered deltas haven't flushed yet.
+        await tester.pump(const Duration(milliseconds: 10));
+        expect(find.textContaining('Word9'), findsNothing);
+
+        // After throttle fires, all coalesced chunks render in one update.
+        await tester.pump(const Duration(milliseconds: 45));
+        expect(find.textContaining('Word0 Word1'), findsOneWidget);
+        expect(find.textContaining('Word9'), findsOneWidget);
+
+        // Expand reasoning block and verify coalesced reasoning content.
+        await tester.tap(
+          find.byKey(const Key('reasoning_toggle_streaming_assistant')),
+        );
+        await tester.pump();
+        expect(
+          find.byKey(const Key('reasoning_body_streaming_assistant')),
+          findsOneWidget,
+        );
+        expect(find.textContaining('R0 R1'), findsOneWidget);
+
+        // Cancel generation via Stop button -> invokes Rust cancelJob.
+        await tester.tap(find.byKey(const Key('chat_stop_button')));
+        await tester.pump();
+        expect(chatRepo.cancelledJobIds, <String>['job-stream-1']);
+
+        streamController.add(
+          const ChatStreamEventDto(
+            kind: ChatStreamEventKindDto.error,
+            jobId: 'job-stream-1',
+            chatId: 'chat-stream',
+            activatedWorldInfoUids: <String>[],
+            error: DuskError(
+              code: DuskErrorCode.cancelled,
+              messageKey: 'error.job.cancelled',
+              detail: 'cancelled',
+              retryable: true,
+            ),
+          ),
+        );
+        await streamController.close();
+        await tester.pumpAndSettle();
+
+        expect(find.byKey(const Key('chat_error_banner')), findsOneWidget);
+        expect(find.text('已中止当前回复生成。'), findsOneWidget);
+        expect(find.byKey(const Key('chat_send_button')), findsOneWidget);
+        expect(find.textContaining(liveSecret), findsNothing);
+      },
+    );
+  });
+
+  group('Swipes, Branches, Edit, Soft-Delete, Author Note & Chat List', () {
+    testWidgets(
+      'switches swipes, switches and forks branches, regenerates, edits, deletes, and saves Author Note',
+      (tester) async {
+        SharedPreferences.setMockInitialValues(<String, Object>{});
+        final prefs = await SharedPreferences.getInstance();
+        final secretBackend = InMemorySecretBackend();
+
+        final store = CredentialStore(
+          secretBackend: secretBackend,
+          preferences: prefs,
+        );
+        await store.saveProfile(
+          const ProviderProfile(
+            id: 'prof-1',
+            name: 'Claude Native',
+            providerKind: LlmProviderKindDto.claude,
+            baseUrl: 'https://api.anthropic.com',
+            defaultModelId: 'claude-sonnet-4-20250514',
+            isDefault: true,
+          ),
+          apiKey: 'sk-ant-test',
+        );
+
+        final stored = _StoredChat(
+          meta: ChatMetaDto(
+            id: 'chat-tree',
+            title: 'Lyra Branching',
+            characterId: 'char-lyra',
+            extraWorldInfoIds: const <String>[],
+            activeLeafMsgId: 'm3a',
+            authorNote: const AuthorNoteDto(
+              content: '',
+              depth: 4,
+              role: MessageRoleDto.system,
+              enabled: false,
+            ),
+            messageCount: BigInt.from(5),
+            lastMessagePreview: 'Reply Alpha',
+            updatedAt: '2026-12-23T12:00:00.000Z',
+          ),
+          messages: <ChatMessageDto>[
+            ChatMessageDto(
+              id: 'm1',
+              rev: BigInt.one,
+              createdAt: '2026-12-23T12:00:00.000Z',
+              updatedAt: '2026-12-23T12:00:00.000Z',
+              role: MessageRoleDto.assistant,
+              speakerId: 'char-lyra',
+              speakerName: 'Lyra',
+              activeSwipe: 0,
+              swipes: const <MessageSwipeDto>[
+                MessageSwipeDto(
+                  swipeId: 'sw-1a',
+                  content: 'Greeting A',
+                  createdAt: '2026-12-23T12:00:00.000Z',
+                ),
+                MessageSwipeDto(
+                  swipeId: 'sw-1b',
+                  content: 'Greeting B',
+                  createdAt: '2026-12-23T12:00:01.000Z',
+                ),
+              ],
+            ),
+            ChatMessageDto(
+              id: 'm2a',
+              parentId: 'm1',
+              rev: BigInt.one,
+              createdAt: '2026-12-23T12:01:00.000Z',
+              updatedAt: '2026-12-23T12:01:00.000Z',
+              role: MessageRoleDto.user,
+              speakerName: 'ChenDusk',
+              activeSwipe: 0,
+              swipes: const <MessageSwipeDto>[
+                MessageSwipeDto(
+                  swipeId: 'sw-2a',
+                  content: 'Path Alpha',
+                  createdAt: '2026-12-23T12:01:00.000Z',
+                ),
+              ],
+            ),
+            ChatMessageDto(
+              id: 'm3a',
+              parentId: 'm2a',
+              rev: BigInt.one,
+              createdAt: '2026-12-23T12:01:05.000Z',
+              updatedAt: '2026-12-23T12:01:05.000Z',
+              role: MessageRoleDto.assistant,
+              speakerId: 'char-lyra',
+              speakerName: 'Lyra',
+              activeSwipe: 0,
+              swipes: const <MessageSwipeDto>[
+                MessageSwipeDto(
+                  swipeId: 'sw-3a',
+                  content: 'Reply Alpha',
+                  createdAt: '2026-12-23T12:01:05.000Z',
+                ),
+              ],
+            ),
+            ChatMessageDto(
+              id: 'm2b',
+              parentId: 'm1',
+              rev: BigInt.one,
+              createdAt: '2026-12-23T12:02:00.000Z',
+              updatedAt: '2026-12-23T12:02:00.000Z',
+              role: MessageRoleDto.user,
+              speakerName: 'ChenDusk',
+              activeSwipe: 0,
+              swipes: const <MessageSwipeDto>[
+                MessageSwipeDto(
+                  swipeId: 'sw-2b',
+                  content: 'Path Beta',
+                  createdAt: '2026-12-23T12:02:00.000Z',
+                ),
+              ],
+            ),
+            ChatMessageDto(
+              id: 'm3b',
+              parentId: 'm2b',
+              rev: BigInt.one,
+              createdAt: '2026-12-23T12:02:05.000Z',
+              updatedAt: '2026-12-23T12:02:05.000Z',
+              role: MessageRoleDto.assistant,
+              speakerId: 'char-lyra',
+              speakerName: 'Lyra',
+              activeSwipe: 0,
+              swipes: const <MessageSwipeDto>[
+                MessageSwipeDto(
+                  swipeId: 'sw-3b',
+                  content: 'Reply Beta',
+                  createdAt: '2026-12-23T12:02:05.000Z',
+                ),
+              ],
+            ),
+          ],
+          activeLeafMsgId: 'm3a',
+        );
+
+        final chatRepo =
+            _FakeChatRepository()
+              ..seedChat(stored)
+              ..onStreamRegenerateSwipe = (req) {
+                final idx = stored.messages.indexWhere(
+                  (m) => m.id == req.targetMsgId,
+                );
+                final orig = stored.messages[idx];
+                final swipes = List<MessageSwipeDto>.from(orig.swipes)..add(
+                  const MessageSwipeDto(
+                    swipeId: 'sw-regen',
+                    content: 'Regenerated Beta Reply',
+                    createdAt: '2026-12-23T12:10:00.000Z',
+                  ),
+                );
+                stored.messages[idx] = ChatMessageDto(
+                  id: orig.id,
+                  parentId: orig.parentId,
+                  rev: orig.rev + BigInt.one,
+                  createdAt: orig.createdAt,
+                  updatedAt: '2026-12-23T12:10:00.000Z',
+                  role: orig.role,
+                  speakerId: orig.speakerId,
+                  speakerName: orig.speakerName,
+                  activeSwipe: swipes.length - 1,
+                  swipes: swipes,
+                );
+                return Stream<ChatStreamEventDto>.fromIterable(
+                  const <ChatStreamEventDto>[
+                    ChatStreamEventDto(
+                      kind: ChatStreamEventKindDto.done,
+                      jobId: 'job-regen-1',
+                      chatId: 'chat-tree',
+                      activatedWorldInfoUids: <String>[],
+                    ),
+                  ],
+                );
+              }
+              ..onStreamSendMessage = (req) {
+                return Stream<ChatStreamEventDto>.fromIterable(
+                  const <ChatStreamEventDto>[
+                    ChatStreamEventDto(
+                      kind: ChatStreamEventKindDto.done,
+                      jobId: 'job-fork-1',
+                      chatId: 'chat-tree',
+                      activatedWorldInfoUids: <String>[],
+                    ),
+                  ],
+                );
+              };
+
+        await pumpChatApp(
+          tester,
+          chatRepo: chatRepo,
+          secretBackend: secretBackend,
+          prefs: prefs,
+          initialLocation: AppRoutes.chatDetail('chat-tree'),
+          size: const Size(1280, 900),
+        );
+
+        // 1. Swipe switching on greeting message m1: < 1 / 2 > -> 2 / 2.
+        expect(find.text('Greeting A'), findsOneWidget);
+        expect(find.text('1 / 2'), findsOneWidget);
+        await tester.tap(find.byKey(const Key('swipe_next_m1')));
+        await tester.pumpAndSettle();
+        expect(find.text('Greeting B'), findsOneWidget);
+        expect(find.text('2 / 2'), findsOneWidget);
+
+        // 2. Sibling branch switch on m2a: 分支 1 / 2 -> switches to Beta branch.
+        expect(find.text('Path Alpha'), findsOneWidget);
+        expect(find.text('Reply Alpha'), findsOneWidget);
+        await tester.tap(find.byKey(const Key('branch_next_m2a')));
+        await tester.pumpAndSettle();
+        expect(find.text('Path Beta'), findsOneWidget);
+        expect(find.text('Reply Beta'), findsOneWidget);
+
+        // 3. Regenerate assistant message m3b.
+        await tester.tap(find.byKey(const Key('msg_regen_m3b')));
+        await tester.pumpAndSettle();
+        expect(chatRepo.regenRequests.single.targetMsgId, 'm3b');
+        expect(find.text('Regenerated Beta Reply'), findsOneWidget);
+
+        // 4. Edit message m3b.
+        await tester.tap(find.byKey(const Key('msg_edit_m3b')));
+        await tester.pumpAndSettle();
+        await tester.enterText(
+          find.byKey(const Key('edit_message_field')),
+          'Edited Beta Reply',
+        );
+        await tester.tap(find.byKey(const Key('edit_message_save_button')));
+        await tester.pumpAndSettle();
+        expect(find.text('Edited Beta Reply'), findsOneWidget);
+
+        // 5. Fork a new branch from m1 and verify parentMsgId is forwarded.
+        await tester.tap(find.byKey(const Key('msg_fork_m1')));
+        await tester.pumpAndSettle();
+        expect(find.byKey(const Key('pending_branch_banner')), findsOneWidget);
+        await tester.enterText(
+          find.byKey(const Key('chat_composer_input')),
+          'Path Gamma',
+        );
+        await tester.pump();
+        await tester.tap(find.byKey(const Key('chat_send_button')));
+        await tester.pumpAndSettle();
+        expect(chatRepo.sendRequests.last.parentMsgId, 'm1');
+        expect(find.byKey(const Key('pending_branch_banner')), findsNothing);
+
+        // 6. Soft-delete m3b and verify it disappears.
+        await tester.tap(find.byKey(const Key('msg_delete_m3b')));
+        await tester.pumpAndSettle();
+        await tester.tap(find.byKey(const Key('delete_message_confirm_button')));
+        await tester.pumpAndSettle();
+        expect(find.text('Edited Beta Reply'), findsNothing);
+
+        // 7. Author's Note Glass Sheet: validates depth, keeps BackdropFilter <= 3, persists note.
+        await tester.tap(find.byKey(const Key('chat_author_note_button')));
+        await tester.pumpAndSettle();
+        expect(find.byKey(const Key('author_note_glass_sheet')), findsOneWidget);
+        expect(
+          find.byType(BackdropFilter).evaluate().length,
+          lessThanOrEqualTo(3),
+        );
+
+        await tester.enterText(
+          find.byKey(const Key('author_note_depth_field')),
+          '-3',
+        );
+        await tester.tap(find.byKey(const Key('author_note_save_button')));
+        await tester.pumpAndSettle();
+        expect(
+          find.byKey(const Key('author_note_validation_error')),
+          findsOneWidget,
+        );
+        expect(chatRepo.lastUpdatedAuthorNote, isNull);
+
+        await tester.tap(find.byKey(const Key('author_note_enabled_switch')));
+        await tester.enterText(
+          find.byKey(const Key('author_note_content_field')),
+          'Keep nocturnal mood for {{char}}.',
+        );
+        await tester.enterText(
+          find.byKey(const Key('author_note_depth_field')),
+          '2',
+        );
+        await tester.tap(find.byKey(const Key('author_note_save_button')));
+        await tester.pumpAndSettle();
+
+        expect(chatRepo.lastUpdatedAuthorNote, isNotNull);
+        expect(chatRepo.lastUpdatedAuthorNote!.enabled, isTrue);
+        expect(chatRepo.lastUpdatedAuthorNote!.depth, 2);
+        expect(
+          chatRepo.lastUpdatedAuthorNote!.content,
+          'Keep nocturnal mood for {{char}}.',
+        );
+      },
+    );
+
+    testWidgets(
+      'chat list opens and deletes chats, and missing provider redirects to /settings/providers',
+      (tester) async {
+        SharedPreferences.setMockInitialValues(<String, Object>{});
+        final prefs = await SharedPreferences.getInstance();
+        final secretBackend = InMemorySecretBackend();
+        final chatRepo =
+            _FakeChatRepository()..seedChat(
+              _StoredChat(
+                meta: ChatMetaDto(
+                  id: 'chat-list-1',
+                  title: 'Lantern Session',
+                  characterId: 'char-lyra',
+                  extraWorldInfoIds: const <String>[],
+                  activeLeafMsgId: null,
+                  authorNote: const AuthorNoteDto(
+                    content: '',
+                    depth: 4,
+                    role: MessageRoleDto.system,
+                    enabled: false,
+                  ),
+                  messageCount: BigInt.zero,
+                  lastMessagePreview: 'Opening scene',
+                  updatedAt: '2026-12-23T12:00:00.000Z',
+                ),
+                messages: <ChatMessageDto>[],
+                activeLeafMsgId: null,
+              ),
+            );
+
+        await pumpChatApp(
+          tester,
+          chatRepo: chatRepo,
+          secretBackend: secretBackend,
+          prefs: prefs,
+          initialLocation: AppRoutes.chat,
+          size: const Size(390, 844),
+        );
+
+        expect(find.byKey(const Key('chat_list_item_chat-list-1')), findsOneWidget);
+        expect(find.text('Lantern Session'), findsOneWidget);
+
+        // Tap chat item -> enters immersive chat stage without configured provider.
+        await tester.tap(find.byKey(const Key('chat_list_item_chat-list-1')));
+        await tester.pumpAndSettle();
+        expect(find.byKey(const Key('composer_goto_providers')), findsOneWidget);
+
+        // Quick-jump button routes via go_router to /settings/providers.
+        await tester.tap(find.byKey(const Key('composer_goto_providers')));
+        await tester.pumpAndSettle();
+        expect(find.text('API 端点与密钥'), findsOneWidget);
+
+        // Return to chat branch (restores /chat/chat-list-1), then tap back to /chat list and soft-delete.
+        await tester.tap(find.byKey(const Key('nav_dest_chat')));
+        await tester.pumpAndSettle();
+        await tester.tap(find.byKey(const Key('chat_back_button')));
+        await tester.pumpAndSettle();
+        await tester.tap(find.byKey(const Key('chat_delete_button_chat-list-1')));
+        await tester.pumpAndSettle();
+        await tester.tap(find.byKey(const Key('delete_chat_confirm_button')));
+        await tester.pumpAndSettle();
+
+        expect(chatRepo.deletedChatIds, <String>['chat-list-1']);
+        expect(find.byKey(const Key('chat_list_empty_card')), findsOneWidget);
+      },
+    );
+  });
+}

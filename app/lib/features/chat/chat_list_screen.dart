@@ -1,0 +1,388 @@
+import 'package:dusk_tavern/core/providers/chat_session_provider.dart';
+import 'package:dusk_tavern/core/providers/gallery_provider.dart';
+import 'package:dusk_tavern/core/router/app_router.dart';
+import 'package:dusk_tavern/design_system/theme/dusk_theme.dart';
+import 'package:dusk_tavern/design_system/tokens/dusk_radius.dart';
+import 'package:dusk_tavern/design_system/tokens/dusk_spacing.dart';
+import 'package:dusk_tavern/design_system/tokens/dusk_typography.dart';
+import 'package:dusk_tavern/design_system/widgets/dusk_pill_button.dart';
+import 'package:dusk_tavern/design_system/widgets/squircle_card.dart';
+import 'package:dusk_tavern/features/gallery/gallery_screen.dart';
+import 'package:dusk_tavern/src/rust/api/types.dart';
+import 'package:dusk_tavern/src/rust/domain/common.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
+
+/// Top-level chat history list screen (`/chat`).
+///
+/// Renders zero-blur [SquircleCard] tiles for active single-character chats,
+/// respecting mobile floating navigation clearance and routing via `go_router`.
+class ChatListScreen extends ConsumerWidget {
+  const ChatListScreen({super.key});
+
+  Future<void> _confirmDelete(
+    BuildContext context,
+    WidgetRef ref,
+    ChatSummaryDto chat,
+  ) async {
+    final colors = DuskThemeColors.of(context);
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) {
+        return AlertDialog(
+          key: const Key('delete_chat_dialog'),
+          backgroundColor: colors.surfaceElevated1,
+          shape: DuskRadius.squircle(
+            DuskRadius.lg,
+            side: BorderSide(color: colors.borderStrong),
+          ),
+          title: Text('删除会话', style: DuskTypography.title(colors.textPrimary)),
+          content: Text(
+            '确定要软删除会话「${chat.title}」吗？该操作将标记会话为已删除并从列表隐藏。',
+            style: DuskTypography.bodyCompact(colors.textSecondary),
+          ),
+          actions: <Widget>[
+            DuskPillButton(
+              label: '取消',
+              variant: DuskPillButtonVariant.subtle,
+              onPressed: () => Navigator.of(dialogContext).pop(false),
+            ),
+            DuskPillButton(
+              key: const Key('delete_chat_confirm_button'),
+              label: '确认删除',
+              variant: DuskPillButtonVariant.danger,
+              onPressed: () => Navigator.of(dialogContext).pop(true),
+            ),
+          ],
+        );
+      },
+    );
+    if (confirmed != true || !context.mounted) {
+      return;
+    }
+    try {
+      await ref.read(chatListProvider.notifier).deleteChat(chat.id);
+      if (context.mounted) {
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(SnackBar(content: Text('已删除会话「${chat.title}」')));
+      }
+    } catch (error) {
+      if (context.mounted) {
+        final msg = error is DuskError ? formatChatError(error) : '$error';
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(SnackBar(content: Text('删除失败：$msg')));
+      }
+    }
+  }
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final colors = DuskThemeColors.of(context);
+    final chatsAsync = ref.watch(chatListProvider);
+    final characters = switch (ref.watch(galleryProvider)) {
+      AsyncData(:final value) => value,
+      _ => const <CharacterSummaryDto>[],
+    };
+    final charById = <String, CharacterSummaryDto>{
+      for (final c in characters) c.id: c,
+    };
+
+    final bottomPadding =
+        MediaQuery.paddingOf(context).bottom +
+        DuskSpacing.pagePaddingHorizontal;
+
+    return SafeArea(
+      bottom: false,
+      child: Center(
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(
+            maxWidth: DuskSpacing.maxReadingWidth + 160,
+          ),
+          child: switch (chatsAsync) {
+            AsyncLoading() => Center(
+              child: CircularProgressIndicator(color: colors.brandPrimary),
+            ),
+            AsyncError(:final error) => _ChatListErrorView(
+              error: error,
+              bottomPadding: bottomPadding,
+              onRetry: () => ref.read(chatListProvider.notifier).refresh(),
+            ),
+            AsyncData(:final value) => ListView(
+              padding: EdgeInsets.fromLTRB(
+                DuskSpacing.pagePaddingHorizontal,
+                DuskSpacing.space4,
+                DuskSpacing.pagePaddingHorizontal,
+                bottomPadding,
+              ),
+              children: <Widget>[
+                Row(
+                  crossAxisAlignment: CrossAxisAlignment.center,
+                  children: <Widget>[
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: <Widget>[
+                          Text(
+                            '对话',
+                            style: DuskTypography.display(colors.textPrimary),
+                          ),
+                          const SizedBox(height: DuskSpacing.space1),
+                          Text(
+                            '本地流式角色扮演会话与分支历史',
+                            style: DuskTypography.bodyCompact(
+                              colors.textSecondary,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                    const SizedBox(width: DuskSpacing.space2),
+                    DuskPillButton(
+                      key: const Key('chat_list_new_button'),
+                      label: '新对话',
+                      icon: Icons.add_comment_outlined,
+                      variant: DuskPillButtonVariant.subtle,
+                      onPressed: () => context.go(AppRoutes.gallery),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: DuskSpacing.space4),
+                if (value.isEmpty)
+                  _EmptyChatListCard(
+                    onOpenGallery: () => context.go(AppRoutes.gallery),
+                  )
+                else
+                  for (final chat in value) ...<Widget>[
+                    _ChatSummaryCard(
+                      chat: chat,
+                      character: charById[chat.characterId],
+                      onTap: () => context.go(AppRoutes.chatDetail(chat.id)),
+                      onDelete: () => _confirmDelete(context, ref, chat),
+                    ),
+                    const SizedBox(height: DuskSpacing.space3),
+                  ],
+              ],
+            ),
+          },
+        ),
+      ),
+    );
+  }
+}
+
+class _EmptyChatListCard extends StatelessWidget {
+  const _EmptyChatListCard({required this.onOpenGallery});
+
+  final VoidCallback onOpenGallery;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = DuskThemeColors.of(context);
+    final iconBg = Color.alphaBlend(
+      colors.brandTintSubtle,
+      colors.surfaceElevated2,
+    );
+
+    return SquircleCard(
+      key: const Key('chat_list_empty_card'),
+      borderRadius: DuskRadius.xl,
+      padding: const EdgeInsets.all(DuskSpacing.space6),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: <Widget>[
+          Container(
+            width: 56,
+            height: 56,
+            decoration: ShapeDecoration(
+              color: iconBg,
+              shape: DuskRadius.squircle(DuskRadius.md),
+            ),
+            child: Icon(
+              Icons.forum_outlined,
+              size: 28,
+              color: colors.brandPrimary,
+            ),
+          ),
+          const SizedBox(height: DuskSpacing.space4),
+          Text('还没有进行中的对话', style: DuskTypography.title(colors.textPrimary)),
+          const SizedBox(height: DuskSpacing.space2),
+          Text(
+            '前往角色库选择已导入的角色卡，即可开启流式沉浸式角色扮演。',
+            textAlign: TextAlign.center,
+            style: DuskTypography.bodyCompact(colors.textSecondary),
+          ),
+          const SizedBox(height: DuskSpacing.space5),
+          DuskPillButton(
+            key: const Key('chat_list_goto_gallery_button'),
+            label: '前往角色库选择角色',
+            icon: Icons.style_outlined,
+            onPressed: onOpenGallery,
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _ChatSummaryCard extends StatelessWidget {
+  const _ChatSummaryCard({
+    required this.chat,
+    required this.character,
+    required this.onTap,
+    required this.onDelete,
+  });
+
+  final ChatSummaryDto chat;
+  final CharacterSummaryDto? character;
+  final VoidCallback onTap;
+  final VoidCallback onDelete;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = DuskThemeColors.of(context);
+    final displayTitle =
+        chat.title.trim().isNotEmpty
+            ? chat.title.trim()
+            : (character?.name ?? '未命名对话');
+    final preview =
+        chat.lastMessagePreview.trim().isNotEmpty
+            ? chat.lastMessagePreview.trim()
+            : '暂无消息内容';
+
+    return SquircleCard(
+      key: Key('chat_list_item_${chat.id}'),
+      borderRadius: DuskRadius.md,
+      padding: const EdgeInsets.all(DuskSpacing.space3),
+      onTap: onTap,
+      child: Row(
+        children: <Widget>[
+          ClipPath(
+            clipper: DuskRadius.clipper(DuskRadius.squircle(DuskRadius.sm)),
+            child: SizedBox(
+              width: 52,
+              height: 52,
+              child: CharacterAvatarView(
+                name: character?.name ?? displayTitle,
+                avatarBlob: character?.avatarBlob,
+              ),
+            ),
+          ),
+          const SizedBox(width: DuskSpacing.space3),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: <Widget>[
+                Row(
+                  children: <Widget>[
+                    Expanded(
+                      child: Text(
+                        displayTitle,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: DuskTypography.subtitle(colors.textPrimary),
+                      ),
+                    ),
+                    const SizedBox(width: DuskSpacing.space2),
+                    DecoratedBox(
+                      decoration: ShapeDecoration(
+                        color: colors.surfaceElevated2,
+                        shape: DuskRadius.pillShape(),
+                      ),
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: DuskSpacing.space2,
+                          vertical: 2,
+                        ),
+                        child: Text(
+                          '${chat.messageCount} 条',
+                          style: DuskTypography.mono(colors.textSecondary),
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: DuskSpacing.space1),
+                Text(
+                  preview,
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                  style: DuskTypography.bodyCompact(colors.textSecondary),
+                ),
+              ],
+            ),
+          ),
+          IconButton(
+            key: Key('chat_delete_button_${chat.id}'),
+            tooltip: '删除会话',
+            constraints: const BoxConstraints(
+              minWidth: DuskSpacing.minTouchTarget,
+              minHeight: DuskSpacing.minTouchTarget,
+            ),
+            onPressed: onDelete,
+            icon: Icon(Icons.delete_outline_rounded, color: colors.textMuted),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _ChatListErrorView extends StatelessWidget {
+  const _ChatListErrorView({
+    required this.error,
+    required this.bottomPadding,
+    required this.onRetry,
+  });
+
+  final Object error;
+  final double bottomPadding;
+  final VoidCallback onRetry;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = DuskThemeColors.of(context);
+    final detail = error is DuskError ? formatChatError(error) : '$error';
+
+    return ListView(
+      padding: EdgeInsets.fromLTRB(
+        DuskSpacing.pagePaddingHorizontal,
+        DuskSpacing.space6,
+        DuskSpacing.pagePaddingHorizontal,
+        bottomPadding,
+      ),
+      children: <Widget>[
+        SquircleCard(
+          borderRadius: DuskRadius.lg,
+          padding: const EdgeInsets.all(DuskSpacing.space5),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: <Widget>[
+              Icon(
+                Icons.error_outline_rounded,
+                size: 32,
+                color: colors.semanticDanger,
+              ),
+              const SizedBox(height: DuskSpacing.space3),
+              Text('加载对话列表失败', style: DuskTypography.title(colors.textPrimary)),
+              const SizedBox(height: DuskSpacing.space2),
+              Text(
+                detail,
+                textAlign: TextAlign.center,
+                style: DuskTypography.bodyCompact(colors.textSecondary),
+              ),
+              const SizedBox(height: DuskSpacing.space4),
+              DuskPillButton(
+                label: '重试',
+                icon: Icons.refresh_rounded,
+                onPressed: onRetry,
+              ),
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+}
