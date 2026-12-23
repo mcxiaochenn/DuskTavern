@@ -414,7 +414,10 @@ fn build_request_body(req: &LlmRequest, include_stream_usage: bool) -> Value {
     );
 
     if include_stream_usage {
-        body.insert("stream_options".to_owned(), json!({ "include_usage": true }));
+        body.insert(
+            "stream_options".to_owned(),
+            json!({ "include_usage": true }),
+        );
     }
 
     // Forward only standard OpenAI Chat Completions sampling fields (finite values only).
@@ -529,22 +532,16 @@ fn map_inline_error_value(error_val: &Value, api_key: &SecretApiKey) -> DuskErro
         .and_then(|c| u16::try_from(c).ok())
         .filter(|&c| (400..=599).contains(&c));
 
-    let code_str = error_val
-        .get("code")
-        .and_then(Value::as_str)
-        .unwrap_or("");
-    let type_str = error_val
-        .get("type")
-        .and_then(Value::as_str)
-        .unwrap_or("");
+    let code_str = error_val.get("code").and_then(Value::as_str).unwrap_or("");
+    let type_str = error_val.get("type").and_then(Value::as_str).unwrap_or("");
     let msg = error_val
         .get("message")
         .and_then(Value::as_str)
         .map(ToOwned::to_owned)
         .unwrap_or_else(|| error_val.to_string());
 
-    let status_hint = numeric_status
-        .unwrap_or_else(|| infer_status_from_error_labels(code_str, type_str));
+    let status_hint =
+        numeric_status.unwrap_or_else(|| infer_status_from_error_labels(code_str, type_str));
     map_http_status_error(status_hint, &msg, api_key)
 }
 
@@ -583,7 +580,11 @@ async fn handle_sse_data(
     let data = raw_data.trim();
     if data.is_empty() {
         if is_error_event {
-            return Err(map_http_status_error(502, "upstream SSE error event", api_key));
+            return Err(map_http_status_error(
+                502,
+                "upstream SSE error event",
+                api_key,
+            ));
         }
         return Ok(false);
     }
