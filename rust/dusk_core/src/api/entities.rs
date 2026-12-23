@@ -6,12 +6,16 @@
 //! - Deletions are non-destructive soft-delete tombstones with canonical `content_hash`.
 //! - Zero `.unwrap()` / `.expect()` / `panic!` in non-test library code.
 
+use std::collections::HashMap;
+
 use serde_json::{Map, Value};
+use tracing::warn;
 
 use crate::api::lifecycle::{global_state, CoreState};
 use crate::api::types::{
     CharacterDetailDto, CharacterSummaryDto, ExportPngResultDto, ImportCharacterResultDto,
-    PersonaDto, PresetDto, RebuildStatsDto, WorldInfoDto, WorldInfoEntryDto, WorldInfoSummaryDto,
+    PersonaDto, PresetDto, RebuildStatsDto, SamplingParamsDto, WorldInfoDto, WorldInfoEntryDto,
+    WorldInfoSummaryDto,
 };
 use crate::domain::{
     new_uuid_v7, rfc3339_ms, Character, CharacterData, DuskError, DuskErrorCode, EntityMeta,
@@ -19,9 +23,9 @@ use crate::domain::{
 };
 use crate::formats::{
     export_character_to_png, import_character_from_bytes, png_chunk, PngExportOptions,
+    DUSK_INTERNAL_EXT_PREFIX,
 };
-
-const INTERNAL_EXT_PREFIX: &str = "__dusk_internal_";
+use crate::storage::blobs::validate_blob_rel_path;
 
 /// Lists active character summaries from `local/index.db`, with optional search query and tag filter.
 pub async fn list_characters(
@@ -47,7 +51,16 @@ pub async fn import_character_bytes(
     filename: String,
     bytes: Vec<u8>,
 ) -> Result<ImportCharacterResultDto, DuskError> {
-    import_character_bytes_in(global_state(), &filename, &bytes)
+    tokio::task::spawn_blocking(move || import_character_bytes_in(global_state(), &filename, &bytes))
+        .await
+        .map_err(|err| {
+            DuskError::new(
+                DuskErrorCode::InternalError,
+                "error.core.blocking_task_failed",
+                format!("import_character_bytes task failed: {err}"),
+                false,
+            )
+        })?
 }
 
 /// Exports a character card to PNG bytes (`ccv3` + optional strict V2 `chara` backfill).
@@ -55,7 +68,18 @@ pub async fn export_character_png(
     id: String,
     write_v2_backfill: bool,
 ) -> Result<ExportPngResultDto, DuskError> {
-    export_character_png_in(global_state(), &id, write_v2_backfill)
+    tokio::task::spawn_blocking(move || {
+        export_character_png_in(global_state(), &id, write_v2_backfill)
+    })
+    .await
+    .map_err(|err| {
+        DuskError::new(
+            DuskErrorCode::InternalError,
+            "error.core.blocking_task_failed",
+            format!("export_character_png task failed: {err}"),
+            false,
+        )
+    })?
 }
 
 /// Soft-deletes a character entity (idempotent tombstone with canonical `content_hash`).
@@ -121,7 +145,16 @@ pub async fn delete_preset(id: String) -> Result<(), DuskError> {
 
 /// Triggers a full lossless rebuild of `local/index.db` from `vault/`.
 pub async fn rebuild_local_index() -> Result<RebuildStatsDto, DuskError> {
-    rebuild_local_index_in(global_state())
+    tokio::task::spawn_blocking(|| rebuild_local_index_in(global_state()))
+        .await
+        .map_err(|err| {
+            DuskError::new(
+                DuskErrorCode::InternalError,
+                "error.core.blocking_task_failed",
+                format!("rebuild_local_index task failed: {err}"),
+                false,
+            )
+        })?
 }
 
 // ============================================================================
@@ -207,10 +240,13 @@ pub(crate) fn upsert_character_in(
     }
 
     let runtime = state.runtime()?;
-    if let Some(ref blob_path) = dto.avatar_blob {
-        if !blob_path.trim().is_empty() {
-            let _ = runtime.storage.blob_exists(blob_path)?;
-        }
+    let avatar_blob = normalize_and_validate_blob_path(dto.avatar_blob)?;
+    let mut validated_assets = Vec::with_capacity(dto.assets.len());
+    for mut asset in dto.assets {
+        let trimmed_path = asset.blob_path.trim().to_owned();
+        validate_blob_rel_path(&trimmed_path)?;
+        asset.blob_path = trimmed_path;
+        validated_assets.push(asset.into());
     }
     let (hlc, now) = runtime.next_hlc_and_now()?;
     let trimmed_id = dto.id.trim();
@@ -238,7 +274,7 @@ pub(crate) fn upsert_character_in(
     // if the UI form omitted them during edits.
     if let Some(prev) = &existing {
         for (k, v) in &prev.data.extensions {
-            if k.starts_with(INTERNAL_EXT_PREFIX) && !extensions.contains_key(k) {
+            if k.starts_with(DUSK_INTERNAL_EXT_PREFIX) && !extensions.contains_key(k) {
                 extensions.insert(k.clone(), v.clone());
             }
         }
@@ -258,7 +294,7 @@ pub(crate) fn upsert_character_in(
     let data = CharacterData {
         name: dto.name,
         nickname: dto.nickname,
-        avatar_blob: dto.avatar_blob,
+        avatar_blob,
         description: dto.description,
         personality: dto.personality,
         scenario: dto.scenario,
@@ -274,7 +310,7 @@ pub(crate) fn upsert_character_in(
         tags: dto.tags,
         source_spec,
         bound_world_info_ids: dto.bound_world_info_ids,
-        assets: dto.assets.into_iter().map(Into::into).collect(),
+        assets: validated_assets,
         regex_scripts,
         extensions,
     };
@@ -425,13 +461,30 @@ pub(crate) fn export_character_png_in(
     };
 
     let mut embedded_wi: Option<WorldInfoData> = None;
+    let mut active_bound_wi_count: usize = 0;
     for wi_id in &character.data.bound_world_info_ids {
-        if let Ok(book) = runtime.storage.load_world_info(wi_id) {
-            if !book.meta.deleted {
-                embedded_wi = Some(book.data);
-                break;
+        match runtime.storage.load_world_info(wi_id) {
+            Ok(book) if !book.meta.deleted => {
+                active_bound_wi_count += 1;
+                if embedded_wi.is_none() {
+                    embedded_wi = Some(book.data);
+                }
+            }
+            Ok(_) => {}
+            Err(err) if err.code == DuskErrorCode::NotFound => {}
+            Err(err) => {
+                warn!(
+                    world_info_id = %wi_id,
+                    error = %err,
+                    "failed to load bound world info during PNG export"
+                );
             }
         }
+    }
+    if active_bound_wi_count > 1 {
+        extra_warnings.push(format!(
+            "Character binds {active_bound_wi_count} World Info books; PNG character_book only embeds the first book."
+        ));
     }
 
     let mut result = export_character_to_png(
@@ -467,9 +520,12 @@ pub(crate) fn list_personas_in(state: &CoreState) -> Result<Vec<PersonaDto>, Dus
     let rows = runtime.storage.list_personas_index(false)?;
     let mut out = Vec::with_capacity(rows.len());
     for row in rows {
-        if let Ok(entity) = runtime.storage.load_persona(&row.id) {
-            if !entity.meta.deleted {
-                out.push(persona_to_dto(&entity));
+        match runtime.storage.load_persona(&row.id) {
+            Ok(entity) if !entity.meta.deleted => out.push(persona_to_dto(&entity)),
+            Ok(_) => {}
+            Err(err) if err.code == DuskErrorCode::NotFound => {}
+            Err(err) => {
+                warn!(persona_id = %row.id, error = %err, "skipping unreadable persona in vault");
             }
         }
     }
@@ -495,11 +551,16 @@ pub(crate) fn upsert_persona_in(
     }
 
     let runtime = state.runtime()?;
-    if let Some(ref blob_path) = dto.avatar_blob {
-        if !blob_path.trim().is_empty() {
-            let _ = runtime.storage.blob_exists(blob_path)?;
-        }
-    }
+    let avatar_blob = normalize_and_validate_blob_path(dto.avatar_blob)?;
+    let _default_guard = runtime.persona_default_lock.lock().map_err(|_| {
+        DuskError::new(
+            DuskErrorCode::InternalError,
+            "error.core.lock_poisoned",
+            "internal persona default mutex poisoned",
+            false,
+        )
+    })?;
+
     let trimmed_id = dto.id.trim();
     let existing = if trimmed_id.is_empty() {
         None
@@ -521,13 +582,22 @@ pub(crate) fn upsert_persona_in(
     if dto.is_default {
         for row in runtime.storage.list_personas_index(false)? {
             if row.id != target_id && row.is_default {
-                if let Ok(mut other) = runtime.storage.load_persona(&row.id) {
-                    if !other.meta.deleted && other.data.is_default {
+                match runtime.storage.load_persona(&row.id) {
+                    Ok(mut other) if !other.meta.deleted && other.data.is_default => {
                         let (hlc, now) = runtime.next_hlc_and_now()?;
                         other.data.is_default = false;
                         let hash = other.compute_content_hash()?;
                         other.meta.bump_revision(hlc, now, hash);
                         runtime.storage.save_persona(&other)?;
+                    }
+                    Ok(_) => {}
+                    Err(err) if err.code == DuskErrorCode::NotFound => {}
+                    Err(err) => {
+                        warn!(
+                            persona_id = %row.id,
+                            error = %err,
+                            "failed to clear previous default persona"
+                        );
                     }
                 }
             }
@@ -536,7 +606,7 @@ pub(crate) fn upsert_persona_in(
 
     let data = PersonaData {
         name: dto.name,
-        avatar_blob: dto.avatar_blob,
+        avatar_blob,
         description: dto.description,
         injection_position: dto.injection_position.into(),
         injection_depth: dto.injection_depth,
@@ -622,11 +692,6 @@ pub(crate) fn upsert_world_info_in(
     }
 
     let runtime = state.runtime()?;
-    if let Some(ref blob_path) = dto.avatar_blob {
-        if !blob_path.trim().is_empty() {
-            let _ = runtime.storage.blob_exists(blob_path)?;
-        }
-    }
     let trimmed_id = dto.id.trim();
     let existing = if trimmed_id.is_empty() {
         None
@@ -647,6 +712,17 @@ pub(crate) fn upsert_world_info_in(
         parse_extensions_json(&dto.extensions_json)?
     };
 
+    let prev_entry_exts: HashMap<&str, &Map<String, Value>> = existing
+        .as_ref()
+        .map(|e| {
+            e.data
+                .entries
+                .iter()
+                .map(|entry| (entry.uid.as_str(), &entry.extensions))
+                .collect()
+        })
+        .unwrap_or_default();
+
     let mut entries = Vec::with_capacity(dto.entries.len());
     for entry_dto in dto.entries {
         let uid = if entry_dto.uid.trim().is_empty() {
@@ -654,7 +730,14 @@ pub(crate) fn upsert_world_info_in(
         } else {
             entry_dto.uid
         };
-        let entry_ext = parse_extensions_json(&entry_dto.extensions_json)?;
+        let entry_ext = if entry_dto.extensions_json.trim().is_empty() {
+            prev_entry_exts
+                .get(uid.as_str())
+                .map(|m| (*m).clone())
+                .unwrap_or_default()
+        } else {
+            parse_extensions_json(&entry_dto.extensions_json)?
+        };
         entries.push(WorldInfoEntry {
             uid,
             comment: entry_dto.comment,
@@ -738,9 +821,12 @@ pub(crate) fn list_presets_in(state: &CoreState) -> Result<Vec<PresetDto>, DuskE
     let rows = runtime.storage.list_presets_index(false)?;
     let mut out = Vec::with_capacity(rows.len());
     for row in rows {
-        if let Ok(entity) = runtime.storage.load_preset(&row.id) {
-            if !entity.meta.deleted {
-                out.push(preset_to_dto(&entity)?);
+        match runtime.storage.load_preset(&row.id) {
+            Ok(entity) if !entity.meta.deleted => out.push(preset_to_dto(&entity)?),
+            Ok(_) => {}
+            Err(err) if err.code == DuskErrorCode::NotFound => {}
+            Err(err) => {
+                warn!(preset_id = %row.id, error = %err, "skipping unreadable preset in vault");
             }
         }
     }
@@ -767,13 +853,9 @@ pub(crate) fn upsert_preset_in(state: &CoreState, dto: PresetDto) -> Result<Pres
             false,
         ));
     }
+    validate_sampling_params(&dto.sampling)?;
 
     let runtime = state.runtime()?;
-    if let Some(ref blob_path) = dto.avatar_blob {
-        if !blob_path.trim().is_empty() {
-            let _ = runtime.storage.blob_exists(blob_path)?;
-        }
-    }
     let trimmed_id = dto.id.trim();
     let existing = if trimmed_id.is_empty() {
         None
@@ -870,6 +952,45 @@ pub(crate) fn rebuild_local_index_in(state: &CoreState) -> Result<RebuildStatsDt
 // ============================================================================
 // Helpers & Conversions
 // ============================================================================
+
+fn normalize_and_validate_blob_path(opt: Option<String>) -> Result<Option<String>, DuskError> {
+    match opt {
+        None => Ok(None),
+        Some(raw) => {
+            let trimmed = raw.trim();
+            if trimmed.is_empty() {
+                Ok(None)
+            } else {
+                validate_blob_rel_path(trimmed)?;
+                Ok(Some(trimmed.to_owned()))
+            }
+        }
+    }
+}
+
+fn validate_sampling_params(sampling: &SamplingParamsDto) -> Result<(), DuskError> {
+    let fields = [
+        ("temperature", sampling.temperature),
+        ("top_p", sampling.top_p),
+        ("min_p", sampling.min_p),
+        ("frequency_penalty", sampling.frequency_penalty),
+        ("presence_penalty", sampling.presence_penalty),
+        ("repetition_penalty", sampling.repetition_penalty),
+    ];
+    for (name, value) in fields {
+        if let Some(v) = value {
+            if !v.is_finite() {
+                return Err(DuskError::new(
+                    DuskErrorCode::InvalidInput,
+                    "error.entity.invalid_sampling_param",
+                    format!("sampling.{name} must be a finite number"),
+                    false,
+                ));
+            }
+        }
+    }
+    Ok(())
+}
 
 fn serialize_extensions_json(map: &Map<String, Value>) -> Result<String, DuskError> {
     if map.is_empty() {

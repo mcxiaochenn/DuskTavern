@@ -16,6 +16,7 @@ use crate::api::types::{CoreHeartbeat, CoreInitConfig, CoreStatus};
 use crate::domain::common::{DuskError, DuskErrorCode};
 use crate::domain::{rfc3339_ms, HlcClock, Timestamp};
 use crate::frb_generated::StreamSink;
+use crate::storage::vault::atomic_write_bytes;
 use crate::storage::StorageEngine;
 
 const DEVICE_FILE_NAME: &str = "device.json";
@@ -31,6 +32,7 @@ pub(crate) struct CoreRuntime {
     pub(crate) app_version: String,
     pub(crate) storage: StorageEngine,
     hlc: Mutex<HlcClock>,
+    pub(crate) persona_default_lock: Mutex<()>,
 }
 
 impl CoreRuntime {
@@ -181,42 +183,26 @@ fn ensure_writable_dir(dir_path: &Path, label: &str) -> Result<(), DuskError> {
 }
 
 fn parse_device_id_json(raw: &str) -> Result<String, DuskError> {
-    let key = "\"device_id\"";
-    let key_pos = raw.find(key).ok_or_else(|| {
+    let parsed: serde_json::Value = serde_json::from_str(raw).map_err(|err| {
         DuskError::new(
             DuskErrorCode::FormatCorrupted,
             "error.core.device_file_corrupted",
-            "local/device.json is missing device_id field",
+            format!("local/device.json is not valid JSON: {err}"),
             false,
         )
     })?;
-    let after_key = &raw[key_pos + key.len()..];
-    let colon_pos = after_key.find(':').ok_or_else(|| {
-        DuskError::new(
-            DuskErrorCode::FormatCorrupted,
-            "error.core.device_file_corrupted",
-            "local/device.json has invalid syntax after device_id",
-            false,
-        )
-    })?;
-    let after_colon = after_key[colon_pos + 1..].trim_start();
-    let rest = after_colon.strip_prefix('"').ok_or_else(|| {
-        DuskError::new(
-            DuskErrorCode::FormatCorrupted,
-            "error.core.device_file_corrupted",
-            "local/device.json device_id must be a JSON string",
-            false,
-        )
-    })?;
-    let end_quote = rest.find('"').ok_or_else(|| {
-        DuskError::new(
-            DuskErrorCode::FormatCorrupted,
-            "error.core.device_file_corrupted",
-            "local/device.json has unterminated device_id string",
-            false,
-        )
-    })?;
-    let candidate = rest[..end_quote].trim();
+    let candidate = parsed
+        .get("device_id")
+        .and_then(serde_json::Value::as_str)
+        .ok_or_else(|| {
+            DuskError::new(
+                DuskErrorCode::FormatCorrupted,
+                "error.core.device_file_corrupted",
+                "local/device.json is missing string device_id field",
+                false,
+            )
+        })?
+        .trim();
     Uuid::parse_str(candidate).map_err(|_| {
         DuskError::new(
             DuskErrorCode::FormatCorrupted,
@@ -226,41 +212,6 @@ fn parse_device_id_json(raw: &str) -> Result<String, DuskError> {
         )
     })?;
     Ok(candidate.to_string())
-}
-
-fn atomic_write_file(target: &Path, content: &[u8], label: &str) -> Result<(), DuskError> {
-    let tmp_name = format!(
-        "{}.tmp.{}",
-        target
-            .file_name()
-            .and_then(|n| n.to_str())
-            .unwrap_or("file"),
-        Uuid::new_v4()
-    );
-    let tmp_path = target.with_file_name(tmp_name);
-
-    let write_res = (|| {
-        let mut file = OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(&tmp_path)?;
-        file.write_all(content)?;
-        file.sync_all()?;
-        drop(file);
-        fs::rename(&tmp_path, target)
-    })();
-
-    if let Err(err) = write_res {
-        let _ = fs::remove_file(&tmp_path);
-        return Err(DuskError::new(
-            DuskErrorCode::IoFailure,
-            "error.core.persist_device_failed",
-            format!("failed to atomically write {label}: {err}"),
-            false,
-        ));
-    }
-
-    Ok(())
 }
 
 fn resolve_or_persist_device_id(local_dir: &Path, requested: &str) -> Result<String, DuskError> {
@@ -284,7 +235,7 @@ fn resolve_or_persist_device_id(local_dir: &Path, requested: &str) -> Result<Str
 
     let generated = Uuid::new_v4().to_string();
     let payload = format!("{{\n  \"schema_version\": 1,\n  \"device_id\": \"{generated}\"\n}}\n");
-    atomic_write_file(&device_file, payload.as_bytes(), DEVICE_FILE_NAME)?;
+    atomic_write_bytes(&device_file, payload.as_bytes(), DEVICE_FILE_NAME)?;
     Ok(generated)
 }
 
@@ -340,6 +291,7 @@ pub(crate) fn init_core_in(
         app_version: config.app_version.trim().to_string(),
         storage,
         hlc: Mutex::new(hlc),
+        persona_default_lock: Mutex::new(()),
     });
 
     info!(

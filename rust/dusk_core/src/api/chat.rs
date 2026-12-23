@@ -9,6 +9,7 @@ use std::collections::{HashMap, HashSet};
 use jiff::tz::Offset;
 use serde_json::Map;
 use tokio::sync::mpsc;
+use tracing::warn;
 
 use crate::api::lifecycle::{global_state, CoreRuntime, CoreState};
 use crate::api::types::{
@@ -60,21 +61,30 @@ pub async fn get_chat_tree(chat_id: String) -> Result<ChatTreeDto, DuskError> {
 
 /// Appends a new `user` message and streams an `assistant` reply from the configured LLM provider.
 ///
-/// Errors are emitted as [`ChatStreamEventDto`] (`kind == Error`) on `sink` in addition to
-/// returning `Err(DuskError)` so FRB v2.11.1 Dart `Stream` consumers never miss failures.
+/// All runtime errors (including cancellation, auth failures, and validation errors) are emitted
+/// as a single [`ChatStreamEventDto`] (`kind == Error`) on `sink`, and this FFI entrypoint always
+/// returns `Ok(())` so FRB v2.11.1's `unawaited(...)` Dart wrapper never throws unhandled
+/// root-zone exceptions.
 pub async fn stream_send_message(
     req: SendMessageRequestDto,
     sink: StreamSink<ChatStreamEventDto>,
 ) -> Result<(), DuskError> {
-    run_send_message_in(global_state(), req, |ev| sink.add(ev).is_ok()).await
+    let _ = run_send_message_in(global_state(), req, |ev| sink.add(ev).is_ok()).await;
+    Ok(())
 }
 
-/// Regenerates a new swipe candidate for an existing `assistant` message node and streams deltas.
+/// Regenerates a new swipe candidate for an existing `assistant` message node (or retries
+/// generation when `target_msg_id` is omitted and the active leaf is a trailing `user` message)
+/// and streams deltas over `sink`.
+///
+/// Errors are delivered exclusively via [`ChatStreamEventDto`] (`kind == Error`) on `sink` so
+/// FRB v2.11.1's `unawaited(...)` Dart wrapper never triggers unhandled root-zone exceptions.
 pub async fn stream_regenerate_swipe(
     req: RegenerateRequestDto,
     sink: StreamSink<ChatStreamEventDto>,
 ) -> Result<(), DuskError> {
-    run_regenerate_swipe_in(global_state(), req, |ev| sink.add(ev).is_ok()).await
+    let _ = run_regenerate_swipe_in(global_state(), req, |ev| sink.add(ev).is_ok()).await;
+    Ok(())
 }
 
 /// Edits the text content of a specific swipe on an existing non-deleted message node.
@@ -152,11 +162,14 @@ pub(crate) fn list_chats_in(
         if row.kind != ChatKind::Single {
             continue;
         }
-        let preview = runtime
-            .storage
-            .load_chat_meta(&row.id)
-            .map(|m| m.data.last_message_preview)
-            .unwrap_or_default();
+        let preview = match runtime.storage.load_chat_meta(&row.id) {
+            Ok(m) => m.data.last_message_preview,
+            Err(err) if err.code == DuskErrorCode::NotFound => String::new(),
+            Err(err) => {
+                warn!(chat_id = %row.id, error = %err, "failed to load chat preview from vault");
+                String::new()
+            }
+        };
         out.push(ChatSummaryDto {
             id: row.id,
             title: row.title,
@@ -401,14 +414,12 @@ pub(crate) fn edit_message_content_in(
         })?;
 
     let idx = usize::try_from(swipe_index).unwrap_or(usize::MAX);
+    let swipe_count = target.swipes.len();
     let swipe = target.swipes.get_mut(idx).ok_or_else(|| {
         DuskError::new(
             DuskErrorCode::InvalidInput,
             "error.chat.invalid_swipe_index",
-            format!(
-                "swipe_index {swipe_index} is out of bounds (available: {})",
-                target.swipes.len()
-            ),
+            format!("swipe_index {swipe_index} is out of bounds (available: {swipe_count})"),
             false,
         )
     })?;
@@ -461,18 +472,21 @@ pub(crate) fn delete_message_soft_in(
         return Ok(());
     }
 
+    // Resolve the active leaf BEFORE marking `msg_id` deleted so deleting the active leaf of
+    // a non-latest branch re-anchors to its own parent instead of jumping to an unrelated branch.
+    let prev_leaf = resolve_effective_leaf(&meta, &messages, view_state.as_ref());
+
     let (hlc, now) = runtime.next_hlc_and_now()?;
     messages[pos].mark_deleted(hlc, now)?;
     let deleted_msg = messages[pos].clone();
     runtime.storage.append_chat_message(chat_id, &deleted_msg)?;
 
-    // Re-anchor active_leaf_msg_id if the deleted node was the active leaf.
-    let current_leaf = resolve_effective_leaf(&meta, &messages, view_state.as_ref());
-    let next_leaf = if current_leaf.is_none() || current_leaf.as_deref() == Some(msg_id) {
+    // Re-anchor active_leaf_msg_id if the deleted node was the active leaf (or became invalid).
+    let next_leaf = if prev_leaf.is_none() || prev_leaf.as_deref() == Some(msg_id) {
         find_nearest_active_ancestor(&messages, deleted_msg.parent_id.as_deref())
             .or_else(|| find_latest_active_message_id(&messages))
     } else {
-        current_leaf
+        prev_leaf
     };
 
     runtime
@@ -632,23 +646,28 @@ fn prepare_prompt_context(
     let character = load_active_character(runtime, &meta.data.character_id)?;
 
     let persona: Option<PersonaData> = match meta.data.persona_id.as_deref() {
-        Some(pid) => runtime
-            .storage
-            .load_persona(pid)
-            .ok()
-            .filter(|p| !p.meta.deleted)
-            .map(|p| p.data),
+        Some(pid) => match runtime.storage.load_persona(pid) {
+            Ok(p) if !p.meta.deleted => Some(p.data),
+            Ok(_) => None,
+            Err(err) if err.code == DuskErrorCode::NotFound => None,
+            Err(err) => {
+                warn!(persona_id = %pid, error = %err, "ignoring unreadable persona during prompt assembly");
+                None
+            }
+        },
         None => find_default_persona(runtime)?.map(|p| p.data),
     };
 
     let preset: PresetData = match meta.data.preset_id.as_deref() {
-        Some(prid) => runtime
-            .storage
-            .load_preset(prid)
-            .ok()
-            .filter(|p| !p.meta.deleted)
-            .map(|p| p.data)
-            .unwrap_or_default(),
+        Some(prid) => match runtime.storage.load_preset(prid) {
+            Ok(p) if !p.meta.deleted => p.data,
+            Ok(_) => PresetData::default(),
+            Err(err) if err.code == DuskErrorCode::NotFound => PresetData::default(),
+            Err(err) => {
+                warn!(preset_id = %prid, error = %err, "falling back to default preset due to load error");
+                PresetData::default()
+            }
+        },
         None => PresetData::default(),
     };
 
@@ -662,9 +681,12 @@ fn prepare_prompt_context(
         .chain(meta.data.extra_world_info_ids.iter())
     {
         if seen_wi.insert(wi_id.clone()) {
-            if let Ok(book) = runtime.storage.load_world_info(wi_id) {
-                if !book.meta.deleted {
-                    world_infos.push(book.data);
+            match runtime.storage.load_world_info(wi_id) {
+                Ok(book) if !book.meta.deleted => world_infos.push(book.data),
+                Ok(_) => {}
+                Err(err) if err.code == DuskErrorCode::NotFound => {}
+                Err(err) => {
+                    warn!(world_info_id = %wi_id, error = %err, "skipping unreadable world info during prompt assembly");
                 }
             }
         }
@@ -790,15 +812,36 @@ where
         None => resolve_effective_leaf(&meta, &messages, view_state.as_ref()),
     };
 
-    // Verify character exists before mutating messages.jsonl.
+    // Verify character and preset budget BEFORE mutating `messages.jsonl` so invalid
+    // configuration never orphans a user message.
     let _character_check = load_active_character(&runtime, &meta.data.character_id)?;
+    if let Some(prid) = meta.data.preset_id.as_deref() {
+        if let Ok(preset_entity) = runtime.storage.load_preset(prid) {
+            if !preset_entity.meta.deleted
+                && (preset_entity.data.max_context_tokens == 0
+                    || preset_entity.data.max_response_tokens
+                        >= preset_entity.data.max_context_tokens)
+            {
+                return Err(DuskError::new(
+                    DuskErrorCode::InvalidInput,
+                    "error.engine.invalid_context_budget",
+                    "preset max_response_tokens must be strictly less than max_context_tokens",
+                    false,
+                ));
+            }
+        }
+    }
 
     let persona = match meta.data.persona_id.as_deref() {
-        Some(pid) => runtime
-            .storage
-            .load_persona(pid)
-            .ok()
-            .filter(|p| !p.meta.deleted),
+        Some(pid) => match runtime.storage.load_persona(pid) {
+            Ok(p) if !p.meta.deleted => Some(p),
+            Ok(_) => None,
+            Err(err) if err.code == DuskErrorCode::NotFound => None,
+            Err(err) => {
+                warn!(persona_id = %pid, error = %err, "ignoring unreadable persona when sending user message");
+                None
+            }
+        },
         None => find_default_persona(&runtime)?,
     };
 
@@ -901,6 +944,7 @@ where
     let mut content_buf = String::new();
     let mut reasoning_buf = String::new();
     let mut completion_tokens: Option<u32> = None;
+    let mut sink_disconnected = false;
 
     while let Some(chunk) = chunk_rx.recv().await {
         let keep_going = match chunk {
@@ -941,6 +985,7 @@ where
             LlmStreamChunk::Done => true,
         };
         if !keep_going {
+            sink_disconnected = true;
             cancel_token.cancel();
             break;
         }
@@ -955,11 +1000,18 @@ where
         )
     })?;
 
-    match llm_res {
+    // If the downstream sink disconnected before draining the channel, treat the stream as
+    // cancelled even if the upstream task finished before observing cancellation.
+    let final_res = if sink_disconnected && llm_res.is_ok() {
+        Err(crate::llm::cancelled_error())
+    } else {
+        llm_res
+    };
+
+    match final_res {
         Ok(()) => {
             persist_new_assistant_message(
                 &runtime,
-                &mut meta,
                 &req.chat_id,
                 &assistant_msg_id,
                 &user_msg_id,
@@ -985,7 +1037,6 @@ where
             {
                 let _ = persist_new_assistant_message(
                     &runtime,
-                    &mut meta,
                     &req.chat_id,
                     &assistant_msg_id,
                     &user_msg_id,
@@ -1050,16 +1101,17 @@ where
     validate_stream_inputs(&req.base_url, &req.model_id, utc_offset)?;
 
     let runtime = state.runtime()?;
-    let mut meta = load_active_chat_meta(&runtime, &req.chat_id)?;
+    let meta = load_active_chat_meta(&runtime, &req.chat_id)?;
     let messages = runtime.storage.load_chat_messages(&req.chat_id)?;
     let view_state = runtime.storage.get_chat_view_state(&req.chat_id)?;
 
-    let target_id = match req
+    let explicit_target = req
         .target_msg_id
         .as_deref()
         .map(str::trim)
-        .filter(|s| !s.is_empty())
-    {
+        .filter(|s| !s.is_empty());
+
+    let target_id = match explicit_target {
         Some(explicit) => explicit.to_owned(),
         None => resolve_effective_leaf(&meta, &messages, view_state.as_ref()).ok_or_else(|| {
             DuskError::new(
@@ -1084,34 +1136,54 @@ where
             )
         })?;
 
-    if target_msg.role != MessageRole::Assistant {
-        return Err(DuskError::new(
-            DuskErrorCode::InvalidInput,
-            "error.chat.regenerate_requires_assistant",
-            "only assistant messages can be regenerated as new swipes",
-            false,
-        ));
-    }
+    // When `target_msg_id` is omitted and the active leaf is a `user` turn (e.g., retrying
+    // after a previous LLM 429/401/network failure), generate a fresh `assistant` child reply.
+    // Explicitly targeting a non-assistant message remains an error.
+    let retry_from_user_leaf = match target_msg.role {
+        MessageRole::Assistant => false,
+        MessageRole::User if explicit_target.is_none() => true,
+        _ => {
+            return Err(DuskError::new(
+                DuskErrorCode::InvalidInput,
+                "error.chat.regenerate_requires_assistant",
+                "only assistant messages can be regenerated as new swipes",
+                false,
+            ));
+        }
+    };
 
-    // Assemble prompt strictly up to the target message's parent (excluding the target itself).
+    let prompt_leaf_id = if retry_from_user_leaf {
+        Some(target_msg.id.as_str())
+    } else {
+        target_msg.parent_id.as_deref()
+    };
+
     let prepared = prepare_prompt_context(
         &runtime,
         &meta,
         &messages,
         view_state.as_ref(),
-        target_msg.parent_id.as_deref(),
+        prompt_leaf_id,
         utc_offset,
     )?;
 
     let (job_id, cancel_token, _job_guard) = state.register_job()?;
-    let predicted_swipe_index = u32::try_from(target_msg.swipes.len()).unwrap_or(u32::MAX);
+    let (assistant_msg_id, user_parent_id, predicted_swipe_index) = if retry_from_user_leaf {
+        (new_uuid_v7(), Some(target_msg.id.clone()), 0u32)
+    } else {
+        (
+            target_msg.id.clone(),
+            target_msg.parent_id.clone(),
+            u32::try_from(target_msg.swipes.len()).unwrap_or(u32::MAX),
+        )
+    };
     let trimmed_model = req.model_id.trim().to_owned();
 
     let started = ChatStreamEventDto::started(
         job_id.clone(),
         req.chat_id.clone(),
-        target_msg.parent_id.clone(),
-        target_msg.id.clone(),
+        user_parent_id.clone(),
+        assistant_msg_id.clone(),
         predicted_swipe_index,
         prepared.output.estimated_prompt_tokens,
         prepared.output.activated_world_info_uids,
@@ -1140,6 +1212,7 @@ where
     let mut content_buf = String::new();
     let mut reasoning_buf = String::new();
     let mut completion_tokens: Option<u32> = None;
+    let mut sink_disconnected = false;
 
     while let Some(chunk) = chunk_rx.recv().await {
         let keep_going = match chunk {
@@ -1148,7 +1221,7 @@ where
                 emit(ChatStreamEventDto::reasoning_delta(
                     job_id.clone(),
                     req.chat_id.clone(),
-                    target_msg.id.clone(),
+                    assistant_msg_id.clone(),
                     predicted_swipe_index,
                     r,
                 ))
@@ -1158,7 +1231,7 @@ where
                 emit(ChatStreamEventDto::content_delta(
                     job_id.clone(),
                     req.chat_id.clone(),
-                    target_msg.id.clone(),
+                    assistant_msg_id.clone(),
                     predicted_swipe_index,
                     c,
                 ))
@@ -1171,7 +1244,7 @@ where
                 emit(ChatStreamEventDto::usage(
                     job_id.clone(),
                     req.chat_id.clone(),
-                    target_msg.id.clone(),
+                    assistant_msg_id.clone(),
                     predicted_swipe_index,
                     prompt_tokens,
                     out_tokens,
@@ -1180,6 +1253,7 @@ where
             LlmStreamChunk::Done => true,
         };
         if !keep_going {
+            sink_disconnected = true;
             cancel_token.cancel();
             break;
         }
@@ -1194,24 +1268,44 @@ where
         )
     })?;
 
-    match llm_res {
+    let final_res = if sink_disconnected && llm_res.is_ok() {
+        Err(crate::llm::cancelled_error())
+    } else {
+        llm_res
+    };
+
+    match final_res {
         Ok(()) => {
-            let new_swipe_idx = append_regenerated_swipe(
-                &runtime,
-                &mut meta,
-                &req.chat_id,
-                &target_msg.id,
-                content_buf,
-                reasoning_buf,
-                trimmed_model,
-                completion_tokens,
-            )?;
+            let final_swipe_idx = if retry_from_user_leaf {
+                persist_new_assistant_message(
+                    &runtime,
+                    &req.chat_id,
+                    &assistant_msg_id,
+                    &target_msg.id,
+                    &prepared.character,
+                    content_buf,
+                    reasoning_buf,
+                    trimmed_model,
+                    completion_tokens,
+                )?;
+                0
+            } else {
+                append_regenerated_swipe(
+                    &runtime,
+                    &req.chat_id,
+                    &assistant_msg_id,
+                    content_buf,
+                    reasoning_buf,
+                    trimmed_model,
+                    completion_tokens,
+                )?
+            };
             let _ = emit(ChatStreamEventDto::done(
                 job_id,
                 req.chat_id,
-                target_msg.parent_id,
-                target_msg.id,
-                new_swipe_idx,
+                user_parent_id,
+                assistant_msg_id,
+                final_swipe_idx,
             ));
             Ok(())
         }
@@ -1219,22 +1313,35 @@ where
             if err.code == DuskErrorCode::Cancelled
                 && (!content_buf.is_empty() || !reasoning_buf.is_empty())
             {
-                let _ = append_regenerated_swipe(
-                    &runtime,
-                    &mut meta,
-                    &req.chat_id,
-                    &target_msg.id,
-                    content_buf,
-                    reasoning_buf,
-                    trimmed_model,
-                    completion_tokens,
-                );
+                if retry_from_user_leaf {
+                    let _ = persist_new_assistant_message(
+                        &runtime,
+                        &req.chat_id,
+                        &assistant_msg_id,
+                        &target_msg.id,
+                        &prepared.character,
+                        content_buf,
+                        reasoning_buf,
+                        trimmed_model,
+                        completion_tokens,
+                    );
+                } else {
+                    let _ = append_regenerated_swipe(
+                        &runtime,
+                        &req.chat_id,
+                        &assistant_msg_id,
+                        content_buf,
+                        reasoning_buf,
+                        trimmed_model,
+                        completion_tokens,
+                    );
+                }
             }
             *error_emitted = true;
             let _ = emit(ChatStreamEventDto::error(
                 job_id,
                 req.chat_id,
-                Some(target_msg.id),
+                Some(assistant_msg_id),
                 err.clone(),
             ));
             Err(err)
@@ -1245,7 +1352,6 @@ where
 #[allow(clippy::too_many_arguments)]
 fn persist_new_assistant_message(
     runtime: &CoreRuntime,
-    meta: &mut ChatMeta,
     chat_id: &str,
     assistant_msg_id: &str,
     user_msg_id: &str,
@@ -1255,6 +1361,10 @@ fn persist_new_assistant_message(
     model_id: String,
     completion_tokens: Option<u32>,
 ) -> Result<(), DuskError> {
+    // Re-load authoritative `meta.json` fresh from `vault/` so concurrent `update_author_note`
+    // or `delete_chat` mutations during the async stream are never overwritten or resurrected.
+    let mut latest_meta = load_active_chat_meta(runtime, chat_id)?;
+
     let (hlc, now) = runtime.next_hlc_and_now()?;
     let preview = preview_snippet(&content);
     let mut msg = ChatMessage {
@@ -1294,15 +1404,20 @@ fn persist_new_assistant_message(
         .storage
         .set_active_leaf(chat_id, Some(assistant_msg_id.to_owned()))?;
 
-    meta.data.message_count = meta.data.message_count.saturating_add(1);
-    meta.data.last_message_preview = preview;
-    runtime.storage.save_chat_meta(meta)
+    let active_count = runtime
+        .storage
+        .load_chat_messages(chat_id)
+        .map(|msgs| u64::try_from(msgs.iter().filter(|m| !m.deleted).count()).unwrap_or(0))
+        .unwrap_or_else(|_| latest_meta.data.message_count.saturating_add(1));
+
+    latest_meta.data.message_count = active_count;
+    latest_meta.data.last_message_preview = preview;
+    runtime.storage.save_chat_meta(&latest_meta)
 }
 
 #[allow(clippy::too_many_arguments)]
 fn append_regenerated_swipe(
     runtime: &CoreRuntime,
-    meta: &mut ChatMeta,
     chat_id: &str,
     target_msg_id: &str,
     content: String,
@@ -1310,7 +1425,12 @@ fn append_regenerated_swipe(
     model_id: String,
     completion_tokens: Option<u32>,
 ) -> Result<u32, DuskError> {
+    // Re-load authoritative `meta.json` fresh from `vault/` to prevent stale overwrites.
+    let mut latest_meta = load_active_chat_meta(runtime, chat_id)?;
+
     let latest_messages = runtime.storage.load_chat_messages(chat_id)?;
+    let active_count =
+        u64::try_from(latest_messages.iter().filter(|m| !m.deleted).count()).unwrap_or(0);
     let mut latest_target = latest_messages
         .into_iter()
         .find(|m| m.id == target_msg_id && !m.deleted)
@@ -1354,8 +1474,9 @@ fn append_regenerated_swipe(
         .storage
         .set_active_leaf(chat_id, Some(target_msg_id.to_owned()))?;
 
-    meta.data.last_message_preview = preview;
-    runtime.storage.save_chat_meta(meta)?;
+    latest_meta.data.message_count = active_count;
+    latest_meta.data.last_message_preview = preview;
+    runtime.storage.save_chat_meta(&latest_meta)?;
     Ok(new_swipe_idx)
 }
 

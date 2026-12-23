@@ -12,15 +12,16 @@ use std::time::Duration;
 
 use dusk_core::api::chat::{stream_regenerate_swipe_to_channel, stream_send_message_to_channel};
 use dusk_core::api::{
-    cancel_job, create_chat, delete_character, delete_message_soft, edit_message_content,
-    export_character_png, get_blob_bytes, get_character, get_chat_tree, get_core_status,
-    get_world_info, import_character_bytes, init_core, list_characters, list_chats, list_personas,
-    list_presets, list_world_infos, rebuild_local_index, set_active_branch, set_active_swipe,
-    update_author_note, upsert_character, upsert_persona, upsert_preset, upsert_world_info,
-    AuthorNoteDto, ChatStreamEventDto, ChatStreamEventKindDto, CoreInitConfig, LlmProviderKindDto,
-    MessageRoleDto, PersonaDto, PersonaInjectionPositionDto, PresetDto, PromptBlockKindDto,
-    PromptOrderItemDto, RegenerateRequestDto, SamplingParamsDto, SelectiveLogicDto,
-    SendMessageRequestDto, WorldInfoDto, WorldInfoEntryDto, WorldInfoPositionDto,
+    cancel_job, create_chat, delete_character, delete_chat, delete_message_soft, delete_persona,
+    delete_preset, delete_world_info, edit_message_content, export_character_png, get_blob_bytes,
+    get_character, get_chat_tree, get_core_status, get_world_info, import_character_bytes,
+    init_core, list_characters, list_chats, list_personas, list_presets, list_world_infos,
+    rebuild_local_index, set_active_branch, set_active_swipe, update_author_note, upsert_character,
+    upsert_persona, upsert_preset, upsert_world_info, AuthorNoteDto, CharacterAssetDto,
+    ChatStreamEventDto, ChatStreamEventKindDto, CoreInitConfig, LlmProviderKindDto, MessageRoleDto,
+    PersonaDto, PersonaInjectionPositionDto, PresetDto, PromptBlockKindDto, PromptOrderItemDto,
+    RegenerateRequestDto, SamplingParamsDto, SelectiveLogicDto, SendMessageRequestDto,
+    WorldInfoEntryDto, WorldInfoPositionDto,
 };
 use dusk_core::domain::{CharacterData, DuskErrorCode, WorldInfoData, WorldInfoEntry};
 use dusk_core::formats::{export_character_to_png, PngExportOptions};
@@ -632,6 +633,8 @@ async fn full_v01_ffi_business_flow_end_to_end() {
     }
     let branch_b_leaf = branch_b_leaf.expect("branch B leaf id");
 
+    // Verify deleting the active leaf of a NON-LATEST branch (Branch A, older HLC than Branch B)
+    // re-anchors strictly to Branch A's parent (`user_a_id`) rather than jumping to Branch B!
     set_active_branch(chat_id.clone(), assistant_msg_id.clone())
         .await
         .expect("switch to branch A");
@@ -640,29 +643,65 @@ async fn full_v01_ffi_business_flow_end_to_end() {
         tree_a.active_leaf_msg_id.as_deref(),
         Some(assistant_msg_id.as_str())
     );
+    let user_a_id = tree_a
+        .messages
+        .iter()
+        .find(|m| m.id == assistant_msg_id)
+        .and_then(|m| m.parent_id.clone())
+        .expect("branch A parent user message");
 
+    delete_message_soft(chat_id.clone(), assistant_msg_id.clone())
+        .await
+        .expect("soft-delete branch A leaf");
+    let tree_after_del_a = get_chat_tree(chat_id.clone())
+        .await
+        .expect("tree after delete A");
+    assert!(
+        !tree_after_del_a
+            .messages
+            .iter()
+            .any(|m| m.id == assistant_msg_id),
+        "soft-deleted leaf must be hidden from active tree"
+    );
+    assert_eq!(
+        tree_after_del_a.active_leaf_msg_id.as_deref(),
+        Some(user_a_id.as_str()),
+        "deleting non-latest branch leaf must re-anchor to its own parent, not jump to Branch B"
+    );
+
+    // Explicitly targeting a User message for regeneration must be rejected;
+    // out-of-bounds swipe index must be rejected as well.
+    let (ev_tx_bad_regen, _ev_rx_bad_regen) = mpsc::unbounded_channel();
+    let bad_regen_err = stream_regenerate_swipe_to_channel(
+        RegenerateRequestDto {
+            chat_id: chat_id.clone(),
+            target_msg_id: Some(user_a_id.clone()),
+            provider: LlmProviderKindDto::OpenAiCompatible,
+            base_url: format!("http://{addr3}"),
+            api_key: TEST_API_KEY.to_owned(),
+            model_id: "dusk-v1".to_owned(),
+            utc_offset_seconds: None,
+        },
+        ev_tx_bad_regen,
+    )
+    .await
+    .unwrap_err();
+    assert_eq!(bad_regen_err.code, DuskErrorCode::InvalidInput);
+    assert_eq!(
+        set_active_swipe(chat_id.clone(), greeting_id.clone(), 99)
+            .await
+            .unwrap_err()
+            .code,
+        DuskErrorCode::InvalidInput
+    );
+
+    // Switch back to Branch B for remaining streaming tests.
     set_active_branch(chat_id.clone(), branch_b_leaf.clone())
         .await
         .expect("switch to branch B");
-    delete_message_soft(chat_id.clone(), branch_b_leaf.clone())
-        .await
-        .expect("soft-delete branch B leaf");
-    let tree_after_del = get_chat_tree(chat_id.clone())
-        .await
-        .expect("tree after delete");
-    assert!(
-        !tree_after_del
-            .messages
-            .iter()
-            .any(|m| m.id == branch_b_leaf),
-        "soft-deleted leaf must be hidden from active tree"
-    );
-    assert!(
-        tree_after_del.active_leaf_msg_id.is_some(),
-        "active_leaf_msg_id must re-anchor to parent after deleting active leaf"
-    );
 
-    // 9. Mid-stream cooperative cancellation via `cancel_job(job_id)` + single Error event.
+    // 9. Mid-stream cooperative cancellation via `cancel_job(job_id)` + single Error event
+    //    + verify partial output is persisted on disk.
     let listener4 = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr4 = listener4.local_addr().unwrap();
     let server4 = tokio::spawn(async move {
@@ -705,6 +744,10 @@ async fn full_v01_ffi_business_flow_end_to_end() {
         .unwrap();
     assert_eq!(started_ev.kind, ChatStreamEventKindDto::Started);
     let active_job_id = started_ev.job_id.clone();
+    let partial_assistant_id = started_ev
+        .assistant_msg_id
+        .clone()
+        .expect("partial assistant id");
 
     let delta_ev = tokio::time::timeout(Duration::from_secs(2), ev_rx4.recv())
         .await
@@ -736,7 +779,96 @@ async fn full_v01_ffi_business_flow_end_to_end() {
     );
     assert_eq!(get_core_status().await.expect("status").active_jobs, 0);
 
-    // 10. Upstream HTTP 401 emits single AuthFailed error with redacted API key.
+    let tree_after_cancel = get_chat_tree(chat_id.clone())
+        .await
+        .expect("tree after cancel");
+    let partial_msg = tree_after_cancel
+        .messages
+        .iter()
+        .find(|m| m.id == partial_assistant_id)
+        .expect("partial reply must be persisted after cancellation");
+    assert_eq!(partial_msg.swipes[0].content, "Partial reply before stop");
+
+    // 10. Concurrent `update_author_note` during an in-flight stream must NOT be overwritten
+    //     by a stale pre-stream ChatMeta snapshot when the stream finishes.
+    let listener_conc = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr_conc = listener_conc.local_addr().unwrap();
+    let (release_tx, release_rx) = oneshot::channel::<()>();
+    let server_conc = tokio::spawn(async move {
+        let (mut socket, _) = listener_conc.accept().await.unwrap();
+        let _ = read_http_request(&mut socket).await;
+        let part1 = concat!(
+            "HTTP/1.1 200 OK\r\n",
+            "Content-Type: text/event-stream\r\n",
+            "Connection: close\r\n",
+            "\r\n",
+            "data: {\"choices\":[{\"delta\":{\"content\":\"Mid-stream \"}}]}\n\n"
+        );
+        socket.write_all(part1.as_bytes()).await.unwrap();
+        socket.flush().await.unwrap();
+        let _ = release_rx.await;
+        let part2 = concat!(
+            "data: {\"choices\":[{\"delta\":{\"content\":\"finished.\"}}]}\n\n",
+            "data: [DONE]\n\n"
+        );
+        socket.write_all(part2.as_bytes()).await.unwrap();
+    });
+
+    let (ev_tx_conc, mut ev_rx_conc) = mpsc::unbounded_channel();
+    let conc_chat_id = chat_id.clone();
+    let conc_handle = tokio::spawn(async move {
+        stream_send_message_to_channel(
+            SendMessageRequestDto {
+                chat_id: conc_chat_id,
+                user_content: "Hold the stream open.".to_owned(),
+                parent_msg_id: None,
+                provider: LlmProviderKindDto::OpenAiCompatible,
+                base_url: format!("http://{addr_conc}"),
+                api_key: TEST_API_KEY.to_owned(),
+                model_id: "dusk-v1".to_owned(),
+                utc_offset_seconds: None,
+            },
+            ev_tx_conc,
+        )
+        .await
+    });
+
+    // Wait until first delta arrives, then mutate Author's Note concurrently while stream is open.
+    let _ = tokio::time::timeout(Duration::from_secs(2), ev_rx_conc.recv())
+        .await
+        .unwrap();
+    let _ = tokio::time::timeout(Duration::from_secs(2), ev_rx_conc.recv())
+        .await
+        .unwrap();
+    update_author_note(
+        chat_id.clone(),
+        AuthorNoteDto {
+            content: "Concurrent author note update preserved!".to_owned(),
+            depth: 2,
+            role: MessageRoleDto::System,
+            enabled: true,
+        },
+    )
+    .await
+    .expect("concurrent update_author_note");
+    let _ = release_tx.send(());
+
+    conc_handle
+        .await
+        .unwrap()
+        .expect("concurrent stream completes cleanly");
+    server_conc.await.unwrap();
+
+    let tree_after_conc = get_chat_tree(chat_id.clone())
+        .await
+        .expect("tree after concurrent update");
+    assert_eq!(
+        tree_after_conc.meta.author_note.content,
+        "Concurrent author note update preserved!"
+    );
+
+    // 11. Upstream HTTP 401 emits single AuthFailed error with redacted API key, and calling
+    //     `stream_regenerate_swipe(target_msg_id: None)` retries cleanly from the trailing User turn.
     let listener5 = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr5 = listener5.local_addr().unwrap();
     let server5 = tokio::spawn(async move {
@@ -755,7 +887,7 @@ async fn full_v01_ffi_business_flow_end_to_end() {
     let err5 = stream_send_message_to_channel(
         SendMessageRequestDto {
             chat_id: chat_id.clone(),
-            user_content: "Test auth error".to_owned(),
+            user_content: "Test auth error and retry".to_owned(),
             parent_msg_id: None,
             provider: LlmProviderKindDto::OpenAiCompatible,
             base_url: format!("http://{addr5}"),
@@ -785,7 +917,116 @@ async fn full_v01_ffi_business_flow_end_to_end() {
         .detail
         .contains(TEST_API_KEY));
 
-    // 11. Security invariant: API key must NEVER appear anywhere on disk in `vault/` or `local/`.
+    // Retry from the trailing User turn via `stream_regenerate_swipe(target_msg_id: None)`.
+    let listener_retry = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr_retry = listener_retry.local_addr().unwrap();
+    let server_retry = tokio::spawn(async move {
+        let (mut socket, _) = listener_retry.accept().await.unwrap();
+        let _ = read_http_request(&mut socket).await;
+        let resp = concat!(
+            "HTTP/1.1 200 OK\r\n",
+            "Content-Type: text/event-stream\r\n",
+            "Connection: close\r\n",
+            "\r\n",
+            "data: {\"choices\":[{\"delta\":{\"content\":\"Recovered after retry!\"}}]}\n\n",
+            "data: [DONE]\n\n"
+        );
+        socket.write_all(resp.as_bytes()).await.unwrap();
+    });
+
+    let (ev_tx_retry, mut ev_rx_retry) = mpsc::unbounded_channel();
+    stream_regenerate_swipe_to_channel(
+        RegenerateRequestDto {
+            chat_id: chat_id.clone(),
+            target_msg_id: None,
+            provider: LlmProviderKindDto::OpenAiCompatible,
+            base_url: format!("http://{addr_retry}"),
+            api_key: TEST_API_KEY.to_owned(),
+            model_id: "dusk-v1".to_owned(),
+            utc_offset_seconds: None,
+        },
+        ev_tx_retry,
+    )
+    .await
+    .expect("retry from trailing user turn succeeds");
+    server_retry.await.unwrap();
+
+    let mut retried_id = None;
+    while let Ok(ev) = ev_rx_retry.try_recv() {
+        if ev.kind == ChatStreamEventKindDto::Done {
+            retried_id = ev.assistant_msg_id;
+        }
+    }
+    let tree_after_retry = get_chat_tree(chat_id.clone())
+        .await
+        .expect("tree after retry");
+    assert_eq!(tree_after_retry.active_leaf_msg_id, retried_id);
+
+    // 12. Validation & WorldInfo entry extension preservation & soft-delete CRUD checks.
+    let mut wi_preserve = get_world_info(wi_id.clone()).await.expect("get wi");
+    wi_preserve.entries[0].extensions_json = r#"{"custom_wi_flag":42}"#.to_owned();
+    let wi_saved = upsert_world_info(wi_preserve).await.expect("save wi ext");
+    assert!(wi_saved.entries[0]
+        .extensions_json
+        .contains("custom_wi_flag"));
+
+    let mut wi_empty_ext_form = wi_saved;
+    wi_empty_ext_form.entries[0].extensions_json = String::new();
+    let wi_reloaded = upsert_world_info(wi_empty_ext_form)
+        .await
+        .expect("preserve entry ext on empty form");
+    assert!(
+        wi_reloaded.entries[0]
+            .extensions_json
+            .contains("custom_wi_flag"),
+        "empty entry extensions_json must preserve existing community extensions"
+    );
+
+    // Reject invalid asset blob path traversal & non-finite sampling parameter.
+    let mut bad_char = get_character(char_id.clone()).await.expect("get char");
+    bad_char.assets.push(CharacterAssetDto {
+        asset_type: "icon".to_owned(),
+        name: "evil".to_owned(),
+        blob_path: "../secret.png".to_owned(),
+        ext: "png".to_owned(),
+    });
+    assert_eq!(
+        upsert_character(bad_char).await.unwrap_err().code,
+        DuskErrorCode::InvalidInput
+    );
+
+    let mut bad_preset = preset.clone();
+    bad_preset.sampling.temperature = Some(f64::NAN);
+    assert_eq!(
+        upsert_preset(bad_preset).await.unwrap_err().code,
+        DuskErrorCode::InvalidInput
+    );
+
+    // Verify soft-delete APIs for persona, world info, preset, and a temporary chat.
+    let temp_chat = create_chat(char_id.clone(), None, None)
+        .await
+        .expect("create temp chat");
+    delete_chat(temp_chat.id.clone())
+        .await
+        .expect("delete_chat");
+    assert_eq!(
+        get_chat_tree(temp_chat.id).await.unwrap_err().code,
+        DuskErrorCode::NotFound
+    );
+    delete_persona(p1.id.clone())
+        .await
+        .expect("delete_persona");
+    assert_eq!(list_personas().await.expect("list_personas").len(), 1);
+    delete_world_info(wi_id.clone())
+        .await
+        .expect("delete_world_info");
+    assert_eq!(list_world_infos().await.expect("list_world_infos").len(), 0);
+    delete_preset(preset.id.clone())
+        .await
+        .expect("delete_preset");
+    assert_eq!(list_presets().await.expect("list_presets").len(), 0);
+
+    // 13. Security invariant: API key must NEVER appear anywhere on disk in `vault/` or `local/`.
     assert!(
         !dir_contains_secret(&vault_dir, TEST_API_KEY),
         "API key must never be persisted in vault/"
@@ -795,13 +1036,13 @@ async fn full_v01_ffi_business_flow_end_to_end() {
         "API key must never be persisted in local/"
     );
 
-    // 12. Rebuild local index and verify chats & entities survive losslessly.
+    // 14. Rebuild local index and verify chats & entities survive losslessly.
     let rebuild_stats = rebuild_local_index().await.expect("rebuild_local_index");
     assert_eq!(rebuild_stats.characters, 2); // 1 active + 1 soft-deleted tombstone
     assert_eq!(rebuild_stats.personas, 2);
     assert_eq!(rebuild_stats.world_infos, 1);
     assert_eq!(rebuild_stats.presets, 1);
-    assert_eq!(rebuild_stats.chats, 1);
+    assert_eq!(rebuild_stats.chats, 2); // 1 active + 1 soft-deleted tombstone
     assert!(rebuild_stats.messages_indexed >= 4);
 
     let chats = list_chats(Some(char_id)).await.expect("list_chats");

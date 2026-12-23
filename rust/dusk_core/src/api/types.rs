@@ -588,9 +588,9 @@ pub struct ChatTreeDto {
 /// Request payload for `stream_send_message`.
 ///
 /// `api_key` is injected transiently from platform secure storage and immediately wrapped
-/// in `SecretApiKey` (`ZeroizeOnDrop`) inside Rust; it is redacted in `Debug` and never
-/// written to `vault/`, `local/`, or logs.
-#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+/// in `SecretApiKey` (`ZeroizeOnDrop`) inside Rust; it is redacted in `Debug`, never
+/// serialized via Serde, and never written to `vault/`, `local/`, or logs.
+#[derive(Clone, PartialEq, Eq)]
 pub struct SendMessageRequestDto {
     pub chat_id: String,
     pub user_content: String,
@@ -618,7 +618,7 @@ impl fmt::Debug for SendMessageRequestDto {
 }
 
 /// Request payload for `stream_regenerate_swipe`.
-#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct RegenerateRequestDto {
     pub chat_id: String,
     pub target_msg_id: Option<String>,
