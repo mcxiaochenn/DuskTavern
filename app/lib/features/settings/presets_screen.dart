@@ -419,9 +419,7 @@ class _PresetCard extends StatelessWidget {
                 key: Key('preset_set_default_${preset.id}'),
                 label: isDefault ? '取消默认' : '设为新对话默认',
                 icon:
-                    isDefault
-                        ? Icons.star_rounded
-                        : Icons.star_outline_rounded,
+                    isDefault ? Icons.star_rounded : Icons.star_outline_rounded,
                 variant:
                     isDefault
                         ? DuskPillButtonVariant.subtle
@@ -451,10 +449,7 @@ class _PresetEditorResult {
 }
 
 class _PresetEditorDialog extends StatefulWidget {
-  const _PresetEditorDialog({
-    this.initial,
-    required this.initialSetAsDefault,
-  });
+  const _PresetEditorDialog({this.initial, required this.initialSetAsDefault});
 
   final PresetDto? initial;
   final bool initialSetAsDefault;
@@ -706,9 +701,7 @@ class _PresetEditorDialogState extends State<_PresetEditorDialog> {
                     key: const Key('preset_max_response_input'),
                     controller: _maxResponseController,
                     keyboardType: TextInputType.number,
-                    decoration: const InputDecoration(
-                      labelText: '最大回复 Tokens',
-                    ),
+                    decoration: const InputDecoration(labelText: '最大回复 Tokens'),
                   ),
                 ),
               ],

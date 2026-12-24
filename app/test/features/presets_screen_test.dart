@@ -354,7 +354,10 @@ void main() {
           find.byKey(const Key('preset_temperature_input')),
           '0.72',
         );
-        await tester.enterText(find.byKey(const Key('preset_top_k_input')), '40');
+        await tester.enterText(
+          find.byKey(const Key('preset_top_k_input')),
+          '40',
+        );
         await tester.enterText(
           find.byKey(const Key('preset_stops_input')),
           '###\nEND',
@@ -377,10 +380,7 @@ void main() {
           created.promptOrder.first.content,
           'Stay immersive as {{char}}.',
         );
-        expect(
-          created.promptOrder.any((b) => b.id == 'chat_history'),
-          isTrue,
-        );
+        expect(created.promptOrder.any((b) => b.id == 'chat_history'), isTrue);
         expect(
           find.byKey(Key('preset_default_badge_${created.id}')),
           findsOneWidget,
@@ -437,18 +437,13 @@ void main() {
         expect(updated.extensionsJson, '{"custom_preset_ext":true}');
         expect(updated.providerProfileRef, 'prov-1');
         expect(updated.modelId, 'gpt-4o');
-        expect(
-          updated.promptOrder.any((b) => b.id == 'custom_tail'),
-          isTrue,
-        );
+        expect(updated.promptOrder.any((b) => b.id == 'custom_tail'), isTrue);
         expect(extractMainSystemPrompt(updated), 'Updated system prompt.');
 
         // Delete preset and verify default key is cleaned up.
         await tester.tap(find.byKey(Key('preset_delete_${created.id}')));
         await tester.pumpAndSettle();
-        await tester.tap(
-          find.byKey(const Key('preset_delete_confirm_button')),
-        );
+        await tester.tap(find.byKey(const Key('preset_delete_confirm_button')));
         await tester.pumpAndSettle();
         expect(presetRepo.items, isEmpty);
         expect(prefs.getString(kDefaultPresetIdPrefKey), isNull);

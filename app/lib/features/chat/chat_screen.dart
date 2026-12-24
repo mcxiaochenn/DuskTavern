@@ -97,10 +97,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
     });
   }
 
-  String _resolveUserSpeakerName(
-    ChatMetaDto meta,
-    List<PersonaDto> personas,
-  ) {
+  String _resolveUserSpeakerName(ChatMetaDto meta, List<PersonaDto> personas) {
     final targetId = meta.personaId;
     if (targetId != null && targetId.isNotEmpty) {
       for (final p in personas) {
@@ -655,9 +652,8 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
                                         notifier.setPendingBranchParent(msg.id),
                                 onCopy:
                                     displayContent.isNotEmpty
-                                        ? () => _copyMessageContent(
-                                          displayContent,
-                                        )
+                                        ? () =>
+                                            _copyMessageContent(displayContent)
                                         : null,
                                 onEdit:
                                     msg.swipes.isNotEmpty
