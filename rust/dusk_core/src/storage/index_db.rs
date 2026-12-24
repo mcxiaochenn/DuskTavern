@@ -1196,22 +1196,24 @@ pub fn search_messages_fts(
 
 /// Returns the maximum valid persisted [`Hlc`] across all indexed entities and chat messages.
 ///
-/// Queries each indexed table independently and parses candidates with [`crate::domain::Hlc::parse`]
-/// so any legacy or malformed string cannot poison HLC monotonic seeding on startup.
+/// Filters rows in SQL using the canonical 27-byte `GLOB` pattern before taking `MAX(...)` and
+/// validates with [`crate::domain::Hlc::parse`], so malformed or legacy strings (e.g. `"zzz"`)
+/// can never shadow valid HLC entries in the same table.
 pub fn max_persisted_hlc(conn: &Connection) -> Result<Option<crate::domain::Hlc>, DuskError> {
+    const HLC_GLOB: &str = "[0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9]-[0-9][0-9][0-9][0-9]-[0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f]";
     const QUERIES: [&str; 6] = [
-        "SELECT MAX(updated_hlc) FROM idx_characters WHERE updated_hlc != ''",
-        "SELECT MAX(updated_hlc) FROM idx_chats WHERE updated_hlc != ''",
-        "SELECT MAX(updated_hlc) FROM idx_world_info WHERE updated_hlc != ''",
-        "SELECT MAX(updated_hlc) FROM idx_presets WHERE updated_hlc != ''",
-        "SELECT MAX(updated_hlc) FROM idx_personas WHERE updated_hlc != ''",
-        "SELECT MAX(hlc) FROM idx_message_fts_map WHERE hlc != ''",
+        "SELECT MAX(updated_hlc) FROM idx_characters WHERE length(updated_hlc) = 27 AND updated_hlc GLOB ?1",
+        "SELECT MAX(updated_hlc) FROM idx_chats WHERE length(updated_hlc) = 27 AND updated_hlc GLOB ?1",
+        "SELECT MAX(updated_hlc) FROM idx_world_info WHERE length(updated_hlc) = 27 AND updated_hlc GLOB ?1",
+        "SELECT MAX(updated_hlc) FROM idx_presets WHERE length(updated_hlc) = 27 AND updated_hlc GLOB ?1",
+        "SELECT MAX(updated_hlc) FROM idx_personas WHERE length(updated_hlc) = 27 AND updated_hlc GLOB ?1",
+        "SELECT MAX(hlc) FROM idx_message_fts_map WHERE length(hlc) = 27 AND hlc GLOB ?1",
     ];
 
     let mut best: Option<crate::domain::Hlc> = None;
     for sql in QUERIES {
         let raw: Option<String> = conn
-            .query_row(sql, [], |row| row.get(0))
+            .query_row(sql, params![HLC_GLOB], |row| row.get(0))
             .map_err(|err| map_sqlite_err(err, "query max persisted hlc"))?;
         if let Some(hlc_str) = raw {
             if let Ok(parsed) = crate::domain::Hlc::parse(&hlc_str) {

@@ -1262,13 +1262,10 @@ fn world_info_honors_imported_selective_false_flag() {
         ]
     });
     let (book, _warnings) = parse_lorebook_value(&raw, "fallback").expect("parse lorebook");
-    let history = vec![PromptHistoryMessage::new(
-        PromptRole::User,
-        "I raise the lantern.",
-    )];
+    let history_texts = ["I raise the lantern."];
     let eval = evaluate_world_info(&WorldInfoScanInput {
         books: &[book],
-        history: &history,
+        history_texts: &history_texts,
         character_description: "",
         character_personality: "",
         scenario: "",
@@ -1277,10 +1274,6 @@ fn world_info_honors_imported_selective_false_flag() {
         config: WorldInfoScanConfig::default(),
     });
 
-    let activated_uids: Vec<&str> = eval
-        .activated
-        .iter()
-        .map(|a| a.entry.uid.as_str())
-        .collect();
+    let activated_uids: Vec<&str> = eval.activated.iter().map(|a| a.uid.as_str()).collect();
     assert_eq!(activated_uids, vec!["sel-false"]);
 }
