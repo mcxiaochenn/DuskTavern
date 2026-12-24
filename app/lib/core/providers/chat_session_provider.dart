@@ -165,8 +165,24 @@ class ChatListNotifier extends AsyncNotifier<List<ChatSummaryDto>> {
 
   /// Reloads active single-character chat summaries from Rust `local/index.db`.
   Future<void> refresh() async {
+    try {
+      await ensureCoreReadyForRefresh(ref);
+    } catch (error, stackTrace) {
+      if (!ref.mounted) {
+        return;
+      }
+      state = AsyncError(error, stackTrace);
+      return;
+    }
+    if (!ref.mounted) {
+      return;
+    }
     final repo = ref.read(chatRepositoryProvider);
-    state = await AsyncValue.guard(() => repo.listChats());
+    final next = await AsyncValue.guard(() => repo.listChats());
+    if (!ref.mounted) {
+      return;
+    }
+    state = next;
   }
 
   /// Creates a new chat via Rust and refreshes the chat list.
@@ -671,8 +687,20 @@ class ChatSessionNotifier extends AsyncNotifier<ChatSessionState> {
   /// Reloads the authoritative chat tree from Rust storage.
   Future<void> refresh() async {
     final prev = _currentData;
+    try {
+      await ensureCoreReadyForRefresh(ref);
+    } catch (error, stackTrace) {
+      if (!ref.mounted) {
+        return;
+      }
+      state = AsyncError(error, stackTrace);
+      return;
+    }
+    if (!ref.mounted) {
+      return;
+    }
     final repo = ref.read(chatRepositoryProvider);
-    state = await AsyncValue.guard(() async {
+    final next = await AsyncValue.guard(() async {
       final tree = await repo.getChatTree(chatId);
       return ChatSessionState.fromTree(
         tree,
@@ -684,6 +712,10 @@ class ChatSessionNotifier extends AsyncNotifier<ChatSessionState> {
         trimmedHistoryCount: prev?.trimmedHistoryCount,
       );
     });
+    if (!ref.mounted) {
+      return;
+    }
+    state = next;
   }
 
   /// Selects (or clears) a fork parent message for the next user message.

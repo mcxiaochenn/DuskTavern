@@ -1,6 +1,7 @@
 import 'package:dusk_tavern/core/providers/chat_session_provider.dart';
 import 'package:dusk_tavern/core/providers/core_provider.dart';
 import 'package:dusk_tavern/core/providers/gallery_provider.dart';
+import 'package:dusk_tavern/core/providers/preset_provider.dart';
 import 'package:dusk_tavern/core/providers/world_info_provider.dart';
 import 'package:dusk_tavern/core/security/credential_store.dart';
 import 'package:dusk_tavern/src/rust/api/entities.dart' as rust_entities;
@@ -53,8 +54,24 @@ class PersonaListNotifier extends AsyncNotifier<List<PersonaDto>> {
 
   /// Reloads personas from `vault/personas/`.
   Future<void> refresh() async {
+    try {
+      await ensureCoreReadyForRefresh(ref);
+    } catch (error, stackTrace) {
+      if (!ref.mounted) {
+        return;
+      }
+      state = AsyncError(error, stackTrace);
+      return;
+    }
+    if (!ref.mounted) {
+      return;
+    }
     final repo = ref.read(settingsRepositoryProvider);
-    state = await AsyncValue.guard(() => repo.listPersonas());
+    final next = await AsyncValue.guard(() => repo.listPersonas());
+    if (!ref.mounted) {
+      return;
+    }
+    state = next;
   }
 
   /// Creates or updates a User Persona and refreshes the list.
@@ -167,6 +184,7 @@ Future<RebuildStatsDto> triggerRebuildLocalIndex(WidgetRef ref) async {
   ref.invalidate(worldInfoListProvider);
   ref.invalidate(worldInfoDetailProvider);
   ref.invalidate(personaListProvider);
+  ref.invalidate(presetListProvider);
   ref.invalidate(chatListProvider);
   ref.invalidate(chatSessionProvider);
   return stats;

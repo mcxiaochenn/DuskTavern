@@ -5,6 +5,7 @@ import 'package:dusk_tavern/core/providers/appearance_provider.dart';
 import 'package:dusk_tavern/core/providers/chat_session_provider.dart';
 import 'package:dusk_tavern/core/providers/core_provider.dart';
 import 'package:dusk_tavern/core/providers/gallery_provider.dart';
+import 'package:dusk_tavern/core/providers/preset_provider.dart';
 import 'package:dusk_tavern/core/providers/settings_providers.dart';
 import 'package:dusk_tavern/core/providers/world_info_provider.dart';
 import 'package:dusk_tavern/core/security/credential_store.dart';
@@ -14,6 +15,17 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+
+class _FakePresetRepository implements PresetRepository {
+  @override
+  Future<List<PresetDto>> listPresets() async => const <PresetDto>[];
+
+  @override
+  Future<PresetDto> upsertPreset(PresetDto dto) => throw UnimplementedError();
+
+  @override
+  Future<void> deletePreset(String id) async {}
+}
 
 class _FakeCoreStatusNotifier extends CoreStatusNotifier {
   @override
@@ -601,6 +613,7 @@ void main() {
             chatRepositoryProvider.overrideWithValue(_FakeChatRepository()),
             worldInfoRepositoryProvider.overrideWithValue(wiRepo),
             settingsRepositoryProvider.overrideWithValue(settingsRepo),
+            presetRepositoryProvider.overrideWithValue(_FakePresetRepository()),
             characterFileTransferProvider.overrideWithValue(fileTransfer),
             secretStorageBackendProvider.overrideWithValue(secretBackend),
           ],

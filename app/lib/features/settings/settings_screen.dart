@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:dusk_tavern/core/providers/appearance_provider.dart';
 import 'package:dusk_tavern/core/providers/core_provider.dart';
+import 'package:dusk_tavern/core/providers/preset_provider.dart';
 import 'package:dusk_tavern/core/providers/settings_providers.dart';
 import 'package:dusk_tavern/core/router/app_router.dart';
 import 'package:dusk_tavern/design_system/theme/dusk_theme.dart';
@@ -290,6 +291,13 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
       AsyncData(:final value) => '${value.length} 个已配置端点',
       _ => 'OpenAI 兼容 / Gemini / Claude',
     };
+    final presetsSubtitle = switch (ref.watch(presetListProvider)) {
+      AsyncData(:final value) =>
+        value.defaultPreset != null
+            ? '${value.presets.length} 个预设 · 默认：${value.defaultPreset!.name}'
+            : '${value.presets.length} 个预设（使用内置默认）',
+      _ => '温度 / 上下文 / 主系统提示词',
+    };
 
     final personasTile = _SettingsNavTile(
       key: const Key('settings_nav_personas'),
@@ -305,6 +313,13 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
       subtitle: providersCount,
       onTap: () => context.go(AppRoutes.settingsProviders),
     );
+    final presetsTile = _SettingsNavTile(
+      key: const Key('settings_nav_presets'),
+      icon: Icons.tune_rounded,
+      title: '采样与提示词预设',
+      subtitle: presetsSubtitle,
+      onTap: () => context.go(AppRoutes.settingsPresets),
+    );
 
     return SquircleCard(
       borderRadius: DuskRadius.lg,
@@ -317,11 +332,18 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
           LayoutBuilder(
             builder: (context, constraints) {
               if (constraints.maxWidth >= 520) {
-                return Row(
+                return Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: <Widget>[
-                    Expanded(child: personasTile),
-                    const SizedBox(width: DuskSpacing.space3),
-                    Expanded(child: providersTile),
+                    Row(
+                      children: <Widget>[
+                        Expanded(child: personasTile),
+                        const SizedBox(width: DuskSpacing.space3),
+                        Expanded(child: providersTile),
+                      ],
+                    ),
+                    const SizedBox(height: DuskSpacing.space3),
+                    presetsTile,
                   ],
                 );
               }
@@ -331,6 +353,8 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                   personasTile,
                   const SizedBox(height: DuskSpacing.space2),
                   providersTile,
+                  const SizedBox(height: DuskSpacing.space2),
+                  presetsTile,
                 ],
               );
             },

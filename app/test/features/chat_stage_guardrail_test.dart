@@ -1,11 +1,11 @@
 import 'dart:async';
-import 'dart:typed_data';
 
 import 'package:dusk_tavern/app.dart';
 import 'package:dusk_tavern/core/providers/appearance_provider.dart';
 import 'package:dusk_tavern/core/providers/chat_session_provider.dart';
 import 'package:dusk_tavern/core/providers/core_provider.dart';
 import 'package:dusk_tavern/core/providers/gallery_provider.dart';
+import 'package:dusk_tavern/core/providers/preset_provider.dart';
 import 'package:dusk_tavern/core/providers/settings_providers.dart';
 import 'package:dusk_tavern/core/providers/world_info_provider.dart';
 import 'package:dusk_tavern/core/router/app_router.dart';
@@ -15,9 +15,21 @@ import 'package:dusk_tavern/features/chat/widgets/message_bubble.dart';
 import 'package:dusk_tavern/src/rust/api/types.dart';
 import 'package:dusk_tavern/src/rust/domain/common.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+
+class _StubPresetRepo implements PresetRepository {
+  @override
+  Future<List<PresetDto>> listPresets() async => const <PresetDto>[];
+
+  @override
+  Future<PresetDto> upsertPreset(PresetDto dto) => throw UnimplementedError();
+
+  @override
+  Future<void> deletePreset(String id) async {}
+}
 
 class _MockCoreStatusNotifier extends CoreStatusNotifier {
   @override
@@ -481,6 +493,7 @@ void main() {
         galleryRepositoryProvider.overrideWithValue(_StubGalleryRepo()),
         worldInfoRepositoryProvider.overrideWithValue(_StubWorldInfoRepo()),
         settingsRepositoryProvider.overrideWithValue(_StubSettingsRepo()),
+        presetRepositoryProvider.overrideWithValue(_StubPresetRepo()),
         chatRepositoryProvider.overrideWithValue(chatRepo),
         secretStorageBackendProvider.overrideWithValue(secretBackend),
         chatStreamThrottleDurationProvider.overrideWithValue(throttle),
@@ -977,6 +990,8 @@ void main() {
         );
 
         // 1. Swipe switching on greeting message m1: < 1 / 2 > -> 2 / 2.
+        await tester.ensureVisible(find.byKey(const Key('swipe_next_m1')));
+        await tester.pumpAndSettle();
         expect(find.text('Greeting A'), findsOneWidget);
         expect(find.text('1 / 2'), findsOneWidget);
         await tester.tap(find.byKey(const Key('swipe_next_m1')));
@@ -985,6 +1000,8 @@ void main() {
         expect(find.text('2 / 2'), findsOneWidget);
 
         // 2. Sibling branch switch on m2a: 分支 1 / 2 -> switches to Beta branch.
+        await tester.ensureVisible(find.byKey(const Key('branch_next_m2a')));
+        await tester.pumpAndSettle();
         expect(find.text('Path Alpha'), findsOneWidget);
         expect(find.text('Reply Alpha'), findsOneWidget);
         await tester.tap(find.byKey(const Key('branch_next_m2a')));
@@ -1014,6 +1031,11 @@ void main() {
         expect(find.text('Edited Beta Reply'), findsOneWidget);
 
         // 5. Fork a new branch from m1 and verify parentMsgId is forwarded.
+        final treeListView = tester.widget<ListView>(
+          find.byKey(const Key('chat_message_list')),
+        );
+        treeListView.controller!.jumpTo(0);
+        await tester.pumpAndSettle();
         await tester.ensureVisible(find.byKey(const Key('msg_fork_m1')));
         await tester.pumpAndSettle();
         await tester.tap(find.byKey(const Key('msg_fork_m1')));
@@ -1030,6 +1052,10 @@ void main() {
         expect(find.byKey(const Key('pending_branch_banner')), findsNothing);
 
         // 6. Soft-delete m3b and verify it disappears.
+        treeListView.controller!.jumpTo(
+          treeListView.controller!.position.maxScrollExtent,
+        );
+        await tester.pumpAndSettle();
         await tester.ensureVisible(find.byKey(const Key('msg_delete_m3b')));
         await tester.pumpAndSettle();
         await tester.tap(find.byKey(const Key('msg_delete_m3b')));
@@ -1585,6 +1611,157 @@ void main() {
         expect(siblings.length, 2);
         expect(siblings.first.preview.characters.length, 61);
         expect(siblings.first.preview.endsWith('…'), isTrue);
+      },
+    );
+
+    testWidgets(
+      'opening a long existing chat auto-scrolls to bottom, copies messages, hides root greeting regen, and keeps composer editable while streaming',
+      (tester) async {
+        SharedPreferences.setMockInitialValues(<String, Object>{});
+        final prefs = await SharedPreferences.getInstance();
+        final secretBackend = InMemorySecretBackend();
+        final store = CredentialStore(
+          secretBackend: secretBackend,
+          preferences: prefs,
+        );
+        await store.saveProfile(
+          const ProviderProfile(
+            id: 'prof-ux',
+            name: 'OpenAI UX',
+            providerKind: LlmProviderKindDto.openAiCompatible,
+            baseUrl: 'https://api.openai.com/v1',
+            defaultModelId: 'gpt-4o-mini',
+            isDefault: true,
+          ),
+          apiKey: 'sk-ux-test-key',
+        );
+
+        // 100-message long chat (msg-1 root assistant greeting .. msg-100 leaf).
+        final longChatRepo =
+            _FakeChatRepository()
+              ..seedChat(_buildHundredMessageChat('chat-ux-100'));
+
+        String? copiedClipboardText;
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+            .setMockMethodCallHandler(SystemChannels.platform, (call) async {
+              if (call.method == 'Clipboard.setData') {
+                final args = call.arguments as Map<dynamic, dynamic>?;
+                copiedClipboardText = args?['text'] as String?;
+              }
+              return null;
+            });
+        addTearDown(() {
+          TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+              .setMockMethodCallHandler(SystemChannels.platform, null);
+        });
+
+        await pumpChatApp(
+          tester,
+          chatRepo: longChatRepo,
+          secretBackend: secretBackend,
+          prefs: prefs,
+          initialLocation: '/chat/chat-ux-100',
+        );
+
+        // Initial load of a 100-message chat must auto-scroll to the latest message.
+        final listView = tester.widget<ListView>(
+          find.byKey(const Key('chat_message_list')),
+        );
+        expect(listView.controller!.offset, greaterThan(0));
+        expect(find.byKey(const Key('chat_bubble_msg-100')), findsOneWidget);
+
+        // Tapping Copy on the latest message copies its text to the clipboard
+        // and satisfies >= 44dp minimum touch target guardrail.
+        final copyFinder = find.byKey(const Key('msg_copy_msg-100'));
+        await tester.ensureVisible(copyFinder);
+        await tester.pumpAndSettle();
+        final copySize = tester.getSize(copyFinder);
+        expect(copySize.width, greaterThanOrEqualTo(44));
+        expect(copySize.height, greaterThanOrEqualTo(44));
+        await tester.tap(copyFinder);
+        await tester.pumpAndSettle();
+        expect(copiedClipboardText, isNotNull);
+        expect(copiedClipboardText, contains('100'));
+
+        // Let the copy confirmation SnackBar dismiss so it does not obscure the composer dock.
+        await tester.pump(const Duration(seconds: 5));
+        await tester.pumpAndSettle();
+
+        // Scroll back to top and verify root greeting (msg-1) hides Regenerate button.
+        listView.controller!.jumpTo(0);
+        await tester.pumpAndSettle();
+        expect(find.byKey(const Key('chat_bubble_msg-1')), findsOneWidget);
+        expect(find.byKey(const Key('msg_regen_msg-1')), findsNothing);
+
+        // Start a streaming turn and verify composer remains enabled for drafting
+        // while streaming, Ctrl+Enter cannot double-send, and pending user bubble
+        // uses resolved speaker name.
+        final streamCtrl = StreamController<ChatStreamEventDto>();
+        addTearDown(() async {
+          if (!streamCtrl.isClosed) {
+            await streamCtrl.close();
+          }
+        });
+        var sendInvocations = 0;
+        longChatRepo.onStreamSendMessage = (_) {
+          sendInvocations += 1;
+          return streamCtrl.stream;
+        };
+
+        await tester.enterText(
+          find.byKey(const Key('chat_composer_input')),
+          'First turn message',
+        );
+        await tester.pump();
+        await tester.tap(find.byKey(const Key('chat_send_button')));
+        await tester.pump();
+
+        streamCtrl.add(
+          ChatStreamEventDto(
+            kind: ChatStreamEventKindDto.started,
+            jobId: 'job-ux-stream',
+            chatId: 'chat-ux-100',
+            userMsgId: 'u-ux',
+            assistantMsgId: 'a-ux',
+            activatedWorldInfoUids: const <String>[],
+          ),
+        );
+        await tester.pump();
+
+        // Composer input stays enabled during streaming so mobile IME stays open.
+        final composerField = tester.widget<TextField>(
+          find.byKey(const Key('chat_composer_input')),
+        );
+        expect(composerField.enabled, isTrue);
+        await tester.enterText(
+          find.byKey(const Key('chat_composer_input')),
+          'Drafting next message while AI streams',
+        );
+        await tester.pump();
+        expect(
+          composerField.controller?.text,
+          'Drafting next message while AI streams',
+        );
+        // Ctrl+Enter while streaming must be blocked (no duplicate send).
+        await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+        await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+        await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+        await tester.pump();
+        expect(sendInvocations, 1);
+        // Stop button is shown instead of Send button while streaming.
+        expect(find.byKey(const Key('chat_stop_button')), findsOneWidget);
+        expect(find.byKey(const Key('chat_send_button')), findsNothing);
+        // Pending user bubble renders fallback 'User' (no hardcoded '你').
+        expect(
+          find.descendant(
+            of: find.byKey(const ValueKey<String>('pending_user_msg')),
+            matching: find.text('User'),
+          ),
+          findsOneWidget,
+        );
+
+        await streamCtrl.close();
+        await tester.pumpAndSettle();
       },
     );
   });

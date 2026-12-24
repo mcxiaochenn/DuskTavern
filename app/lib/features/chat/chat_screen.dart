@@ -18,6 +18,7 @@ import 'package:dusk_tavern/features/gallery/gallery_screen.dart';
 import 'package:dusk_tavern/src/rust/api/types.dart';
 import 'package:dusk_tavern/src/rust/domain/common.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
@@ -42,6 +43,24 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
   final TextEditingController _composerController = TextEditingController();
   final FocusNode _composerFocusNode = FocusNode();
   final ScrollController _scrollController = ScrollController();
+  bool _hasPerformedInitialScroll = false;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || _hasPerformedInitialScroll) {
+        return;
+      }
+      final current = ref.read(chatSessionProvider(widget.chatId));
+      if (current case AsyncData(
+        :final value,
+      ) when value.activePathMessages.isNotEmpty) {
+        _hasPerformedInitialScroll = true;
+        _jumpToBottomNow(settleOnceMore: true);
+      }
+    });
+  }
 
   @override
   void dispose() {
@@ -51,7 +70,28 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
     super.dispose();
   }
 
-  void _scrollToBottomIfNearEnd({bool force = false}) {
+  void _jumpToBottomNow({bool settleOnceMore = false}) {
+    if (!mounted || !_scrollController.hasClients) {
+      return;
+    }
+    _scrollController.jumpTo(_scrollController.position.maxScrollExtent);
+    if (settleOnceMore) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted || !_scrollController.hasClients) {
+          return;
+        }
+        final nextMax = _scrollController.position.maxScrollExtent;
+        if ((nextMax - _scrollController.position.pixels).abs() > 1.0) {
+          _scrollController.jumpTo(nextMax);
+        }
+      });
+    }
+  }
+
+  void _scrollToBottomIfNearEnd({
+    bool force = false,
+    bool settleTwice = false,
+  }) {
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted || !_scrollController.hasClients) {
         return;
@@ -59,9 +99,48 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
       final position = _scrollController.position;
       final distanceFromBottom = position.maxScrollExtent - position.pixels;
       if (force || distanceFromBottom <= 160) {
-        _scrollController.jumpTo(position.maxScrollExtent);
+        _jumpToBottomNow(settleOnceMore: settleTwice);
       }
     });
+  }
+
+  String _resolveUserSpeakerName(ChatMetaDto meta, List<PersonaDto> personas) {
+    final targetId = meta.personaId;
+    if (targetId != null && targetId.isNotEmpty) {
+      for (final p in personas) {
+        if (p.id == targetId && p.name.trim().isNotEmpty) {
+          return p.name.trim();
+        }
+      }
+      // Align with Rust `api/chat.rs`: if an explicit bound persona was deleted,
+      // do not silently fall back to another default persona.
+      return 'User';
+    }
+    for (final p in personas) {
+      if (p.isDefault && p.name.trim().isNotEmpty) {
+        return p.name.trim();
+      }
+    }
+    return 'User';
+  }
+
+  Future<void> _copyMessageContent(String content) async {
+    try {
+      await Clipboard.setData(ClipboardData(text: content));
+      if (!mounted) {
+        return;
+      }
+      final messenger = ScaffoldMessenger.of(context);
+      messenger.hideCurrentSnackBar();
+      messenger.showSnackBar(const SnackBar(content: Text('已复制消息内容')));
+    } catch (_) {
+      if (!mounted) {
+        return;
+      }
+      final messenger = ScaffoldMessenger.of(context);
+      messenger.hideCurrentSnackBar();
+      messenger.showSnackBar(const SnackBar(content: Text('复制失败，请检查系统剪贴板权限')));
+    }
   }
 
   ProviderProfile? _resolveDefaultProvider(List<ProviderProfile> profiles) {
@@ -215,6 +294,10 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
       AsyncData(:final value) => value,
       _ => const <ProviderProfile>[],
     };
+    final personas = switch (ref.watch(personaListProvider)) {
+      AsyncData(:final value) => value,
+      _ => const <PersonaDto>[],
+    };
     final activeProvider = _resolveDefaultProvider(profiles);
 
     ref.listen<AsyncValue<ChatSessionState>>(
@@ -229,6 +312,12 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
           _ => null,
         };
         if (nextData == null) {
+          return;
+        }
+        if (!_hasPerformedInitialScroll &&
+            nextData.activePathMessages.isNotEmpty) {
+          _hasPerformedInitialScroll = true;
+          _scrollToBottomIfNearEnd(force: true, settleTwice: true);
           return;
         }
         if (nextData.activePathMessages.length > prevLen ||
@@ -260,6 +349,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
             session: value,
             quality: appearance.glassQuality,
             activeProvider: activeProvider,
+            personas: personas,
           ),
         },
       ),
@@ -271,6 +361,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
     required ChatSessionState session,
     required GlassQuality quality,
     required ProviderProfile? activeProvider,
+    required List<PersonaDto> personas,
   }) {
     final colors = DuskThemeColors.of(context);
     final characterAsync = ref.watch(
@@ -304,6 +395,11 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
 
     final leafCount = session.allLeafBranches().length;
     final hasRecoverableBranches = session.hasRecoverableBranches;
+    final userSpeakerName = _resolveUserSpeakerName(session.meta, personas);
+    final isOnlyRootGreeting =
+        session.activePathMessages.length == 1 &&
+        session.activeLeafMessage?.parentId == null &&
+        session.activeLeafMessage?.role == MessageRoleDto.assistant;
 
     return Column(
       children: <Widget>[
@@ -453,10 +549,14 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
                   canRetry:
                       !session.isStreaming &&
                       session.activeLeafMessage != null &&
+                      !isOnlyRootGreeting &&
                       (session.lastError!.retryable ||
                           session.activeLeafMessage?.role ==
                               MessageRoleDto.user),
-                  onRetry: () => notifier.regenerateLast(),
+                  onRetry: () {
+                    _scrollToBottomIfNearEnd(force: true);
+                    notifier.regenerateLast();
+                  },
                   onDismiss: notifier.clearError,
                 ),
               ),
@@ -513,10 +613,19 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
 
                             final isActiveLeaf =
                                 msg.id == session.activeLeafMsgId;
-                            final canRegenAssistant =
+                            final isRootGreeting =
+                                index == 0 &&
+                                msg.parentId == null &&
                                 msg.role == MessageRoleDto.assistant;
+                            final canRegenAssistant =
+                                msg.role == MessageRoleDto.assistant &&
+                                !isRootGreeting;
                             final canRetryTrailingUser =
                                 msg.role == MessageRoleDto.user && isActiveLeaf;
+                            final displayContent =
+                                isStreamingInPlace
+                                    ? session.streamingContent
+                                    : (activeSwipe?.content ?? '');
 
                             return Padding(
                               padding: EdgeInsets.only(top: topGap),
@@ -525,10 +634,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
                                 msgId: msg.id,
                                 role: msg.role,
                                 speakerName: msg.speakerName,
-                                content:
-                                    isStreamingInPlace
-                                        ? session.streamingContent
-                                        : (activeSwipe?.content ?? ''),
+                                content: displayContent,
                                 reasoning:
                                     isStreamingInPlace
                                         ? session.streamingReasoning
@@ -560,15 +666,30 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
                                     (leafId) => notifier.switchBranch(leafId),
                                 onRegenerate:
                                     canRegenAssistant
-                                        ? () => notifier.regenerateLast(
-                                          targetMsgId: msg.id,
-                                        )
+                                        ? () {
+                                          if (isActiveLeaf) {
+                                            _scrollToBottomIfNearEnd(
+                                              force: true,
+                                            );
+                                          }
+                                          notifier.regenerateLast(
+                                            targetMsgId: msg.id,
+                                          );
+                                        }
                                         : canRetryTrailingUser
-                                        ? () => notifier.regenerateLast()
+                                        ? () {
+                                          _scrollToBottomIfNearEnd(force: true);
+                                          notifier.regenerateLast();
+                                        }
                                         : null,
                                 onForkFromHere:
                                     () =>
                                         notifier.setPendingBranchParent(msg.id),
+                                onCopy:
+                                    displayContent.isNotEmpty
+                                        ? () =>
+                                            _copyMessageContent(displayContent)
+                                        : null,
                                 onEdit:
                                     msg.swipes.isNotEmpty
                                         ? () =>
@@ -589,7 +710,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
                                 key: const ValueKey<String>('pending_user_msg'),
                                 msgId: 'pending_user',
                                 role: MessageRoleDto.user,
-                                speakerName: '你',
+                                speakerName: userSpeakerName,
                                 content: session.pendingUserContent!,
                                 actionsDisabled: true,
                               ),
