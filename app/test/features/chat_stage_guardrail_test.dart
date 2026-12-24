@@ -1,5 +1,4 @@
 import 'dart:async';
-import 'dart:typed_data';
 
 import 'package:dusk_tavern/app.dart';
 import 'package:dusk_tavern/core/providers/appearance_provider.dart';
