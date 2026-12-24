@@ -990,6 +990,8 @@ void main() {
         );
 
         // 1. Swipe switching on greeting message m1: < 1 / 2 > -> 2 / 2.
+        await tester.ensureVisible(find.byKey(const Key('swipe_next_m1')));
+        await tester.pumpAndSettle();
         expect(find.text('Greeting A'), findsOneWidget);
         expect(find.text('1 / 2'), findsOneWidget);
         await tester.tap(find.byKey(const Key('swipe_next_m1')));
@@ -998,6 +1000,8 @@ void main() {
         expect(find.text('2 / 2'), findsOneWidget);
 
         // 2. Sibling branch switch on m2a: 分支 1 / 2 -> switches to Beta branch.
+        await tester.ensureVisible(find.byKey(const Key('branch_next_m2a')));
+        await tester.pumpAndSettle();
         expect(find.text('Path Alpha'), findsOneWidget);
         expect(find.text('Reply Alpha'), findsOneWidget);
         await tester.tap(find.byKey(const Key('branch_next_m2a')));
@@ -1669,6 +1673,10 @@ void main() {
         await tester.pumpAndSettle();
         expect(copiedClipboardText, isNotNull);
         expect(copiedClipboardText, contains('100'));
+
+        // Let the copy confirmation SnackBar dismiss so it does not obscure the composer dock.
+        await tester.pump(const Duration(seconds: 5));
+        await tester.pumpAndSettle();
 
         // Scroll back to top and verify root greeting (msg-1) hides Regenerate button.
         listView.controller!.jumpTo(0);

@@ -528,6 +528,9 @@ void main() {
 
         await tester.pumpWidget(
           ProviderScope(
+            // Disable Riverpod 3.x automatic exponential backoff retry so this test
+            // deterministically exercises manual recovery via the Retry button.
+            retry: (retryCount, error) => null,
             overrides: [
               sharedPreferencesProvider.overrideWithValue(prefs),
               coreStatusProvider.overrideWith(_ReadyCoreNotifier.new),
@@ -591,6 +594,9 @@ void main() {
 
         await tester.pumpWidget(
           ProviderScope(
+            // Disable Riverpod 3.x automatic exponential backoff retry so this test
+            // deterministically exercises manual recovery via the Retry button.
+            retry: (retryCount, error) => null,
             overrides: [
               sharedPreferencesProvider.overrideWithValue(prefs),
               coreStatusProvider.overrideWith(
