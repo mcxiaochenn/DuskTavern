@@ -962,6 +962,339 @@ async fn full_v01_ffi_business_flow_end_to_end() {
         .expect("tree after retry");
     assert_eq!(tree_after_retry.active_leaf_msg_id, retried_id);
 
+    // 11b. Soft-deleting an interior node must remap surviving child's `parent_id` in
+    // `get_chat_tree` to the nearest active ancestor so the UI never sees dangling parent IDs.
+    let active_path_before_del = tree_after_retry.active_path_ids.clone();
+    assert!(
+        active_path_before_del.len() >= 3,
+        "need at least 3 active messages to test interior soft-delete remapping"
+    );
+    let grandparent_id = active_path_before_del[active_path_before_del.len() - 3].clone();
+    let interior_id = active_path_before_del[active_path_before_del.len() - 2].clone();
+    let leaf_id_kept = active_path_before_del[active_path_before_del.len() - 1].clone();
+
+    delete_message_soft(chat_id.clone(), interior_id.clone())
+        .await
+        .expect("soft-delete interior message");
+    let tree_after_interior_del = get_chat_tree(chat_id.clone())
+        .await
+        .expect("tree after interior delete");
+    assert!(
+        !tree_after_interior_del
+            .messages
+            .iter()
+            .any(|m| m.id == interior_id),
+        "soft-deleted interior message must be absent from active tree"
+    );
+    let remapped_leaf = tree_after_interior_del
+        .messages
+        .iter()
+        .find(|m| m.id == leaf_id_kept)
+        .expect("surviving leaf message must remain active");
+    assert_eq!(
+        remapped_leaf.parent_id.as_deref(),
+        Some(grandparent_id.as_str()),
+        "surviving child parent_id must remap to nearest active ancestor"
+    );
+    for msg in &tree_after_interior_del.messages {
+        if let Some(pid) = msg.parent_id.as_deref() {
+            assert!(
+                tree_after_interior_del.messages.iter().any(|m| m.id == pid),
+                "every active message parent_id ({pid}) must reference an active message"
+            );
+        }
+    }
+
+    // Verify immutable disk `messages.jsonl` still preserves original `parent_id` (`interior_id`).
+    let jsonl_path = vault_dir
+        .join("chats")
+        .join(&chat_id)
+        .join("messages.jsonl");
+    let jsonl_raw = fs::read_to_string(&jsonl_path).expect("read messages.jsonl");
+    assert!(
+        jsonl_raw.contains(&format!("\"parent_id\":\"{interior_id}\"")),
+        "immutable messages.jsonl must preserve original parent_id across view remapping"
+    );
+
+    // 11c. Dedicated chat testing consecutive multi-level soft-delete, sibling preservation,
+    // root deletion, reasoning-only cancel preview fallback, and post-stream persistence error.
+    let remap_chat = create_chat(char_id.clone(), None, None)
+        .await
+        .expect("create remap chat");
+    let remap_tree0 = get_chat_tree(remap_chat.id.clone())
+        .await
+        .expect("initial remap tree");
+    let remap_root_id = remap_tree0
+        .active_leaf_msg_id
+        .clone()
+        .expect("root greeting");
+
+    // Send 2 sequential turns (creating root -> u1 -> a1 -> u2 -> a2) plus a sibling branch u2b under a1.
+    let send_ok_turn = |target_chat: String,
+                        parent: Option<String>,
+                        text: String,
+                        reply: &'static str| async move {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let server = tokio::spawn(async move {
+            let (mut socket, _) = listener.accept().await.unwrap();
+            let _ = read_http_request(&mut socket).await;
+            let resp = format!(
+                concat!(
+                    "HTTP/1.1 200 OK\r\n",
+                    "Content-Type: text/event-stream\r\n",
+                    "Connection: close\r\n\r\n",
+                    "data: {{\"choices\":[{{\"delta\":{{\"content\":\"{}\"}}}}]}}\n\n",
+                    "data: [DONE]\n\n"
+                ),
+                reply
+            );
+            socket.write_all(resp.as_bytes()).await.unwrap();
+        });
+        let (tx, mut rx) = mpsc::unbounded_channel();
+        stream_send_message_to_channel(
+            SendMessageRequestDto {
+                chat_id: target_chat,
+                user_content: text,
+                parent_msg_id: parent,
+                provider: LlmProviderKindDto::OpenAiCompatible,
+                base_url: format!("http://{addr}"),
+                api_key: TEST_API_KEY.to_owned(),
+                model_id: "dusk-v1".to_owned(),
+                utc_offset_seconds: None,
+            },
+            tx,
+        )
+        .await
+        .expect("send turn succeeds");
+        server.await.unwrap();
+        let mut user_id = None;
+        let mut assistant_id = None;
+        while let Ok(ev) = rx.try_recv() {
+            if ev.kind == ChatStreamEventKindDto::Done {
+                user_id = ev.user_msg_id;
+                assistant_id = ev.assistant_msg_id;
+            }
+        }
+        (
+            user_id.expect("user id"),
+            assistant_id.expect("assistant id"),
+        )
+    };
+
+    let (rm_u1, rm_a1) = send_ok_turn(
+        remap_chat.id.clone(),
+        Some(remap_root_id.clone()),
+        "Turn 1".to_owned(),
+        "Reply 1",
+    )
+    .await;
+    let (rm_u2a, _rm_a2a) = send_ok_turn(
+        remap_chat.id.clone(),
+        Some(rm_a1.clone()),
+        "Branch A".to_owned(),
+        "Reply A",
+    )
+    .await;
+    let (rm_u2b, _rm_a2b) = send_ok_turn(
+        remap_chat.id.clone(),
+        Some(rm_a1.clone()),
+        "Branch B".to_owned(),
+        "Reply B",
+    )
+    .await;
+
+    // Delete TWO consecutive ancestors (`rm_u1` and `rm_a1`): both sibling branches must remap to `remap_root_id`.
+    delete_message_soft(remap_chat.id.clone(), rm_u1)
+        .await
+        .expect("delete u1");
+    delete_message_soft(remap_chat.id.clone(), rm_a1)
+        .await
+        .expect("delete a1");
+    let tree_multi_del = get_chat_tree(remap_chat.id.clone())
+        .await
+        .expect("tree after multi-level delete");
+    let node_2a = tree_multi_del
+        .messages
+        .iter()
+        .find(|m| m.id == rm_u2a)
+        .expect("branch A present");
+    let node_2b = tree_multi_del
+        .messages
+        .iter()
+        .find(|m| m.id == rm_u2b)
+        .expect("branch B present");
+    assert_eq!(node_2a.parent_id.as_deref(), Some(remap_root_id.as_str()));
+    assert_eq!(node_2b.parent_id.as_deref(), Some(remap_root_id.as_str()));
+
+    // Delete the root greeting itself: both sibling branches must remap to `None`.
+    delete_message_soft(remap_chat.id.clone(), remap_root_id)
+        .await
+        .expect("delete root");
+    let tree_root_del = get_chat_tree(remap_chat.id.clone())
+        .await
+        .expect("tree after root delete");
+    assert_eq!(
+        tree_root_del
+            .messages
+            .iter()
+            .find(|m| m.id == rm_u2a)
+            .expect("u2a")
+            .parent_id,
+        None
+    );
+    assert_eq!(
+        tree_root_del
+            .messages
+            .iter()
+            .find(|m| m.id == rm_u2b)
+            .expect("u2b")
+            .parent_id,
+        None
+    );
+
+    // Reasoning-only cancellation must persist reasoning preview in both `get_chat_tree` & `list_chats`.
+    let reasoning_listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let reasoning_addr = reasoning_listener.local_addr().unwrap();
+    let (hold_tx, hold_rx) = oneshot::channel::<()>();
+    let reasoning_server = tokio::spawn(async move {
+        let (mut socket, _) = reasoning_listener.accept().await.unwrap();
+        let _ = read_http_request(&mut socket).await;
+        let head = concat!(
+            "HTTP/1.1 200 OK\r\n",
+            "Content-Type: text/event-stream\r\n",
+            "Connection: close\r\n\r\n",
+            "data: {\"choices\":[{\"delta\":{\"reasoning_content\":\"Deep lantern thought\"}}]}\n\n"
+        );
+        let _ = socket.write_all(head.as_bytes()).await;
+        let _ = socket.flush().await;
+        let _ = hold_rx.await;
+    });
+    let (ev_tx_r, mut ev_rx_r) = mpsc::unbounded_channel();
+    let r_chat_id = remap_chat.id.clone();
+    let r_handle = tokio::spawn(async move {
+        stream_send_message_to_channel(
+            SendMessageRequestDto {
+                chat_id: r_chat_id,
+                user_content: "Think silently".to_owned(),
+                parent_msg_id: None,
+                provider: LlmProviderKindDto::OpenAiCompatible,
+                base_url: format!("http://{reasoning_addr}"),
+                api_key: TEST_API_KEY.to_owned(),
+                model_id: "dusk-v1".to_owned(),
+                utc_offset_seconds: None,
+            },
+            ev_tx_r,
+        )
+        .await
+    });
+    let mut r_job_id = String::new();
+    while let Some(ev) = ev_rx_r.recv().await {
+        if ev.kind == ChatStreamEventKindDto::Started {
+            r_job_id = ev.job_id.clone();
+        }
+        if ev.kind == ChatStreamEventKindDto::ReasoningDelta {
+            assert!(cancel_job(r_job_id.clone())
+                .await
+                .expect("cancel reasoning"));
+            break;
+        }
+    }
+    let _ = hold_tx.send(());
+    let r_err = r_handle.await.unwrap().unwrap_err();
+    assert_eq!(r_err.code, DuskErrorCode::Cancelled);
+    reasoning_server.await.unwrap();
+
+    let tree_reasoning = get_chat_tree(remap_chat.id.clone())
+        .await
+        .expect("tree after reasoning-only cancel");
+    assert_eq!(
+        tree_reasoning.meta.last_message_preview,
+        "Deep lantern thought"
+    );
+    let listed_chats = list_chats(Some(char_id.clone())).await.expect("list chats");
+    let remap_summary = listed_chats
+        .iter()
+        .find(|c| c.id == remap_chat.id)
+        .expect("remap chat summary");
+    assert_eq!(remap_summary.last_message_preview, "Deep lantern thought");
+
+    // Post-stream persistence failure (chat soft-deleted mid-stream) must emit Error with real
+    // `job_id` and `assistant_msg_id` and never emit `Done`.
+    let persist_fail_listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let persist_fail_addr = persist_fail_listener.local_addr().unwrap();
+    let (gate_tx, gate_rx) = oneshot::channel::<()>();
+    let persist_fail_server = tokio::spawn(async move {
+        let (mut socket, _) = persist_fail_listener.accept().await.unwrap();
+        let _ = read_http_request(&mut socket).await;
+        let head = concat!(
+            "HTTP/1.1 200 OK\r\n",
+            "Content-Type: text/event-stream\r\n",
+            "Connection: close\r\n\r\n",
+            "data: {\"choices\":[{\"delta\":{\"content\":\"Mid-flight\"}}]}\n\n"
+        );
+        let _ = socket.write_all(head.as_bytes()).await;
+        let _ = socket.flush().await;
+        let _ = gate_rx.await;
+        let _ = socket.write_all(b"data: [DONE]\n\n").await;
+        let _ = socket.flush().await;
+    });
+    let (ev_tx_pf, mut ev_rx_pf) = mpsc::unbounded_channel();
+    let pf_chat_id = remap_chat.id.clone();
+    let pf_handle = tokio::spawn(async move {
+        stream_send_message_to_channel(
+            SendMessageRequestDto {
+                chat_id: pf_chat_id,
+                user_content: "Will be deleted mid-stream".to_owned(),
+                parent_msg_id: None,
+                provider: LlmProviderKindDto::OpenAiCompatible,
+                base_url: format!("http://{persist_fail_addr}"),
+                api_key: TEST_API_KEY.to_owned(),
+                model_id: "dusk-v1".to_owned(),
+                utc_offset_seconds: None,
+            },
+            ev_tx_pf,
+        )
+        .await
+    });
+    let mut pf_started_job = String::new();
+    let mut pf_started_asst = None;
+    let mut pf_events = Vec::new();
+    while let Some(ev) = ev_rx_pf.recv().await {
+        if ev.kind == ChatStreamEventKindDto::Started {
+            pf_started_job = ev.job_id.clone();
+            pf_started_asst = ev.assistant_msg_id.clone();
+        }
+        let saw_delta = ev.kind == ChatStreamEventKindDto::ContentDelta;
+        pf_events.push(ev);
+        if saw_delta {
+            delete_chat(remap_chat.id.clone())
+                .await
+                .expect("delete chat mid-stream");
+            let _ = gate_tx.send(());
+            break;
+        }
+    }
+    let pf_err = pf_handle.await.unwrap().unwrap_err();
+    assert_eq!(pf_err.code, DuskErrorCode::NotFound);
+    persist_fail_server.await.unwrap();
+    while let Ok(ev) = ev_rx_pf.try_recv() {
+        pf_events.push(ev);
+    }
+    assert!(
+        !pf_events
+            .iter()
+            .any(|ev| ev.kind == ChatStreamEventKindDto::Done),
+        "persistence failure must never emit Done"
+    );
+    let pf_err_events: Vec<&ChatStreamEventDto> = pf_events
+        .iter()
+        .filter(|ev| ev.kind == ChatStreamEventKindDto::Error)
+        .collect();
+    assert_eq!(pf_err_events.len(), 1);
+    assert_eq!(pf_err_events[0].job_id, pf_started_job);
+    assert_eq!(pf_err_events[0].assistant_msg_id, pf_started_asst);
+
     // 12. Validation & WorldInfo entry extension preservation & soft-delete CRUD checks.
     let mut wi_preserve = get_world_info(wi_id.clone()).await.expect("get wi");
     wi_preserve.entries[0].extensions_json = r#"{"custom_wi_flag":42}"#.to_owned();
@@ -1040,7 +1373,7 @@ async fn full_v01_ffi_business_flow_end_to_end() {
     assert_eq!(rebuild_stats.personas, 2);
     assert_eq!(rebuild_stats.world_infos, 1);
     assert_eq!(rebuild_stats.presets, 1);
-    assert_eq!(rebuild_stats.chats, 2); // 1 active + 1 soft-deleted tombstone
+    assert_eq!(rebuild_stats.chats, 3); // 1 active + 2 soft-deleted tombstones
     assert!(rebuild_stats.messages_indexed >= 4);
 
     let chats = list_chats(Some(char_id)).await.expect("list_chats");

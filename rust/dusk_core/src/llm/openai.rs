@@ -27,18 +27,17 @@ use crate::llm::provider::{
     LlmRequest, LlmStreamChunk, LlmStreamFuture, SecretApiKey,
 };
 use crate::llm::stream::{SplitSegment, SseParser, ThinkTagSplitter};
+use crate::llm::{
+    build_http_client, handle_unexpected_json_response, is_json_content_type,
+    map_inline_error_value, parse_base_http_url, read_bounded_error_body, send_chunk,
+    validate_common_request, MAX_ERROR_BODY_READ_TIMEOUT,
+};
 
 /// Default TCP/TLS connect timeout.
 pub const DEFAULT_CONNECT_TIMEOUT: Duration = Duration::from_secs(15);
 
 /// Default idle timeout waiting for response headers or the next SSE chunk.
 pub const DEFAULT_CHUNK_TIMEOUT: Duration = Duration::from_secs(120);
-
-/// Maximum bytes read from an error or unexpected JSON response body to avoid OOM.
-const MAX_ERROR_BODY_BYTES: usize = 64 * 1024;
-
-/// Hard upper bound on total time spent draining a non-streaming error response body.
-const MAX_ERROR_BODY_READ_TIMEOUT: Duration = Duration::from_secs(5);
 
 /// Tunable configuration for [`OpenAiCompatibleProvider`].
 #[derive(Debug, Clone)]
@@ -77,18 +76,7 @@ impl OpenAiCompatibleProvider {
 
     /// Creates a provider with explicit [`OpenAiClientConfig`].
     pub fn with_config(config: OpenAiClientConfig) -> Result<Self, DuskError> {
-        let mut builder = Client::builder().connect_timeout(config.connect_timeout);
-        if config.no_proxy {
-            builder = builder.no_proxy();
-        }
-        let client = builder.build().map_err(|err| {
-            DuskError::new(
-                DuskErrorCode::InternalError,
-                "error.llm.client_init_failed",
-                format!("failed to build HTTP client: {err}"),
-                false,
-            )
-        })?;
+        let client = build_http_client(config.connect_timeout, config.no_proxy)?;
         Ok(Self { client, config })
     }
 
@@ -102,7 +90,7 @@ impl OpenAiCompatibleProvider {
             return Err(cancelled_error());
         }
 
-        validate_request(req)?;
+        validate_common_request(req)?;
         let endpoint = normalize_openai_chat_completions_url(&req.base_url)?;
         let payload = build_request_body(req, self.config.include_stream_usage);
         let headers = build_request_headers(&req.api_key)?;
@@ -265,42 +253,7 @@ impl LlmProvider for OpenAiCompatibleProvider {
 /// - `https://api.openai.com/v1/chat/completions` -> unchanged
 /// - `https://open.bigmodel.cn/api/paas/v4` -> `https://open.bigmodel.cn/api/paas/v4/chat/completions`
 pub fn normalize_openai_chat_completions_url(raw_base_url: &str) -> Result<Url, DuskError> {
-    let trimmed = raw_base_url.trim();
-    if trimmed.is_empty() {
-        return Err(DuskError::new(
-            DuskErrorCode::InvalidInput,
-            "error.llm.invalid_base_url",
-            "base_url must not be empty",
-            false,
-        ));
-    }
-
-    let mut url = Url::parse(trimmed).map_err(|_| {
-        DuskError::new(
-            DuskErrorCode::InvalidInput,
-            "error.llm.invalid_base_url",
-            "base_url is not a valid HTTP/HTTPS URL",
-            false,
-        )
-    })?;
-
-    if !matches!(url.scheme(), "http" | "https") || url.host_str().is_none() {
-        return Err(DuskError::new(
-            DuskErrorCode::InvalidInput,
-            "error.llm.invalid_base_url",
-            "base_url must use http:// or https:// with a valid host",
-            false,
-        ));
-    }
-
-    if !url.username().is_empty() || url.password().is_some() {
-        return Err(DuskError::new(
-            DuskErrorCode::InvalidInput,
-            "error.llm.invalid_base_url",
-            "base_url must not contain embedded userinfo credentials",
-            false,
-        ));
-    }
+    let mut url = parse_base_http_url(raw_base_url)?;
 
     let clean_path = url.path().trim_end_matches('/');
     let new_path = if clean_path.ends_with("/chat/completions") {
@@ -329,34 +282,6 @@ fn has_trailing_version_segment(clean_path: &str) -> bool {
         return false;
     };
     !digits.is_empty() && digits.bytes().all(|b| b.is_ascii_digit())
-}
-
-fn validate_request(req: &LlmRequest) -> Result<(), DuskError> {
-    if req.model_id.trim().is_empty() {
-        return Err(DuskError::new(
-            DuskErrorCode::InvalidInput,
-            "error.llm.empty_model_id",
-            "model_id must not be empty",
-            false,
-        ));
-    }
-    if req.messages.is_empty() {
-        return Err(DuskError::new(
-            DuskErrorCode::InvalidInput,
-            "error.llm.empty_messages",
-            "messages must contain at least one prompt message",
-            false,
-        ));
-    }
-    if req.max_response_tokens == 0 {
-        return Err(DuskError::new(
-            DuskErrorCode::InvalidInput,
-            "error.llm.invalid_max_tokens",
-            "max_response_tokens must be greater than 0",
-            false,
-        ));
-    }
-    Ok(())
 }
 
 fn build_request_headers(api_key: &SecretApiKey) -> Result<HeaderMap, DuskError> {
@@ -445,126 +370,6 @@ fn build_request_body(req: &LlmRequest, include_stream_usage: bool) -> Value {
     }
 
     Value::Object(body)
-}
-
-fn is_json_content_type(headers: &HeaderMap) -> bool {
-    let Some(val) = headers.get(CONTENT_TYPE).and_then(|v| v.to_str().ok()) else {
-        return false;
-    };
-    let lower = val.to_ascii_lowercase();
-    lower.contains("application/json") && !lower.contains("text/event-stream")
-}
-
-/// Reads up to `MAX_ERROR_BODY_BYTES` from a non-streaming response body within a total deadline.
-/// On timeout or mid-body read error, returns whatever snippet was already collected so callers
-/// preserve the original HTTP status code instead of masking it with a generic transport error.
-async fn read_bounded_error_body(
-    response: reqwest::Response,
-    cancel: &CancellationToken,
-    total_timeout: Duration,
-) -> Result<String, DuskError> {
-    let mut stream = response.bytes_stream();
-    let mut collected = Vec::new();
-    let deadline = tokio::time::Instant::now() + total_timeout;
-
-    loop {
-        let next = tokio::select! {
-            biased;
-            _ = cancel.cancelled() => {
-                drop(stream);
-                return Err(cancelled_error());
-            }
-            timed = tokio::time::timeout_at(deadline, stream.next()) => {
-                match timed {
-                    Ok(item) => item,
-                    Err(_) => break,
-                }
-            }
-        };
-
-        let Some(chunk_res) = next else {
-            break;
-        };
-
-        let Ok(chunk) = chunk_res else {
-            break;
-        };
-
-        let remaining = MAX_ERROR_BODY_BYTES.saturating_sub(collected.len());
-        if remaining == 0 {
-            break;
-        }
-        let take = chunk.len().min(remaining);
-        collected.extend_from_slice(&chunk[..take]);
-        if collected.len() >= MAX_ERROR_BODY_BYTES {
-            break;
-        }
-    }
-
-    Ok(String::from_utf8_lossy(&collected).into_owned())
-}
-
-fn handle_unexpected_json_response(body: &str, api_key: &SecretApiKey) -> DuskError {
-    if let Ok(parsed) = serde_json::from_str::<Value>(body) {
-        if let Some(error_obj) = parsed.get("error").filter(|v| !v.is_null()) {
-            return map_inline_error_value(error_obj, api_key);
-        }
-    }
-    let snippet = sanitize_secret_text(body.trim(), api_key);
-    let detail = if snippet.is_empty() {
-        "upstream returned application/json instead of text/event-stream".to_owned()
-    } else {
-        format!("upstream returned application/json instead of text/event-stream: {snippet}")
-    };
-    DuskError::new(
-        DuskErrorCode::FormatUnsupported,
-        "error.llm.unexpected_content_type",
-        detail,
-        false,
-    )
-}
-
-fn map_inline_error_value(error_val: &Value, api_key: &SecretApiKey) -> DuskError {
-    let numeric_status = error_val
-        .get("code")
-        .and_then(Value::as_u64)
-        .or_else(|| error_val.get("status").and_then(Value::as_u64))
-        .and_then(|c| u16::try_from(c).ok())
-        .filter(|&c| (400..=599).contains(&c));
-
-    let code_str = error_val.get("code").and_then(Value::as_str).unwrap_or("");
-    let type_str = error_val.get("type").and_then(Value::as_str).unwrap_or("");
-    let msg = error_val
-        .get("message")
-        .and_then(Value::as_str)
-        .map(ToOwned::to_owned)
-        .unwrap_or_else(|| error_val.to_string());
-
-    let status_hint =
-        numeric_status.unwrap_or_else(|| infer_status_from_error_labels(code_str, type_str));
-    map_http_status_error(status_hint, &msg, api_key)
-}
-
-fn infer_status_from_error_labels(code: &str, err_type: &str) -> u16 {
-    let combined = format!("{code} {err_type}").to_ascii_lowercase();
-    if combined.contains("invalid_api_key")
-        || combined.contains("authentication")
-        || combined.contains("unauthorized")
-        || combined.contains("permission")
-    {
-        401
-    } else if combined.contains("rate_limit")
-        || combined.contains("quota")
-        || combined.contains("too_many_requests")
-    {
-        429
-    } else if combined.contains("timeout") {
-        504
-    } else if combined.contains("invalid_request") || combined.contains("bad_request") {
-        400
-    } else {
-        502
-    }
 }
 
 /// Processes one SSE event's `data` payload. Returns `Ok(true)` when `[DONE]` was received.
@@ -707,16 +512,4 @@ async fn emit_segment(
         SplitSegment::Content(text) => LlmStreamChunk::ContentDelta(text),
     };
     send_chunk(tx, chunk, cancel).await
-}
-
-async fn send_chunk(
-    tx: &mpsc::Sender<LlmStreamChunk>,
-    chunk: LlmStreamChunk,
-    cancel: &CancellationToken,
-) -> Result<(), DuskError> {
-    tokio::select! {
-        biased;
-        _ = cancel.cancelled() => Err(cancelled_error()),
-        res = tx.send(chunk) => res.map_err(|_| cancelled_error()),
-    }
 }

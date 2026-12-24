@@ -9,12 +9,12 @@ use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use tokio_util::sync::CancellationToken;
-use tracing::info;
+use tracing::{info, warn};
 use uuid::Uuid;
 
 use crate::api::types::{CoreHeartbeat, CoreInitConfig, CoreStatus};
 use crate::domain::common::{DuskError, DuskErrorCode};
-use crate::domain::{rfc3339_ms, HlcClock, Timestamp};
+use crate::domain::{rfc3339_ms, HlcClock, Timestamp, MAX_CLOCK_DRIFT_MS, MAX_HLC_COUNTER};
 use crate::frb_generated::StreamSink;
 use crate::storage::vault::atomic_write_bytes;
 use crate::storage::StorageEngine;
@@ -282,7 +282,27 @@ pub(crate) fn init_core_in(
 
     let device_id = resolve_or_persist_device_id(&local_path, &config.device_id)?;
     let storage = StorageEngine::open(vault_path.clone(), local_path.clone())?;
-    let hlc = HlcClock::try_new(device_id.clone())?;
+    let now_ms = current_timestamp_ms();
+    let hlc = match storage.max_persisted_hlc()? {
+        Some(max_hlc) => {
+            let max_allowed = now_ms.saturating_add(MAX_CLOCK_DRIFT_MS);
+            let exceeds_drift = max_hlc.wall_ms() > max_allowed
+                || (max_hlc.wall_ms() == max_allowed && max_hlc.counter() >= MAX_HLC_COUNTER);
+            if exceeds_drift {
+                warn!(
+                    persisted_wall_ms = max_hlc.wall_ms(),
+                    persisted_counter = max_hlc.counter(),
+                    local_now_ms = now_ms,
+                    max_drift_ms = MAX_CLOCK_DRIFT_MS,
+                    "persisted HLC exceeds allowed future clock drift; starting fresh local HLC"
+                );
+                HlcClock::try_new(device_id.clone())?
+            } else {
+                HlcClock::from_state(device_id.clone(), max_hlc.wall_ms(), max_hlc.counter())?
+            }
+        }
+        None => HlcClock::try_new(device_id.clone())?,
+    };
 
     let runtime = Arc::new(CoreRuntime {
         vault_dir: vault_path,
@@ -510,6 +530,110 @@ mod tests {
             init_core_in(&state_second, tmp.config("")).expect("restart init should self-heal");
         assert_eq!(second.device_id, first.device_id);
         assert!(state_second.runtime().is_ok());
+    }
+
+    #[test]
+    fn init_core_seeds_hlc_from_persisted_entities_across_restart() {
+        use crate::domain::{Character, CharacterData, EntityMeta, Hlc};
+
+        let tmp = TempDirGuard::new("dusk-init-hlc-seed");
+        let state_first = CoreState::new();
+        let status = init_core_in(&state_first, tmp.config("")).expect("first init");
+        let rt_first = state_first.runtime().expect("runtime");
+
+        // Persist a soft-deleted tombstone whose HLC wall_ms is 10 seconds ahead of current wall
+        // clock and at `MAX_HLC_COUNTER` (9999) to verify both backward drift resilience and carry.
+        let now_ms = current_timestamp_ms();
+        let future_wall_ms = now_ms + 10_000;
+        let mut seeded_clock = HlcClock::from_state(
+            status.device_id.clone(),
+            future_wall_ms,
+            MAX_HLC_COUNTER - 1,
+        )
+        .expect("clock");
+        let persisted_hlc_str = seeded_clock
+            .tick_local(future_wall_ms)
+            .expect("future hlc tick at counter 9999");
+        let persisted_hlc = Hlc::parse(&persisted_hlc_str).expect("parse persisted hlc");
+        assert_eq!(persisted_hlc.counter(), MAX_HLC_COUNTER);
+
+        let now = rfc3339_ms::truncate_to_millis(Timestamp::now());
+        let mut ch = Character {
+            meta: EntityMeta::new(
+                Uuid::now_v7().to_string(),
+                persisted_hlc_str.clone(),
+                now,
+                String::new(),
+            ),
+            data: CharacterData {
+                name: "Clock Test".to_owned(),
+                ..CharacterData::default()
+            },
+        };
+        ch.meta.deleted = true;
+        ch.meta.deleted_at = Some(now);
+        ch.refresh_content_hash().expect("hash");
+        rt_first.storage.save_character(&ch).expect("save char");
+        drop(rt_first);
+        drop(state_first);
+
+        // Restart into a fresh CoreState: HLC must seed from the tombstone and carry past 9999.
+        let state_second = CoreState::new();
+        init_core_in(&state_second, tmp.config("")).expect("restart init");
+        let rt_second = state_second.runtime().expect("second runtime");
+        let (next_hlc_str, _) = rt_second.next_hlc_and_now().expect("next hlc");
+        let next_hlc = Hlc::parse(&next_hlc_str).expect("parse next hlc");
+        assert!(
+            next_hlc > persisted_hlc,
+            "restarted HLC ({next_hlc_str}) must exceed persisted HLC ({persisted_hlc_str})"
+        );
+        assert_eq!(next_hlc.wall_ms(), future_wall_ms + 1);
+        assert_eq!(next_hlc.counter(), 0);
+    }
+
+    #[test]
+    fn init_core_falls_back_when_persisted_hlc_exceeds_drift_limit() {
+        use crate::domain::{Character, CharacterData, EntityMeta, Hlc};
+
+        let tmp = TempDirGuard::new("dusk-init-hlc-excessive-drift");
+        let state_first = CoreState::new();
+        let status = init_core_in(&state_first, tmp.config("")).expect("first init");
+        let rt_first = state_first.runtime().expect("runtime");
+
+        // Persist an entity with an anomalous HLC 5 minutes in the future at MAX_HLC_COUNTER.
+        let now_ms = current_timestamp_ms();
+        let far_future_ms = now_ms + MAX_CLOCK_DRIFT_MS + 300_000;
+        let mut far_clock =
+            HlcClock::from_state(status.device_id.clone(), far_future_ms, MAX_HLC_COUNTER - 1)
+                .expect("far clock");
+        let far_hlc_str = far_clock
+            .tick_local(far_future_ms)
+            .expect("far future tick");
+        let now = rfc3339_ms::truncate_to_millis(Timestamp::now());
+        let mut ch = Character {
+            meta: EntityMeta::new(Uuid::now_v7().to_string(), far_hlc_str, now, String::new()),
+            data: CharacterData {
+                name: "Far Future".to_owned(),
+                ..CharacterData::default()
+            },
+        };
+        ch.refresh_content_hash().expect("hash");
+        rt_first.storage.save_character(&ch).expect("save char");
+        drop(rt_first);
+        drop(state_first);
+
+        // Restart must not deadlock on `clock_overflow` or inherit the anomalous far-future wall_ms.
+        let state_second = CoreState::new();
+        init_core_in(&state_second, tmp.config("")).expect("restart init");
+        let rt_second = state_second.runtime().expect("second runtime");
+        let (next_hlc_str, _) = rt_second
+            .next_hlc_and_now()
+            .expect("local tick must succeed after fallback");
+        let next_hlc = Hlc::parse(&next_hlc_str).expect("parse next hlc");
+        assert!(
+            next_hlc.wall_ms() < far_future_ms,
+            "excessive drift HLC must fall back to local wall clock"
+        );
     }
 
     #[test]

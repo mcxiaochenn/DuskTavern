@@ -16,7 +16,7 @@ use rusqlite::{Connection, Transaction, TransactionBehavior};
 
 use crate::domain::{
     CharacterEntity, ChatMessage, ChatMetaEntity, DuskError, DuskErrorCode, GroupChatMetaEntity,
-    PersonaEntity, PresetEntity, WorldInfoEntity,
+    Hlc, PersonaEntity, PresetEntity, WorldInfoEntity,
 };
 
 pub mod blobs;
@@ -591,6 +591,12 @@ impl StorageEngine {
     pub fn list_conflicts_index(&self) -> Result<Vec<ConflictIndexRow>, DuskError> {
         let conn = self.lock_index()?;
         index_db::list_conflicts(&conn)
+    }
+
+    /// Returns the maximum valid persisted [`Hlc`] across all indexed entities and messages.
+    pub fn max_persisted_hlc(&self) -> Result<Option<Hlc>, DuskError> {
+        let conn = self.lock_index()?;
+        index_db::max_persisted_hlc(&conn)
     }
 
     /// Rebuilds all tables of `local/index.db` losslessly from `vault/` in $O(N)$ time.

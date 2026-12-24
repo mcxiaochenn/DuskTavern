@@ -844,3 +844,60 @@ async fn openai_http200_json_error_sse_error_event_malformed_json_and_pre_cancel
     let emitted: Vec<LlmStreamChunk> = std::iter::from_fn(|| rx3.try_recv().ok()).collect();
     assert!(!emitted.contains(&LlmStreamChunk::Done));
 }
+
+#[tokio::test]
+async fn openai_rejects_http_redirect_without_forwarding_secret() {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::Arc;
+
+    let provider = test_provider();
+
+    // Target server that must NEVER be contacted if redirect policy is `Policy::none()`.
+    let target_listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let target_addr = target_listener.local_addr().unwrap();
+    let target_hit = Arc::new(AtomicBool::new(false));
+    let target_hit_clone = Arc::clone(&target_hit);
+    let target_server = tokio::spawn(async move {
+        if let Ok(Ok((mut sock, _))) =
+            tokio::time::timeout(Duration::from_millis(300), target_listener.accept()).await
+        {
+            target_hit_clone.store(true, Ordering::SeqCst);
+            let _ = read_http_request(&mut sock).await;
+        }
+    });
+
+    // Origin server returns 302 redirect toward target_server.
+    let origin_listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let origin_addr = origin_listener.local_addr().unwrap();
+    let origin_server = tokio::spawn(async move {
+        let (mut socket, _) = origin_listener.accept().await.unwrap();
+        let _ = read_http_request(&mut socket).await;
+        let resp = format!(
+            "HTTP/1.1 302 Found\r\nLocation: http://{target_addr}/v1/chat/completions\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+        );
+        socket.write_all(resp.as_bytes()).await.unwrap();
+    });
+
+    let (tx, _rx) = mpsc::channel(4);
+    let err = provider
+        .stream_chat(
+            &sample_request(format!("http://{origin_addr}")),
+            CancellationToken::new(),
+            tx,
+        )
+        .await
+        .unwrap_err();
+
+    origin_server.await.unwrap();
+    target_server.await.unwrap();
+
+    assert_eq!(err.code, DuskErrorCode::ProviderError);
+    assert!(
+        !err.detail.contains(TEST_SECRET_KEY),
+        "redirect error detail must never leak API key"
+    );
+    assert!(
+        !target_hit.load(Ordering::SeqCst),
+        "OpenAI client must never follow HTTP redirects"
+    );
+}

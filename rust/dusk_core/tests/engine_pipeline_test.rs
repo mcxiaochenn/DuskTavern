@@ -1209,3 +1209,71 @@ fn prompt_build_explicit_markers_disabled_wi_budget_and_duplicate_idempotency() 
     );
     assert!(out.skipped_budget_uids.is_empty());
 }
+
+#[test]
+fn build_prompt_defaults_user_macro_to_user_when_no_persona() {
+    let character = CharacterData {
+        name: "Lyra".to_owned(),
+        description: "Greets {{user}} warmly at the tavern.".to_owned(),
+        ..CharacterData::default()
+    };
+    let out = build_prompt(&PromptAssemblyInput {
+        preset: PresetData::default(),
+        character,
+        persona: None,
+        history: vec![PromptHistoryMessage::new(PromptRole::User, "Hello!")],
+        now: fixed_timestamp(),
+        ..PromptAssemblyInput::default()
+    })
+    .expect("build_prompt succeeds without persona");
+
+    let desc_msg = out
+        .messages
+        .iter()
+        .find(|m| m.source_tag == "char_description")
+        .expect("char_description block present");
+    assert_eq!(desc_msg.content, "Greets User warmly at the tavern.");
+}
+
+#[test]
+fn world_info_honors_imported_selective_false_flag() {
+    use dusk_core::formats::lorebook::parse_lorebook_value;
+    use serde_json::json;
+
+    let raw = json!({
+        "name": "Selective False Book",
+        "entries": [
+            {
+                "uid": "sel-false",
+                "keys": ["lantern"],
+                "secondary_keys": ["never-mentioned-token"],
+                "selective": false,
+                "selective_logic": "and_all",
+                "content": "Lantern glows regardless of secondary_keys when selective is false."
+            },
+            {
+                "uid": "sel-true",
+                "keys": ["lantern"],
+                "secondary_keys": ["never-mentioned-token"],
+                "selective": true,
+                "selective_logic": "and_all",
+                "content": "Must NOT trigger without secondary key."
+            }
+        ]
+    });
+    let (book, _warnings) = parse_lorebook_value(&raw, "fallback").expect("parse lorebook");
+    let history_texts = ["I raise the lantern."];
+    let eval = evaluate_world_info(&WorldInfoScanInput {
+        books: &[book],
+        history_texts: &history_texts,
+        character_description: "",
+        character_personality: "",
+        scenario: "",
+        persona: "",
+        author_note: "",
+        config: WorldInfoScanConfig::default(),
+    });
+
+    let activated_uids: Vec<&str> = eval.activated.iter().map(|a| a.uid.as_str()).collect();
+    assert_eq!(activated_uids, vec!["sel-false"]);
+}

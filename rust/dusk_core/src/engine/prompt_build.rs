@@ -226,8 +226,9 @@ pub fn build_prompt(input: &PromptAssemblyInput) -> Result<PromptAssemblyOutput,
     let user_name = input
         .persona
         .as_ref()
-        .map(|p| p.name.as_str())
-        .unwrap_or("");
+        .map(|p| p.name.trim())
+        .filter(|name| !name.is_empty())
+        .unwrap_or("User");
     let persona_raw = input
         .persona
         .as_ref()

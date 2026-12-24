@@ -1214,3 +1214,61 @@ fn concurrent_reads_and_writes_remain_consistent_without_errors() {
         .expect("final chats");
     assert_eq!(final_chats[0].message_count, 25);
 }
+
+#[test]
+fn max_persisted_hlc_ignores_malformed_and_reads_all_tables_including_tombstones() {
+    let tmp = TempDir::new().expect("temp dir");
+    let vault_dir = tmp.path().join("vault");
+    let local_dir = tmp.path().join("local");
+    let engine = StorageEngine::open(vault_dir, local_dir.clone()).expect("open storage");
+
+    // Empty vault returns None.
+    assert!(engine.max_persisted_hlc().expect("empty max hlc").is_none());
+
+    let mut clock = HlcClock::try_new("hlc-test-device".to_owned()).expect("clock");
+    let ch = make_character(&mut clock, 1_766_500_000_000, "Sera", vec!["test"]);
+    engine.save_character(&ch).expect("save char");
+
+    // Save a soft-deleted persona tombstone with a newer HLC.
+    let tombstone_hlc = clock.tick_local(1_766_500_050_000).expect("tombstone hlc");
+    let mut persona = Persona {
+        meta: EntityMeta::new(
+            new_uuid_v7(),
+            tombstone_hlc.clone(),
+            ts(1_766_500_050_000),
+            String::new(),
+        ),
+        data: PersonaData {
+            name: "Deleted Traveler".to_owned(),
+            ..PersonaData::default()
+        },
+    };
+    persona.meta.deleted = true;
+    persona.meta.deleted_at = Some(ts(1_766_500_050_000));
+    persona.refresh_content_hash().expect("hash");
+    engine.save_persona(&persona).expect("save persona");
+
+    // Inject malformed lexicographically-greater strings directly into SQLite index tables;
+    // they must NOT shadow valid canonical HLCs.
+    {
+        let conn = Connection::open(index_db_path(&local_dir)).expect("open index db");
+        conn.execute(
+            "INSERT INTO idx_characters (id, name, tags_json, avatar_blob, updated_hlc, deleted)
+             VALUES ('corrupt-1', 'Bad', '[]', NULL, 'zzz-corrupt-hlc', 0)",
+            params![],
+        )
+        .expect("insert corrupt char hlc");
+        conn.execute(
+            "INSERT INTO idx_personas (id, name, avatar_blob, is_default, updated_hlc, deleted)
+             VALUES ('corrupt-2', 'BadP', NULL, 0, '99999999999999-0000-deadbeef', 0)",
+            params![],
+        )
+        .expect("insert oversized persona hlc");
+    }
+
+    let max_hlc = engine
+        .max_persisted_hlc()
+        .expect("query max hlc")
+        .expect("must find valid persisted hlc");
+    assert_eq!(max_hlc.to_canonical_string(), tombstone_hlc);
+}
