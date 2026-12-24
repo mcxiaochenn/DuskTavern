@@ -1605,9 +1605,24 @@ void main() {
     testWidgets(
       'opening a long existing chat auto-scrolls to bottom, copies messages, hides root greeting regen, and keeps composer editable while streaming',
       (tester) async {
-        final prefs = await makePrefs();
+        SharedPreferences.setMockInitialValues(<String, Object>{});
+        final prefs = await SharedPreferences.getInstance();
         final secretBackend = InMemorySecretBackend();
-        await seedDefaultProvider(prefs, secretBackend);
+        final store = CredentialStore(
+          secretBackend: secretBackend,
+          preferences: prefs,
+        );
+        await store.saveProfile(
+          const ProviderProfile(
+            id: 'prof-ux',
+            name: 'OpenAI UX',
+            providerKind: LlmProviderKindDto.openAiCompatible,
+            baseUrl: 'https://api.openai.com/v1',
+            defaultModelId: 'gpt-4o-mini',
+            isDefault: true,
+          ),
+          apiKey: 'sk-ux-test-key',
+        );
 
         // 100-message long chat (msg-1 root assistant greeting .. msg-100 leaf).
         final longChatRepo =
@@ -1643,10 +1658,15 @@ void main() {
         expect(listView.controller!.offset, greaterThan(0));
         expect(find.byKey(const Key('chat_bubble_msg-100')), findsOneWidget);
 
-        // Tapping Copy on the latest message copies its text to the clipboard.
-        await tester.ensureVisible(find.byKey(const Key('msg_copy_msg-100')));
+        // Tapping Copy on the latest message copies its text to the clipboard
+        // and satisfies >= 44dp minimum touch target guardrail.
+        final copyFinder = find.byKey(const Key('msg_copy_msg-100'));
+        await tester.ensureVisible(copyFinder);
         await tester.pumpAndSettle();
-        await tester.tap(find.byKey(const Key('msg_copy_msg-100')));
+        final copySize = tester.getSize(copyFinder);
+        expect(copySize.width, greaterThanOrEqualTo(44));
+        expect(copySize.height, greaterThanOrEqualTo(44));
+        await tester.tap(copyFinder);
         await tester.pumpAndSettle();
         expect(copiedClipboardText, isNotNull);
         expect(copiedClipboardText, contains('100'));
@@ -1658,14 +1678,19 @@ void main() {
         expect(find.byKey(const Key('msg_regen_msg-1')), findsNothing);
 
         // Start a streaming turn and verify composer remains enabled for drafting
-        // while streaming, and pending user bubble uses resolved speaker name.
+        // while streaming, Ctrl+Enter cannot double-send, and pending user bubble
+        // uses resolved speaker name.
         final streamCtrl = StreamController<ChatStreamEventDto>();
         addTearDown(() async {
           if (!streamCtrl.isClosed) {
             await streamCtrl.close();
           }
         });
-        longChatRepo.onStreamSendMessage = (_) => streamCtrl.stream;
+        var sendInvocations = 0;
+        longChatRepo.onStreamSendMessage = (_) {
+          sendInvocations += 1;
+          return streamCtrl.stream;
+        };
 
         await tester.enterText(
           find.byKey(const Key('chat_composer_input')),
@@ -1701,6 +1726,12 @@ void main() {
           composerField.controller?.text,
           'Drafting next message while AI streams',
         );
+        // Ctrl+Enter while streaming must be blocked (no duplicate send).
+        await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+        await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+        await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+        await tester.pump();
+        expect(sendInvocations, 1);
         // Stop button is shown instead of Send button while streaming.
         expect(find.byKey(const Key('chat_stop_button')), findsOneWidget);
         expect(find.byKey(const Key('chat_send_button')), findsNothing);

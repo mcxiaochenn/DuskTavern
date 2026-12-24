@@ -4,6 +4,7 @@ import 'package:dusk_tavern/src/rust/api/entities.dart' as rust_entities;
 import 'package:dusk_tavern/src/rust/api/types.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 /// SharedPreferences key storing the user's preferred default Preset ID.
 ///
@@ -185,23 +186,32 @@ class PresetListState {
 
 /// Hand-written Riverpod 3.x async notifier backing model & sampling Presets.
 class PresetListNotifier extends AsyncNotifier<PresetListState> {
+  String? _inMemoryDefaultPresetId;
+
   @override
   Future<PresetListState> build() async {
     await ref.watch(coreStatusProvider.future);
     final repo = ref.watch(presetRepositoryProvider);
+    final prefs = ref.watch(sharedPreferencesProvider);
     final presets = await repo.listPresets();
-    return _buildState(presets);
+    return _buildState(presets, prefs);
   }
 
-  Future<PresetListState> _buildState(List<PresetDto> presets) async {
-    final prefs = ref.read(sharedPreferencesProvider);
-    final storedDefault = prefs?.getString(kDefaultPresetIdPrefKey);
+  Future<PresetListState> _buildState(
+    List<PresetDto> presets,
+    SharedPreferences? prefs,
+  ) async {
+    final storedDefault =
+        prefs != null
+            ? prefs.getString(kDefaultPresetIdPrefKey)
+            : _inMemoryDefaultPresetId;
     String? resolvedDefault;
     if (storedDefault != null && storedDefault.isNotEmpty) {
       final exists = presets.any((p) => p.id == storedDefault);
       if (exists) {
         resolvedDefault = storedDefault;
       } else {
+        _inMemoryDefaultPresetId = null;
         await prefs?.remove(kDefaultPresetIdPrefKey);
       }
     }
@@ -213,12 +223,28 @@ class PresetListNotifier extends AsyncNotifier<PresetListState> {
 
   /// Reloads presets from `vault/presets/`, retrying core init if needed.
   Future<void> refresh() async {
-    final repo = ref.read(presetRepositoryProvider);
-    state = await AsyncValue.guard(() async {
+    try {
       await ensureCoreReadyForRefresh(ref);
+    } catch (error, stackTrace) {
+      if (!ref.mounted) {
+        return;
+      }
+      state = AsyncError(error, stackTrace);
+      return;
+    }
+    if (!ref.mounted) {
+      return;
+    }
+    final repo = ref.read(presetRepositoryProvider);
+    final prefs = ref.read(sharedPreferencesProvider);
+    final next = await AsyncValue.guard(() async {
       final presets = await repo.listPresets();
-      return _buildState(presets);
+      return _buildState(presets, prefs);
     });
+    if (!ref.mounted) {
+      return;
+    }
+    state = next;
   }
 
   /// Creates or updates a Preset in `vault/presets/` and optionally marks it
@@ -228,26 +254,38 @@ class PresetListNotifier extends AsyncNotifier<PresetListState> {
     bool setAsDefault = false,
   }) async {
     final repo = ref.read(presetRepositoryProvider);
+    final prefs = ref.read(sharedPreferencesProvider);
     final saved = await repo.upsertPreset(dto);
     if (setAsDefault) {
-      final prefs = ref.read(sharedPreferencesProvider);
+      _inMemoryDefaultPresetId = saved.id;
       await prefs?.setString(kDefaultPresetIdPrefKey, saved.id);
     }
-    await refresh();
+    if (ref.mounted) {
+      await refresh();
+    }
     return saved;
   }
 
   /// Sets (or clears when `null`) the default Preset ID used for new chats.
   Future<void> setDefaultPreset(String? presetId) async {
     final prefs = ref.read(sharedPreferencesProvider);
-    if (presetId == null || presetId.trim().isEmpty) {
+    final trimmed = presetId?.trim();
+    if (trimmed == null || trimmed.isEmpty) {
+      _inMemoryDefaultPresetId = null;
       await prefs?.remove(kDefaultPresetIdPrefKey);
     } else {
-      await prefs?.setString(kDefaultPresetIdPrefKey, presetId.trim());
+      _inMemoryDefaultPresetId = trimmed;
+      await prefs?.setString(kDefaultPresetIdPrefKey, trimmed);
+    }
+    if (!ref.mounted) {
+      return;
     }
     final current = state;
     if (current case AsyncData(:final value)) {
-      state = AsyncData(await _buildState(value.presets));
+      final next = await _buildState(value.presets, prefs);
+      if (ref.mounted) {
+        state = AsyncData(next);
+      }
     } else {
       await refresh();
     }
@@ -256,12 +294,17 @@ class PresetListNotifier extends AsyncNotifier<PresetListState> {
   /// Soft-deletes a Preset and clears the default pointer if it was deleted.
   Future<void> removePreset(String id) async {
     final repo = ref.read(presetRepositoryProvider);
-    await repo.deletePreset(id);
     final prefs = ref.read(sharedPreferencesProvider);
+    await repo.deletePreset(id);
+    if (_inMemoryDefaultPresetId == id) {
+      _inMemoryDefaultPresetId = null;
+    }
     if (prefs?.getString(kDefaultPresetIdPrefKey) == id) {
       await prefs?.remove(kDefaultPresetIdPrefKey);
     }
-    await refresh();
+    if (ref.mounted) {
+      await refresh();
+    }
   }
 }
 

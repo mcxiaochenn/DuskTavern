@@ -88,8 +88,9 @@ class _RecordingGalleryRepo implements GalleryRepository {
 
   @override
   Future<CharacterDetailDto> getCharacter(String id) async =>
-      const CharacterDetailDto(
+      CharacterDetailDto(
         id: 'char-lyra',
+        rev: BigInt.one,
         name: 'Lyra',
         description: 'Tavern keeper',
         personality: 'Warm',
@@ -99,12 +100,14 @@ class _RecordingGalleryRepo implements GalleryRepository {
         systemPrompt: '',
         postHistoryInstructions: '',
         creatorNotes: '',
-        tags: <String>['fantasy'],
+        tags: const <String>['fantasy'],
         creator: 'Tester',
         characterVersion: '1.0',
-        alternateGreetings: <String>[],
-        boundWorldInfoIds: <String>[],
-        assets: <CharacterAssetDto>[],
+        sourceSpec: 'chara_card_v3',
+        alternateGreetings: const <String>[],
+        groupOnlyGreetings: const <String>[],
+        boundWorldInfoIds: const <String>[],
+        assets: const <CharacterAssetDto>[],
         extensionsJson: '{}',
         updatedAt: '2026-12-24T00:00:00.000Z',
       );
@@ -116,7 +119,7 @@ class _RecordingGalleryRepo implements GalleryRepository {
   @override
   Future<ImportCharacterResultDto> importCharacterBytes({
     required String filename,
-    required List<int> bytes,
+    required Uint8List bytes,
   }) => throw UnimplementedError();
 
   @override
@@ -421,7 +424,32 @@ void main() {
         await tester.pumpAndSettle();
         expect(galleryRepo.lastCreatedPresetId, created.id);
 
-        // Re-open Presets screen, edit main_system, verify custom block & extensions survived.
+        // Re-open Presets screen, edit main_system & toggle off default, verify custom block,
+        // extensions, and null sampling preservation.
+        presetRepo.items[0] = PresetDto(
+          id: created.id,
+          name: created.name,
+          providerProfileRef: 'prov-1',
+          modelId: 'gpt-4o',
+          maxContextTokens: created.maxContextTokens,
+          maxResponseTokens: created.maxResponseTokens,
+          sampling: const SamplingParamsDto(
+            temperature: null,
+            topP: null,
+            topK: null,
+            minP: null,
+            frequencyPenalty: null,
+            presencePenalty: null,
+            repetitionPenalty: null,
+            stopSequences: <String>[],
+          ),
+          promptOrder: presetRepo.items[0].promptOrder,
+          extensionsJson: '{"custom_preset_ext":true}',
+          updatedAt: created.updatedAt,
+        );
+        await container.read(presetListProvider.notifier).refresh();
+        await tester.pumpAndSettle();
+
         router.go(AppRoutes.settingsPresets);
         await tester.pumpAndSettle();
         await tester.tap(find.byKey(Key('preset_edit_${created.id}')));
@@ -430,6 +458,12 @@ void main() {
           find.byKey(const Key('preset_main_system_input')),
           'Updated system prompt.',
         );
+        await tester.ensureVisible(
+          find.byKey(const Key('preset_default_switch')),
+        );
+        await tester.pumpAndSettle();
+        await tester.tap(find.byKey(const Key('preset_default_switch')));
+        await tester.pumpAndSettle();
         await tester.tap(find.byKey(const Key('preset_save_button')));
         await tester.pumpAndSettle();
 
@@ -437,16 +471,87 @@ void main() {
         expect(updated.extensionsJson, '{"custom_preset_ext":true}');
         expect(updated.providerProfileRef, 'prov-1');
         expect(updated.modelId, 'gpt-4o');
+        expect(updated.sampling.temperature, isNull);
+        expect(updated.sampling.topP, isNull);
+        expect(updated.sampling.frequencyPenalty, isNull);
+        expect(updated.sampling.presencePenalty, isNull);
+        expect(prefs.getString(kDefaultPresetIdPrefKey), isNull);
         expect(updated.promptOrder.any((b) => b.id == 'custom_tail'), isTrue);
         expect(extractMainSystemPrompt(updated), 'Updated system prompt.');
 
-        // Delete preset and verify default key is cleaned up.
+        // Delete preset and verify list empties cleanly.
         await tester.tap(find.byKey(Key('preset_delete_${created.id}')));
         await tester.pumpAndSettle();
         await tester.tap(find.byKey(const Key('preset_delete_confirm_button')));
         await tester.pumpAndSettle();
         expect(presetRepo.items, isEmpty);
         expect(prefs.getString(kDefaultPresetIdPrefKey), isNull);
+      },
+    );
+
+    testWidgets(
+      'cold-starting directly on CharacterDetailScreen loads persisted default presetId for createChat',
+      (tester) async {
+        SharedPreferences.setMockInitialValues(<String, Object>{
+          kDefaultPresetIdPrefKey: 'preset-persisted',
+        });
+        final prefs = await SharedPreferences.getInstance();
+        final presetRepo =
+            _InMemoryPresetRepo()
+              ..items.add(
+                PresetDto(
+                  id: 'preset-persisted',
+                  name: '冷启动默认预设',
+                  providerProfileRef: '',
+                  modelId: '',
+                  maxContextTokens: 16384,
+                  maxResponseTokens: 1024,
+                  sampling: const SamplingParamsDto(
+                    temperature: 0.7,
+                    stopSequences: <String>[],
+                  ),
+                  promptOrder: buildDefaultPromptOrder(),
+                  extensionsJson: '{}',
+                  updatedAt: '2026-12-24T00:00:00.000Z',
+                ),
+              );
+        final galleryRepo = _RecordingGalleryRepo();
+
+        tester.view.physicalSize = const Size(1280, 900);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(tester.view.reset);
+
+        final router = createAppRouter(
+          initialLocation: AppRoutes.galleryDetail('char-lyra'),
+        );
+        addTearDown(router.dispose);
+
+        await tester.pumpWidget(
+          ProviderScope(
+            overrides: [
+              sharedPreferencesProvider.overrideWithValue(prefs),
+              coreStatusProvider.overrideWith(_ReadyCoreNotifier.new),
+              presetRepositoryProvider.overrideWithValue(presetRepo),
+              galleryRepositoryProvider.overrideWithValue(galleryRepo),
+              worldInfoRepositoryProvider.overrideWithValue(
+                _StubWorldInfoRepo(),
+              ),
+              settingsRepositoryProvider.overrideWithValue(_StubSettingsRepo()),
+              chatRepositoryProvider.overrideWithValue(_StubChatRepo()),
+              secretStorageBackendProvider.overrideWithValue(
+                InMemorySecretBackend(),
+              ),
+              appRouterProvider.overrideWithValue(router),
+            ],
+            child: const DuskTavernApp(),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        // Never visited /settings/presets; startChat must still await and pass defaultPresetId.
+        await tester.tap(find.byKey(const Key('char_start_chat_button')));
+        await tester.pumpAndSettle();
+        expect(galleryRepo.lastCreatedPresetId, 'preset-persisted');
       },
     );
 

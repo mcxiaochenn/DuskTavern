@@ -487,20 +487,21 @@ class _PresetEditorDialogState extends State<_PresetEditorDialog> {
     _maxResponseController = TextEditingController(
       text: (init?.maxResponseTokens ?? 1024).toString(),
     );
+    final isNew = init == null;
     _temperatureController = TextEditingController(
-      text: (sampling?.temperature ?? 0.85).toString(),
+      text: isNew ? '0.85' : (sampling?.temperature?.toString() ?? ''),
     );
     _topPController = TextEditingController(
-      text: (sampling?.topP ?? 0.95).toString(),
+      text: isNew ? '0.95' : (sampling?.topP?.toString() ?? ''),
     );
     _topKController = TextEditingController(
       text: sampling?.topK?.toString() ?? '',
     );
     _freqPenaltyController = TextEditingController(
-      text: sampling?.frequencyPenalty?.toString() ?? '0.0',
+      text: isNew ? '0.0' : (sampling?.frequencyPenalty?.toString() ?? ''),
     );
     _presPenaltyController = TextEditingController(
-      text: sampling?.presencePenalty?.toString() ?? '0.0',
+      text: isNew ? '0.0' : (sampling?.presencePenalty?.toString() ?? ''),
     );
     _stopsController = TextEditingController(
       text: (sampling?.stopSequences ?? const <String>[]).join('\n'),
@@ -716,7 +717,10 @@ class _PresetEditorDialogState extends State<_PresetEditorDialog> {
                     keyboardType: const TextInputType.numberWithOptions(
                       decimal: true,
                     ),
-                    decoration: const InputDecoration(labelText: 'Temperature'),
+                    decoration: const InputDecoration(
+                      labelText: 'Temperature',
+                      hintText: '留空用默认',
+                    ),
                   ),
                 ),
                 const SizedBox(width: DuskSpacing.space3),
@@ -727,22 +731,23 @@ class _PresetEditorDialogState extends State<_PresetEditorDialog> {
                     keyboardType: const TextInputType.numberWithOptions(
                       decimal: true,
                     ),
-                    decoration: const InputDecoration(labelText: 'Top-P'),
-                  ),
-                ),
-                const SizedBox(width: DuskSpacing.space3),
-                Expanded(
-                  child: TextField(
-                    key: const Key('preset_top_k_input'),
-                    controller: _topKController,
-                    keyboardType: TextInputType.number,
                     decoration: const InputDecoration(
-                      labelText: 'Top-K',
-                      hintText: '可选',
+                      labelText: 'Top-P',
+                      hintText: '留空用默认',
                     ),
                   ),
                 ),
               ],
+            ),
+            const SizedBox(height: DuskSpacing.space3),
+            TextField(
+              key: const Key('preset_top_k_input'),
+              controller: _topKController,
+              keyboardType: TextInputType.number,
+              decoration: const InputDecoration(
+                labelText: 'Top-K（可选）',
+                hintText: '留空交由模型端默认',
+              ),
             ),
             const SizedBox(height: DuskSpacing.space3),
             Row(

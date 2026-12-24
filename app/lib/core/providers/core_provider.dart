@@ -39,6 +39,9 @@ class CoreStatusNotifier extends AsyncNotifier<CoreStatus> {
   /// to [retryInit] so users can recover without restarting the app.
   Future<CoreStatus> refreshStatus() async {
     final current = state;
+    if (current.isLoading) {
+      return future;
+    }
     final needsInit = switch (current) {
       AsyncError() => true,
       AsyncData(:final value) => !value.initialized,
@@ -48,7 +51,9 @@ class CoreStatusNotifier extends AsyncNotifier<CoreStatus> {
       return retryInit();
     }
     final status = await getCoreStatus();
-    state = AsyncData(status);
+    if (ref.mounted) {
+      state = AsyncData(status);
+    }
     return status;
   }
 }
@@ -61,12 +66,18 @@ final coreStatusProvider =
 
 /// Ensures the Rust core is initialized before executing a repository refresh.
 ///
-/// When [coreStatusProvider] is in an error state (e.g. after a transient
-/// startup failure), this retries `initCore` first so screen "重试" buttons
-/// actually recover instead of repeatedly failing with `not_initialized`.
+/// When [coreStatusProvider] is in an error or uninitialized state (e.g. after
+/// a transient startup failure), this retries `initCore` first so screen "重试"
+/// buttons recover cleanly. Callers MUST check `ref.mounted` after awaiting
+/// this function because `retryInit()` invalidates dependent providers.
 Future<CoreStatus> ensureCoreReadyForRefresh(Ref ref) async {
   final current = ref.read(coreStatusProvider);
-  if (current.hasError) {
+  final needsInit = switch (current) {
+    AsyncError() => true,
+    AsyncData(:final value) => !value.initialized,
+    _ => false,
+  };
+  if (needsInit) {
     return ref.read(coreStatusProvider.notifier).retryInit();
   }
   return ref.read(coreStatusProvider.future);

@@ -54,7 +54,7 @@
   - OpenAI 兼容 / Google Gemini / Anthropic Claude 三大原生 SSE 流式客户端 + 随时中断取消。
 - **界面层（Flutter — Dusklight Glass）**：
   - 角色库网格/列表、标签与全文搜索、一键导入 PNG/JSON/CharX 角色卡。
-  - User 人设与基础 API 配置（API Key 仅存系统安全存储）。
+  - User 人设、采样与提示词预设及基础 API 配置（API Key 仅存系统安全存储）。
   - 沉浸式对话舞台：流式 Markdown 渲染、Swipe 候选回复、编辑/删除/重新生成、分支切换、作者注释。
   - 外观设置：深/浅模式切换 + 毛玻璃 3 档画质降级开关（完整 / 均衡 / 低开销）。
 

@@ -57,6 +57,9 @@ class _CharacterDetailScreenState extends ConsumerState<CharacterDetailScreen> {
       } catch (_) {
         defaultPresetId = null;
       }
+      if (!mounted) {
+        return;
+      }
       final meta = await ref
           .read(galleryProvider.notifier)
           .startChat(

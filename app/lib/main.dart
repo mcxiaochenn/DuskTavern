@@ -44,7 +44,7 @@ class _BootstrapErrorApp extends StatelessWidget {
             backgroundColor: colors.surfaceCanvas,
             body: SafeArea(
               child: Center(
-                child: Padding(
+                child: SingleChildScrollView(
                   padding: const EdgeInsets.all(DuskSpacing.space5),
                   child: ConstrainedBox(
                     constraints: const BoxConstraints(maxWidth: 480),
@@ -73,7 +73,7 @@ class _BootstrapErrorApp extends StatelessWidget {
                             ),
                           ),
                           const SizedBox(height: DuskSpacing.space3),
-                          Text(
+                          SelectableText(
                             errorMessage,
                             style: DuskTypography.mono(colors.semanticDanger),
                           ),

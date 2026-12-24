@@ -57,7 +57,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
         :final value,
       ) when value.activePathMessages.isNotEmpty) {
         _hasPerformedInitialScroll = true;
-        _scrollToBottomIfNearEnd(force: true, settleTwice: true);
+        _jumpToBottomNow(settleOnceMore: true);
       }
     });
   }
@@ -68,6 +68,24 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
     _composerFocusNode.dispose();
     _scrollController.dispose();
     super.dispose();
+  }
+
+  void _jumpToBottomNow({bool settleOnceMore = false}) {
+    if (!mounted || !_scrollController.hasClients) {
+      return;
+    }
+    _scrollController.jumpTo(_scrollController.position.maxScrollExtent);
+    if (settleOnceMore) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted || !_scrollController.hasClients) {
+          return;
+        }
+        final nextMax = _scrollController.position.maxScrollExtent;
+        if ((nextMax - _scrollController.position.pixels).abs() > 1.0) {
+          _scrollController.jumpTo(nextMax);
+        }
+      });
+    }
   }
 
   void _scrollToBottomIfNearEnd({
@@ -81,18 +99,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
       final position = _scrollController.position;
       final distanceFromBottom = position.maxScrollExtent - position.pixels;
       if (force || distanceFromBottom <= 160) {
-        _scrollController.jumpTo(position.maxScrollExtent);
-        if (settleTwice) {
-          WidgetsBinding.instance.addPostFrameCallback((_) {
-            if (!mounted || !_scrollController.hasClients) {
-              return;
-            }
-            final nextMax = _scrollController.position.maxScrollExtent;
-            if ((nextMax - _scrollController.position.pixels).abs() > 24) {
-              _scrollController.jumpTo(nextMax);
-            }
-          });
-        }
+        _jumpToBottomNow(settleOnceMore: settleTwice);
       }
     });
   }
@@ -105,6 +112,9 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
           return p.name.trim();
         }
       }
+      // Align with Rust `api/chat.rs`: if an explicit bound persona was deleted,
+      // do not silently fall back to another default persona.
+      return 'User';
     }
     for (final p in personas) {
       if (p.isDefault && p.name.trim().isNotEmpty) {
@@ -115,13 +125,22 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
   }
 
   Future<void> _copyMessageContent(String content) async {
-    await Clipboard.setData(ClipboardData(text: content));
-    if (!mounted) {
-      return;
+    try {
+      await Clipboard.setData(ClipboardData(text: content));
+      if (!mounted) {
+        return;
+      }
+      final messenger = ScaffoldMessenger.of(context);
+      messenger.hideCurrentSnackBar();
+      messenger.showSnackBar(const SnackBar(content: Text('已复制消息内容')));
+    } catch (_) {
+      if (!mounted) {
+        return;
+      }
+      final messenger = ScaffoldMessenger.of(context);
+      messenger.hideCurrentSnackBar();
+      messenger.showSnackBar(const SnackBar(content: Text('复制失败，请检查系统剪贴板权限')));
     }
-    ScaffoldMessenger.of(
-      context,
-    ).showSnackBar(const SnackBar(content: Text('已复制消息内容')));
   }
 
   ProviderProfile? _resolveDefaultProvider(List<ProviderProfile> profiles) {
@@ -275,6 +294,10 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
       AsyncData(:final value) => value,
       _ => const <ProviderProfile>[],
     };
+    final personas = switch (ref.watch(personaListProvider)) {
+      AsyncData(:final value) => value,
+      _ => const <PersonaDto>[],
+    };
     final activeProvider = _resolveDefaultProvider(profiles);
 
     ref.listen<AsyncValue<ChatSessionState>>(
@@ -326,6 +349,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
             session: value,
             quality: appearance.glassQuality,
             activeProvider: activeProvider,
+            personas: personas,
           ),
         },
       ),
@@ -337,6 +361,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
     required ChatSessionState session,
     required GlassQuality quality,
     required ProviderProfile? activeProvider,
+    required List<PersonaDto> personas,
   }) {
     final colors = DuskThemeColors.of(context);
     final characterAsync = ref.watch(
@@ -370,6 +395,11 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
 
     final leafCount = session.allLeafBranches().length;
     final hasRecoverableBranches = session.hasRecoverableBranches;
+    final userSpeakerName = _resolveUserSpeakerName(session.meta, personas);
+    final isOnlyRootGreeting =
+        session.activePathMessages.length == 1 &&
+        session.activeLeafMessage?.parentId == null &&
+        session.activeLeafMessage?.role == MessageRoleDto.assistant;
 
     return Column(
       children: <Widget>[
@@ -519,6 +549,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
                   canRetry:
                       !session.isStreaming &&
                       session.activeLeafMessage != null &&
+                      !isOnlyRootGreeting &&
                       (session.lastError!.retryable ||
                           session.activeLeafMessage?.role ==
                               MessageRoleDto.user),
@@ -636,7 +667,11 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
                                 onRegenerate:
                                     canRegenAssistant
                                         ? () {
-                                          _scrollToBottomIfNearEnd(force: true);
+                                          if (isActiveLeaf) {
+                                            _scrollToBottomIfNearEnd(
+                                              force: true,
+                                            );
+                                          }
                                           notifier.regenerateLast(
                                             targetMsgId: msg.id,
                                           );
@@ -667,16 +702,6 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
 
                           final extraIdx = index - baseCount;
                           if (showAppendedPendingUser && extraIdx == 0) {
-                            final personas = switch (ref.watch(
-                              personaListProvider,
-                            )) {
-                              AsyncData(:final value) => value,
-                              _ => const <PersonaDto>[],
-                            };
-                            final userSpeakerName = _resolveUserSpeakerName(
-                              session.meta,
-                              personas,
-                            );
                             return Padding(
                               padding: const EdgeInsets.only(
                                 top: DuskSpacing.messageGapOtherRole,

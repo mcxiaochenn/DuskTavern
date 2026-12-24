@@ -54,11 +54,24 @@ class PersonaListNotifier extends AsyncNotifier<List<PersonaDto>> {
 
   /// Reloads personas from `vault/personas/`.
   Future<void> refresh() async {
-    final repo = ref.read(settingsRepositoryProvider);
-    state = await AsyncValue.guard(() async {
+    try {
       await ensureCoreReadyForRefresh(ref);
-      return repo.listPersonas();
-    });
+    } catch (error, stackTrace) {
+      if (!ref.mounted) {
+        return;
+      }
+      state = AsyncError(error, stackTrace);
+      return;
+    }
+    if (!ref.mounted) {
+      return;
+    }
+    final repo = ref.read(settingsRepositoryProvider);
+    final next = await AsyncValue.guard(() => repo.listPersonas());
+    if (!ref.mounted) {
+      return;
+    }
+    state = next;
   }
 
   /// Creates or updates a User Persona and refreshes the list.
