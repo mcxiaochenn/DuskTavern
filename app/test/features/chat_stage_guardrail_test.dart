@@ -1031,6 +1031,11 @@ void main() {
         expect(find.text('Edited Beta Reply'), findsOneWidget);
 
         // 5. Fork a new branch from m1 and verify parentMsgId is forwarded.
+        final treeListView = tester.widget<ListView>(
+          find.byKey(const Key('chat_message_list')),
+        );
+        treeListView.controller!.jumpTo(0);
+        await tester.pumpAndSettle();
         await tester.ensureVisible(find.byKey(const Key('msg_fork_m1')));
         await tester.pumpAndSettle();
         await tester.tap(find.byKey(const Key('msg_fork_m1')));
@@ -1047,6 +1052,10 @@ void main() {
         expect(find.byKey(const Key('pending_branch_banner')), findsNothing);
 
         // 6. Soft-delete m3b and verify it disappears.
+        treeListView.controller!.jumpTo(
+          treeListView.controller!.position.maxScrollExtent,
+        );
+        await tester.pumpAndSettle();
         await tester.ensureVisible(find.byKey(const Key('msg_delete_m3b')));
         await tester.pumpAndSettle();
         await tester.tap(find.byKey(const Key('msg_delete_m3b')));
