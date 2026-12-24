@@ -37,6 +37,7 @@ class MessageBubble extends StatefulWidget {
     this.onSwitchBranch,
     this.onRegenerate,
     this.onForkFromHere,
+    this.onCopy,
     this.onEdit,
     this.onDelete,
   });
@@ -59,6 +60,7 @@ class MessageBubble extends StatefulWidget {
   final ValueChanged<String>? onSwitchBranch;
   final VoidCallback? onRegenerate;
   final VoidCallback? onForkFromHere;
+  final VoidCallback? onCopy;
   final VoidCallback? onEdit;
   final VoidCallback? onDelete;
 
@@ -98,6 +100,7 @@ class _MessageBubbleState extends State<MessageBubble> {
             widget.siblingBranches.length > 1 ||
             widget.canRegenerate ||
             widget.onForkFromHere != null ||
+            widget.onCopy != null ||
             widget.onEdit != null ||
             widget.onDelete != null);
 
@@ -180,6 +183,7 @@ class _MessageBubbleState extends State<MessageBubble> {
                   onSwitchBranch: widget.onSwitchBranch,
                   onRegenerate: widget.onRegenerate,
                   onForkFromHere: widget.onForkFromHere,
+                  onCopy: widget.onCopy,
                   onEdit: widget.onEdit,
                   onDelete: widget.onDelete,
                 ),

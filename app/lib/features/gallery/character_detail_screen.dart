@@ -1,4 +1,5 @@
 import 'package:dusk_tavern/core/providers/gallery_provider.dart';
+import 'package:dusk_tavern/core/providers/preset_provider.dart';
 import 'package:dusk_tavern/core/providers/settings_providers.dart';
 import 'package:dusk_tavern/core/providers/world_info_provider.dart';
 import 'package:dusk_tavern/core/router/app_router.dart';
@@ -49,9 +50,20 @@ class _CharacterDetailScreenState extends ConsumerState<CharacterDetailScreen> {
           break;
         }
       }
+      String? defaultPresetId;
+      try {
+        final presetState = await ref.read(presetListProvider.future);
+        defaultPresetId = presetState.defaultPreset?.id;
+      } catch (_) {
+        defaultPresetId = null;
+      }
       final meta = await ref
           .read(galleryProvider.notifier)
-          .startChat(characterId: detail.id, personaId: defaultPersonaId);
+          .startChat(
+            characterId: detail.id,
+            personaId: defaultPersonaId,
+            presetId: defaultPresetId,
+          );
       if (!mounted) {
         return;
       }

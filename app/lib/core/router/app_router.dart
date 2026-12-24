@@ -4,6 +4,7 @@ import 'package:dusk_tavern/features/chat/chat_screen.dart';
 import 'package:dusk_tavern/features/gallery/character_detail_screen.dart';
 import 'package:dusk_tavern/features/gallery/gallery_screen.dart';
 import 'package:dusk_tavern/features/personas/personas_screen.dart';
+import 'package:dusk_tavern/features/settings/presets_screen.dart';
 import 'package:dusk_tavern/features/settings/provider_profiles_screen.dart';
 import 'package:dusk_tavern/features/settings/settings_screen.dart';
 import 'package:dusk_tavern/features/world_info/world_info_editor_screen.dart';
@@ -20,6 +21,7 @@ abstract final class AppRoutes {
   static const settings = '/settings';
   static const settingsPersonas = '/settings/personas';
   static const settingsProviders = '/settings/providers';
+  static const settingsPresets = '/settings/presets';
 
   static String galleryDetail(String charId) =>
       '$gallery/${Uri.encodeComponent(charId)}';
@@ -124,6 +126,10 @@ GoRouter createAppRouter({String initialLocation = AppRoutes.gallery}) {
                   GoRoute(
                     path: 'providers',
                     builder: (context, state) => const ProviderProfilesScreen(),
+                  ),
+                  GoRoute(
+                    path: 'presets',
+                    builder: (context, state) => const PresetsScreen(),
                   ),
                 ],
               ),

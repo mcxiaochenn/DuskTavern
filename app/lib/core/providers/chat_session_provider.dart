@@ -166,7 +166,10 @@ class ChatListNotifier extends AsyncNotifier<List<ChatSummaryDto>> {
   /// Reloads active single-character chat summaries from Rust `local/index.db`.
   Future<void> refresh() async {
     final repo = ref.read(chatRepositoryProvider);
-    state = await AsyncValue.guard(() => repo.listChats());
+    state = await AsyncValue.guard(() async {
+      await ensureCoreReadyForRefresh(ref);
+      return repo.listChats();
+    });
   }
 
   /// Creates a new chat via Rust and refreshes the chat list.
@@ -673,6 +676,7 @@ class ChatSessionNotifier extends AsyncNotifier<ChatSessionState> {
     final prev = _currentData;
     final repo = ref.read(chatRepositoryProvider);
     state = await AsyncValue.guard(() async {
+      await ensureCoreReadyForRefresh(ref);
       final tree = await repo.getChatTree(chatId);
       return ChatSessionState.fromTree(
         tree,

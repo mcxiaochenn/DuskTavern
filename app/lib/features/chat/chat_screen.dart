@@ -18,6 +18,7 @@ import 'package:dusk_tavern/features/gallery/gallery_screen.dart';
 import 'package:dusk_tavern/src/rust/api/types.dart';
 import 'package:dusk_tavern/src/rust/domain/common.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
@@ -42,6 +43,24 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
   final TextEditingController _composerController = TextEditingController();
   final FocusNode _composerFocusNode = FocusNode();
   final ScrollController _scrollController = ScrollController();
+  bool _hasPerformedInitialScroll = false;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || _hasPerformedInitialScroll) {
+        return;
+      }
+      final current = ref.read(chatSessionProvider(widget.chatId));
+      if (current case AsyncData(
+        :final value,
+      ) when value.activePathMessages.isNotEmpty) {
+        _hasPerformedInitialScroll = true;
+        _scrollToBottomIfNearEnd(force: true, settleTwice: true);
+      }
+    });
+  }
 
   @override
   void dispose() {
@@ -51,7 +70,10 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
     super.dispose();
   }
 
-  void _scrollToBottomIfNearEnd({bool force = false}) {
+  void _scrollToBottomIfNearEnd({
+    bool force = false,
+    bool settleTwice = false,
+  }) {
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted || !_scrollController.hasClients) {
         return;
@@ -60,8 +82,49 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
       final distanceFromBottom = position.maxScrollExtent - position.pixels;
       if (force || distanceFromBottom <= 160) {
         _scrollController.jumpTo(position.maxScrollExtent);
+        if (settleTwice) {
+          WidgetsBinding.instance.addPostFrameCallback((_) {
+            if (!mounted || !_scrollController.hasClients) {
+              return;
+            }
+            final nextMax = _scrollController.position.maxScrollExtent;
+            if ((nextMax - _scrollController.position.pixels).abs() > 24) {
+              _scrollController.jumpTo(nextMax);
+            }
+          });
+        }
       }
     });
+  }
+
+  String _resolveUserSpeakerName(
+    ChatMetaDto meta,
+    List<PersonaDto> personas,
+  ) {
+    final targetId = meta.personaId;
+    if (targetId != null && targetId.isNotEmpty) {
+      for (final p in personas) {
+        if (p.id == targetId && p.name.trim().isNotEmpty) {
+          return p.name.trim();
+        }
+      }
+    }
+    for (final p in personas) {
+      if (p.isDefault && p.name.trim().isNotEmpty) {
+        return p.name.trim();
+      }
+    }
+    return 'User';
+  }
+
+  Future<void> _copyMessageContent(String content) async {
+    await Clipboard.setData(ClipboardData(text: content));
+    if (!mounted) {
+      return;
+    }
+    ScaffoldMessenger.of(
+      context,
+    ).showSnackBar(const SnackBar(content: Text('已复制消息内容')));
   }
 
   ProviderProfile? _resolveDefaultProvider(List<ProviderProfile> profiles) {
@@ -229,6 +292,12 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
           _ => null,
         };
         if (nextData == null) {
+          return;
+        }
+        if (!_hasPerformedInitialScroll &&
+            nextData.activePathMessages.isNotEmpty) {
+          _hasPerformedInitialScroll = true;
+          _scrollToBottomIfNearEnd(force: true, settleTwice: true);
           return;
         }
         if (nextData.activePathMessages.length > prevLen ||
@@ -456,7 +525,10 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
                       (session.lastError!.retryable ||
                           session.activeLeafMessage?.role ==
                               MessageRoleDto.user),
-                  onRetry: () => notifier.regenerateLast(),
+                  onRetry: () {
+                    _scrollToBottomIfNearEnd(force: true);
+                    notifier.regenerateLast();
+                  },
                   onDismiss: notifier.clearError,
                 ),
               ),
@@ -513,10 +585,19 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
 
                             final isActiveLeaf =
                                 msg.id == session.activeLeafMsgId;
-                            final canRegenAssistant =
+                            final isRootGreeting =
+                                index == 0 &&
+                                msg.parentId == null &&
                                 msg.role == MessageRoleDto.assistant;
+                            final canRegenAssistant =
+                                msg.role == MessageRoleDto.assistant &&
+                                !isRootGreeting;
                             final canRetryTrailingUser =
                                 msg.role == MessageRoleDto.user && isActiveLeaf;
+                            final displayContent =
+                                isStreamingInPlace
+                                    ? session.streamingContent
+                                    : (activeSwipe?.content ?? '');
 
                             return Padding(
                               padding: EdgeInsets.only(top: topGap),
@@ -525,10 +606,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
                                 msgId: msg.id,
                                 role: msg.role,
                                 speakerName: msg.speakerName,
-                                content:
-                                    isStreamingInPlace
-                                        ? session.streamingContent
-                                        : (activeSwipe?.content ?? ''),
+                                content: displayContent,
                                 reasoning:
                                     isStreamingInPlace
                                         ? session.streamingReasoning
@@ -560,15 +638,27 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
                                     (leafId) => notifier.switchBranch(leafId),
                                 onRegenerate:
                                     canRegenAssistant
-                                        ? () => notifier.regenerateLast(
-                                          targetMsgId: msg.id,
-                                        )
+                                        ? () {
+                                          _scrollToBottomIfNearEnd(force: true);
+                                          notifier.regenerateLast(
+                                            targetMsgId: msg.id,
+                                          );
+                                        }
                                         : canRetryTrailingUser
-                                        ? () => notifier.regenerateLast()
+                                        ? () {
+                                          _scrollToBottomIfNearEnd(force: true);
+                                          notifier.regenerateLast();
+                                        }
                                         : null,
                                 onForkFromHere:
                                     () =>
                                         notifier.setPendingBranchParent(msg.id),
+                                onCopy:
+                                    displayContent.isNotEmpty
+                                        ? () => _copyMessageContent(
+                                          displayContent,
+                                        )
+                                        : null,
                                 onEdit:
                                     msg.swipes.isNotEmpty
                                         ? () =>
@@ -581,6 +671,16 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
 
                           final extraIdx = index - baseCount;
                           if (showAppendedPendingUser && extraIdx == 0) {
+                            final personas = switch (ref.watch(
+                              personaListProvider,
+                            )) {
+                              AsyncData(:final value) => value,
+                              _ => const <PersonaDto>[],
+                            };
+                            final userSpeakerName = _resolveUserSpeakerName(
+                              session.meta,
+                              personas,
+                            );
                             return Padding(
                               padding: const EdgeInsets.only(
                                 top: DuskSpacing.messageGapOtherRole,
@@ -589,7 +689,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
                                 key: const ValueKey<String>('pending_user_msg'),
                                 msgId: 'pending_user',
                                 role: MessageRoleDto.user,
-                                speakerName: '你',
+                                speakerName: userSpeakerName,
                                 content: session.pendingUserContent!,
                                 actionsDisabled: true,
                               ),

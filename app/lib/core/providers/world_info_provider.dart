@@ -52,7 +52,10 @@ class WorldInfoListNotifier extends AsyncNotifier<List<WorldInfoSummaryDto>> {
   /// Reloads World Info summaries from Rust `local/index.db`.
   Future<void> refresh() async {
     final repo = ref.read(worldInfoRepositoryProvider);
-    state = await AsyncValue.guard(() => repo.listWorldInfos());
+    state = await AsyncValue.guard(() async {
+      await ensureCoreReadyForRefresh(ref);
+      return repo.listWorldInfos();
+    });
   }
 
   /// Creates a new World Info book in `vault/world_info/` and refreshes the list.

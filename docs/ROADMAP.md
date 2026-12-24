@@ -10,7 +10,7 @@
 | :--- | :--- | :--- | :---: |
 | **Round 1** | 治理与规范奠基 | 初始化仓库、MIT 净室红线、架构/视觉/存储同步/ST 兼容文档定稿 | ✅ 已完成 |
 | **Round 2** | 工程脚手架与 CI 基线 | Flutter + Rust FRB v2 空壳跑通、Dusklight 主题体系、CI 门禁与多端冒烟构建 | ✅ 已完成 |
-| **v0.1** | 单人本地畅玩 MVP | Android 优先可用：角色卡 V2/V3 与 `.charx` 导入、世界书基础、宏、三厂商 SSE、本地文件库+索引 | ⏭️ 下一轮 |
+| **v0.1** | 单人本地畅玩 MVP | Android 优先可用：角色卡 V2/V3 与 `.charx` 导入、世界书基础、宏、三厂商 SSE、本地文件库+索引 | 🧪 待真机验收与发版 |
 | **v0.2** | 多端同步、基础群聊与深度兼容 | WebDAV / S3 双向增量同步 + 冲突中心、基础双角色/群聊调度、CharX 导出、递归世界书、正则管线、Prompt 编排 | 📅 规划中 |
 | **v0.3** | 高阶群聊、E2EE 与全平台打磨 | 群聊高阶模式、可选客户端 E2EE、变量宏、多语言、高刷性能基准与 macOS/iOS CI 扩展 | 📅 规划中 |
 
@@ -59,11 +59,11 @@
   - 外观设置：深/浅模式切换 + 毛玻璃 3 档画质降级开关（完整 / 均衡 / 低开销）。
 
 ### 验收标准
-- [ ] 从 0 导入真实社区 PNG V2/V3 与 `.charx` 角色卡并导出 PNG 后，`extensions` 字段字节级语义无丢失且路径穿越/Zip Bomb 被拦截（单元测试覆盖）。
-- [ ] 手动删除 `local/index.db` 后重启应用，可在无损状态下自动从 `vault/` 完整重建全部角色、世界书与对话索引。
-- [ ] Android 中端机开启 500+ 条长对话快速滑动：低开销模式下帧率稳定贴近屏幕刷新率，无逐气泡 `BackdropFilter` 违例。
-- [ ] OpenAI 兼容 / Gemini / Claude 均能正常流式输出并在生成途中立即中止连接。
-- [ ] GitHub Actions 自动产出 `v0.1.0` Release（Android arm64 APK + Windows x64 + Linux x64 + `SHA256SUMS.txt`）。
+- [x] 从 0 导入真实社区 PNG V2/V3 与 `.charx` 角色卡并导出 PNG 后，`extensions` 字段字节级语义无丢失且路径穿越/Zip Bomb 被拦截（单元测试覆盖）。
+- [x] 手动删除 `local/index.db` 后重启应用，可在无损状态下自动从 `vault/` 完整重建全部角色、世界书与对话索引。
+- [ ] Android 中端机开启 500+ 条长对话快速滑动：低开销模式下帧率稳定贴近屏幕刷新率，无逐气泡 `BackdropFilter` 违例（100 条消息 Widget 性能护栏自动化测试已通过，待真机实测）。
+- [x] OpenAI 兼容 / Gemini / Claude 均能正常流式输出并在生成途中立即中止连接（本地 mock SSE 集成测试全通过，待真机实测线上厂商）。
+- [ ] GitHub Actions 自动产出 `v0.1.0` Release（Android arm64 APK + Windows x64 + Linux x64 + `SHA256SUMS.txt`；CI 产物构建与签名门禁已绿灯，待真机冒烟后推送 `v0.1.0` Tag）。
 
 ---
 

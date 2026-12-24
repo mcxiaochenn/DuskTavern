@@ -6,6 +6,7 @@ import 'package:dusk_tavern/core/providers/appearance_provider.dart';
 import 'package:dusk_tavern/core/providers/chat_session_provider.dart';
 import 'package:dusk_tavern/core/providers/core_provider.dart';
 import 'package:dusk_tavern/core/providers/gallery_provider.dart';
+import 'package:dusk_tavern/core/providers/preset_provider.dart';
 import 'package:dusk_tavern/core/providers/settings_providers.dart';
 import 'package:dusk_tavern/core/providers/world_info_provider.dart';
 import 'package:dusk_tavern/core/router/app_router.dart';
@@ -15,9 +16,21 @@ import 'package:dusk_tavern/features/chat/widgets/message_bubble.dart';
 import 'package:dusk_tavern/src/rust/api/types.dart';
 import 'package:dusk_tavern/src/rust/domain/common.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+
+class _StubPresetRepo implements PresetRepository {
+  @override
+  Future<List<PresetDto>> listPresets() async => const <PresetDto>[];
+
+  @override
+  Future<PresetDto> upsertPreset(PresetDto dto) => throw UnimplementedError();
+
+  @override
+  Future<void> deletePreset(String id) async {}
+}
 
 class _MockCoreStatusNotifier extends CoreStatusNotifier {
   @override
@@ -481,6 +494,7 @@ void main() {
         galleryRepositoryProvider.overrideWithValue(_StubGalleryRepo()),
         worldInfoRepositoryProvider.overrideWithValue(_StubWorldInfoRepo()),
         settingsRepositoryProvider.overrideWithValue(_StubSettingsRepo()),
+        presetRepositoryProvider.overrideWithValue(_StubPresetRepo()),
         chatRepositoryProvider.overrideWithValue(chatRepo),
         secretStorageBackendProvider.overrideWithValue(secretBackend),
         chatStreamThrottleDurationProvider.overrideWithValue(throttle),
@@ -1585,6 +1599,122 @@ void main() {
         expect(siblings.length, 2);
         expect(siblings.first.preview.characters.length, 61);
         expect(siblings.first.preview.endsWith('…'), isTrue);
+      },
+    );
+
+    testWidgets(
+      'opening a long existing chat auto-scrolls to bottom, copies messages, hides root greeting regen, and keeps composer editable while streaming',
+      (tester) async {
+        final prefs = await makePrefs();
+        final secretBackend = InMemorySecretBackend();
+        await seedDefaultProvider(prefs, secretBackend);
+
+        // 100-message long chat (msg-1 root assistant greeting .. msg-100 leaf).
+        final longChatRepo =
+            _FakeChatRepository()
+              ..seedChat(_buildHundredMessageChat('chat-ux-100'));
+
+        String? copiedClipboardText;
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+            .setMockMethodCallHandler(SystemChannels.platform, (call) async {
+              if (call.method == 'Clipboard.setData') {
+                final args = call.arguments as Map<dynamic, dynamic>?;
+                copiedClipboardText = args?['text'] as String?;
+              }
+              return null;
+            });
+        addTearDown(() {
+          TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+              .setMockMethodCallHandler(SystemChannels.platform, null);
+        });
+
+        await pumpChatApp(
+          tester,
+          chatRepo: longChatRepo,
+          secretBackend: secretBackend,
+          prefs: prefs,
+          initialLocation: '/chat/chat-ux-100',
+        );
+
+        // Initial load of a 100-message chat must auto-scroll to the latest message.
+        final listView = tester.widget<ListView>(
+          find.byKey(const Key('chat_message_list')),
+        );
+        expect(listView.controller!.offset, greaterThan(0));
+        expect(find.byKey(const Key('chat_bubble_msg-100')), findsOneWidget);
+
+        // Tapping Copy on the latest message copies its text to the clipboard.
+        await tester.ensureVisible(find.byKey(const Key('msg_copy_msg-100')));
+        await tester.pumpAndSettle();
+        await tester.tap(find.byKey(const Key('msg_copy_msg-100')));
+        await tester.pumpAndSettle();
+        expect(copiedClipboardText, isNotNull);
+        expect(copiedClipboardText, contains('100'));
+
+        // Scroll back to top and verify root greeting (msg-1) hides Regenerate button.
+        listView.controller!.jumpTo(0);
+        await tester.pumpAndSettle();
+        expect(find.byKey(const Key('chat_bubble_msg-1')), findsOneWidget);
+        expect(find.byKey(const Key('msg_regen_msg-1')), findsNothing);
+
+        // Start a streaming turn and verify composer remains enabled for drafting
+        // while streaming, and pending user bubble uses resolved speaker name.
+        final streamCtrl = StreamController<ChatStreamEventDto>();
+        addTearDown(() async {
+          if (!streamCtrl.isClosed) {
+            await streamCtrl.close();
+          }
+        });
+        longChatRepo.onStreamSendMessage = (_) => streamCtrl.stream;
+
+        await tester.enterText(
+          find.byKey(const Key('chat_composer_input')),
+          'First turn message',
+        );
+        await tester.pump();
+        await tester.tap(find.byKey(const Key('chat_send_button')));
+        await tester.pump();
+
+        streamCtrl.add(
+          ChatStreamEventDto(
+            kind: ChatStreamEventKindDto.started,
+            jobId: 'job-ux-stream',
+            chatId: 'chat-ux-100',
+            userMsgId: 'u-ux',
+            assistantMsgId: 'a-ux',
+            activatedWorldInfoUids: const <String>[],
+          ),
+        );
+        await tester.pump();
+
+        // Composer input stays enabled during streaming so mobile IME stays open.
+        final composerField = tester.widget<TextField>(
+          find.byKey(const Key('chat_composer_input')),
+        );
+        expect(composerField.enabled, isTrue);
+        await tester.enterText(
+          find.byKey(const Key('chat_composer_input')),
+          'Drafting next message while AI streams',
+        );
+        await tester.pump();
+        expect(
+          composerField.controller?.text,
+          'Drafting next message while AI streams',
+        );
+        // Stop button is shown instead of Send button while streaming.
+        expect(find.byKey(const Key('chat_stop_button')), findsOneWidget);
+        expect(find.byKey(const Key('chat_send_button')), findsNothing);
+        // Pending user bubble renders fallback 'User' (no hardcoded '你').
+        expect(
+          find.descendant(
+            of: find.byKey(const ValueKey<String>('pending_user_msg')),
+            matching: find.text('User'),
+          ),
+          findsOneWidget,
+        );
+
+        await streamCtrl.close();
+        await tester.pumpAndSettle();
       },
     );
   });

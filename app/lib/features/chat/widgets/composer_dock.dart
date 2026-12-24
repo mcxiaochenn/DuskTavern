@@ -130,7 +130,7 @@ class ComposerDock extends StatelessWidget {
                               key: const Key('chat_composer_input'),
                               controller: controller,
                               focusNode: focusNode,
-                              enabled: hasProvider && !isStreaming,
+                              enabled: hasProvider,
                               minLines: 1,
                               maxLines: 5,
                               keyboardType: TextInputType.multiline,
@@ -142,7 +142,7 @@ class ComposerDock extends StatelessWidget {
                                     !hasProvider
                                         ? '请先配置模型 API 端点…'
                                         : isStreaming
-                                        ? '正在接收模型回复…'
+                                        ? '正在接收回复，可继续输入下一句…'
                                         : '输入你的对话内容…',
                                 hintStyle: DuskTypography.bodyCompact(
                                   colors.textMuted,

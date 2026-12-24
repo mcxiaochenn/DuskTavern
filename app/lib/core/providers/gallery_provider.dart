@@ -299,7 +299,10 @@ class GalleryNotifier extends AsyncNotifier<List<CharacterSummaryDto>> {
   /// Reloads character summaries from Rust `local/index.db`.
   Future<void> refresh() async {
     final repo = ref.read(galleryRepositoryProvider);
-    state = await AsyncValue.guard(() => repo.listCharacters());
+    state = await AsyncValue.guard(() async {
+      await ensureCoreReadyForRefresh(ref);
+      return repo.listCharacters();
+    });
   }
 
   /// Passes raw `.png` / `.json` / `.charx` bytes directly to Rust for parsing

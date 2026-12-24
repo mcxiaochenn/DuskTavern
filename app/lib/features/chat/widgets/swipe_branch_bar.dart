@@ -25,6 +25,7 @@ class SwipeBranchBar extends StatelessWidget {
     this.onSwitchBranch,
     this.onRegenerate,
     this.onForkFromHere,
+    this.onCopy,
     this.onEdit,
     this.onDelete,
   });
@@ -40,6 +41,7 @@ class SwipeBranchBar extends StatelessWidget {
   final ValueChanged<String>? onSwitchBranch;
   final VoidCallback? onRegenerate;
   final VoidCallback? onForkFromHere;
+  final VoidCallback? onCopy;
   final VoidCallback? onEdit;
   final VoidCallback? onDelete;
 
@@ -101,6 +103,13 @@ class SwipeBranchBar extends StatelessWidget {
             icon: Icons.call_split_rounded,
             tooltip: '从此分支',
             onPressed: disabled ? null : onForkFromHere,
+          ),
+        if (onCopy != null)
+          _CompactActionIcon(
+            key: Key('msg_copy_$msgId'),
+            icon: Icons.copy_rounded,
+            tooltip: '复制消息',
+            onPressed: onCopy,
           ),
         if (onEdit != null)
           _CompactActionIcon(
