@@ -1024,11 +1024,16 @@ async fn full_v01_ffi_business_flow_end_to_end() {
     let remap_tree0 = get_chat_tree(remap_chat.id.clone())
         .await
         .expect("initial remap tree");
-    let remap_root_id = remap_tree0.active_leaf_msg_id.clone().expect("root greeting");
+    let remap_root_id = remap_tree0
+        .active_leaf_msg_id
+        .clone()
+        .expect("root greeting");
 
     // Send 2 sequential turns (creating root -> u1 -> a1 -> u2 -> a2) plus a sibling branch u2b under a1.
-    let send_ok_turn =
-        |target_chat: String, parent: Option<String>, text: String, reply: &'static str| async move {
+    let send_ok_turn = |target_chat: String,
+                        parent: Option<String>,
+                        text: String,
+                        reply: &'static str| async move {
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let addr = listener.local_addr().unwrap();
         let server = tokio::spawn(async move {
@@ -1071,7 +1076,10 @@ async fn full_v01_ffi_business_flow_end_to_end() {
                 assistant_id = ev.assistant_msg_id;
             }
         }
-        (user_id.expect("user id"), assistant_id.expect("assistant id"))
+        (
+            user_id.expect("user id"),
+            assistant_id.expect("assistant id"),
+        )
     };
 
     let (rm_u1, rm_a1) = send_ok_turn(
@@ -1186,7 +1194,9 @@ async fn full_v01_ffi_business_flow_end_to_end() {
             r_job_id = ev.job_id.clone();
         }
         if ev.kind == ChatStreamEventKindDto::ReasoningDelta {
-            assert!(cancel_job(r_job_id.clone()).await.expect("cancel reasoning"));
+            assert!(cancel_job(r_job_id.clone())
+                .await
+                .expect("cancel reasoning"));
             break;
         }
     }

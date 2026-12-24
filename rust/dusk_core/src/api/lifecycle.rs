@@ -603,12 +603,9 @@ mod tests {
         // Persist an entity with an anomalous HLC 5 minutes in the future at MAX_HLC_COUNTER.
         let now_ms = current_timestamp_ms();
         let far_future_ms = now_ms + MAX_CLOCK_DRIFT_MS + 300_000;
-        let mut far_clock = HlcClock::from_state(
-            status.device_id.clone(),
-            far_future_ms,
-            MAX_HLC_COUNTER - 1,
-        )
-        .expect("far clock");
+        let mut far_clock =
+            HlcClock::from_state(status.device_id.clone(), far_future_ms, MAX_HLC_COUNTER - 1)
+                .expect("far clock");
         let far_hlc_str = far_clock
             .tick_local(far_future_ms)
             .expect("far future tick");
