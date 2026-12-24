@@ -318,6 +318,17 @@ fn entry_matches(entry: &WorldInfoEntry, haystack: &str, haystack_lower: &str) -
         return false;
     }
 
+    // Honor imported CCv2/CCv3 entries that explicitly set `"selective": false` even when
+    // `secondary_keys` is non-empty.
+    if matches!(
+        entry
+            .extensions
+            .get(crate::formats::lorebook::DUSK_LORE_SELECTIVE_EXT_KEY),
+        Some(serde_json::Value::Bool(false))
+    ) {
+        return true;
+    }
+
     let secondary_keys: Vec<&str> = entry
         .secondary_keys
         .iter()

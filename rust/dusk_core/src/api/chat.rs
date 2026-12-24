@@ -357,6 +357,8 @@ pub(crate) fn get_chat_tree_in(state: &CoreState, chat_id: &str) -> Result<ChatT
 
     let effective_leaf = resolve_effective_leaf(&meta, &raw_messages, view_state.as_ref());
     let active_path_ids = build_active_path_ids(&raw_messages, effective_leaf.as_deref());
+    let by_id: HashMap<&str, &ChatMessage> =
+        raw_messages.iter().map(|m| (m.id.as_str(), m)).collect();
 
     let mut active_messages = Vec::new();
     let mut active_count: u64 = 0;
@@ -370,10 +372,18 @@ pub(crate) fn get_chat_tree_in(state: &CoreState, chat_id: &str) -> Result<ChatT
         let eff_swipe = resolve_effective_swipe(msg, view_state.as_ref());
         if effective_leaf.as_deref() == Some(msg.id.as_str()) {
             if let Some(swipe) = msg.swipes.get(eff_swipe as usize) {
-                leaf_preview = preview_snippet(&swipe.content);
+                leaf_preview = preview_for_assistant_output(
+                    &swipe.content,
+                    swipe.reasoning.as_deref().unwrap_or(""),
+                );
             }
         }
-        active_messages.push(chat_message_to_dto(msg, eff_swipe));
+        // Remap `parent_id` across any soft-deleted interior ancestors so the UI tree stays
+        // connected without mutating immutable parent links stored in `messages.jsonl`.
+        let effective_parent_id = resolve_nearest_active_ancestor(&by_id, msg.parent_id.as_deref());
+        let mut dto = chat_message_to_dto(msg, eff_swipe);
+        dto.parent_id = effective_parent_id;
+        active_messages.push(dto);
     }
 
     let mut meta_dto = chat_meta_to_dto(&meta, effective_leaf.clone());
@@ -1010,7 +1020,7 @@ where
 
     match final_res {
         Ok(()) => {
-            persist_new_assistant_message(
+            if let Err(err) = persist_new_assistant_message(
                 &runtime,
                 &req.chat_id,
                 &assistant_msg_id,
@@ -1020,7 +1030,16 @@ where
                 reasoning_buf,
                 trimmed_model,
                 completion_tokens,
-            )?;
+            ) {
+                *error_emitted = true;
+                let _ = emit(ChatStreamEventDto::error(
+                    job_id,
+                    req.chat_id,
+                    Some(assistant_msg_id),
+                    err.clone(),
+                ));
+                return Err(err);
+            }
             let _ = emit(ChatStreamEventDto::done(
                 job_id,
                 req.chat_id,
@@ -1276,7 +1295,7 @@ where
 
     match final_res {
         Ok(()) => {
-            let final_swipe_idx = if retry_from_user_leaf {
+            let persist_res = if retry_from_user_leaf {
                 persist_new_assistant_message(
                     &runtime,
                     &req.chat_id,
@@ -1287,8 +1306,8 @@ where
                     reasoning_buf,
                     trimmed_model,
                     completion_tokens,
-                )?;
-                0
+                )
+                .map(|()| 0)
             } else {
                 append_regenerated_swipe(
                     &runtime,
@@ -1298,7 +1317,20 @@ where
                     reasoning_buf,
                     trimmed_model,
                     completion_tokens,
-                )?
+                )
+            };
+            let final_swipe_idx = match persist_res {
+                Ok(idx) => idx,
+                Err(err) => {
+                    *error_emitted = true;
+                    let _ = emit(ChatStreamEventDto::error(
+                        job_id,
+                        req.chat_id,
+                        Some(assistant_msg_id),
+                        err.clone(),
+                    ));
+                    return Err(err);
+                }
             };
             let _ = emit(ChatStreamEventDto::done(
                 job_id,
@@ -1366,7 +1398,7 @@ fn persist_new_assistant_message(
     let mut latest_meta = load_active_chat_meta(runtime, chat_id)?;
 
     let (hlc, now) = runtime.next_hlc_and_now()?;
-    let preview = preview_snippet(&content);
+    let preview = preview_for_assistant_output(&content, &reasoning);
     let mut msg = ChatMessage {
         schema_version: CURRENT_SCHEMA_VERSION,
         id: assistant_msg_id.to_owned(),
@@ -1444,7 +1476,7 @@ fn append_regenerated_swipe(
         })?;
 
     let (hlc, now) = runtime.next_hlc_and_now()?;
-    let preview = preview_snippet(&content);
+    let preview = preview_for_assistant_output(&content, &reasoning);
     latest_target.swipes.push(MessageSwipe {
         swipe_id: new_uuid_v7(),
         content,
@@ -1577,6 +1609,13 @@ fn find_nearest_active_ancestor(
     start_parent: Option<&str>,
 ) -> Option<String> {
     let by_id: HashMap<&str, &ChatMessage> = messages.iter().map(|m| (m.id.as_str(), m)).collect();
+    resolve_nearest_active_ancestor(&by_id, start_parent)
+}
+
+fn resolve_nearest_active_ancestor(
+    by_id: &HashMap<&str, &ChatMessage>,
+    start_parent: Option<&str>,
+) -> Option<String> {
     let mut visited = HashSet::new();
     let mut cursor = start_parent;
     while let Some(id) = cursor {
@@ -1628,6 +1667,16 @@ fn preview_snippet(text: &str) -> String {
         format!("{prefix}...")
     } else {
         prefix
+    }
+}
+
+fn preview_for_assistant_output(content: &str, reasoning: &str) -> String {
+    if !content.trim().is_empty() {
+        preview_snippet(content)
+    } else if !reasoning.trim().is_empty() {
+        preview_snippet(reasoning)
+    } else {
+        String::new()
     }
 }
 

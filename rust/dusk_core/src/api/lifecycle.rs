@@ -282,7 +282,12 @@ pub(crate) fn init_core_in(
 
     let device_id = resolve_or_persist_device_id(&local_path, &config.device_id)?;
     let storage = StorageEngine::open(vault_path.clone(), local_path.clone())?;
-    let hlc = HlcClock::try_new(device_id.clone())?;
+    let hlc = match storage.max_persisted_hlc()? {
+        Some(max_hlc) => {
+            HlcClock::from_state(device_id.clone(), max_hlc.wall_ms, max_hlc.counter)?
+        }
+        None => HlcClock::try_new(device_id.clone())?,
+    };
 
     let runtime = Arc::new(CoreRuntime {
         vault_dir: vault_path,
@@ -510,6 +515,51 @@ mod tests {
             init_core_in(&state_second, tmp.config("")).expect("restart init should self-heal");
         assert_eq!(second.device_id, first.device_id);
         assert!(state_second.runtime().is_ok());
+    }
+
+    #[test]
+    fn init_core_seeds_hlc_from_persisted_entities_across_restart() {
+        use crate::domain::{Character, CharacterData, EntityMeta, Hlc};
+
+        let tmp = TempDirGuard::new("dusk-init-hlc-seed");
+        let state_first = CoreState::new();
+        let status = init_core_in(&state_first, tmp.config("")).expect("first init");
+        let rt_first = state_first.runtime().expect("runtime");
+
+        // Persist an entity whose HLC wall_ms is 10 seconds ahead of current wall clock
+        // to simulate a backward system clock step across an app restart.
+        let now_ms = current_unix_ms().expect("now_ms");
+        let future_wall_ms = now_ms + 10_000;
+        let mut seeded_clock =
+            HlcClock::from_state(status.device_id.clone(), future_wall_ms, 42).expect("clock");
+        let persisted_hlc_str = seeded_clock
+            .tick_local(future_wall_ms)
+            .expect("future hlc tick");
+        let persisted_hlc = Hlc::parse(&persisted_hlc_str).expect("parse persisted hlc");
+
+        let now = rfc3339_ms::truncate_to_millis(Timestamp::now());
+        let mut ch = Character {
+            meta: EntityMeta::new(Uuid::now_v7().to_string(), persisted_hlc_str.clone(), now),
+            data: CharacterData {
+                name: "Clock Test".to_owned(),
+                ..CharacterData::default()
+            },
+        };
+        ch.refresh_content_hash().expect("hash");
+        rt_first.storage.save_character(&ch).expect("save char");
+        drop(rt_first);
+        drop(state_first);
+
+        // Restart into a fresh CoreState: HLC must be seeded >= persisted_hlc so new writes win.
+        let state_second = CoreState::new();
+        init_core_in(&state_second, tmp.config("")).expect("restart init");
+        let rt_second = state_second.runtime().expect("second runtime");
+        let (next_hlc_str, _) = rt_second.next_hlc_and_now().expect("next hlc");
+        let next_hlc = Hlc::parse(&next_hlc_str).expect("parse next hlc");
+        assert!(
+            next_hlc > persisted_hlc,
+            "restarted HLC ({next_hlc_str}) must exceed persisted HLC ({persisted_hlc_str})"
+        );
     }
 
     #[test]

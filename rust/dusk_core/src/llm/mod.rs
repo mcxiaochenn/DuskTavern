@@ -130,7 +130,7 @@ pub(crate) fn build_http_client(
     connect_timeout: Duration,
     no_proxy: bool,
 ) -> Result<Client, DuskError> {
-    // Disable automatic redirects so custom auth headers (`x-api-key`, `x-goog-api-key`)
+    // Disable automatic redirects so auth headers (`Authorization`, `x-api-key`, `x-goog-api-key`)
     // can never be forwarded to a cross-origin or downgraded HTTP redirect target.
     let mut builder = Client::builder()
         .connect_timeout(connect_timeout)

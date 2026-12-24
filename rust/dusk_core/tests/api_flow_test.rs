@@ -962,6 +962,49 @@ async fn full_v01_ffi_business_flow_end_to_end() {
         .expect("tree after retry");
     assert_eq!(tree_after_retry.active_leaf_msg_id, retried_id);
 
+    // 11b. Soft-deleting an interior node must remap surviving child's `parent_id` in
+    // `get_chat_tree` to the nearest active ancestor so the UI never sees dangling parent IDs.
+    let active_path_before_del = tree_after_retry.active_path_ids.clone();
+    assert!(
+        active_path_before_del.len() >= 3,
+        "need at least 3 active messages to test interior soft-delete remapping"
+    );
+    let grandparent_id = active_path_before_del[active_path_before_del.len() - 3].clone();
+    let interior_id = active_path_before_del[active_path_before_del.len() - 2].clone();
+    let leaf_id_kept = active_path_before_del[active_path_before_del.len() - 1].clone();
+
+    delete_message_soft(chat_id.clone(), interior_id.clone())
+        .await
+        .expect("soft-delete interior message");
+    let tree_after_interior_del = get_chat_tree(chat_id.clone())
+        .await
+        .expect("tree after interior delete");
+    assert!(
+        !tree_after_interior_del
+            .messages
+            .iter()
+            .any(|m| m.id == interior_id),
+        "soft-deleted interior message must be absent from active tree"
+    );
+    let remapped_leaf = tree_after_interior_del
+        .messages
+        .iter()
+        .find(|m| m.id == leaf_id_kept)
+        .expect("surviving leaf message must remain active");
+    assert_eq!(
+        remapped_leaf.parent_id.as_deref(),
+        Some(grandparent_id.as_str()),
+        "surviving child parent_id must remap to nearest active ancestor"
+    );
+    for msg in &tree_after_interior_del.messages {
+        if let Some(pid) = msg.parent_id.as_deref() {
+            assert!(
+                tree_after_interior_del.messages.iter().any(|m| m.id == pid),
+                "every active message parent_id ({pid}) must reference an active message"
+            );
+        }
+    }
+
     // 12. Validation & WorldInfo entry extension preservation & soft-delete CRUD checks.
     let mut wi_preserve = get_world_info(wi_id.clone()).await.expect("get wi");
     wi_preserve.entries[0].extensions_json = r#"{"custom_wi_flag":42}"#.to_owned();

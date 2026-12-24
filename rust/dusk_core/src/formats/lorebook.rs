@@ -31,7 +31,7 @@ const DUSK_LORE_NAME_EXT_KEY: &str = "__dusk_internal_lore_name_v1";
 
 /// Internal entry extension key used to preserve explicit `selective: false` when `secondary_keys`
 /// is non-empty.
-const DUSK_LORE_SELECTIVE_EXT_KEY: &str = "__dusk_internal_lore_selective_v1";
+pub(crate) const DUSK_LORE_SELECTIVE_EXT_KEY: &str = "__dusk_internal_lore_selective_v1";
 
 /// Standard DuskTavern extension sub-object emitted inside `character_book` / entry `extensions`
 /// **only** when non-default extended attributes are present that CCv2/CCv3 top-level schema

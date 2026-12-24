@@ -1193,3 +1193,33 @@ pub fn search_messages_fts(
             .map_err(|err| map_sqlite_err(err, "read fts_messages hit"))
     }
 }
+
+/// Returns the maximum valid persisted [`Hlc`] across all indexed entities and chat messages.
+///
+/// Queries each indexed table independently and parses candidates with [`crate::domain::Hlc::parse`]
+/// so any legacy or malformed string cannot poison HLC monotonic seeding on startup.
+pub fn max_persisted_hlc(conn: &Connection) -> Result<Option<crate::domain::Hlc>, DuskError> {
+    const QUERIES: [&str; 6] = [
+        "SELECT MAX(updated_hlc) FROM idx_characters WHERE updated_hlc != ''",
+        "SELECT MAX(updated_hlc) FROM idx_chats WHERE updated_hlc != ''",
+        "SELECT MAX(updated_hlc) FROM idx_world_info WHERE updated_hlc != ''",
+        "SELECT MAX(updated_hlc) FROM idx_presets WHERE updated_hlc != ''",
+        "SELECT MAX(updated_hlc) FROM idx_personas WHERE updated_hlc != ''",
+        "SELECT MAX(hlc) FROM idx_message_fts_map WHERE hlc != ''",
+    ];
+
+    let mut best: Option<crate::domain::Hlc> = None;
+    for sql in QUERIES {
+        let raw: Option<String> = conn
+            .query_row(sql, [], |row| row.get(0))
+            .map_err(|err| map_sqlite_err(err, "query max persisted hlc"))?;
+        if let Some(hlc_str) = raw {
+            if let Ok(parsed) = crate::domain::Hlc::parse(&hlc_str) {
+                if best.as_ref().is_none_or(|cur| parsed > *cur) {
+                    best = Some(parsed);
+                }
+            }
+        }
+    }
+    Ok(best)
+}
