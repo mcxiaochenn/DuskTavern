@@ -147,10 +147,14 @@ class _MochiElasticTapState extends State<MochiElasticTap>
         animation: _controller,
         builder: (context, child) {
           final scale = _controller.value.clamp(0.88, 1.08);
-          if ((scale - 1.0).abs() < 0.0005) {
-            return child!;
-          }
-          return Transform.scale(scale: scale, child: child);
+          // Always keep Transform.scale in the tree so Element identity of
+          // `child` (and its InkWell / GestureDetector) never unmounts between
+          // pointerDown and pointerUp.
+          return Transform.scale(
+            scale: scale,
+            alignment: Alignment.center,
+            child: child,
+          );
         },
         child: widget.child,
       ),

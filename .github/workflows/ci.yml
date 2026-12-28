@@ -341,9 +341,9 @@ jobs:
         working-directory: app
         run: |
           $ErrorActionPreference = 'Stop'
-          # Prevent MSBuild CustomBuild from treating non-fatal impellerc SkSL
-          # compatibility warnings in third-party shader packages as MSB8066 errors.
-          New-Item -ItemType Directory -Force -Path "build/windows/x64" | Out-Null
+          # Place Directory.Build.props at app/ (outside build/ so flutter build
+          # cannot delete it) so MSBuild CustomBuild ignores non-fatal impellerc
+          # SkSL warnings in third-party shader packages instead of raising MSB8066.
           @"
           <Project>
             <ItemDefinitionGroup>
@@ -352,14 +352,18 @@ jobs:
               </CustomBuild>
             </ItemDefinitionGroup>
           </Project>
-          "@ | Set-Content -Path "build/windows/x64/Directory.Build.props" -Encoding utf8
-          $buildNumber = (git rev-list --count HEAD).Trim()
-          $gitSha = (git rev-parse --short HEAD).Trim()
-          flutter build windows --release `
-            --build-number="$buildNumber" `
-            --dart-define="DUSK_BUILD_NUMBER=$buildNumber" `
-            --dart-define="DUSK_GIT_SHA=$gitSha" `
-            --dart-define="DUSK_BUILD_CHANNEL=canary"
+          "@ | Set-Content -Path "Directory.Build.props" -Encoding utf8
+          try {
+            $buildNumber = (git rev-list --count HEAD).Trim()
+            $gitSha = (git rev-parse --short HEAD).Trim()
+            flutter build windows --release `
+              --build-number="$buildNumber" `
+              --dart-define="DUSK_BUILD_NUMBER=$buildNumber" `
+              --dart-define="DUSK_GIT_SHA=$gitSha" `
+              --dart-define="DUSK_BUILD_CHANNEL=canary"
+          } finally {
+            Remove-Item -Force -ErrorAction SilentlyContinue "Directory.Build.props"
+          }
 
       - name: Verify native DLL and package ZIP
         shell: pwsh

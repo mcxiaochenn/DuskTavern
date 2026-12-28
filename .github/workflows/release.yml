@@ -374,7 +374,6 @@ jobs:
           BUILD_CHANNEL: ${{ needs.prepare-meta.outputs.build_channel }}
         run: |
           $ErrorActionPreference = 'Stop'
-          New-Item -ItemType Directory -Force -Path "build/windows/x64" | Out-Null
           @"
           <Project>
             <ItemDefinitionGroup>
@@ -383,12 +382,16 @@ jobs:
               </CustomBuild>
             </ItemDefinitionGroup>
           </Project>
-          "@ | Set-Content -Path "build/windows/x64/Directory.Build.props" -Encoding utf8
-          flutter build windows --release `
-            --build-number="$($env:BUILD_NUMBER)" `
-            --dart-define="DUSK_BUILD_NUMBER=$($env:BUILD_NUMBER)" `
-            --dart-define="DUSK_GIT_SHA=$($env:GIT_SHA)" `
-            --dart-define="DUSK_BUILD_CHANNEL=$($env:BUILD_CHANNEL)"
+          "@ | Set-Content -Path "Directory.Build.props" -Encoding utf8
+          try {
+            flutter build windows --release `
+              --build-number="$($env:BUILD_NUMBER)" `
+              --dart-define="DUSK_BUILD_NUMBER=$($env:BUILD_NUMBER)" `
+              --dart-define="DUSK_GIT_SHA=$($env:GIT_SHA)" `
+              --dart-define="DUSK_BUILD_CHANNEL=$($env:BUILD_CHANNEL)"
+          } finally {
+            Remove-Item -Force -ErrorAction SilentlyContinue "Directory.Build.props"
+          }
 
       - name: Package Windows x64 ZIP
         shell: pwsh

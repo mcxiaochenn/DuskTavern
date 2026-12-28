@@ -407,7 +407,6 @@ class _BackupScreenState extends ConsumerState<BackupScreen> {
             : null;
 
     return Scaffold(
-      backgroundColor: colors.surfaceCanvas,
       appBar: AppBar(
         leading: IconButton(
           tooltip: '返回设置',

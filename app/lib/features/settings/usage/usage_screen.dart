@@ -72,7 +72,6 @@ class UsageScreen extends ConsumerWidget {
         MediaQuery.paddingOf(context).bottom + DuskSpacing.space6;
 
     return Scaffold(
-      backgroundColor: colors.surfaceCanvas,
       appBar: AppBar(
         leading: IconButton(
           tooltip: '返回设置',

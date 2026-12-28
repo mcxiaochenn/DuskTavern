@@ -163,7 +163,6 @@ class _StorageScreenState extends ConsumerState<StorageScreen> {
     ];
 
     return Scaffold(
-      backgroundColor: colors.surfaceCanvas,
       appBar: AppBar(
         leading: IconButton(
           tooltip: '返回设置',

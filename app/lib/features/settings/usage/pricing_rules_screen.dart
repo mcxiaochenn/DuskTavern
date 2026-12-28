@@ -207,7 +207,6 @@ class _PricingRulesScreenState extends ConsumerState<PricingRulesScreen> {
     final colors = DuskThemeColors.of(context);
     final catalogAsync = ref.watch(modelCatalogProvider);
     return Scaffold(
-      backgroundColor: colors.surfaceCanvas,
       appBar: AppBar(
         leading: IconButton(
           tooltip: '返回',

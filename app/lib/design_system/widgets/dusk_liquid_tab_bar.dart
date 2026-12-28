@@ -236,92 +236,109 @@ class _DuskLiquidTabBarState extends State<DuskLiquidTabBar>
       tier: GlassTier.standard,
       quality: widget.quality,
       isPill: true,
-      padding: const EdgeInsets.symmetric(
-        horizontal: DuskSpacing.space2,
-        vertical: DuskSpacing.space1,
-      ),
+      // Equal 4dp inset on all 4 sides keeps the inner StadiumBorder pill
+      // strictly concentric with the outer half-height liquid glass capsule.
+      padding: const EdgeInsets.all(DuskSpacing.space1),
       child: LayoutBuilder(
         builder: (context, constraints) {
           final trackWidth = constraints.maxWidth;
           final slotWidth = count > 0 ? trackWidth / count : 0.0;
 
-          return GestureDetector(
-            behavior: HitTestBehavior.opaque,
-            onHorizontalDragStart: (d) => _onDragStart(d, trackWidth),
-            onHorizontalDragUpdate: (d) => _onDragUpdate(d, trackWidth),
-            onHorizontalDragEnd: (d) => _onDragEnd(d, trackWidth),
-            onHorizontalDragCancel: _onDragCancel,
-            child: Stack(
-              clipBehavior: Clip.none,
-              children: <Widget>[
-                // Continuous spring-driven liquid glass pill indicator
-                AnimatedBuilder(
-                  animation: Listenable.merge(<Listenable>[
-                    _posController,
-                    _liftController,
-                    _stretchController,
-                  ]),
-                  builder: (context, _) {
-                    final pos = _posController.value;
-                    final lift = _liftController.value.clamp(0.0, 1.4);
-                    final stretch = _stretchController.value.clamp(-0.2, 0.30);
-                    final scaleX = (1.0 + lift * 0.10 + stretch).clamp(
-                      0.86,
-                      1.32,
-                    );
-                    final scaleY = (1.0 + lift * 0.12 - stretch * 0.42).clamp(
-                      0.82,
-                      1.24,
-                    );
-                    final left = pos * slotWidth;
+          return ClipRRect(
+            borderRadius: BorderRadius.circular(999),
+            clipBehavior: Clip.antiAlias,
+            child: GestureDetector(
+              behavior: HitTestBehavior.opaque,
+              onHorizontalDragStart: (d) => _onDragStart(d, trackWidth),
+              onHorizontalDragUpdate: (d) => _onDragUpdate(d, trackWidth),
+              onHorizontalDragEnd: (d) => _onDragEnd(d, trackWidth),
+              onHorizontalDragCancel: _onDragCancel,
+              child: Stack(
+                clipBehavior: Clip.hardEdge,
+                children: <Widget>[
+                  // Continuous spring-driven liquid glass pill indicator
+                  AnimatedBuilder(
+                    animation: Listenable.merge(<Listenable>[
+                      _posController,
+                      _liftController,
+                      _stretchController,
+                    ]),
+                    builder: (context, _) {
+                      final rawPos = _posController.value;
+                      final maxIdx = math.max(0, count - 1).toDouble();
+                      final clampedPos = rawPos.clamp(0.0, maxIdx);
+                      final overscroll = (rawPos - clampedPos).abs();
+                      final lift = _liftController.value.clamp(0.0, 1.4);
+                      final stretch = _stretchController.value.clamp(
+                        -0.2,
+                        0.26,
+                      );
+                      // Convert edge rubber-band into gentle horizontal squish
+                      // instead of overflowing past the outer capsule border.
+                      final edgeSquish = (overscroll * 0.25).clamp(0.0, 0.14);
+                      final scaleX = (1.0 + lift * 0.06 + stretch - edgeSquish)
+                          .clamp(0.86, 1.24);
+                      final scaleY = (1.0 +
+                              lift * 0.06 -
+                              stretch * 0.35 +
+                              edgeSquish * 0.35)
+                          .clamp(0.86, 1.14);
+                      final left = clampedPos * slotWidth;
 
-                    return Positioned(
-                      left: left,
-                      top: 0,
-                      bottom: 0,
-                      width: slotWidth,
-                      child: IgnorePointer(
-                        child: Transform.scale(
-                          scaleX: scaleX,
-                          scaleY: scaleY,
-                          child: _LiquidIndicatorPill(
-                            fillColor: activeFill,
-                            highlightColor: colors.glassTopHighlight,
-                            borderColor:
-                                lift > 0.15
-                                    ? colors.brandPrimary.withValues(
-                                      alpha: widget.isLight ? 0.32 : 0.45,
-                                    )
-                                    : colors.borderSubtle,
-                            shadowColor: colors.glassShadow,
-                            elevated: lift > 0.1,
-                            isLight: widget.isLight,
-                            isMochi: uiStyle.isMochi,
+                      return Positioned(
+                        left: left,
+                        top: 0,
+                        bottom: 0,
+                        width: slotWidth,
+                        child: IgnorePointer(
+                          child: Transform.scale(
+                            scaleX: scaleX,
+                            scaleY: scaleY,
+                            alignment:
+                                rawPos < 0
+                                    ? Alignment.centerLeft
+                                    : rawPos > maxIdx
+                                    ? Alignment.centerRight
+                                    : Alignment.center,
+                            child: _LiquidIndicatorPill(
+                              fillColor: activeFill,
+                              highlightColor: colors.glassTopHighlight,
+                              borderColor:
+                                  lift > 0.15
+                                      ? colors.brandPrimary.withValues(
+                                        alpha: widget.isLight ? 0.32 : 0.45,
+                                      )
+                                      : colors.borderSubtle,
+                              shadowColor: colors.glassShadow,
+                              elevated: lift > 0.1,
+                              isLight: widget.isLight,
+                              isMochi: uiStyle.isMochi,
+                            ),
                           ),
                         ),
-                      ),
-                    );
-                  },
-                ),
-                // Foreground tab items
-                Row(
-                  children: <Widget>[
-                    for (var i = 0; i < count; i++)
-                      Expanded(
-                        child: _LiquidTabItem(
-                          spec: widget.destinations[i],
-                          selected:
-                              _dragging
-                                  ? i == _hoverIndex
-                                  : i == widget.currentIndex,
-                          activeForeground: activeForeground,
-                          inactiveForeground: colors.textSecondary,
-                          onTap: () => _handleTapItem(i),
+                      );
+                    },
+                  ),
+                  // Foreground tab items
+                  Row(
+                    children: <Widget>[
+                      for (var i = 0; i < count; i++)
+                        Expanded(
+                          child: _LiquidTabItem(
+                            spec: widget.destinations[i],
+                            selected:
+                                _dragging
+                                    ? i == _hoverIndex
+                                    : i == widget.currentIndex,
+                            activeForeground: activeForeground,
+                            inactiveForeground: colors.textSecondary,
+                            onTap: () => _handleTapItem(i),
+                          ),
                         ),
-                      ),
-                  ],
-                ),
-              ],
+                    ],
+                  ),
+                ],
+              ),
             ),
           );
         },

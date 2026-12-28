@@ -155,7 +155,6 @@ class _TypographySettingsScreenState
     );
 
     return Scaffold(
-      backgroundColor: colors.surfaceCanvas,
       appBar: AppBar(
         leading: IconButton(
           tooltip: '返回',

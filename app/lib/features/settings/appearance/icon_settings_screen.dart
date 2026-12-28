@@ -61,7 +61,6 @@ class _IconSettingsScreenState extends ConsumerState<IconSettingsScreen> {
   Widget build(BuildContext context) {
     final colors = DuskThemeColors.of(context);
     return Scaffold(
-      backgroundColor: colors.surfaceCanvas,
       appBar: AppBar(
         leading: IconButton(
           tooltip: '返回',

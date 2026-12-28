@@ -273,16 +273,41 @@ class DuskGlassSurface extends StatelessWidget {
         refraction: effectiveRefraction,
         isLight: isLight,
       );
-      final liquidShape = LiquidRoundedSuperellipse(
-        borderRadius: isPill ? 999 : effectiveRadius,
-      );
 
-      body = LiquidGlass.withOwnLayer(
-        shape: liquidShape,
-        settings: liquidSettings,
-        fake: effectiveQuality != GlassQuality.full,
-        child: content,
-      );
+      if (isPill) {
+        // Compute exact half-height radius so LiquidRoundedRectangle matches
+        // StadiumBorder curvature 1:1 without superellipse 999px SDF aliasing.
+        body = LayoutBuilder(
+          builder: (context, constraints) {
+            final exactRadius =
+                constraints.hasBoundedHeight && constraints.hasBoundedWidth
+                    ? math.min(constraints.maxWidth, constraints.maxHeight) / 2
+                    : 30.0;
+            final clampedRadius = exactRadius.clamp(12.0, 48.0);
+            return ClipRRect(
+              borderRadius: BorderRadius.circular(clampedRadius),
+              clipBehavior: Clip.antiAlias,
+              child: LiquidGlass.withOwnLayer(
+                shape: LiquidRoundedRectangle(borderRadius: clampedRadius),
+                settings: liquidSettings,
+                fake: effectiveQuality != GlassQuality.full,
+                child: content,
+              ),
+            );
+          },
+        );
+      } else {
+        body = ClipPath(
+          clipper: DuskRadius.clipper(clipShape),
+          clipBehavior: Clip.antiAlias,
+          child: LiquidGlass.withOwnLayer(
+            shape: LiquidRoundedSuperellipse(borderRadius: effectiveRadius),
+            settings: liquidSettings,
+            fake: effectiveQuality != GlassQuality.full,
+            child: content,
+          ),
+        );
+      }
     } else {
       Color resolvedFill;
       if (fillColor != null) {

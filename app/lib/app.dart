@@ -11,11 +11,13 @@ import 'package:dusk_tavern/design_system/motion/dusk_page_transitions.dart';
 import 'package:dusk_tavern/design_system/theme/dusk_palette.dart';
 import 'package:dusk_tavern/design_system/theme/dusk_theme.dart';
 import 'package:dusk_tavern/design_system/theme/dusk_ui_style.dart';
+import 'package:dusk_tavern/design_system/widgets/dusk_background_canvas.dart';
 import 'package:dusk_tavern/design_system/widgets/dusk_glass_scope.dart';
 import 'package:dusk_tavern/src/rust/api/types.dart';
 import 'package:dynamic_color/dynamic_color.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 /// Root application widget wired with hot-switchable Mochi / MD3 design system,
@@ -198,6 +200,24 @@ class _DuskTavernAppState extends ConsumerState<DuskTavernApp> {
             routerConfig: router,
             builder: (context, child) {
               final mq = MediaQuery.of(context);
+              final isLight = Theme.of(context).brightness == Brightness.light;
+              final overlayStyle =
+                  isLight
+                      ? SystemUiOverlayStyle.dark.copyWith(
+                        statusBarColor: Colors.transparent,
+                        systemNavigationBarColor: Colors.transparent,
+                        statusBarIconBrightness: Brightness.dark,
+                        systemNavigationBarIconBrightness: Brightness.dark,
+                        statusBarBrightness: Brightness.light,
+                      )
+                      : SystemUiOverlayStyle.light.copyWith(
+                        statusBarColor: Colors.transparent,
+                        systemNavigationBarColor: Colors.transparent,
+                        statusBarIconBrightness: Brightness.light,
+                        systemNavigationBarIconBrightness: Brightness.light,
+                        statusBarBrightness: Brightness.dark,
+                      );
+              SystemChrome.setSystemUIOverlayStyle(overlayStyle);
               final scaled = mq.copyWith(
                 textScaler: TextScaler.linear(
                   mq.textScaler.scale(1.0) * typoSettings.uiTextScale,
@@ -205,7 +225,9 @@ class _DuskTavernAppState extends ConsumerState<DuskTavernApp> {
               );
               return MediaQuery(
                 data: scaled,
-                child: child ?? const SizedBox.shrink(),
+                child: DuskBackgroundCanvas(
+                  child: child ?? const SizedBox.shrink(),
+                ),
               );
             },
           ),

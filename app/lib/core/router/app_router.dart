@@ -72,6 +72,12 @@ abstract final class AppRoutes {
 /// Builds the root [GoRouter] using a 4-branch indexed shell.
 GoRouter createAppRouter({String initialLocation = AppRoutes.gallery}) {
   final rootNavigatorKey = GlobalKey<NavigatorState>(debugLabel: 'root');
+  final branchNavigatorKeys = <GlobalKey<NavigatorState>>[
+    GlobalKey<NavigatorState>(debugLabel: 'branch_gallery'),
+    GlobalKey<NavigatorState>(debugLabel: 'branch_chat'),
+    GlobalKey<NavigatorState>(debugLabel: 'branch_world_info'),
+    GlobalKey<NavigatorState>(debugLabel: 'branch_settings'),
+  ];
   return GoRouter(
     navigatorKey: rootNavigatorKey,
     initialLocation: initialLocation,
@@ -85,11 +91,14 @@ GoRouter createAppRouter({String initialLocation = AppRoutes.gallery}) {
               segments[1].isNotEmpty;
           return AdaptiveScaffold(
             navigationShell: navigationShell,
+            branchNavigatorKeys: branchNavigatorKeys,
+            currentUriPath: state.uri.path,
             hideMobileBottomNav: isImmersiveChat,
           );
         },
         branches: <StatefulShellBranch>[
           StatefulShellBranch(
+            navigatorKey: branchNavigatorKeys[0],
             routes: <RouteBase>[
               GoRoute(
                 path: AppRoutes.gallery,
@@ -133,6 +142,7 @@ GoRouter createAppRouter({String initialLocation = AppRoutes.gallery}) {
             ],
           ),
           StatefulShellBranch(
+            navigatorKey: branchNavigatorKeys[1],
             routes: <RouteBase>[
               GoRoute(
                 path: AppRoutes.chat,
@@ -153,6 +163,7 @@ GoRouter createAppRouter({String initialLocation = AppRoutes.gallery}) {
             ],
           ),
           StatefulShellBranch(
+            navigatorKey: branchNavigatorKeys[2],
             routes: <RouteBase>[
               GoRoute(
                 path: AppRoutes.worldInfo,
@@ -173,6 +184,7 @@ GoRouter createAppRouter({String initialLocation = AppRoutes.gallery}) {
             ],
           ),
           StatefulShellBranch(
+            navigatorKey: branchNavigatorKeys[3],
             routes: <RouteBase>[
               GoRoute(
                 path: AppRoutes.settings,

@@ -8,18 +8,46 @@ import 'package:dusk_tavern/design_system/widgets/dusk_glass_surface.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
-/// Full-bleed wallpaper canvas rendered behind the app shell when a local or
-/// API-cached background image is active.
+/// Full-bleed wallpaper canvas mounted once at the root of [MaterialApp.builder],
+/// underneath the entire navigation stack so route transitions never cause
+/// wallpaper rebuilds or flicker.
 ///
-/// Uses a single [RepaintBoundary] + static [ImageFiltered] (never a per-item
-/// `BackdropFilter`) so scrolling lists stay locked at high refresh rates.
-class DuskBackgroundCanvas extends ConsumerWidget {
+/// Caches its [FileImage] instance and enables `gaplessPlayback: true` to keep
+/// frames seamless across rebuilds, theme updates, and wallpaper swaps.
+class DuskBackgroundCanvas extends ConsumerStatefulWidget {
   const DuskBackgroundCanvas({super.key, required this.child});
 
   final Widget child;
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  ConsumerState<DuskBackgroundCanvas> createState() =>
+      _DuskBackgroundCanvasState();
+}
+
+class _DuskBackgroundCanvasState extends ConsumerState<DuskBackgroundCanvas> {
+  String? _cachedPath;
+  FileImage? _cachedProvider;
+  bool _cachedExists = false;
+
+  FileImage? _resolveProvider(String? path) {
+    if (path == null || path.isEmpty) {
+      _cachedPath = null;
+      _cachedProvider = null;
+      _cachedExists = false;
+      return null;
+    }
+    if (path == _cachedPath) {
+      return _cachedExists ? _cachedProvider : null;
+    }
+    _cachedPath = path;
+    final file = File(path);
+    _cachedExists = file.existsSync();
+    _cachedProvider = _cachedExists ? FileImage(file) : null;
+    return _cachedProvider;
+  }
+
+  @override
+  Widget build(BuildContext context) {
     final bg = ref.watch(backgroundSettingsProvider);
     final glass = ref.watch(glassSettingsProvider);
     final colors = DuskThemeColors.of(context);
@@ -27,14 +55,10 @@ class DuskBackgroundCanvas extends ConsumerWidget {
     final disableAnimations =
         MediaQuery.maybeOf(context)?.disableAnimations ?? false;
 
-    final imagePath = bg.activeImagePath;
-    if (!bg.hasActiveImage || imagePath == null) {
-      return ColoredBox(color: colors.surfaceCanvas, child: child);
-    }
-
-    final file = File(imagePath);
-    if (!file.existsSync()) {
-      return ColoredBox(color: colors.surfaceCanvas, child: child);
+    final provider =
+        bg.hasActiveImage ? _resolveProvider(bg.activeImagePath) : null;
+    if (provider == null) {
+      return ColoredBox(color: colors.surfaceCanvas, child: widget.child);
     }
 
     final effectiveBlur =
@@ -42,12 +66,12 @@ class DuskBackgroundCanvas extends ConsumerWidget {
             ? 0.0
             : bg.blurSigma;
 
-    Widget imageLayer = Image.file(
-      file,
-      key: ValueKey<String>(imagePath),
+    Widget imageLayer = Image(
+      image: provider,
       fit: BoxFit.cover,
       width: double.infinity,
       height: double.infinity,
+      gaplessPlayback: true,
       filterQuality: FilterQuality.medium,
       errorBuilder: (_, _, _) => ColoredBox(color: colors.surfaceCanvas),
     );
@@ -82,7 +106,7 @@ class DuskBackgroundCanvas extends ConsumerWidget {
             ],
           ),
         ),
-        child,
+        widget.child,
       ],
     );
   }

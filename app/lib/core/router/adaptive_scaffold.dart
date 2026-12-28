@@ -1,11 +1,11 @@
 import 'package:dusk_tavern/core/providers/appearance_provider.dart';
 import 'package:dusk_tavern/core/providers/update_provider.dart';
+import 'package:dusk_tavern/core/router/app_router.dart';
 import 'package:dusk_tavern/design_system/theme/dusk_theme.dart';
 import 'package:dusk_tavern/design_system/theme/dusk_ui_style.dart';
 import 'package:dusk_tavern/design_system/tokens/dusk_motion.dart';
 import 'package:dusk_tavern/design_system/tokens/dusk_spacing.dart';
 import 'package:dusk_tavern/design_system/tokens/dusk_typography.dart';
-import 'package:dusk_tavern/design_system/widgets/dusk_background_canvas.dart';
 import 'package:dusk_tavern/design_system/widgets/dusk_liquid_tab_bar.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -57,10 +57,14 @@ class AdaptiveScaffold extends ConsumerStatefulWidget {
   const AdaptiveScaffold({
     super.key,
     required this.navigationShell,
+    this.branchNavigatorKeys = const <GlobalKey<NavigatorState>>[],
+    this.currentUriPath = AppRoutes.gallery,
     this.hideMobileBottomNav = false,
   });
 
   final StatefulNavigationShell navigationShell;
+  final List<GlobalKey<NavigatorState>> branchNavigatorKeys;
+  final String currentUriPath;
   final bool hideMobileBottomNav;
 
   @override
@@ -73,6 +77,7 @@ class _AdaptiveScaffoldState extends ConsumerState<AdaptiveScaffold>
   late final AnimationController _tabTransitionController;
   int _lastIndex = 0;
   double _slideDirection = 1.0;
+  DateTime? _lastBackPressAt;
 
   @override
   void initState() {
@@ -117,21 +122,82 @@ class _AdaptiveScaffoldState extends ConsumerState<AdaptiveScaffold>
     shell.goBranch(index, initialLocation: index == shell.currentIndex);
   }
 
-  Widget _buildAnimatedShell(Widget child, MotionLevel motionLevel) {
-    if (motionLevel == MotionLevel.off) {
-      return child;
+  /// Shell-level back-navigation guard preventing accidental app exit on
+  /// nested pages, cross-branch `context.go` routes, or non-home tabs.
+  Future<void> _handleShellBack() async {
+    final index = widget.navigationShell.currentIndex;
+
+    // 1. Pop active branch's nested Navigator if it has back history.
+    if (index >= 0 && index < widget.branchNavigatorKeys.length) {
+      final nav = widget.branchNavigatorKeys[index].currentState;
+      if (nav != null && nav.canPop()) {
+        await nav.maybePop();
+        return;
+      }
     }
+
+    // 2. If currently on a deep path whose stack was replaced by `context.go`,
+    //    step back cleanly to the branch root instead of exiting the app.
+    final path = widget.currentUriPath;
+    if (path.startsWith('${AppRoutes.settings}/')) {
+      if (mounted) context.go(AppRoutes.settings);
+      return;
+    }
+    if (path.startsWith('${AppRoutes.chat}/')) {
+      if (mounted) context.go(AppRoutes.chat);
+      return;
+    }
+    if (path.startsWith('${AppRoutes.gallery}/')) {
+      if (mounted) context.go(AppRoutes.gallery);
+      return;
+    }
+    if (path.startsWith('${AppRoutes.worldInfo}/')) {
+      if (mounted) context.go(AppRoutes.worldInfo);
+      return;
+    }
+
+    // 3. On a non-home top-level tab root, return to Gallery (index 0).
+    if (index != 0) {
+      widget.navigationShell.goBranch(0);
+      return;
+    }
+
+    // 4. On Gallery root, require a second back within 2s before exiting.
+    final now = DateTime.now();
+    if (_lastBackPressAt != null &&
+        now.difference(_lastBackPressAt!) < const Duration(seconds: 2)) {
+      await SystemNavigator.pop();
+      return;
+    }
+    _lastBackPressAt = now;
+    if (mounted) {
+      ScaffoldMessenger.of(context)
+        ..hideCurrentSnackBar()
+        ..showSnackBar(
+          const SnackBar(
+            duration: Duration(seconds: 2),
+            content: Text('再返回一次退出暮光酒馆'),
+          ),
+        );
+    }
+  }
+
+  Widget _buildAnimatedShell(Widget child, MotionLevel motionLevel) {
+    // Always keep a constant widget tree shape (Opacity -> Transform.translate)
+    // so the 4-branch IndexedStack is never unmounted/remounted on tab switch.
     return AnimatedBuilder(
       animation: _tabTransitionController,
       builder: (context, inner) {
-        final t = Curves.easeOutCubic.transform(_tabTransitionController.value);
-        if (t >= 0.999) return inner!;
+        final t =
+            motionLevel == MotionLevel.off
+                ? 1.0
+                : Curves.easeOutCubic.transform(_tabTransitionController.value);
         final dx =
-            motionLevel == MotionLevel.reduced
+            motionLevel != MotionLevel.full
                 ? 0.0
                 : (1.0 - t) * 14.0 * _slideDirection;
         return Opacity(
-          opacity: (0.72 + 0.28 * t).clamp(0.0, 1.0),
+          opacity: (0.76 + 0.24 * t).clamp(0.0, 1.0),
           child: Transform.translate(offset: Offset(dx, 0), child: inner),
         );
       },
@@ -177,6 +243,7 @@ class _AdaptiveScaffoldState extends ConsumerState<AdaptiveScaffold>
               statusBarBrightness: Brightness.dark,
             );
 
+    final Widget scaffold;
     if (width < DuskBreakpoints.tablet) {
       final isKeyboardOpen = MediaQuery.viewInsetsOf(context).bottom > 0;
       final hideNav = isKeyboardOpen || widget.hideMobileBottomNav;
@@ -190,155 +257,155 @@ class _AdaptiveScaffoldState extends ConsumerState<AdaptiveScaffold>
                     DuskBreakpoints.mobileNavClearance,
               );
 
-      return AnnotatedRegion<SystemUiOverlayStyle>(
-        value: overlayStyle,
-        child: DuskBackgroundCanvas(
-          child: Scaffold(
-            backgroundColor: Colors.transparent,
-            body: Stack(
-              children: <Widget>[
-                Positioned.fill(
-                  child: MediaQuery(
-                    data: mediaQuery.copyWith(padding: adjustedPadding),
-                    child: _buildAnimatedShell(
-                      widget.navigationShell,
-                      motion.level,
-                    ),
-                  ),
-                ),
-                if (!hideNav)
-                  Positioned(
-                    left: DuskSpacing.space4,
-                    right: DuskSpacing.space4,
-                    bottom: DuskSpacing.space3,
-                    child: SafeArea(
-                      top: false,
-                      child: Center(
-                        child: ConstrainedBox(
-                          constraints: const BoxConstraints(maxWidth: 420),
-                          child: DuskLiquidTabBar(
-                            key: const Key('mobile_bottom_nav'),
-                            destinations: destinations,
-                            currentIndex: currentIndex,
-                            quality: appearance.glassQuality,
-                            isLight: isLight,
-                            onSelect: _onSelect,
-                          ),
-                        ),
-                      ),
-                    ),
-                  ),
-              ],
-            ),
-          ),
-        ),
-      );
-    }
-
-    final isTablet = width < DuskBreakpoints.desktop;
-    final minWidth =
-        isTablet
-            ? DuskBreakpoints.tabletRailWidth
-            : DuskBreakpoints.desktopRailWidth;
-    final extended = isTablet && _tabletRailExpanded;
-    final activeForeground =
-        isLight ? colors.brandPrimaryDeep : colors.brandPrimary;
-    final indicatorColor = Color.alphaBlend(
-      colors.brandTintSubtle,
-      colors.surfaceElevated1,
-    );
-    final railBg =
-        uiStyle.hasBackgroundImage
-            ? uiStyle.resolveCardColor(colors.surfaceBase)
-            : colors.surfaceBase;
-
-    return AnnotatedRegion<SystemUiOverlayStyle>(
-      value: overlayStyle,
-      child: DuskBackgroundCanvas(
-        child: Scaffold(
-          backgroundColor: Colors.transparent,
-          body: Row(
-            children: <Widget>[
-              DecoratedBox(
-                decoration: BoxDecoration(
-                  color: railBg,
-                  border: Border(right: BorderSide(color: colors.borderSubtle)),
-                ),
-                child: SafeArea(
-                  right: false,
-                  child: NavigationRail(
-                    key: Key(isTablet ? 'tablet_nav_rail' : 'desktop_nav_rail'),
-                    backgroundColor: Colors.transparent,
-                    selectedIndex: currentIndex,
-                    onDestinationSelected: _onSelect,
-                    extended: extended,
-                    minWidth: minWidth,
-                    minExtendedWidth: 184,
-                    labelType:
-                        extended
-                            ? NavigationRailLabelType.none
-                            : NavigationRailLabelType.all,
-                    indicatorColor: indicatorColor,
-                    selectedIconTheme: IconThemeData(color: activeForeground),
-                    unselectedIconTheme: IconThemeData(
-                      color: colors.textSecondary,
-                    ),
-                    selectedLabelTextStyle: DuskTypography.caption(
-                      activeForeground,
-                    ),
-                    unselectedLabelTextStyle: DuskTypography.caption(
-                      colors.textSecondary,
-                    ),
-                    leading:
-                        isTablet
-                            ? Padding(
-                              padding: const EdgeInsets.only(
-                                top: DuskSpacing.space2,
-                                bottom: DuskSpacing.space2,
-                              ),
-                              child: IconButton(
-                                key: const Key('tablet_rail_toggle'),
-                                tooltip: extended ? '收起导航' : '展开导航',
-                                onPressed: () {
-                                  setState(() {
-                                    _tabletRailExpanded = !_tabletRailExpanded;
-                                  });
-                                },
-                                icon: Icon(
-                                  extended ? Icons.menu_open : Icons.menu,
-                                  color: colors.textSecondary,
-                                ),
-                              ),
-                            )
-                            : const SizedBox(height: DuskSpacing.space3),
-                    destinations: <NavigationRailDestination>[
-                      for (var i = 0; i < destinations.length; i++)
-                        NavigationRailDestination(
-                          icon: _RailIconWithBadge(
-                            icon: destinations[i].icon,
-                            keyName: destinations[i].keyName,
-                            showBadge: destinations[i].showBadge,
-                          ),
-                          selectedIcon: _RailIconWithBadge(
-                            icon: destinations[i].selectedIcon,
-                            keyName: destinations[i].keyName,
-                            showBadge: destinations[i].showBadge,
-                          ),
-                          label: Text(destinations[i].label),
-                        ),
-                    ],
-                  ),
-                ),
-              ),
-              Expanded(
+      scaffold = Scaffold(
+        backgroundColor: Colors.transparent,
+        body: Stack(
+          children: <Widget>[
+            Positioned.fill(
+              child: MediaQuery(
+                data: mediaQuery.copyWith(padding: adjustedPadding),
                 child: _buildAnimatedShell(
                   widget.navigationShell,
                   motion.level,
                 ),
               ),
-            ],
-          ),
+            ),
+            if (!hideNav)
+              Positioned(
+                left: DuskSpacing.space4,
+                right: DuskSpacing.space4,
+                bottom: DuskSpacing.space3,
+                child: SafeArea(
+                  top: false,
+                  child: Center(
+                    child: ConstrainedBox(
+                      constraints: const BoxConstraints(maxWidth: 420),
+                      child: DuskLiquidTabBar(
+                        key: const Key('mobile_bottom_nav'),
+                        destinations: destinations,
+                        currentIndex: currentIndex,
+                        quality: appearance.glassQuality,
+                        isLight: isLight,
+                        onSelect: _onSelect,
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+          ],
         ),
+      );
+    } else {
+      final isTablet = width < DuskBreakpoints.desktop;
+      final minWidth =
+          isTablet
+              ? DuskBreakpoints.tabletRailWidth
+              : DuskBreakpoints.desktopRailWidth;
+      final extended = isTablet && _tabletRailExpanded;
+      final activeForeground =
+          isLight ? colors.brandPrimaryDeep : colors.brandPrimary;
+      final indicatorColor = Color.alphaBlend(
+        colors.brandTintSubtle,
+        colors.surfaceElevated1,
+      );
+      final railBg =
+          uiStyle.hasBackgroundImage
+              ? uiStyle.resolveCardColor(colors.surfaceBase)
+              : colors.surfaceBase;
+
+      scaffold = Scaffold(
+        backgroundColor: Colors.transparent,
+        body: Row(
+          children: <Widget>[
+            DecoratedBox(
+              decoration: BoxDecoration(
+                color: railBg,
+                border: Border(right: BorderSide(color: colors.borderSubtle)),
+              ),
+              child: SafeArea(
+                right: false,
+                child: NavigationRail(
+                  key: Key(isTablet ? 'tablet_nav_rail' : 'desktop_nav_rail'),
+                  backgroundColor: Colors.transparent,
+                  selectedIndex: currentIndex,
+                  onDestinationSelected: _onSelect,
+                  extended: extended,
+                  minWidth: minWidth,
+                  minExtendedWidth: 184,
+                  labelType:
+                      extended
+                          ? NavigationRailLabelType.none
+                          : NavigationRailLabelType.all,
+                  indicatorColor: indicatorColor,
+                  selectedIconTheme: IconThemeData(color: activeForeground),
+                  unselectedIconTheme: IconThemeData(
+                    color: colors.textSecondary,
+                  ),
+                  selectedLabelTextStyle: DuskTypography.caption(
+                    activeForeground,
+                  ),
+                  unselectedLabelTextStyle: DuskTypography.caption(
+                    colors.textSecondary,
+                  ),
+                  leading:
+                      isTablet
+                          ? Padding(
+                            padding: const EdgeInsets.only(
+                              top: DuskSpacing.space2,
+                              bottom: DuskSpacing.space2,
+                            ),
+                            child: IconButton(
+                              key: const Key('tablet_rail_toggle'),
+                              tooltip: extended ? '收起导航' : '展开导航',
+                              onPressed: () {
+                                setState(() {
+                                  _tabletRailExpanded = !_tabletRailExpanded;
+                                });
+                              },
+                              icon: Icon(
+                                extended ? Icons.menu_open : Icons.menu,
+                                color: colors.textSecondary,
+                              ),
+                            ),
+                          )
+                          : const SizedBox(height: DuskSpacing.space3),
+                  destinations: <NavigationRailDestination>[
+                    for (var i = 0; i < destinations.length; i++)
+                      NavigationRailDestination(
+                        icon: _RailIconWithBadge(
+                          icon: destinations[i].icon,
+                          keyName: destinations[i].keyName,
+                          showBadge: destinations[i].showBadge,
+                        ),
+                        selectedIcon: _RailIconWithBadge(
+                          icon: destinations[i].selectedIcon,
+                          keyName: destinations[i].keyName,
+                          showBadge: destinations[i].showBadge,
+                        ),
+                        label: Text(destinations[i].label),
+                      ),
+                  ],
+                ),
+              ),
+            ),
+            Expanded(
+              child: _buildAnimatedShell(widget.navigationShell, motion.level),
+            ),
+          ],
+        ),
+      );
+    }
+
+    return PopScope(
+      canPop: false,
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop) {
+          _handleShellBack();
+        }
+      },
+      child: AnnotatedRegion<SystemUiOverlayStyle>(
+        value: overlayStyle,
+        child: scaffold,
       ),
     );
   }

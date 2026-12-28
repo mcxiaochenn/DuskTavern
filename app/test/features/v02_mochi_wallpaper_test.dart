@@ -1,6 +1,7 @@
 import 'package:dusk_tavern/core/platform/device_info_service.dart';
 import 'package:dusk_tavern/core/providers/appearance/background_settings_provider.dart';
 import 'package:dusk_tavern/core/providers/appearance_provider.dart';
+import 'package:dusk_tavern/design_system/motion/mochi_motion.dart';
 import 'package:dusk_tavern/design_system/theme/dusk_palette.dart';
 import 'package:dusk_tavern/design_system/theme/dusk_theme.dart';
 import 'package:dusk_tavern/design_system/theme/dusk_ui_style.dart';
@@ -244,5 +245,41 @@ void main() {
     await tester.drag(find.byType(DuskLiquidTabBar), const Offset(160, 0));
     await tester.pumpAndSettle();
     expect(selected, 3);
+  });
+
+  testWidgets('MochiElasticTap triggers onTap on the very first single tap', (
+    tester,
+  ) async {
+    var taps = 0;
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: DuskTheme.dark(uiStyle: UiStyleMode.mochi),
+        home: Scaffold(
+          body: Center(
+            child: MochiElasticTap(
+              onTap: () => taps++,
+              child: Material(
+                child: InkWell(
+                  key: const Key('single_tap_target'),
+                  onTap: () => taps++,
+                  child: const SizedBox(width: 120, height: 48),
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+
+    // Simulate a real finger press lasting a couple of frames before release
+    // so the spring animation advances while the finger is down.
+    final gesture = await tester.startGesture(
+      tester.getCenter(find.byKey(const Key('single_tap_target'))),
+    );
+    await tester.pump(const Duration(milliseconds: 32));
+    await gesture.up();
+    await tester.pumpAndSettle();
+
+    expect(taps, 1);
   });
 }
