@@ -81,7 +81,7 @@ jobs:
         with:
           fetch-depth: 0
 
-      - name: Setup Flutter 3.29.3
+      - name: Setup Flutter 3.47.1
         uses: subosito/flutter-action@v2
         with:
           flutter-version: '3.47.1'
@@ -114,7 +114,7 @@ jobs:
         with:
           fetch-depth: 0
 
-      - name: Setup Flutter 3.29.3
+      - name: Setup Flutter 3.47.1
         uses: subosito/flutter-action@v2
         with:
           flutter-version: '3.47.1'
@@ -168,7 +168,7 @@ jobs:
           distribution: 'temurin'
           java-version: '17'
 
-      - name: Setup Flutter 3.29.3
+      - name: Setup Flutter 3.47.1
         uses: subosito/flutter-action@v2
         with:
           flutter-version: '3.47.1'
@@ -314,7 +314,7 @@ jobs:
         with:
           workspaces: "rust -> target"
 
-      - name: Setup Flutter 3.29.3
+      - name: Setup Flutter 3.47.1
         uses: subosito/flutter-action@v2
         with:
           flutter-version: '3.47.1'
@@ -413,7 +413,7 @@ jobs:
         with:
           workspaces: "rust -> target"
 
-      - name: Setup Flutter 3.29.3
+      - name: Setup Flutter 3.47.1
         uses: subosito/flutter-action@v2
         with:
           flutter-version: '3.47.1'
