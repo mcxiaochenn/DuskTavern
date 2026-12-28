@@ -1,30 +1,171 @@
+import 'dart:async';
+import 'dart:io';
+
 import 'package:dusk_tavern/core/providers/appearance_provider.dart';
+import 'package:dusk_tavern/core/providers/backup_storage_provider.dart';
 import 'package:dusk_tavern/core/providers/core_provider.dart';
+import 'package:dusk_tavern/core/providers/update_provider.dart';
 import 'package:dusk_tavern/core/router/app_router.dart';
+import 'package:dusk_tavern/design_system/motion/dusk_page_transitions.dart';
+import 'package:dusk_tavern/design_system/theme/dusk_palette.dart';
 import 'package:dusk_tavern/design_system/theme/dusk_theme.dart';
+import 'package:dusk_tavern/design_system/widgets/dusk_glass_scope.dart';
 import 'package:dusk_tavern/src/rust/api/types.dart';
+import 'package:dynamic_color/dynamic_color.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
-/// Root application widget wired with Dusklight Glass and `go_router`.
-class DuskTavernApp extends ConsumerWidget {
+/// Root application widget wired with Dusklight Glass, dynamic color,
+/// tunable liquid/frosted glass scope, typography scaling, and `go_router`.
+class DuskTavernApp extends ConsumerStatefulWidget {
   const DuskTavernApp({super.key});
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  ConsumerState<DuskTavernApp> createState() => _DuskTavernAppState();
+}
+
+class _DuskTavernAppState extends ConsumerState<DuskTavernApp> {
+  Timer? _startupBackupTimer;
+  Timer? _startupUpdateTimer;
+
+  @override
+  void initState() {
+    super.initState();
+    // Schedule best-effort background auto-backup & update check after boot
+    // so startup frame times remain unaffected and tests don't leak timers/network calls.
+    if (!kIsWeb && !Platform.environment.containsKey('FLUTTER_TEST')) {
+      _startupBackupTimer = Timer(const Duration(seconds: 30), () {
+        if (!mounted) return;
+        final status = ref.read(coreStatusProvider);
+        if (status case AsyncData(:final value) when value.initialized) {
+          unawaited(
+            ref
+                .read(backupStorageRepositoryProvider)
+                .runAutoBackupIfDue()
+                .then((_) {})
+                .catchError((_) {}),
+          );
+        }
+      });
+      _startupUpdateTimer = Timer(const Duration(seconds: 4), () {
+        if (!mounted) return;
+        final status = ref.read(coreStatusProvider);
+        if (status case AsyncData(:final value) when value.initialized) {
+          unawaited(
+            ref
+                .read(updateCheckProvider.notifier)
+                .checkNow(force: false)
+                .then((_) {})
+                .catchError((_) {}),
+          );
+        }
+      });
+    }
+  }
+
+  @override
+  void dispose() {
+    _startupBackupTimer?.cancel();
+    _startupUpdateTimer?.cancel();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
     // Trigger idempotent Rust core initialization at startup regardless of
     // which route is opened first (see docs/ARCHITECTURE.md §4.1).
     ref.listen<AsyncValue<CoreStatus>>(coreStatusProvider, (_, _) {});
-    final appearance = ref.watch(appearanceProvider);
+    final themeSettings = ref.watch(themeSettingsProvider);
+    final glassSettings = ref.watch(glassSettingsProvider);
+    final typoSettings = ref.watch(typographySettingsProvider);
+    final motionSettings = ref.watch(motionSettingsProvider);
+    final programAsync = ref.watch(liquidGlassProgramProvider);
+    final liquidProgram = switch (programAsync) {
+      AsyncData(:final value) => value,
+      _ => null,
+    };
     final router = ref.watch(appRouterProvider);
+    final transitionsTheme = buildDuskPageTransitionsTheme(
+      motionSettings.backGesture,
+      motionSettings.swipeZone,
+      motionSettings.level,
+    );
+    final globalFont =
+        typoSettings.fontScope == FontScope.global
+            ? typoSettings.fontFamilyOverride
+            : null;
 
-    return MaterialApp.router(
-      title: 'DuskTavern',
-      debugShowCheckedModeBanner: false,
-      theme: DuskTheme.light(),
-      darkTheme: DuskTheme.dark(),
-      themeMode: appearance.themeMode,
-      routerConfig: router,
+    return DynamicColorBuilder(
+      builder: (lightDynamic, darkDynamic) {
+        final DuskThemeColors? lightColors;
+        final DuskThemeColors? darkColors;
+
+        switch (themeSettings.source) {
+          case DuskColorSource.dusklight:
+            lightColors = null;
+            darkColors = null;
+          case DuskColorSource.dynamicSystem:
+            lightColors =
+                lightDynamic != null
+                    ? DuskPalette.fromSeed(
+                      lightDynamic.primary,
+                      Brightness.light,
+                    )
+                    : null;
+            darkColors =
+                darkDynamic != null
+                    ? DuskPalette.fromSeed(darkDynamic.primary, Brightness.dark)
+                    : null;
+          case DuskColorSource.custom:
+            lightColors = DuskPalette.fromSeed(
+              themeSettings.customSeed,
+              Brightness.light,
+            );
+            darkColors = DuskPalette.fromSeed(
+              themeSettings.customSeed,
+              Brightness.dark,
+            );
+        }
+
+        return DuskGlassScope(
+          settings: glassSettings,
+          liquidProgram: liquidProgram,
+          child: MaterialApp.router(
+            title: 'DuskTavern',
+            debugShowCheckedModeBanner: false,
+            theme: DuskTheme.light(
+              colors: lightColors,
+              fontFamily: globalFont,
+              pageTransitionsTheme: transitionsTheme,
+            ),
+            darkTheme: DuskTheme.dark(
+              colors: darkColors,
+              fontFamily: globalFont,
+              pageTransitionsTheme: transitionsTheme,
+            ),
+            themeMode: themeSettings.mode,
+            routerConfig: router,
+            builder: (context, child) {
+              final mq = MediaQuery.of(context);
+              final scaled = mq.copyWith(
+                textScaler: TextScaler.linear(
+                  mq.textScaler.scale(1.0) * typoSettings.uiTextScale,
+                ),
+              );
+              return MediaQuery(
+                data: scaled,
+                child: child ?? const SizedBox.shrink(),
+              );
+            },
+          ),
+        );
+      },
     );
   }
 }
+
+/// Legacy compatibility helper ensuring appearance facade imports stay clean.
+final legacyAppearanceBridgeProvider = Provider<AppearanceState>((ref) {
+  return ref.watch(appearanceProvider);
+});

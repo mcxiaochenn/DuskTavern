@@ -187,3 +187,13 @@ Flutter 中统一通过自定义封装组件基于 `ContinuousRectangleBorder` �
 - **物理弹簧曲线**：抽屉展开、胶囊切换、气泡入场采用可随时打断的弹簧/减速曲线（标准时长 `220ms–320ms`），杜绝拖沓的线性延迟。
 - **Reduced Motion**：当检测到 `MediaQuery.disableAnimations == true` 时，所有位移动画收敛为轻量淡入淡出（`<= 120ms`）。
 - **对比度与触控目标**：正文与次级文字均满足 WCAG AA 标准；移动端所有可点击图标/胶囊热区不小于 `44dp × 44dp`。
+
+---
+
+## 8. v0.2.0 视觉与交互扩展
+
+- **动态取色与种子配色（`DuskPalette`）**：保留默认暮光青（`hue: 170`），新增系统动态取色（`dynamic_color`）及 8 组预设种子色自定义主题，通过 `DuskPalette.ensureContrast` 强制保障正文与背景 WCAG 2.1 AA（≥ 4.5:1）对比度。
+- **可调玻璃材质（毛玻璃 / 仿 iOS 液态玻璃）**：通过 `DuskGlassScope` 全局分发风格、通透度、模糊与折射强度；Impeller 环境使用自研 GLSL 片元着色器（`app/shaders/dusk_liquid_glass.frag`），Skia 或均衡档位回退为 `FakeLiquid` 高光边缘绘制；低开销档位彻底跳过 `BackdropFilter`。
+- **排版细调与动作/言语分色**：支持气泡/扁平布局、阅读宽度、字号、UI 缩放、行距/字距、系统字体扫描与手动导入 TTF/OTF/TTC（`local/fonts/`）；支持通过 `DialogueQuoteSyntax` 独立着色叙述、动作（`*...*`）、引号言语与思考过程，且严格零逐气泡 `BackdropFilter`。
+- **动效分级与侧滑返回手势**：`DuskMotion` 统一完整/精简/关闭三级动效（尊重系统 `disableAnimations`）；支持边缘（24dp）与宽区（40%）侧滑返回并兼容 `PopScope` 与 Android 预测性返回；角色库前 12 张卡片支持轻量化交错入场（`flutter_animate`）。
+- **原创 SVG 双图标体系**：`app/assets/branding/` 提供深色/浅色/单色矢量标识；Android 提供 Adaptive Icon 与 API 33 单色图层及 `activity-alias` 手动切换；桌面与旧版 Android 图标由开发期脚本 `scripts/gen_icons.mjs` 渲染生成。

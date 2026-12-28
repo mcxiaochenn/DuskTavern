@@ -131,6 +131,21 @@ class _StubPlatformBridge implements PlatformBridge {
 
   @override
   Future<bool> openExternalUrl(String url) async => true;
+
+  @override
+  Future<String?> getLauncherIcon() async => 'dark';
+
+  @override
+  Future<bool> setLauncherIcon(String variant) async => true;
+
+  @override
+  Future<bool> canInstallPackages() async => true;
+
+  @override
+  Future<bool> openInstallPermissionSettings() async => true;
+
+  @override
+  Future<bool> installApk(String path) async => true;
 }
 
 class _FakeGalleryRepository implements GalleryRepository {
@@ -425,6 +440,17 @@ class _FakeChatRepository implements ChatRepository {
 
   @override
   Future<void> deleteChat(String chatId) async {}
+
+  @override
+  Future<ReasoningOverrideDto?> getChatGenerationOverride(
+    String chatId,
+  ) async => null;
+
+  @override
+  Future<void> setChatGenerationOverride(
+    String chatId,
+    ReasoningOverrideDto? overrideDto,
+  ) async {}
 
   @override
   Future<ChatTreeDto> getChatTree(String chatId) async {
@@ -1173,6 +1199,10 @@ void main() {
           200,
           scrollable: settingsScroll,
         );
+        await tester.ensureVisible(
+          find.byKey(const Key('settings_nav_developer')),
+        );
+        await tester.pumpAndSettle();
         await tester.tap(find.byKey(const Key('settings_nav_developer')));
         await tester.pumpAndSettle();
 
@@ -1198,6 +1228,12 @@ void main() {
         );
         expect(find.textContaining('消息 42'), findsOneWidget);
 
+        await tester.drag(devScroll, const Offset(0, 600));
+        await tester.pumpAndSettle();
+        await tester.ensureVisible(
+          find.byKey(const Key('developer_back_button')),
+        );
+        await tester.pumpAndSettle();
         await tester.tap(find.byKey(const Key('developer_back_button')));
         await tester.pumpAndSettle();
         expect(

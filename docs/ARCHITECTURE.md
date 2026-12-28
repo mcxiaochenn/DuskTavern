@@ -280,3 +280,18 @@ pub struct DuskError {
 - **Windows x64**：在 `windows-2022` Runner（固定 VS 2022 以兼容 Flutter `3.29.3`）编译 Rust `x86_64-pc-windows-msvc` + Flutter Windows，打包便携压缩包 `DuskTavern-<ver>-windows-x64.zip`。
 - **Linux x64**：在 `ubuntu-latest` Runner 编译 Rust `x86_64-unknown-linux-gnu` + Flutter Linux，打包 `DuskTavern-<ver>-linux-x64.tar.gz`（及后续 AppImage）。
 - **校验和**：自动生成 `SHA256SUMS.txt` 附于 Release 页面。
+
+---
+
+### 6.3 v0.2.0 新增模块与双通道更新流水线
+
+- **Rust 核心新增模块（`rust/dusk_core/src/`）**：
+  - `engine/model_catalog.rs` + `model_catalog_builtin.json`：内置 DeepSeek / OpenAI / Claude / Gemini / Qwen / GLM / Kimi / Grok / SiliconFlow 等主流模型正则匹配档案与默认计费。
+  - `llm/reasoning.rs`：7 种思考/推理协议方言适配器（Auto / OpenAI Effort / OpenRouter / Qwen `enable_thinking` / GLM `thinking` / DeepSeek / None）。
+  - `llm/github_avatar.rs`：关于页作者 GitHub 头像同步（7 天本地缓存于 `local/cache/avatars/`）。
+  - `storage/usage_ledger.rs`、`storage/fonts.rs`、`storage/backup.rs`、`storage/storage_report.rs`：月度分片用量账本、本地字体导入管理（`skrifa` 解析）、`.dtbak` 备份与恢复（防路径穿越/Zip Bomb/冲突留档）、存储分布与安全孤立附件 GC。
+  - `update/`（`manifest.rs`、`github.rs`、`mirror.rs`）：双通道更新检查与流式下载 SHA256 校验，预留零信任 CDN 镜像规范接口。
+  - `api/{usage,fonts,backup,storage,update}.rs`：通过 FRB v2 暴露的强类型异步与流式 API。
+- **CI 流水线扩展**：
+  - 新增 `.github/workflows/dev-channel.yml`：`main` 分支 CI 成功后校验非 Debug 签名并更新滚动 `dev-latest` 预发布 Release 与 `update-manifest.json`。
+  - `.github/workflows/release.yml`：同步生成并附带 `update-manifest.json`（`channel: "stable"`），Linux 压缩包内置 `dusktavern.png` 与 `.desktop` 文件。

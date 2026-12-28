@@ -487,6 +487,19 @@ jobs:
           STAGE_DIR="$RUNNER_TEMP/DuskTavern-${VERSION_LABEL}-linux-x64"
           rm -rf "$STAGE_DIR"
           cp -a "$BUNDLE_DIR" "$STAGE_DIR"
+          if [ -f app/linux/dusktavern.png ]; then
+            cp app/linux/dusktavern.png "$STAGE_DIR/dusktavern.png"
+          fi
+          cat > "$STAGE_DIR/dusktavern.desktop" <<'EOF'
+[Desktop Entry]
+Type=Application
+Name=DuskTavern
+GenericName=AI Roleplay Client
+Exec=./dusk_tavern
+Icon=dusktavern
+Terminal=false
+Categories=Utility;Chat;
+EOF
           tar -C "$RUNNER_TEMP" -czf "$OUT_TAR" "DuskTavern-${VERSION_LABEL}-linux-x64"
           rm -rf "$STAGE_DIR"
           ls -lh "$OUT_TAR"
@@ -522,9 +535,13 @@ jobs:
           pattern: release-*-*
           merge-multiple: true
 
-      - name: Generate SHA256SUMS.txt
+      - name: Generate SHA256SUMS.txt and update-manifest.json
         env:
           VERSION_LABEL: ${{ needs.prepare-meta.outputs.version_label }}
+          BUILD_NUMBER: ${{ needs.prepare-meta.outputs.build_number }}
+          GIT_SHA: ${{ needs.prepare-meta.outputs.git_sha }}
+          BUILD_CHANNEL: ${{ needs.prepare-meta.outputs.build_channel }}
+          REPO: ${{ github.repository }}
         working-directory: release-assets
         run: |
           set -euo pipefail
@@ -541,11 +558,56 @@ jobs:
           sha256sum -c SHA256SUMS.txt
           cat SHA256SUMS.txt
 
-      - name: Upload combined checksums artifact
+          python3 - <<'PY'
+          import datetime, hashlib, json, os
+
+          tag = os.environ["VERSION_LABEL"]
+          repo = os.environ["REPO"]
+          raw_ch = os.environ.get("BUILD_CHANNEL", "release")
+          channel = "stable" if raw_ch == "release" else "dev"
+          version = tag.lstrip("v") if tag.startswith("v") else tag
+          entries = [
+              ("android", "arm64", f"DuskTavern-{tag}-android-arm64.apk"),
+              ("windows", "x64", f"DuskTavern-{tag}-windows-x64.zip"),
+              ("linux", "x64", f"DuskTavern-{tag}-linux-x64.tar.gz"),
+          ]
+          assets = []
+          for plat, arch, name in entries:
+              with open(name, "rb") as f:
+                  data = f.read()
+              assets.append({
+                  "platform": plat,
+                  "arch": arch,
+                  "name": name,
+                  "size": len(data),
+                  "sha256": hashlib.sha256(data).hexdigest(),
+                  "download_url": f"https://github.com/{repo}/releases/download/{tag}/{name}",
+              })
+
+          manifest = {
+              "schema": 1,
+              "channel": channel,
+              "version": version,
+              "build": int(os.environ.get("BUILD_NUMBER", "0") or 0),
+              "git_sha": os.environ.get("GIT_SHA", ""),
+              "tag": tag,
+              "published_at": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+              "notes": f"DuskTavern {tag}",
+              "html_url": f"https://github.com/{repo}/releases/tag/{tag}",
+              "assets": assets,
+          }
+          with open("update-manifest.json", "w", encoding="utf-8") as f:
+              json.dump(manifest, f, ensure_ascii=False, indent=2)
+          PY
+          cat update-manifest.json
+
+      - name: Upload combined checksums and manifest artifacts
         uses: actions/upload-artifact@v4
         with:
           name: release-checksums
-          path: release-assets/SHA256SUMS.txt
+          path: |
+            release-assets/SHA256SUMS.txt
+            release-assets/update-manifest.json
           if-no-files-found: error
           retention-days: 14
           overwrite: true
@@ -563,6 +625,7 @@ jobs:
             "DuskTavern-${TAG_NAME}-windows-x64.zip"
             "DuskTavern-${TAG_NAME}-linux-x64.tar.gz"
             "SHA256SUMS.txt"
+            "update-manifest.json"
           )
           if gh release view "$TAG_NAME" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
             gh release upload "$TAG_NAME" \

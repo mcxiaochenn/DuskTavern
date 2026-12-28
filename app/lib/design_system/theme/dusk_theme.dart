@@ -261,23 +261,37 @@ class DuskThemeColors extends ThemeExtension<DuskThemeColors> {
 
 /// Factory for dark and light Dusklight Glass [ThemeData].
 abstract final class DuskTheme {
-  static ThemeData dark() {
+  static ThemeData dark({
+    DuskThemeColors? colors,
+    String? fontFamily,
+    PageTransitionsTheme? pageTransitionsTheme,
+  }) {
     return _buildTheme(
       brightness: Brightness.dark,
-      colors: DuskThemeColors.dark,
+      colors: colors ?? DuskThemeColors.dark,
+      fontFamily: fontFamily,
+      pageTransitionsTheme: pageTransitionsTheme,
     );
   }
 
-  static ThemeData light() {
+  static ThemeData light({
+    DuskThemeColors? colors,
+    String? fontFamily,
+    PageTransitionsTheme? pageTransitionsTheme,
+  }) {
     return _buildTheme(
       brightness: Brightness.light,
-      colors: DuskThemeColors.light,
+      colors: colors ?? DuskThemeColors.light,
+      fontFamily: fontFamily,
+      pageTransitionsTheme: pageTransitionsTheme,
     );
   }
 
   static ThemeData _buildTheme({
     required Brightness brightness,
     required DuskThemeColors colors,
+    String? fontFamily,
+    PageTransitionsTheme? pageTransitionsTheme,
   }) {
     final isLight = brightness == Brightness.light;
     final primaryContainer = Color.alphaBlend(
@@ -316,16 +330,22 @@ abstract final class DuskTheme {
       surfaceContainerHighest: colors.surfaceElevated3,
     );
 
-    final textTheme = DuskTypography.buildTextTheme(
+    final baseTheme = DuskTypography.buildTextTheme(
       primary: colors.textPrimary,
       secondary: colors.textSecondary,
       muted: colors.textMuted,
     );
+    final textTheme =
+        fontFamily == null || fontFamily.isEmpty
+            ? baseTheme
+            : baseTheme.apply(fontFamily: fontFamily);
 
     return ThemeData(
       useMaterial3: true,
       brightness: brightness,
+      fontFamily: fontFamily,
       colorScheme: colorScheme,
+      pageTransitionsTheme: pageTransitionsTheme,
       scaffoldBackgroundColor: colors.surfaceCanvas,
       canvasColor: colors.surfaceBase,
       cardColor: colors.surfaceElevated1,

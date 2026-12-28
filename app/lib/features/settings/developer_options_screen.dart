@@ -8,6 +8,8 @@ import 'package:dusk_tavern/design_system/theme/dusk_theme.dart';
 import 'package:dusk_tavern/design_system/tokens/dusk_radius.dart';
 import 'package:dusk_tavern/design_system/tokens/dusk_spacing.dart';
 import 'package:dusk_tavern/design_system/tokens/dusk_typography.dart';
+import 'package:dusk_tavern/core/providers/appearance/glass_settings_provider.dart';
+import 'package:dusk_tavern/design_system/widgets/dusk_glass_surface.dart';
 import 'package:dusk_tavern/design_system/widgets/dusk_pill_button.dart';
 import 'package:dusk_tavern/design_system/widgets/squircle_card.dart';
 import 'package:dusk_tavern/src/rust/api/lifecycle.dart';
@@ -321,6 +323,8 @@ class _DeveloperOptionsScreenState
                   _buildCoreStatusCard(colors: colors, coreStatus: coreStatus),
                   const SizedBox(height: DuskSpacing.space4),
                   _buildHeartbeatCard(colors: colors),
+                  const SizedBox(height: DuskSpacing.space4),
+                  const _GlassLabCard(),
                 ],
               ),
             ),
@@ -528,6 +532,146 @@ class _DeveloperOptionsScreenState
       ),
     );
   }
+}
+
+class _GlassLabCard extends StatefulWidget {
+  const _GlassLabCard();
+
+  @override
+  State<_GlassLabCard> createState() => _GlassLabCardState();
+}
+
+class _GlassLabCardState extends State<_GlassLabCard> {
+  double _refraction = 0.6;
+  double _blurStrength = 0.6;
+  double _opacity = 0.6;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = DuskThemeColors.of(context);
+    return SquircleCard(
+      borderRadius: DuskRadius.lg,
+      padding: const EdgeInsets.all(DuskSpacing.space5),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: <Widget>[
+          Text('玻璃实验室（调试）', style: DuskTypography.title(colors.textPrimary)),
+          const SizedBox(height: DuskSpacing.space2),
+          Text(
+            '在高对比网格上实时预览液态玻璃折射、模糊与通透度。',
+            style: DuskTypography.bodyCompact(colors.textSecondary),
+          ),
+          const SizedBox(height: DuskSpacing.space3),
+          ClipRRect(
+            borderRadius: BorderRadius.circular(DuskRadius.md),
+            child: SizedBox(
+              height: 120,
+              child: Stack(
+                fit: StackFit.expand,
+                children: <Widget>[
+                  CustomPaint(
+                    painter: _LabGridPainter(
+                      primary: colors.brandPrimary,
+                      accent: colors.semanticWarning,
+                      base: colors.surfaceElevated2,
+                    ),
+                  ),
+                  Center(
+                    child: SizedBox(
+                      width: 220,
+                      height: 68,
+                      child: DuskGlassSurface(
+                        tier: GlassTier.heavy,
+                        styleOverride: GlassStyle.liquid,
+                        refractionOverride: _refraction,
+                        blurStrengthOverride: _blurStrength,
+                        opacityOverride: _opacity,
+                        borderRadius: DuskRadius.lg,
+                        child: Center(
+                          child: Text(
+                            'Liquid Glass',
+                            style: DuskTypography.subtitle(colors.textPrimary),
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+          const SizedBox(height: DuskSpacing.space3),
+          Text(
+            '折射强度：${(_refraction * 100).round()}%',
+            style: DuskTypography.caption(colors.textSecondary),
+          ),
+          Slider(
+            value: _refraction,
+            onChanged: (v) => setState(() => _refraction = v),
+          ),
+          Text(
+            '模糊强度：${(_blurStrength * 100).round()}%',
+            style: DuskTypography.caption(colors.textSecondary),
+          ),
+          Slider(
+            value: _blurStrength,
+            onChanged: (v) => setState(() => _blurStrength = v),
+          ),
+          Text(
+            '通透度：${(_opacity * 100).round()}%',
+            style: DuskTypography.caption(colors.textSecondary),
+          ),
+          Slider(
+            value: _opacity,
+            onChanged: (v) => setState(() => _opacity = v),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _LabGridPainter extends CustomPainter {
+  const _LabGridPainter({
+    required this.primary,
+    required this.accent,
+    required this.base,
+  });
+
+  final Color primary;
+  final Color accent;
+  final Color base;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    canvas.drawRect(Offset.zero & size, Paint()..color = base);
+    final linePaint =
+        Paint()
+          ..color = primary.withValues(alpha: 0.45)
+          ..strokeWidth = 2;
+    for (double x = 0; x < size.width; x += 20) {
+      canvas.drawLine(Offset(x, 0), Offset(x, size.height), linePaint);
+    }
+    for (double y = 0; y < size.height; y += 20) {
+      canvas.drawLine(Offset(0, y), Offset(size.width, y), linePaint);
+    }
+    canvas.drawCircle(
+      Offset(size.width * 0.25, size.height * 0.5),
+      28,
+      Paint()..color = accent.withValues(alpha: 0.8),
+    );
+    canvas.drawCircle(
+      Offset(size.width * 0.78, size.height * 0.5),
+      32,
+      Paint()..color = primary.withValues(alpha: 0.8),
+    );
+  }
+
+  @override
+  bool shouldRepaint(_LabGridPainter oldDelegate) =>
+      oldDelegate.primary != primary ||
+      oldDelegate.accent != accent ||
+      oldDelegate.base != base;
 }
 
 class _StatusBadge extends StatelessWidget {

@@ -40,7 +40,7 @@
 
 ## 仓库目录总览
 
-当前仓库已完成 **v0.1（单人本地畅玩 MVP）** 全部核心模块与自动化门禁开发，当前发布版本为 **v0.1.1**，核心目录结构如下：
+当前仓库正在推进 **v0.2.0（体验升级版）** 开发，核心目录结构如下：
 
 ```text
 DuskTavern/
@@ -54,6 +54,7 @@ DuskTavern/
 │   ├── DESIGN_SYSTEM.md        # Dusklight Glass 视觉规范与安卓性能护栏
 │   ├── DATA_AND_SYNC_SPEC.md   # 文件级存储 Schema、索引与增量同步协议
 │   ├── ST_COMPAT_SPEC.md       # 基于公开标准的 SillyTavern 数据兼容清单
+│   ├── UPDATE_SPEC.md          # 双通道自动更新与预留 CDN 镜像规范
 │   └── ROADMAP.md              # 分阶段里程碑、验收标准与 CI 产物规划
 ├── app/                        # Flutter 跨端 UI 工程（Riverpod 3 + go_router + Dusklight Glass）
 ├── rust/
@@ -71,4 +72,5 @@ DuskTavern/
 - **Dusklight Glass 视觉与交互规范**：[docs/DESIGN_SYSTEM.md](./docs/DESIGN_SYSTEM.md)
 - **本地存储与多端增量同步协议**：[docs/DATA_AND_SYNC_SPEC.md](./docs/DATA_AND_SYNC_SPEC.md)
 - **SillyTavern 公开数据格式兼容规范**：[docs/ST_COMPAT_SPEC.md](./docs/ST_COMPAT_SPEC.md)
+- **双通道更新与 CDN 镜像规范**：[docs/UPDATE_SPEC.md](./docs/UPDATE_SPEC.md)
 - **版本路线图与验收标准**：[docs/ROADMAP.md](./docs/ROADMAP.md)

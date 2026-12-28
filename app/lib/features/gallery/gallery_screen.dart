@@ -3,6 +3,7 @@ import 'package:dusk_tavern/core/providers/gallery_provider.dart';
 import 'package:dusk_tavern/core/router/adaptive_scaffold.dart';
 import 'package:dusk_tavern/core/router/app_router.dart';
 import 'package:dusk_tavern/design_system/theme/dusk_theme.dart';
+import 'package:dusk_tavern/design_system/tokens/dusk_motion.dart';
 import 'package:dusk_tavern/design_system/tokens/dusk_radius.dart';
 import 'package:dusk_tavern/design_system/tokens/dusk_spacing.dart';
 import 'package:dusk_tavern/design_system/tokens/dusk_typography.dart';
@@ -12,6 +13,7 @@ import 'package:dusk_tavern/design_system/widgets/squircle_card.dart';
 import 'package:dusk_tavern/src/rust/api/types.dart';
 import 'package:dusk_tavern/src/rust/domain/common.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter_animate/flutter_animate.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
@@ -248,28 +250,57 @@ class _GalleryScreenState extends ConsumerState<GalleryScreen> {
           ),
           const SizedBox(width: DuskSpacing.space1),
         ],
-        DuskPillButton(
-          key: const Key('gallery_import_button'),
-          label: '导入',
-          icon: Icons.file_upload_outlined,
-          variant: DuskPillButtonVariant.secondary,
-          isLoading: _isImporting,
-          padding: const EdgeInsets.symmetric(
-            horizontal: DuskSpacing.space3,
-            vertical: DuskSpacing.space2,
+        MenuAnchor(
+          style: MenuStyle(
+            backgroundColor: WidgetStatePropertyAll<Color>(
+              colors.surfaceElevated1,
+            ),
+            shape: WidgetStatePropertyAll<OutlinedBorder>(
+              DuskRadius.squircle(
+                DuskRadius.md,
+                side: BorderSide(color: colors.borderSubtle),
+              ),
+            ),
           ),
-          onPressed: _importCharacter,
-        ),
-        const SizedBox(width: DuskSpacing.space2),
-        DuskPillButton(
-          key: const Key('gallery_create_button'),
-          label: '新建',
-          icon: Icons.add_rounded,
-          padding: const EdgeInsets.symmetric(
-            horizontal: DuskSpacing.space3,
-            vertical: DuskSpacing.space2,
-          ),
-          onPressed: () => context.go(AppRoutes.galleryNew),
+          menuChildren: <Widget>[
+            MenuItemButton(
+              key: const Key('gallery_add_menu_create'),
+              leadingIcon: Icon(
+                Icons.person_add_alt_1_rounded,
+                color: colors.brandPrimary,
+              ),
+              onPressed: () => context.go(AppRoutes.galleryNew),
+              child: const Text('新建角色'),
+            ),
+            MenuItemButton(
+              key: const Key('gallery_add_menu_import'),
+              leadingIcon: Icon(
+                Icons.file_upload_outlined,
+                color: colors.brandPrimary,
+              ),
+              onPressed: _isImporting ? null : _importCharacter,
+              child: const Text('导入角色卡'),
+            ),
+          ],
+          builder: (context, controller, _) {
+            return DuskPillButton(
+              key: const Key('gallery_add_button'),
+              label: '新增',
+              icon: Icons.add_rounded,
+              isLoading: _isImporting,
+              padding: const EdgeInsets.symmetric(
+                horizontal: DuskSpacing.space3,
+                vertical: DuskSpacing.space2,
+              ),
+              onPressed: () {
+                if (controller.isOpen) {
+                  controller.close();
+                } else {
+                  controller.open();
+                }
+              },
+            );
+          },
         ),
       ],
     );
@@ -608,10 +639,31 @@ class _GalleryScreenState extends ConsumerState<GalleryScreen> {
           ),
           delegate: SliverChildBuilderDelegate((context, index) {
             final character = filtered[index];
-            return _CharacterGridCard(
+            final card = _CharacterGridCard(
               character: character,
               onTap: () => context.go(AppRoutes.galleryDetail(character.id)),
             );
+            final level = DuskMotion.effectiveLevel(
+              context,
+              ref.watch(motionSettingsProvider).level,
+            );
+            if (level != MotionLevel.full || index >= 12) {
+              return card;
+            }
+            return card
+                .animate()
+                .fadeIn(
+                  duration: DuskMotion.short,
+                  delay: Duration(milliseconds: index * 24),
+                  curve: DuskMotion.decelerate,
+                )
+                .slideY(
+                  begin: 0.04,
+                  end: 0,
+                  duration: DuskMotion.medium,
+                  delay: Duration(milliseconds: index * 24),
+                  curve: DuskMotion.decelerate,
+                );
           }, childCount: filtered.length),
         ),
       ),

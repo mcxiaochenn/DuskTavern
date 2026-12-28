@@ -1,4 +1,5 @@
 import 'package:dusk_tavern/core/providers/appearance_provider.dart';
+import 'package:dusk_tavern/core/providers/update_provider.dart';
 import 'package:dusk_tavern/design_system/theme/dusk_theme.dart';
 import 'package:dusk_tavern/design_system/tokens/dusk_spacing.dart';
 import 'package:dusk_tavern/design_system/tokens/dusk_typography.dart';
@@ -89,6 +90,7 @@ class _AdaptiveScaffoldState extends ConsumerState<AdaptiveScaffold> {
   Widget build(BuildContext context) {
     final width = MediaQuery.sizeOf(context).width;
     final appearance = ref.watch(appearanceProvider);
+    final hasUpdate = ref.watch(hasAvailableUpdateProvider);
     final colors = DuskThemeColors.of(context);
     final isLight = Theme.of(context).brightness == Brightness.light;
     final currentIndex = widget.navigationShell.currentIndex;
@@ -153,6 +155,7 @@ class _AdaptiveScaffoldState extends ConsumerState<AdaptiveScaffold> {
                           currentIndex: currentIndex,
                           quality: appearance.glassQuality,
                           isLight: isLight,
+                          hasUpdateBadge: hasUpdate,
                           onSelect: _onSelect,
                         ),
                       ),
@@ -237,14 +240,19 @@ class _AdaptiveScaffoldState extends ConsumerState<AdaptiveScaffold> {
                           )
                           : const SizedBox(height: DuskSpacing.space3),
                   destinations: <NavigationRailDestination>[
-                    for (final dest in _destinations)
+                    for (var i = 0; i < _destinations.length; i++)
                       NavigationRailDestination(
-                        icon: Icon(dest.icon, key: Key(dest.keyName)),
-                        selectedIcon: Icon(
-                          dest.selectedIcon,
-                          key: Key(dest.keyName),
+                        icon: _NavIconWithBadge(
+                          icon: _destinations[i].icon,
+                          keyName: _destinations[i].keyName,
+                          showBadge: i == 3 && hasUpdate,
                         ),
-                        label: Text(dest.label),
+                        selectedIcon: _NavIconWithBadge(
+                          icon: _destinations[i].selectedIcon,
+                          keyName: _destinations[i].keyName,
+                          showBadge: i == 3 && hasUpdate,
+                        ),
+                        label: Text(_destinations[i].label),
                       ),
                   ],
                 ),
@@ -264,12 +272,14 @@ class _MobileFloatingNavBar extends StatelessWidget {
     required this.currentIndex,
     required this.quality,
     required this.isLight,
+    required this.hasUpdateBadge,
     required this.onSelect,
   });
 
   final int currentIndex;
   final GlassQuality quality;
   final bool isLight;
+  final bool hasUpdateBadge;
   final ValueChanged<int> onSelect;
 
   @override
@@ -300,6 +310,7 @@ class _MobileFloatingNavBar extends StatelessWidget {
                 activeFill: activeFill,
                 activeForeground: activeForeground,
                 inactiveForeground: colors.textSecondary,
+                showBadge: i == 3 && hasUpdateBadge,
                 onTap: () => onSelect(i),
               ),
             ),
@@ -316,6 +327,7 @@ class _MobileNavItem extends StatelessWidget {
     required this.activeFill,
     required this.activeForeground,
     required this.inactiveForeground,
+    required this.showBadge,
     required this.onTap,
   });
 
@@ -324,6 +336,7 @@ class _MobileNavItem extends StatelessWidget {
   final Color activeFill;
   final Color activeForeground;
   final Color inactiveForeground;
+  final bool showBadge;
   final VoidCallback onTap;
 
   @override
@@ -333,46 +346,102 @@ class _MobileNavItem extends StatelessWidget {
     return Semantics(
       button: true,
       selected: selected,
-      child: Material(
-        color: selected ? activeFill : Colors.transparent,
-        shape: const StadiumBorder(),
-        clipBehavior: Clip.antiAlias,
-        child: InkWell(
-          key: Key(spec.keyName),
-          customBorder: const StadiumBorder(),
-          onTap: onTap,
-          child: ConstrainedBox(
-            constraints: const BoxConstraints(
-              minHeight: DuskSpacing.minTouchTarget,
-              minWidth: DuskSpacing.minTouchTarget,
-            ),
-            child: Padding(
-              padding: const EdgeInsets.symmetric(
-                horizontal: DuskSpacing.space1,
-                vertical: DuskSpacing.space1,
+      child: AnimatedContainer(
+        duration: const Duration(milliseconds: 220),
+        curve: Curves.easeOutCubic,
+        decoration: ShapeDecoration(
+          color: selected ? activeFill : Colors.transparent,
+          shape: const StadiumBorder(),
+        ),
+        child: Material(
+          color: Colors.transparent,
+          shape: const StadiumBorder(),
+          clipBehavior: Clip.antiAlias,
+          child: InkWell(
+            key: Key(spec.keyName),
+            customBorder: const StadiumBorder(),
+            onTap: onTap,
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(
+                minHeight: DuskSpacing.minTouchTarget,
+                minWidth: DuskSpacing.minTouchTarget,
               ),
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                mainAxisAlignment: MainAxisAlignment.center,
-                children: <Widget>[
-                  Icon(
-                    selected ? spec.selectedIcon : spec.icon,
-                    size: 20,
-                    color: fg,
-                  ),
-                  const SizedBox(height: 2),
-                  Text(
-                    spec.label,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: DuskTypography.caption(fg),
-                  ),
-                ],
+              child: Padding(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: DuskSpacing.space1,
+                  vertical: DuskSpacing.space1,
+                ),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: <Widget>[
+                    _NavIconWithBadge(
+                      icon: selected ? spec.selectedIcon : spec.icon,
+                      size: 20,
+                      color: fg,
+                      showBadge: showBadge,
+                    ),
+                    const SizedBox(height: 2),
+                    Text(
+                      spec.label,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: DuskTypography.caption(fg),
+                    ),
+                  ],
+                ),
               ),
             ),
           ),
         ),
       ),
+    );
+  }
+}
+
+class _NavIconWithBadge extends StatelessWidget {
+  const _NavIconWithBadge({
+    required this.icon,
+    this.keyName,
+    this.size,
+    this.color,
+    this.showBadge = false,
+  });
+
+  final IconData icon;
+  final String? keyName;
+  final double? size;
+  final Color? color;
+  final bool showBadge;
+
+  @override
+  Widget build(BuildContext context) {
+    final iconWidget = Icon(
+      icon,
+      key: keyName == null ? null : Key(keyName!),
+      size: size,
+      color: color,
+    );
+    if (!showBadge) return iconWidget;
+    final colors = DuskThemeColors.of(context);
+    return Stack(
+      clipBehavior: Clip.none,
+      children: <Widget>[
+        iconWidget,
+        Positioned(
+          right: -3,
+          top: -3,
+          child: Container(
+            key: const Key('nav_update_badge'),
+            width: 8,
+            height: 8,
+            decoration: BoxDecoration(
+              color: colors.semanticDanger,
+              shape: BoxShape.circle,
+            ),
+          ),
+        ),
+      ],
     );
   }
 }

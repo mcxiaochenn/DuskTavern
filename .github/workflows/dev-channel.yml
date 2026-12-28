@@ -1,0 +1,159 @@
+name: Dev Channel Rolling Release
+
+on:
+  workflow_run:
+    workflows: ['CI']
+    types: [completed]
+    branches: [main]
+
+permissions:
+  contents: write
+  actions: read
+
+concurrency:
+  group: dev-channel-rolling
+  cancel-in-progress: false
+
+jobs:
+  publish-dev-latest:
+    name: Verify & Update dev-latest Prerelease
+    if: >-
+      github.event.workflow_run.conclusion == 'success' &&
+      github.event.workflow_run.event == 'push'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout triggering commit
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.workflow_run.head_sha }}
+          fetch-depth: 0
+
+      - name: Download CI build artifacts
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_ID: ${{ github.event.workflow_run.id }}
+        run: |
+          set -euo pipefail
+          mkdir -p dev-assets
+          gh run download "$RUN_ID" --repo "$GITHUB_REPOSITORY" --dir dev-assets
+          find dev-assets -maxdepth 3 -type f -exec cp -f {} dev-assets/ \;
+          ls -lh dev-assets
+
+      - name: Locate artifacts and reject Debug-signed APK
+        id: assets
+        run: |
+          set -euo pipefail
+          APK_FILE="$(find dev-assets -maxdepth 1 -type f -name '*.apk' | head -n 1 || true)"
+          WIN_FILE="$(find dev-assets -maxdepth 1 -type f -name '*.zip' | head -n 1 || true)"
+          LIN_FILE="$(find dev-assets -maxdepth 1 -type f -name '*.tar.gz' | head -n 1 || true)"
+          test -s "$APK_FILE"
+          test -s "$WIN_FILE"
+          test -s "$LIN_FILE"
+
+          SDK_ROOT="${ANDROID_SDK_ROOT:-${ANDROID_HOME:-}}"
+          APKSIGNER="$(find "$SDK_ROOT/build-tools" -maxdepth 2 -type f -name apksigner | sort -V | tail -n 1)"
+          test -x "$APKSIGNER"
+          CERT_INFO="$("$APKSIGNER" verify --verbose --print-certs "$APK_FILE")"
+          echo "$CERT_INFO"
+          if grep -qi 'CN=Android Debug' <<< "$CERT_INFO"; then
+            echo "::error::Refusing to publish Debug-signed APK to dev-latest channel."
+            exit 1
+          fi
+
+          VERSION="$(grep -E '^version:' app/pubspec.yaml | head -n 1 | awk '{print $2}' | cut -d'+' -f1)"
+          BUILD="$(git rev-list --count HEAD)"
+          GIT_SHA="$(git rev-parse --short HEAD)"
+          echo "apk_file=$APK_FILE" >> "$GITHUB_OUTPUT"
+          echo "win_file=$WIN_FILE" >> "$GITHUB_OUTPUT"
+          echo "lin_file=$LIN_FILE" >> "$GITHUB_OUTPUT"
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          echo "build=$BUILD" >> "$GITHUB_OUTPUT"
+          echo "git_sha=$GIT_SHA" >> "$GITHUB_OUTPUT"
+
+      - name: Generate SHA256SUMS.txt and update-manifest.json
+        env:
+          APK_FILE: ${{ steps.assets.outputs.apk_file }}
+          WIN_FILE: ${{ steps.assets.outputs.win_file }}
+          LIN_FILE: ${{ steps.assets.outputs.lin_file }}
+          VERSION: ${{ steps.assets.outputs.version }}
+          BUILD: ${{ steps.assets.outputs.build }}
+          GIT_SHA: ${{ steps.assets.outputs.git_sha }}
+          REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          mkdir -p stage
+          cp "$APK_FILE" stage/
+          cp "$WIN_FILE" stage/
+          cp "$LIN_FILE" stage/
+          cd stage
+          APK_NAME="$(basename "$APK_FILE")"
+          WIN_NAME="$(basename "$WIN_FILE")"
+          LIN_NAME="$(basename "$LIN_FILE")"
+          sha256sum "$APK_NAME" "$WIN_NAME" "$LIN_NAME" > SHA256SUMS.txt
+
+          python3 - <<'PY'
+          import datetime, hashlib, json, os
+
+          repo = os.environ["REPO"]
+          tag = "dev-latest"
+          entries = [
+              ("android", "arm64", os.path.basename(os.environ["APK_FILE"])),
+              ("windows", "x64", os.path.basename(os.environ["WIN_FILE"])),
+              ("linux", "x64", os.path.basename(os.environ["LIN_FILE"])),
+          ]
+          assets = []
+          for plat, arch, name in entries:
+              with open(name, "rb") as f:
+                  data = f.read()
+              assets.append({
+                  "platform": plat,
+                  "arch": arch,
+                  "name": name,
+                  "size": len(data),
+                  "sha256": hashlib.sha256(data).hexdigest(),
+                  "download_url": f"https://github.com/{repo}/releases/download/{tag}/{name}",
+              })
+
+          manifest = {
+              "schema": 1,
+              "channel": "dev",
+              "version": os.environ["VERSION"],
+              "build": int(os.environ["BUILD"]),
+              "git_sha": os.environ["GIT_SHA"],
+              "tag": tag,
+              "published_at": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+              "notes": f"Rolling dev build from main ({os.environ['GIT_SHA']}).",
+              "html_url": f"https://github.com/{repo}/releases/tag/{tag}",
+              "assets": assets,
+          }
+          with open("update-manifest.json", "w", encoding="utf-8") as f:
+              json.dump(manifest, f, ensure_ascii=False, indent=2)
+          PY
+          cat update-manifest.json
+
+      - name: Update dev-latest tag and prerelease
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GIT_SHA: ${{ steps.assets.outputs.git_sha }}
+          BUILD: ${{ steps.assets.outputs.build }}
+        working-directory: stage
+        run: |
+          set -euo pipefail
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git tag -f dev-latest "${{ github.event.workflow_run.head_sha }}"
+          git push -f origin dev-latest
+          ASSETS=(*)
+          if gh release view dev-latest --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release upload dev-latest --repo "$GITHUB_REPOSITORY" --clobber "${ASSETS[@]}"
+            gh release edit dev-latest --repo "$GITHUB_REPOSITORY" \
+              --title "DuskTavern dev-latest (#${BUILD} ${GIT_SHA})" \
+              --prerelease \
+              --notes "Rolling preview build from \`main\` commit \`${GIT_SHA}\` (build \`${BUILD}\`)."
+          else
+            gh release create dev-latest --repo "$GITHUB_REPOSITORY" \
+              --title "DuskTavern dev-latest (#${BUILD} ${GIT_SHA})" \
+              --prerelease \
+              --notes "Rolling preview build from \`main\` commit \`${GIT_SHA}\` (build \`${BUILD}\`)." \
+              "${ASSETS[@]}"
+          fi

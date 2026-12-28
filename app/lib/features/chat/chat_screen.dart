@@ -1,7 +1,11 @@
+import 'dart:io';
+
 import 'package:dusk_tavern/core/providers/appearance_provider.dart';
+import 'package:dusk_tavern/core/providers/backup_storage_provider.dart';
 import 'package:dusk_tavern/core/providers/chat_session_provider.dart';
 import 'package:dusk_tavern/core/providers/gallery_provider.dart';
 import 'package:dusk_tavern/core/providers/settings_providers.dart';
+import 'package:dusk_tavern/core/providers/usage_provider.dart';
 import 'package:dusk_tavern/core/router/app_router.dart';
 import 'package:dusk_tavern/core/security/credential_store.dart';
 import 'package:dusk_tavern/design_system/theme/dusk_theme.dart';
@@ -17,10 +21,13 @@ import 'package:dusk_tavern/features/chat/widgets/message_bubble.dart';
 import 'package:dusk_tavern/features/gallery/gallery_screen.dart';
 import 'package:dusk_tavern/src/rust/api/types.dart';
 import 'package:dusk_tavern/src/rust/domain/common.dart';
+import 'package:file_picker/file_picker.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
+import 'package:share_plus/share_plus.dart';
 
 /// Immersive Dusklight Glass single-character chat stage (`/chat/:chatId`).
 ///
@@ -173,6 +180,103 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
         );
   }
 
+  Future<void> _openChatUsageSheet() async {
+    await showModalBottomSheet<void>(
+      context: context,
+      builder: (sheetCtx) => _ChatUsageSheet(chatId: widget.chatId),
+    );
+  }
+
+  Future<void> _exportCurrentChat(ChatExportFormatDto format) async {
+    final messenger = ScaffoldMessenger.of(context);
+    try {
+      final path = await ref
+          .read(backupStorageRepositoryProvider)
+          .exportChat(widget.chatId, format);
+      if (!mounted) return;
+      if (!kIsWeb && (Platform.isAndroid || Platform.isIOS)) {
+        await Share.shareXFiles(<XFile>[XFile(path)], text: 'DuskTavern 对话导出');
+      } else {
+        final bytes = await File(path).readAsBytes();
+        final ext = format == ChatExportFormatDto.markdown ? 'md' : 'jsonl';
+        final saved = await FilePicker.platform.saveFile(
+          dialogTitle: '导出当前对话',
+          fileName: 'chat_${widget.chatId}.$ext',
+          bytes: bytes,
+        );
+        if (saved != null && mounted) {
+          messenger.showSnackBar(SnackBar(content: Text('已导出到 $saved')));
+        }
+      }
+    } catch (err) {
+      if (!mounted) return;
+      messenger.showSnackBar(SnackBar(content: Text('导出对话失败：$err')));
+    }
+  }
+
+  void _cycleReasoningOverride(ChatSessionState session) {
+    final cur = session.reasoningOverride?.mode ?? ReasoningModeDto.auto;
+    final nextMode = switch (cur) {
+      ReasoningModeDto.auto => ReasoningModeDto.enabled,
+      ReasoningModeDto.enabled => ReasoningModeDto.disabled,
+      ReasoningModeDto.disabled => ReasoningModeDto.auto,
+    };
+    final next =
+        nextMode == ReasoningModeDto.auto
+            ? null
+            : ReasoningOverrideDto(
+              mode: nextMode,
+              effort: session.reasoningOverride?.effort,
+              budgetTokens: session.reasoningOverride?.budgetTokens,
+            );
+    ref
+        .read(chatSessionProvider(widget.chatId).notifier)
+        .setReasoningOverride(next);
+  }
+
+  Future<void> _pickReasoningEffort(ChatSessionState session) async {
+    final chosen = await showModalBottomSheet<ReasoningEffortDto?>(
+      context: context,
+      builder:
+          (ctx) => SafeArea(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: <Widget>[
+                ListTile(
+                  title: const Text('思考强度'),
+                  subtitle: const Text('将同时启用本会话的思考模式'),
+                ),
+                for (final (effort, label) in <(ReasoningEffortDto, String)>[
+                  (ReasoningEffortDto.minimal, '极简 (minimal)'),
+                  (ReasoningEffortDto.low, '低 (low)'),
+                  (ReasoningEffortDto.medium, '中 (medium)'),
+                  (ReasoningEffortDto.high, '高 (high)'),
+                  (ReasoningEffortDto.max, '最大 (max)'),
+                ])
+                  ListTile(
+                    title: Text(label),
+                    trailing:
+                        session.reasoningOverride?.effort == effort
+                            ? const Icon(Icons.check_rounded)
+                            : null,
+                    onTap: () => Navigator.of(ctx).pop(effort),
+                  ),
+              ],
+            ),
+          ),
+    );
+    if (chosen == null || !mounted) return;
+    await ref
+        .read(chatSessionProvider(widget.chatId).notifier)
+        .setReasoningOverride(
+          ReasoningOverrideDto(
+            mode: ReasoningModeDto.enabled,
+            effort: chosen,
+            budgetTokens: session.reasoningOverride?.budgetTokens,
+          ),
+        );
+  }
+
   Future<void> _openAuthorNoteSheet(
     ChatSessionState session,
     GlassQuality quality,
@@ -307,12 +411,28 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
           AsyncData(:final value) => value.activePathMessages.length,
           _ => 0,
         };
+        final prevAlert = switch (prev) {
+          AsyncData(:final value) => value.lastBudgetAlertLevel,
+          _ => null,
+        };
         final nextData = switch (next) {
           AsyncData(:final value) => value,
           _ => null,
         };
         if (nextData == null) {
           return;
+        }
+        final nextAlert = nextData.lastBudgetAlertLevel;
+        if (nextAlert != null &&
+            nextAlert != prevAlert &&
+            (nextAlert == 'warn_80' || nextAlert == 'exceeded_100')) {
+          final msg =
+              nextAlert == 'exceeded_100'
+                  ? '本月模型用量已超出设定预算 (100%)'
+                  : '本月模型用量已达到设定预算的 80%';
+          ScaffoldMessenger.of(
+            context,
+          ).showSnackBar(SnackBar(content: Text(msg)));
         }
         if (!_hasPerformedInitialScroll &&
             nextData.activePathMessages.isNotEmpty) {
@@ -525,6 +645,39 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
                         ],
                       ),
                     ),
+                    PopupMenuButton<String>(
+                      key: const Key('chat_more_menu_button'),
+                      tooltip: '更多会话操作',
+                      icon: Icon(
+                        Icons.more_vert_rounded,
+                        color: colors.textSecondary,
+                      ),
+                      onSelected: (value) {
+                        switch (value) {
+                          case 'usage':
+                            _openChatUsageSheet();
+                          case 'export_md':
+                            _exportCurrentChat(ChatExportFormatDto.markdown);
+                          case 'export_jsonl':
+                            _exportCurrentChat(ChatExportFormatDto.jsonl);
+                        }
+                      },
+                      itemBuilder:
+                          (ctx) => const <PopupMenuEntry<String>>[
+                            PopupMenuItem(
+                              value: 'usage',
+                              child: Text('本次对话用量'),
+                            ),
+                            PopupMenuItem(
+                              value: 'export_md',
+                              child: Text('导出为 Markdown'),
+                            ),
+                            PopupMenuItem(
+                              value: 'export_jsonl',
+                              child: Text('导出为 JSONL'),
+                            ),
+                          ],
+                    ),
                   ],
                 ),
               ),
@@ -640,6 +793,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
                                         ? session.streamingReasoning
                                         : activeSwipe?.reasoning,
                                 model: activeSwipe?.model,
+                                tokenCount: activeSwipe?.tokenCount,
                                 avatarBlob:
                                     msg.role == MessageRoleDto.assistant
                                         ? charAvatarBlob
@@ -749,6 +903,9 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
           activeProvider: activeProvider,
           pendingBranchLabel: pendingParentMsg?.speakerName,
           onClearPendingBranch: () => notifier.setPendingBranchParent(null),
+          reasoningOverride: session.reasoningOverride,
+          onCycleReasoning: () => _cycleReasoningOverride(session),
+          onPickReasoningEffort: () => _pickReasoningEffort(session),
           onSend: _handleSend,
           onStop: notifier.stopGeneration,
           onConfigureProvider: () => context.go(AppRoutes.settingsProviders),
@@ -1042,6 +1199,87 @@ class _EditMessageDialogState extends State<_EditMessageDialog> {
           onPressed: () => Navigator.of(context).pop(_controller.text),
         ),
       ],
+    );
+  }
+}
+
+class _ChatUsageSheet extends ConsumerWidget {
+  const _ChatUsageSheet({required this.chatId});
+
+  final String chatId;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final colors = DuskThemeColors.of(context);
+    final usageFuture = ref.read(usageRepositoryProvider).getChatUsage(chatId);
+    return SafeArea(
+      child: Padding(
+        padding: const EdgeInsets.all(DuskSpacing.space5),
+        child: FutureBuilder<ChatUsageReportDto>(
+          future: usageFuture,
+          builder: (context, snapshot) {
+            if (snapshot.connectionState == ConnectionState.waiting) {
+              return const SizedBox(
+                height: 120,
+                child: Center(child: CircularProgressIndicator()),
+              );
+            }
+            if (snapshot.hasError) {
+              return Column(
+                mainAxisSize: MainAxisSize.min,
+                children: <Widget>[
+                  Text(
+                    '读取对话用量失败：${snapshot.error}',
+                    style: DuskTypography.bodyCompact(colors.semanticDanger),
+                  ),
+                ],
+              );
+            }
+            final report = snapshot.data;
+            if (report == null) {
+              return const SizedBox.shrink();
+            }
+            final t = report.totals;
+            return Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: <Widget>[
+                Text('本次对话用量', style: DuskTypography.title(colors.textPrimary)),
+                const SizedBox(height: DuskSpacing.space3),
+                SquircleCard(
+                  borderRadius: DuskRadius.md,
+                  padding: const EdgeInsets.all(DuskSpacing.space4),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: <Widget>[
+                      Text(
+                        '请求次数：${t.requestCount}',
+                        style: DuskTypography.bodyCompact(colors.textPrimary),
+                      ),
+                      const SizedBox(height: DuskSpacing.space1),
+                      Text(
+                        '输入 Token：${t.promptTokens}（缓存命中 ${t.cachedPromptTokens}）',
+                        style: DuskTypography.bodyCompact(colors.textSecondary),
+                      ),
+                      Text(
+                        '输出 Token：${t.completionTokens}（思考 ${t.reasoningTokens}）',
+                        style: DuskTypography.bodyCompact(colors.textSecondary),
+                      ),
+                      if (t.costs.isNotEmpty) ...<Widget>[
+                        const SizedBox(height: DuskSpacing.space2),
+                        Text(
+                          '预估费用：${t.costs.map((c) => '${c.currency} ${c.amount.toStringAsFixed(4)}').join(' · ')}',
+                          style: DuskTypography.subtitle(colors.brandPrimary),
+                        ),
+                      ],
+                    ],
+                  ),
+                ),
+              ],
+            );
+          },
+        ),
+      ),
     );
   }
 }

@@ -1,8 +1,14 @@
-import 'package:dusk_tavern/core/providers/audit_log_provider.dart';
+import 'package:dusk_tavern/core/providers/appearance/glass_settings_provider.dart';
+import 'package:dusk_tavern/core/providers/appearance/theme_settings_provider.dart';
 import 'package:dusk_tavern/design_system/widgets/dusk_glass_surface.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+
+export 'package:dusk_tavern/core/providers/appearance/glass_settings_provider.dart';
+export 'package:dusk_tavern/core/providers/appearance/motion_settings_provider.dart';
+export 'package:dusk_tavern/core/providers/appearance/theme_settings_provider.dart';
+export 'package:dusk_tavern/core/providers/appearance/typography_settings_provider.dart';
 
 /// SharedPreferences key storing the user's selected [ThemeMode].
 const String kAppearanceThemeModeKey = 'appearance.theme_mode';
@@ -16,7 +22,7 @@ const String kAppearanceGlassQualityKey = 'appearance.glass_quality';
 /// isolated tests that do not configure platform storage.
 final sharedPreferencesProvider = Provider<SharedPreferences?>((ref) => null);
 
-/// User appearance preferences persisted across launches.
+/// User appearance preferences compatibility snapshot.
 @immutable
 class AppearanceState {
   const AppearanceState({
@@ -47,84 +53,23 @@ class AppearanceState {
   int get hashCode => Object.hash(themeMode, glassQuality);
 }
 
-/// Hand-written Riverpod 3.x notifier managing theme and glass quality.
+/// Compatibility facade delegating to [themeSettingsProvider] and [glassSettingsProvider].
 class AppearanceNotifier extends Notifier<AppearanceState> {
   @override
   AppearanceState build() {
-    final prefs = ref.watch(sharedPreferencesProvider);
-    if (prefs == null) {
-      return const AppearanceState();
-    }
-    return AppearanceState(
-      themeMode: _parseThemeMode(prefs.getString(kAppearanceThemeModeKey)),
-      glassQuality: _parseGlassQuality(
-        prefs.getString(kAppearanceGlassQualityKey),
-      ),
-    );
+    final theme = ref.watch(themeSettingsProvider);
+    final glass = ref.watch(glassSettingsProvider);
+    return AppearanceState(themeMode: theme.mode, glassQuality: glass.quality);
   }
 
-  Future<void> setThemeMode(ThemeMode mode) async {
-    if (state.themeMode == mode) {
-      return;
-    }
-    state = state.copyWith(themeMode: mode);
-    final prefs = ref.read(sharedPreferencesProvider);
-    await prefs?.setString(kAppearanceThemeModeKey, mode.name);
-    final label = switch (mode) {
-      ThemeMode.dark => '深色',
-      ThemeMode.light => '浅色',
-      ThemeMode.system => '跟随系统',
-    };
-    recordClientAuditLog(
-      ref,
-      category: 'appearance',
-      action: 'update_theme',
-      summary: '切换主题模式为「$label」',
-      changedFields: const <String>['theme_mode'],
-    );
-  }
+  Future<void> setThemeMode(ThemeMode mode) =>
+      ref.read(themeSettingsProvider.notifier).setThemeMode(mode);
 
-  Future<void> setGlassQuality(GlassQuality quality) async {
-    if (state.glassQuality == quality) {
-      return;
-    }
-    state = state.copyWith(glassQuality: quality);
-    final prefs = ref.read(sharedPreferencesProvider);
-    await prefs?.setString(kAppearanceGlassQualityKey, quality.name);
-    final label = switch (quality) {
-      GlassQuality.full => '完整玻璃',
-      GlassQuality.balanced => '均衡模式',
-      GlassQuality.lowOverhead => '低开销',
-    };
-    recordClientAuditLog(
-      ref,
-      category: 'appearance',
-      action: 'update_glass_quality',
-      summary: '切换毛玻璃效果为「$label」',
-      changedFields: const <String>['glass_quality'],
-    );
-  }
-
-  static ThemeMode _parseThemeMode(String? raw) {
-    for (final mode in ThemeMode.values) {
-      if (mode.name == raw) {
-        return mode;
-      }
-    }
-    return ThemeMode.dark;
-  }
-
-  static GlassQuality _parseGlassQuality(String? raw) {
-    for (final quality in GlassQuality.values) {
-      if (quality.name == raw) {
-        return quality;
-      }
-    }
-    return GlassQuality.full;
-  }
+  Future<void> setGlassQuality(GlassQuality quality) =>
+      ref.read(glassSettingsProvider.notifier).setQuality(quality);
 }
 
-/// Global provider exposing appearance settings.
+/// Global provider exposing appearance settings (compatibility facade).
 final appearanceProvider =
     NotifierProvider<AppearanceNotifier, AppearanceState>(
       AppearanceNotifier.new,

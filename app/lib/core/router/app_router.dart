@@ -6,11 +6,22 @@ import 'package:dusk_tavern/features/gallery/character_editor_screen.dart';
 import 'package:dusk_tavern/features/gallery/gallery_screen.dart';
 import 'package:dusk_tavern/features/personas/personas_screen.dart';
 import 'package:dusk_tavern/features/settings/about_screen.dart';
+import 'package:dusk_tavern/features/settings/appearance/appearance_hub_screen.dart';
+import 'package:dusk_tavern/features/settings/appearance/glass_settings_screen.dart';
+import 'package:dusk_tavern/features/settings/appearance/icon_settings_screen.dart';
+import 'package:dusk_tavern/features/settings/appearance/motion_settings_screen.dart';
+import 'package:dusk_tavern/features/settings/appearance/theme_settings_screen.dart';
+import 'package:dusk_tavern/features/settings/appearance/typography_settings_screen.dart';
 import 'package:dusk_tavern/features/settings/audit_log_screen.dart';
+import 'package:dusk_tavern/features/settings/backup/backup_screen.dart';
 import 'package:dusk_tavern/features/settings/developer_options_screen.dart';
 import 'package:dusk_tavern/features/settings/presets_screen.dart';
 import 'package:dusk_tavern/features/settings/provider_profiles_screen.dart';
 import 'package:dusk_tavern/features/settings/settings_screen.dart';
+import 'package:dusk_tavern/features/settings/storage/storage_screen.dart';
+import 'package:dusk_tavern/features/settings/update/update_screen.dart';
+import 'package:dusk_tavern/features/settings/usage/pricing_rules_screen.dart';
+import 'package:dusk_tavern/features/settings/usage/usage_screen.dart';
 import 'package:dusk_tavern/features/world_info/world_info_editor_screen.dart';
 import 'package:dusk_tavern/features/world_info/world_info_list_screen.dart';
 import 'package:flutter/widgets.dart';
@@ -27,6 +38,17 @@ abstract final class AppRoutes {
   static const settingsPersonas = '/settings/personas';
   static const settingsProviders = '/settings/providers';
   static const settingsPresets = '/settings/presets';
+  static const settingsAppearance = '/settings/appearance';
+  static const appearanceTheme = '/settings/appearance/theme';
+  static const appearanceGlass = '/settings/appearance/glass';
+  static const appearanceTypography = '/settings/appearance/typography';
+  static const appearanceMotion = '/settings/appearance/motion';
+  static const appearanceIcon = '/settings/appearance/icon';
+  static const settingsUsage = '/settings/usage';
+  static const usagePricing = '/settings/usage/pricing';
+  static const settingsBackup = '/settings/backup';
+  static const settingsStorage = '/settings/storage';
+  static const settingsUpdate = '/settings/update';
   static const settingsLogs = '/settings/logs';
   static const settingsAbout = '/settings/about';
   static const settingsDeveloper = '/settings/developer';
@@ -157,6 +179,59 @@ GoRouter createAppRouter({String initialLocation = AppRoutes.gallery}) {
                   GoRoute(
                     path: 'presets',
                     builder: (context, state) => const PresetsScreen(),
+                  ),
+                  GoRoute(
+                    path: 'appearance',
+                    builder: (context, state) => const AppearanceHubScreen(),
+                    routes: <RouteBase>[
+                      GoRoute(
+                        path: 'theme',
+                        builder:
+                            (context, state) => const ThemeSettingsScreen(),
+                      ),
+                      GoRoute(
+                        path: 'glass',
+                        builder:
+                            (context, state) => const GlassSettingsScreen(),
+                      ),
+                      GoRoute(
+                        path: 'typography',
+                        builder:
+                            (context, state) =>
+                                const TypographySettingsScreen(),
+                      ),
+                      GoRoute(
+                        path: 'motion',
+                        builder:
+                            (context, state) => const MotionSettingsScreen(),
+                      ),
+                      GoRoute(
+                        path: 'icon',
+                        builder: (context, state) => const IconSettingsScreen(),
+                      ),
+                    ],
+                  ),
+                  GoRoute(
+                    path: 'usage',
+                    builder: (context, state) => const UsageScreen(),
+                    routes: <RouteBase>[
+                      GoRoute(
+                        path: 'pricing',
+                        builder: (context, state) => const PricingRulesScreen(),
+                      ),
+                    ],
+                  ),
+                  GoRoute(
+                    path: 'backup',
+                    builder: (context, state) => const BackupScreen(),
+                  ),
+                  GoRoute(
+                    path: 'storage',
+                    builder: (context, state) => const StorageScreen(),
+                  ),
+                  GoRoute(
+                    path: 'update',
+                    builder: (context, state) => const UpdateScreen(),
                   ),
                   GoRoute(
                     path: 'logs',

@@ -275,6 +275,17 @@ class _FakeChatRepository implements ChatRepository {
   }
 
   @override
+  Future<ReasoningOverrideDto?> getChatGenerationOverride(
+    String chatId,
+  ) async => null;
+
+  @override
+  Future<void> setChatGenerationOverride(
+    String chatId,
+    ReasoningOverrideDto? overrideDto,
+  ) async {}
+
+  @override
   Future<ChatTreeDto> getChatTree(String chatId) async {
     final stored = _chats[chatId];
     if (stored == null) {

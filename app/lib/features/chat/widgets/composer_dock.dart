@@ -5,6 +5,7 @@ import 'package:dusk_tavern/design_system/tokens/dusk_spacing.dart';
 import 'package:dusk_tavern/design_system/tokens/dusk_typography.dart';
 import 'package:dusk_tavern/design_system/widgets/dusk_glass_surface.dart';
 import 'package:dusk_tavern/design_system/widgets/dusk_pill_button.dart';
+import 'package:dusk_tavern/src/rust/api/types.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
@@ -26,6 +27,9 @@ class ComposerDock extends StatelessWidget {
     required this.onConfigureProvider,
     this.pendingBranchLabel,
     this.onClearPendingBranch,
+    this.reasoningOverride,
+    this.onCycleReasoning,
+    this.onPickReasoningEffort,
   });
 
   final TextEditingController controller;
@@ -38,6 +42,9 @@ class ComposerDock extends StatelessWidget {
   final VoidCallback onConfigureProvider;
   final String? pendingBranchLabel;
   final VoidCallback? onClearPendingBranch;
+  final ReasoningOverrideDto? reasoningOverride;
+  final VoidCallback? onCycleReasoning;
+  final VoidCallback? onPickReasoningEffort;
 
   @override
   Widget build(BuildContext context) {
@@ -125,6 +132,14 @@ class ComposerDock extends StatelessWidget {
                       child: Row(
                         crossAxisAlignment: CrossAxisAlignment.end,
                         children: <Widget>[
+                          if (onCycleReasoning != null) ...<Widget>[
+                            _ReasoningQuickPill(
+                              overrideDto: reasoningOverride,
+                              onTap: onCycleReasoning!,
+                              onLongPress: onPickReasoningEffort,
+                            ),
+                            const SizedBox(width: DuskSpacing.space1),
+                          ],
                           Expanded(
                             child: TextField(
                               key: const Key('chat_composer_input'),
@@ -303,6 +318,65 @@ class _ProviderSetupHint extends StatelessWidget {
               onPressed: onAction,
             ),
           ],
+        ),
+      ),
+    );
+  }
+}
+
+class _ReasoningQuickPill extends StatelessWidget {
+  const _ReasoningQuickPill({
+    required this.overrideDto,
+    required this.onTap,
+    this.onLongPress,
+  });
+
+  final ReasoningOverrideDto? overrideDto;
+  final VoidCallback onTap;
+  final VoidCallback? onLongPress;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = DuskThemeColors.of(context);
+    final mode = overrideDto?.mode ?? ReasoningModeDto.auto;
+    final (label, icon, active) = switch (mode) {
+      ReasoningModeDto.enabled => ('思考·开', Icons.psychology_rounded, true),
+      ReasoningModeDto.disabled => ('思考·关', Icons.psychology_outlined, false),
+      ReasoningModeDto.auto => ('思考', Icons.auto_awesome_outlined, false),
+    };
+    final bg =
+        active
+            ? Color.alphaBlend(colors.brandTintSubtle, colors.surfaceElevated2)
+            : Colors.transparent;
+    final fg = active ? colors.brandPrimary : colors.textSecondary;
+
+    return Tooltip(
+      message: '$label（点击切换，长按选择强度）',
+      child: Material(
+        color: bg,
+        shape: DuskRadius.pillShape(
+          side: BorderSide(
+            color: active ? colors.brandPrimary : colors.borderSubtle,
+          ),
+        ),
+        clipBehavior: Clip.antiAlias,
+        child: InkWell(
+          key: const Key('composer_reasoning_pill'),
+          customBorder: DuskRadius.pillShape(),
+          onTap: onTap,
+          onLongPress: onLongPress,
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(
+              minHeight: DuskSpacing.minTouchTarget,
+              minWidth: DuskSpacing.minTouchTarget,
+            ),
+            child: Padding(
+              padding: const EdgeInsets.symmetric(
+                horizontal: DuskSpacing.space2,
+              ),
+              child: Icon(icon, size: 18, color: fg),
+            ),
+          ),
         ),
       ),
     );

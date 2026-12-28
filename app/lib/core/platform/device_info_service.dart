@@ -24,11 +24,16 @@ class DeviceEnvironmentInfo {
   final String osBuild;
 }
 
-/// Abstract platform bridge for device info and opening external HTTPS links.
+/// Abstract platform bridge for device info, launcher icons, APK install,
+/// and opening external HTTPS links.
 abstract class PlatformBridge {
   Future<DeviceEnvironmentInfo> getDeviceInfo();
-
   Future<bool> openExternalUrl(String url);
+  Future<String?> getLauncherIcon();
+  Future<bool> setLauncherIcon(String variant);
+  Future<bool> canInstallPackages();
+  Future<bool> openInstallPermissionSettings();
+  Future<bool> installApk(String path);
 }
 
 /// Production [PlatformBridge] backed by native Android `MethodChannel` and
@@ -140,6 +145,70 @@ class NativePlatformBridge implements PlatformBridge {
     }
 
     return false;
+  }
+
+  @override
+  Future<String?> getLauncherIcon() async {
+    if (kIsWeb || !Platform.isAndroid) return 'dark';
+    try {
+      return await _platformChannel.invokeMethod<String>('getLauncherIcon');
+    } catch (_) {
+      return null;
+    }
+  }
+
+  @override
+  Future<bool> setLauncherIcon(String variant) async {
+    if (kIsWeb || !Platform.isAndroid) return false;
+    try {
+      final ok = await _platformChannel.invokeMethod<bool>(
+        'setLauncherIcon',
+        <String, String>{'variant': variant},
+      );
+      return ok ?? false;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  @override
+  Future<bool> canInstallPackages() async {
+    if (kIsWeb || !Platform.isAndroid) return false;
+    try {
+      final ok = await _platformChannel.invokeMethod<bool>(
+        'canInstallPackages',
+      );
+      return ok ?? false;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  @override
+  Future<bool> openInstallPermissionSettings() async {
+    if (kIsWeb || !Platform.isAndroid) return false;
+    try {
+      final ok = await _platformChannel.invokeMethod<bool>(
+        'openInstallPermissionSettings',
+      );
+      return ok ?? false;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  @override
+  Future<bool> installApk(String path) async {
+    if (kIsWeb || !Platform.isAndroid) return false;
+    try {
+      final ok = await _platformChannel.invokeMethod<bool>(
+        'installApk',
+        <String, String>{'path': path},
+      );
+      return ok ?? false;
+    } catch (_) {
+      return false;
+    }
   }
 }
 

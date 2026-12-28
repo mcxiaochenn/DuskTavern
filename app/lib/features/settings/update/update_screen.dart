@@ -1,0 +1,467 @@
+import 'dart:io';
+
+import 'package:dusk_tavern/core/platform/device_info_service.dart';
+import 'package:dusk_tavern/core/providers/core_provider.dart';
+import 'package:dusk_tavern/core/providers/update_provider.dart';
+import 'package:dusk_tavern/core/router/app_router.dart';
+import 'package:dusk_tavern/design_system/theme/dusk_theme.dart';
+import 'package:dusk_tavern/design_system/tokens/dusk_radius.dart';
+import 'package:dusk_tavern/design_system/tokens/dusk_spacing.dart';
+import 'package:dusk_tavern/design_system/tokens/dusk_typography.dart';
+import 'package:dusk_tavern/design_system/widgets/dusk_option_pill.dart';
+import 'package:dusk_tavern/design_system/widgets/dusk_pill_button.dart';
+import 'package:dusk_tavern/design_system/widgets/squircle_card.dart';
+import 'package:dusk_tavern/src/rust/api/types.dart';
+import 'package:flutter/foundation.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter_markdown_plus/flutter_markdown_plus.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
+
+String _formatBytes(int bytes) {
+  if (bytes >= 1024 * 1024) {
+    return '${(bytes / (1024 * 1024)).toStringAsFixed(1)} MB';
+  }
+  if (bytes >= 1024) {
+    return '${(bytes / 1024).toStringAsFixed(1)} KB';
+  }
+  return '$bytes B';
+}
+
+/// Dual-channel auto-update screen (`/settings/update`).
+class UpdateScreen extends ConsumerStatefulWidget {
+  const UpdateScreen({super.key});
+
+  @override
+  ConsumerState<UpdateScreen> createState() => _UpdateScreenState();
+}
+
+class _UpdateScreenState extends ConsumerState<UpdateScreen> {
+  bool _downloading = false;
+  int _received = 0;
+  int _total = 0;
+  String? _downloadedPath;
+  String? _downloadError;
+
+  Future<void> _selectChannel(UpdateChannelDto channel) async {
+    final current = ref.read(updateSettingsProvider).channel;
+    if (current == channel) return;
+    if (channel == UpdateChannelDto.dev) {
+      final confirmed = await showDialog<bool>(
+        context: context,
+        builder:
+            (ctx) => AlertDialog(
+              title: const Text('切换到 dev 预览通道？'),
+              content: const Text(
+                'dev 通道跟踪 main 分支的滚动构建，可能包含尚未充分验证的新特性。确认切换吗？',
+              ),
+              actions: <Widget>[
+                TextButton(
+                  onPressed: () => Navigator.of(ctx).pop(false),
+                  child: const Text('取消'),
+                ),
+                DuskPillButton(
+                  key: const Key('update_dev_confirm_button'),
+                  label: '切换',
+                  onPressed: () => Navigator.of(ctx).pop(true),
+                ),
+              ],
+            ),
+      );
+      if (confirmed != true || !mounted) return;
+    }
+    await ref.read(updateSettingsProvider.notifier).setChannel(channel);
+    setState(() {
+      _downloadedPath = null;
+      _downloadError = null;
+    });
+  }
+
+  Future<void> _checkNow() async {
+    setState(() {
+      _downloadedPath = null;
+      _downloadError = null;
+    });
+    try {
+      await ref.read(updateCheckProvider.notifier).checkNow(force: true);
+    } catch (err) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(SnackBar(content: Text('检查更新失败：$err')));
+    }
+  }
+
+  Future<void> _downloadAndInstall(UpdateAssetDto asset) async {
+    if (_downloading) return;
+    setState(() {
+      _downloading = true;
+      _received = 0;
+      _total = asset.size.toInt();
+      _downloadedPath = null;
+      _downloadError = null;
+    });
+
+    try {
+      await for (final evt in ref
+          .read(updateRepositoryProvider)
+          .streamDownload(asset)) {
+        if (!mounted) break;
+        if (evt.error != null) {
+          setState(() {
+            _downloadError =
+                evt.error!.detail.isNotEmpty
+                    ? evt.error!.detail
+                    : evt.error!.messageKey;
+            _downloading = false;
+          });
+          return;
+        }
+        setState(() {
+          _received = evt.receivedBytes.toInt();
+          _total = evt.totalBytes.toInt();
+        });
+        if (evt.done && evt.filePath != null) {
+          setState(() {
+            _downloadedPath = evt.filePath;
+            _downloading = false;
+          });
+          await _triggerAndroidInstall(evt.filePath!);
+          return;
+        }
+      }
+    } catch (err) {
+      if (!mounted) return;
+      setState(() {
+        _downloadError = err.toString();
+        _downloading = false;
+      });
+    }
+  }
+
+  Future<void> _triggerAndroidInstall(String path) async {
+    final bridge = ref.read(platformBridgeProvider);
+    final allowed = await bridge.canInstallPackages();
+    if (!allowed) {
+      if (!mounted) return;
+      final open = await showDialog<bool>(
+        context: context,
+        builder:
+            (ctx) => AlertDialog(
+              title: const Text('需要安装未知应用权限'),
+              content: const Text(
+                'APK 已下载并完成 SHA256 校验，请先允许 DuskTavern 安装更新包。',
+              ),
+              actions: <Widget>[
+                TextButton(
+                  onPressed: () => Navigator.of(ctx).pop(false),
+                  child: const Text('稍后'),
+                ),
+                DuskPillButton(
+                  label: '前往设置',
+                  onPressed: () => Navigator.of(ctx).pop(true),
+                ),
+              ],
+            ),
+      );
+      if (open == true) {
+        await bridge.openInstallPermissionSettings();
+      }
+      return;
+    }
+    final ok = await bridge.installApk(path);
+    if (!ok && mounted) {
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(const SnackBar(content: Text('拉起系统安装器失败')));
+    }
+  }
+
+  Future<void> _openReleasePage(String url) async {
+    final ok = await ref.read(platformBridgeProvider).openExternalUrl(url);
+    if (!ok && mounted) {
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(SnackBar(content: Text('无法打开链接：$url')));
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = DuskThemeColors.of(context);
+    final settings = ref.watch(updateSettingsProvider);
+    final checkAsync = ref.watch(updateCheckProvider);
+    final isAndroid = !kIsWeb && Platform.isAndroid;
+    final bottomPadding =
+        MediaQuery.paddingOf(context).bottom + DuskSpacing.space6;
+
+    return Scaffold(
+      backgroundColor: colors.surfaceCanvas,
+      appBar: AppBar(
+        leading: IconButton(
+          tooltip: '返回设置',
+          onPressed: () => context.go(AppRoutes.settings),
+          icon: const Icon(Icons.arrow_back_rounded),
+        ),
+        title: const Text('应用更新'),
+      ),
+      body: ListView(
+        padding: EdgeInsets.fromLTRB(
+          DuskSpacing.pagePaddingHorizontal,
+          DuskSpacing.space3,
+          DuskSpacing.pagePaddingHorizontal,
+          bottomPadding,
+        ),
+        children: <Widget>[
+          Center(
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(
+                maxWidth: DuskSpacing.maxReadingWidth,
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: <Widget>[
+                  SquircleCard(
+                    borderRadius: DuskRadius.lg,
+                    padding: const EdgeInsets.all(DuskSpacing.space4),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: <Widget>[
+                        Text(
+                          '当前版本',
+                          style: DuskTypography.caption(colors.textSecondary),
+                        ),
+                        const SizedBox(height: DuskSpacing.space1),
+                        Text(
+                          formatDisplayAppVersion(),
+                          style: DuskTypography.title(colors.textPrimary),
+                        ),
+                        const SizedBox(height: DuskSpacing.space4),
+                        Text(
+                          '更新通道',
+                          style: DuskTypography.caption(colors.textSecondary),
+                        ),
+                        const SizedBox(height: DuskSpacing.space2),
+                        Wrap(
+                          spacing: DuskSpacing.space2,
+                          runSpacing: DuskSpacing.space2,
+                          children: <Widget>[
+                            DuskOptionPill(
+                              key: const Key('update_channel_stable'),
+                              label: '稳定版 (stable)',
+                              selected:
+                                  settings.channel == UpdateChannelDto.stable,
+                              onTap:
+                                  () => _selectChannel(UpdateChannelDto.stable),
+                            ),
+                            DuskOptionPill(
+                              key: const Key('update_channel_dev'),
+                              label: '预览版 (dev)',
+                              selected:
+                                  settings.channel == UpdateChannelDto.dev,
+                              onTap: () => _selectChannel(UpdateChannelDto.dev),
+                            ),
+                          ],
+                        ),
+                        const SizedBox(height: DuskSpacing.space3),
+                        SwitchListTile.adaptive(
+                          contentPadding: EdgeInsets.zero,
+                          title: Text(
+                            '启动时自动检查更新',
+                            style: DuskTypography.bodyCompact(
+                              colors.textPrimary,
+                            ),
+                          ),
+                          subtitle: Text(
+                            '每 12 小时最多联网检查一次',
+                            style: DuskTypography.caption(colors.textSecondary),
+                          ),
+                          value: settings.autoCheck,
+                          onChanged:
+                              (v) => ref
+                                  .read(updateSettingsProvider.notifier)
+                                  .setAutoCheck(v),
+                        ),
+                        const SizedBox(height: DuskSpacing.space2),
+                        DuskPillButton(
+                          key: const Key('update_check_button'),
+                          label: checkAsync.isLoading ? '正在检查…' : '立即检查更新',
+                          icon: Icons.system_update_rounded,
+                          isLoading: checkAsync.isLoading,
+                          expanded: true,
+                          onPressed: checkAsync.isLoading ? null : _checkNow,
+                        ),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(height: DuskSpacing.space4),
+                  checkAsync.when(
+                    data: (result) {
+                      if (result == null) {
+                        return const SizedBox.shrink();
+                      }
+                      final latest = result.latest;
+                      if (!result.hasUpdate || latest == null) {
+                        return SquircleCard(
+                          borderRadius: DuskRadius.lg,
+                          padding: const EdgeInsets.all(DuskSpacing.space4),
+                          child: Row(
+                            children: <Widget>[
+                              Icon(
+                                Icons.check_circle_outline_rounded,
+                                color: colors.semanticSuccess,
+                              ),
+                              const SizedBox(width: DuskSpacing.space3),
+                              Expanded(
+                                child: Text(
+                                  '当前已是最新版本（${result.reason}）',
+                                  style: DuskTypography.bodyCompact(
+                                    colors.textPrimary,
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
+                        );
+                      }
+
+                      final asset = result.selectedAsset;
+                      final ratio =
+                          _total > 0
+                              ? (_received / _total).clamp(0.0, 1.0)
+                              : null;
+
+                      return SquircleCard(
+                        borderRadius: DuskRadius.lg,
+                        padding: const EdgeInsets.all(DuskSpacing.space4),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: <Widget>[
+                            Text(
+                              '发现新版本 ${latest.version}+${latest.build}',
+                              key: const Key('update_available_title'),
+                              style: DuskTypography.title(colors.brandPrimary),
+                            ),
+                            const SizedBox(height: DuskSpacing.space1),
+                            Text(
+                              '标签：${latest.tag} · 发布于 ${latest.publishedAt}',
+                              style: DuskTypography.caption(
+                                colors.textSecondary,
+                              ),
+                            ),
+                            if (latest.notes.trim().isNotEmpty) ...<Widget>[
+                              const SizedBox(height: DuskSpacing.space3),
+                              MarkdownBody(data: latest.notes),
+                            ],
+                            if (_downloading) ...<Widget>[
+                              const SizedBox(height: DuskSpacing.space3),
+                              LinearProgressIndicator(value: ratio),
+                              const SizedBox(height: DuskSpacing.space1),
+                              Text(
+                                '下载中：${_formatBytes(_received)} / ${_formatBytes(_total)}',
+                                style: DuskTypography.caption(
+                                  colors.textSecondary,
+                                ),
+                              ),
+                            ],
+                            if (_downloadError != null) ...<Widget>[
+                              const SizedBox(height: DuskSpacing.space2),
+                              Text(
+                                '下载失败：$_downloadError',
+                                style: DuskTypography.caption(
+                                  colors.semanticDanger,
+                                ),
+                              ),
+                            ],
+                            const SizedBox(height: DuskSpacing.space4),
+                            if (isAndroid && asset != null) ...<Widget>[
+                              DuskPillButton(
+                                key: const Key('update_download_button'),
+                                label:
+                                    _downloadedPath != null
+                                        ? '重新安装 APK'
+                                        : '下载并校验安装 (${_formatBytes(asset.size.toInt())})',
+                                icon: Icons.download_rounded,
+                                isLoading: _downloading,
+                                expanded: true,
+                                onPressed:
+                                    _downloading
+                                        ? null
+                                        : () {
+                                          if (_downloadedPath != null) {
+                                            _triggerAndroidInstall(
+                                              _downloadedPath!,
+                                            );
+                                          } else {
+                                            _downloadAndInstall(asset);
+                                          }
+                                        },
+                              ),
+                              const SizedBox(height: DuskSpacing.space2),
+                            ],
+                            DuskPillButton(
+                              key: const Key('update_open_release_button'),
+                              label: '前往下载页',
+                              icon: Icons.open_in_new_rounded,
+                              variant:
+                                  isAndroid && asset != null
+                                      ? DuskPillButtonVariant.secondary
+                                      : DuskPillButtonVariant.primary,
+                              expanded: true,
+                              onPressed: () => _openReleasePage(latest.htmlUrl),
+                            ),
+                            const SizedBox(height: DuskSpacing.space2),
+                            TextButton(
+                              onPressed:
+                                  () => ref
+                                      .read(updateSettingsProvider.notifier)
+                                      .ignoreTag(latest.tag),
+                              child: const Text('忽略此版本'),
+                            ),
+                          ],
+                        ),
+                      );
+                    },
+                    loading: () => const SizedBox.shrink(),
+                    error:
+                        (err, _) => SquircleCard(
+                          borderRadius: DuskRadius.lg,
+                          padding: const EdgeInsets.all(DuskSpacing.space4),
+                          child: Text(
+                            '检查失败：$err',
+                            style: DuskTypography.bodyCompact(
+                              colors.semanticDanger,
+                            ),
+                          ),
+                        ),
+                  ),
+                  const SizedBox(height: DuskSpacing.space4),
+                  SquircleCard(
+                    borderRadius: DuskRadius.lg,
+                    padding: const EdgeInsets.all(DuskSpacing.space4),
+                    child: ListTile(
+                      contentPadding: EdgeInsets.zero,
+                      enabled: false,
+                      leading: Icon(
+                        Icons.speed_rounded,
+                        color: colors.textMuted,
+                      ),
+                      title: Text(
+                        '下载加速（CDN）— 即将推出',
+                        style: DuskTypography.subtitle(colors.textMuted),
+                      ),
+                      subtitle: Text(
+                        '已预留第三方镜像规范（docs/UPDATE_SPEC.md），当前版本默认直连 GitHub Releases 并强制 SHA256 校验。',
+                        style: DuskTypography.caption(colors.textMuted),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}

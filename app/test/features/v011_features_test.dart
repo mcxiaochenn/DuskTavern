@@ -101,6 +101,21 @@ class _FakePlatformBridge implements PlatformBridge {
     openedUrls.add(url);
     return true;
   }
+
+  @override
+  Future<String?> getLauncherIcon() async => 'dark';
+
+  @override
+  Future<bool> setLauncherIcon(String variant) async => true;
+
+  @override
+  Future<bool> canInstallPackages() async => true;
+
+  @override
+  Future<bool> openInstallPermissionSettings() async => true;
+
+  @override
+  Future<bool> installApk(String path) async => true;
 }
 
 class _InMemoryAuditLogRepository implements AuditLogRepository {
@@ -379,6 +394,17 @@ class _StubChatRepo implements ChatRepository {
   Future<void> deleteChat(String chatId) async {}
 
   @override
+  Future<ReasoningOverrideDto?> getChatGenerationOverride(
+    String chatId,
+  ) async => null;
+
+  @override
+  Future<void> setChatGenerationOverride(
+    String chatId,
+    ReasoningOverrideDto? overrideDto,
+  ) async {}
+
+  @override
   Future<ChatTreeDto> getChatTree(String chatId) => throw UnimplementedError();
 
   @override
@@ -653,8 +679,10 @@ void main() {
           fileTransfer: fileTransfer,
         );
 
-        // Navigate to /gallery/new from Gallery screen.
-        await tester.tap(find.byKey(const Key('gallery_create_button')));
+        // Navigate to /gallery/new via the merged "新增" menu.
+        await tester.tap(find.byKey(const Key('gallery_add_button')));
+        await tester.pumpAndSettle();
+        await tester.tap(find.byKey(const Key('gallery_add_menu_create')));
         await tester.pumpAndSettle();
         expect(find.text('新建角色卡'), findsOneWidget);
 
@@ -939,7 +967,7 @@ void main() {
         expect(find.text('4.0.10.0.XBLCNXM.D02'), findsOneWidget);
         expect(find.text('dusk_core v0.1.1'), findsOneWidget);
         expect(find.text('辰渊尘 | ChenDusk'), findsOneWidget);
-        expect(find.text('@mcxiaochen'), findsOneWidget);
+        expect(find.text('@mcxiaochenn'), findsOneWidget);
 
         final aboutScroll =
             find

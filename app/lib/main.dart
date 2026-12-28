@@ -4,6 +4,7 @@ import 'package:dusk_tavern/design_system/theme/dusk_theme.dart';
 import 'package:dusk_tavern/design_system/tokens/dusk_radius.dart';
 import 'package:dusk_tavern/design_system/tokens/dusk_spacing.dart';
 import 'package:dusk_tavern/design_system/tokens/dusk_typography.dart';
+import 'package:dusk_tavern/design_system/widgets/dusk_logo.dart';
 import 'package:dusk_tavern/design_system/widgets/squircle_card.dart';
 import 'package:dusk_tavern/src/rust/frb_generated.dart';
 import 'package:flutter/material.dart';
@@ -55,11 +56,7 @@ class _BootstrapErrorApp extends StatelessWidget {
                         mainAxisSize: MainAxisSize.min,
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: <Widget>[
-                          Icon(
-                            Icons.error_outline_rounded,
-                            size: 32,
-                            color: colors.semanticDanger,
-                          ),
+                          const DuskLogo(size: 40),
                           const SizedBox(height: DuskSpacing.space3),
                           Text(
                             '应用启动失败',
