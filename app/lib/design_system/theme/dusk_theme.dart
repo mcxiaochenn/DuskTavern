@@ -392,7 +392,7 @@ abstract final class DuskTheme {
           isMochi ? colors.brandTintSubtle.withValues(alpha: 0.08) : null,
       scaffoldBackgroundColor:
           hasBackgroundImage ? Colors.transparent : colors.surfaceCanvas,
-      canvasColor: colors.surfaceBase,
+      canvasColor: hasBackgroundImage ? Colors.transparent : colors.surfaceBase,
       cardColor: styleTheme.resolveCardColor(colors.surfaceElevated1),
       dividerColor: colors.borderSubtle,
       textTheme: textTheme,

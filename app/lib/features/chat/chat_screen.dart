@@ -9,6 +9,7 @@ import 'package:dusk_tavern/core/providers/usage_provider.dart';
 import 'package:dusk_tavern/core/router/app_router.dart';
 import 'package:dusk_tavern/core/security/credential_store.dart';
 import 'package:dusk_tavern/design_system/theme/dusk_theme.dart';
+import 'package:dusk_tavern/design_system/theme/dusk_ui_style.dart';
 import 'package:dusk_tavern/design_system/tokens/dusk_radius.dart';
 import 'package:dusk_tavern/design_system/tokens/dusk_spacing.dart';
 import 'package:dusk_tavern/design_system/tokens/dusk_typography.dart';
@@ -447,8 +448,10 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
       },
     );
 
+    final hasBg = DuskUiStyleTheme.of(context).hasBackgroundImage;
+
     return ColoredBox(
-      color: colors.surfaceBase,
+      color: hasBg ? Colors.transparent : colors.surfaceBase,
       child: SafeArea(
         bottom: false,
         child: switch (sessionAsync) {

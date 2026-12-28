@@ -1,12 +1,16 @@
 import 'package:animations/animations.dart';
 import 'package:dusk_tavern/design_system/theme/dusk_ui_style.dart';
 import 'package:dusk_tavern/design_system/tokens/dusk_motion.dart';
-import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
 
-/// Configurable iOS/Mochi-style horizontal swipe-back page transitions builder.
-/// Respects `PopScope(canPop: false)` so dirty editors block accidental drags.
+/// Wallpaper-safe Mochi/MD3 page transitions builder with configurable
+/// swipe-back gesture.
+///
+/// Crucially, `route.isFirst` still animates its outgoing `secondaryAnimation`
+/// (fading out quickly before the incoming route fades in) so two translucent
+/// dark-mode surfaces over a wallpaper never double-stack and darken the screen
+/// during transitions.
 class DuskSwipeBackPageTransitionsBuilder extends PageTransitionsBuilder {
   const DuskSwipeBackPageTransitionsBuilder({
     this.swipeZone = SwipeBackZone.edge,
@@ -26,7 +30,7 @@ class DuskSwipeBackPageTransitionsBuilder extends PageTransitionsBuilder {
     Animation<double> secondaryAnimation,
     Widget child,
   ) {
-    if (motionLevel == MotionLevel.off || route.isFirst) {
+    if (motionLevel == MotionLevel.off) {
       return child;
     }
 
@@ -35,31 +39,33 @@ class DuskSwipeBackPageTransitionsBuilder extends PageTransitionsBuilder {
 
     final Widget transition;
     if (motionLevel == MotionLevel.reduced) {
-      transition = FadeTransition(opacity: animation, child: child);
+      transition = _buildCrossFade(
+        route: route,
+        animation: animation,
+        secondaryAnimation: secondaryAnimation,
+        child: child,
+      );
     } else if (uiStyle == UiStyleMode.material3) {
       transition = SharedAxisTransition(
-        animation: animation,
+        animation: route.isFirst ? kAlwaysCompleteAnimation : animation,
         secondaryAnimation: secondaryAnimation,
         transitionType: SharedAxisTransitionType.horizontal,
         fillColor: Colors.transparent,
         child: child,
       );
     } else {
-      // Mochi style: iOS-inspired parallax slide with soft curve & subtle fade.
-      transition = CupertinoPageTransition(
-        primaryRouteAnimation: CurvedAnimation(
-          parent: animation,
-          curve: Curves.easeOutCubic,
-          reverseCurve: Curves.easeInCubic,
-        ),
-        secondaryRouteAnimation: CurvedAnimation(
-          parent: secondaryAnimation,
-          curve: Curves.easeOutCubic,
-          reverseCurve: Curves.easeInCubic,
-        ),
-        linearTransition: false,
+      // Mochi style: staggered cross-fade + subtle parallax slide so wallpaper
+      // underneath remains crystal clear with zero double-darkening overlap.
+      transition = _buildMochiCrossSlide(
+        route: route,
+        animation: animation,
+        secondaryAnimation: secondaryAnimation,
         child: child,
       );
+    }
+
+    if (route.isFirst) {
+      return transition;
     }
 
     return _DuskSwipeBackDetector<T>(
@@ -67,6 +73,89 @@ class DuskSwipeBackPageTransitionsBuilder extends PageTransitionsBuilder {
       edgeWidth: edgeWidth,
       child: transition,
     );
+  }
+
+  Widget _buildCrossFade<T>({
+    required PageRoute<T> route,
+    required Animation<double> animation,
+    required Animation<double> secondaryAnimation,
+    required Widget child,
+  }) {
+    final fadeOut = Tween<double>(begin: 1.0, end: 0.0).animate(
+      CurvedAnimation(
+        parent: secondaryAnimation,
+        curve: const Interval(0.0, 0.45, curve: Curves.easeOut),
+      ),
+    );
+    final fadeIn =
+        route.isFirst
+            ? kAlwaysCompleteAnimation
+            : Tween<double>(begin: 0.0, end: 1.0).animate(
+              CurvedAnimation(
+                parent: animation,
+                curve: const Interval(0.20, 1.0, curve: Curves.easeOut),
+              ),
+            );
+    return FadeTransition(
+      opacity: fadeOut,
+      child: FadeTransition(opacity: fadeIn, child: child),
+    );
+  }
+
+  Widget _buildMochiCrossSlide<T>({
+    required PageRoute<T> route,
+    required Animation<double> animation,
+    required Animation<double> secondaryAnimation,
+    required Widget child,
+  }) {
+    final exitFade = Tween<double>(begin: 1.0, end: 0.0).animate(
+      CurvedAnimation(
+        parent: secondaryAnimation,
+        curve: const Interval(0.0, 0.42, curve: Curves.easeOutCubic),
+        reverseCurve: const Interval(0.55, 1.0, curve: Curves.easeInCubic),
+      ),
+    );
+    final exitSlide = Tween<Offset>(
+      begin: Offset.zero,
+      end: const Offset(-0.05, 0.0),
+    ).animate(
+      CurvedAnimation(
+        parent: secondaryAnimation,
+        curve: Curves.easeOutCubic,
+        reverseCurve: Curves.easeInCubic,
+      ),
+    );
+
+    Widget result = SlideTransition(
+      position: exitSlide,
+      child: FadeTransition(opacity: exitFade, child: child),
+    );
+
+    if (!route.isFirst) {
+      final enterFade = Tween<double>(begin: 0.0, end: 1.0).animate(
+        CurvedAnimation(
+          parent: animation,
+          curve: const Interval(0.18, 1.0, curve: Curves.easeOutCubic),
+          reverseCurve: const Interval(0.0, 0.45, curve: Curves.easeInCubic),
+        ),
+      );
+      final enterSlide = Tween<Offset>(
+        begin: const Offset(0.07, 0.0),
+        end: Offset.zero,
+      ).animate(
+        CurvedAnimation(
+          parent: animation,
+          curve: Curves.easeOutCubic,
+          reverseCurve: Curves.easeInCubic,
+        ),
+      );
+      result = SlideTransition(
+        position: enterSlide,
+        child: FadeTransition(opacity: enterFade, child: result),
+      );
+    }
+
+    return result;
   }
 }
 

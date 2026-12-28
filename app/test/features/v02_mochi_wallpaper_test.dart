@@ -282,4 +282,17 @@ void main() {
 
     expect(taps, 1);
   });
+
+  test(
+    'DuskTheme makes both scaffoldBackgroundColor and canvasColor transparent when wallpaper is active',
+    () {
+      final darkWithBg = DuskTheme.dark(hasBackgroundImage: true);
+      expect(darkWithBg.scaffoldBackgroundColor, Colors.transparent);
+      expect(darkWithBg.canvasColor, Colors.transparent);
+
+      final darkWithoutBg = DuskTheme.dark(hasBackgroundImage: false);
+      expect(darkWithoutBg.scaffoldBackgroundColor, isNot(Colors.transparent));
+      expect(darkWithoutBg.canvasColor, isNot(Colors.transparent));
+    },
+  );
 }

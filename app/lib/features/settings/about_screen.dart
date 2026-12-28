@@ -4,6 +4,7 @@ import 'package:dusk_tavern/core/providers/developer_mode_provider.dart';
 import 'package:dusk_tavern/core/providers/settings_providers.dart';
 import 'package:dusk_tavern/core/router/app_router.dart';
 import 'package:dusk_tavern/design_system/theme/dusk_theme.dart';
+import 'package:dusk_tavern/design_system/theme/dusk_ui_style.dart';
 import 'package:dusk_tavern/design_system/tokens/dusk_radius.dart';
 import 'package:dusk_tavern/design_system/tokens/dusk_spacing.dart';
 import 'package:dusk_tavern/design_system/tokens/dusk_typography.dart';
@@ -241,8 +242,11 @@ class _AboutScreenState extends ConsumerState<AboutScreen> {
       alpha: isLight ? 0.12 : 0.14,
     );
 
+    final hasBg = DuskUiStyleTheme.of(context).hasBackgroundImage;
+    final canvasBg = hasBg ? Colors.transparent : colors.surfaceCanvas;
+
     return ColoredBox(
-      color: colors.surfaceCanvas,
+      color: canvasBg,
       child: ListView(
         padding: EdgeInsets.only(bottom: bottomPadding),
         children: <Widget>[
@@ -252,7 +256,7 @@ class _AboutScreenState extends ConsumerState<AboutScreen> {
               gradient: LinearGradient(
                 begin: Alignment.topCenter,
                 end: Alignment.bottomCenter,
-                colors: <Color>[heroTopGlow, heroMidGlow, colors.surfaceCanvas],
+                colors: <Color>[heroTopGlow, heroMidGlow, canvasBg],
                 stops: const <double>[0.0, 0.55, 1.0],
               ),
             ),
