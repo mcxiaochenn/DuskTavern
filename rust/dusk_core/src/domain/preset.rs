@@ -136,6 +136,7 @@ pub enum ReasoningDialect {
     OpenRouter,
     QwenEnableThinking,
     GlmThinking,
+    #[serde(rename = "deepseek", alias = "deep_seek")]
     DeepSeek,
     None,
 }
