@@ -48,7 +48,6 @@ dependencies:
   share_plus: 10.1.4
   flutter_animate: 4.5.2
   animations: 2.0.11
-  liquid_glass_renderer: 0.2.0-dev.4
 
 dev_dependencies:
   flutter_test:
@@ -73,6 +72,8 @@ flutter:
   uses-material-design: true
   assets:
     - assets/branding/
+  shaders:
+    - shaders/dusk_liquid_glass.frag
 
   # To add assets to your application, add an assets section, like this:
   # assets:

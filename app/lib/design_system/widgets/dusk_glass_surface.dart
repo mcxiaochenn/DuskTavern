@@ -1,12 +1,11 @@
-import 'dart:math' as math;
 import 'dart:ui';
 
 import 'package:dusk_tavern/core/providers/appearance/glass_settings_provider.dart';
 import 'package:dusk_tavern/design_system/theme/dusk_theme.dart';
 import 'package:dusk_tavern/design_system/tokens/dusk_radius.dart';
 import 'package:dusk_tavern/design_system/widgets/dusk_glass_scope.dart';
+import 'package:dusk_tavern/design_system/widgets/dusk_liquid_glass_box.dart';
 import 'package:flutter/material.dart';
-import 'package:liquid_glass_renderer/liquid_glass_renderer.dart';
 
 /// Glass material elevation tiers from `docs/DESIGN_SYSTEM.md` §5.1.
 enum GlassTier { none, subtle, standard, heavy }
@@ -19,13 +18,12 @@ enum GlassQuality { full, balanced, lowOverhead }
 ///
 /// - `GlassStyle.frosted` uses standard `BackdropFilter` + `ImageFilter.blur`
 ///   (with Rec. 709 saturation boost in `full` quality).
-/// - `GlassStyle.liquid` delegates to `liquid_glass_renderer`
-///   (`LiquidGlass.withOwnLayer`) for real Impeller optical refraction in
-///   `full` quality and lightweight `FakeGlass` in `balanced` quality or on
-///   non-Impeller backends.
+/// - `GlassStyle.liquid` uses [DuskLiquidGlassBox] (single-pass analytical SDF
+///   Impeller shader with exact analytical gradient, zero `dFdx/dFdy`, and
+///   sub-pixel edge AA) in `full` quality and an anti-aliased frosted highlight
+///   fallback in `balanced` quality or on non-Impeller backends.
 /// - `GlassQuality.lowOverhead`, `GlassTier.none`, and system
-///   `disableAnimations` completely skip both `LiquidGlass` and
-///   `BackdropFilter` nodes.
+///   `disableAnimations` completely skip both shader and `BackdropFilter` nodes.
 class DuskGlassSurface extends StatelessWidget {
   /// Rec. 709 saturation matrix boosting blurred backdrop chroma by 1.15x.
   static const List<double> saturationBoostMatrix = <double>[
@@ -128,9 +126,9 @@ class DuskGlassSurface extends StatelessWidget {
     return lerpDouble(0.95, 0.35, t)!;
   }
 
-  /// Builds the [LiquidGlassSettings] for `liquid_glass_renderer` from
+  /// Builds the [DuskLiquidGlassSettings] for [DuskLiquidGlassBox] from
   /// DuskTavern's tunable sliders and theme brightness.
-  static LiquidGlassSettings liquidGlassSettingsFor({
+  static DuskLiquidGlassSettings liquidGlassSettingsFor({
     required Color tintColor,
     required double opacity,
     required double blurNorm,
@@ -144,23 +142,23 @@ class DuskGlassSurface extends StatelessWidget {
     final glassAlpha =
         lerpDouble(isLight ? 0.38 : 0.34, isLight ? 0.08 : 0.07, opacityT)!;
 
-    return LiquidGlassSettings(
+    return DuskLiquidGlassSettings(
       glassColor: tintColor.withValues(alpha: glassAlpha),
       thickness: lerpDouble(8.0, 26.0, refrT)!,
       blur: lerpDouble(0.0, 8.5, blurT)!,
       refractiveIndex: lerpDouble(1.0, 1.42, refrT)!,
       chromaticAberration: lerpDouble(0.0, 0.14, refrT)!,
-      lightAngle: 0.25 * math.pi,
       lightIntensity: isLight ? 0.62 : 0.58,
       ambientStrength: isLight ? 0.18 : 0.14,
       saturation: 1.28,
+      isLight: isLight,
     );
   }
 
-  /// Builds high-clarity convex lens [LiquidGlassSettings] for the interactive
-  /// tab-bar scrubbing magnifier, smoothly interpolating optical thickness,
-  /// refraction, and dispersion with [visibility] (`pressProgress`).
-  static LiquidGlassSettings liquidLensSettingsFor({
+  /// Builds high-clarity convex lens [DuskLiquidGlassSettings] for the
+  /// interactive tab-bar scrubbing magnifier, smoothly interpolating optical
+  /// thickness, refraction, and dispersion with [visibility] (`pressProgress`).
+  static DuskLiquidGlassSettings liquidLensSettingsFor({
     required double refraction,
     required bool isLight,
     double visibility = 1.0,
@@ -171,7 +169,7 @@ class DuskGlassSurface extends StatelessWidget {
     final maxRefractiveIndex = lerpDouble(1.20, 1.48, refrT)!;
     final maxDispersion = lerpDouble(0.14, 0.38, refrT)!;
 
-    return LiquidGlassSettings(
+    return DuskLiquidGlassSettings(
       visibility: visT,
       glassColor:
           isLight
@@ -181,10 +179,10 @@ class DuskGlassSurface extends StatelessWidget {
       blur: lerpDouble(0.0, 0.55, visT)!,
       refractiveIndex: lerpDouble(1.0, maxRefractiveIndex, visT)!,
       chromaticAberration: lerpDouble(0.0, maxDispersion, visT)!,
-      lightAngle: 0.25 * math.pi,
       lightIntensity: (isLight ? 0.84 : 0.92) * visT,
       ambientStrength: (isLight ? 0.24 : 0.22) * visT,
       saturation: lerpDouble(1.0, 1.35, visT)!,
+      isLight: isLight,
     );
   }
 
@@ -249,13 +247,13 @@ class DuskGlassSurface extends StatelessWidget {
             : DuskRadius.squircle(effectiveRadius, side: side);
     final OutlinedBorder clipShape =
         isPill ? DuskRadius.pillShape() : DuskRadius.squircle(effectiveRadius);
-    // `sdf.glsl` renders rounded-rectangle SDF and clamps `r` to half the
-    // shortest side. Using `LiquidRoundedRectangle` directly (without any
-    // mismatched outer ClipPath/ClipRRect) keeps the SDF edge, internal
-    // anti-aliased clip, and drop shadow 100% pixel-aligned with zero jaggies.
-    final LiquidShape liquidShape = LiquidRoundedRectangle(
-      borderRadius: isPill ? 999.0 : effectiveRadius,
-    );
+    // Exact shadow silhouette matching the analytical rounded-rectangle SDF.
+    final OutlinedBorder liquidShadowShape =
+        isPill
+            ? const StadiumBorder()
+            : RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(effectiveRadius),
+            );
 
     final content =
         padding == null ? child : Padding(padding: padding!, child: child);
@@ -313,12 +311,12 @@ class DuskGlassSurface extends StatelessWidget {
         isLight: isLight,
       );
 
-      shadowShape = liquidShape;
-      body = LiquidGlass.withOwnLayer(
-        shape: liquidShape,
+      shadowShape = liquidShadowShape;
+      body = DuskLiquidGlassBox(
+        isPill: isPill,
+        borderRadius: effectiveRadius,
         settings: liquidSettings,
         fake: effectiveQuality != GlassQuality.full,
-        clipBehavior: Clip.antiAlias,
         child: content,
       );
     } else {

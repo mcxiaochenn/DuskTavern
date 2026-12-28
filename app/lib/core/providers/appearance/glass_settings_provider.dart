@@ -3,6 +3,7 @@ import 'dart:ui';
 import 'package:dusk_tavern/core/providers/appearance_provider.dart';
 import 'package:dusk_tavern/core/providers/audit_log_provider.dart';
 import 'package:dusk_tavern/design_system/widgets/dusk_glass_surface.dart';
+import 'package:dusk_tavern/design_system/widgets/dusk_liquid_glass_box.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -192,7 +193,7 @@ final glassSettingsProvider =
       GlassSettingsNotifier.new,
     );
 
-/// Runtime status of the Impeller liquid glass shader backend (`liquid_glass_renderer`).
+/// Runtime status of the Impeller analytical liquid-glass shader backend.
 @immutable
 class LiquidGlassBackendState {
   const LiquidGlassBackendState({
@@ -206,14 +207,20 @@ class LiquidGlassBackendState {
   bool get shaderReady => shaderFilterSupported && loadError == null;
 }
 
-/// Reports whether the active rendering backend supports Impeller
-/// `ImageFilter.shader` required for real `liquid_glass_renderer` refraction.
+/// Preloads the analytical SDF liquid-glass fragment shader when the active
+/// rendering backend supports Impeller `ImageFilter.shader`.
 class LiquidGlassBackendNotifier
     extends AsyncNotifier<LiquidGlassBackendState> {
   @override
   Future<LiquidGlassBackendState> build() async {
+    final supported = ImageFilter.isShaderFilterSupported;
+    if (!supported) {
+      return const LiquidGlassBackendState(shaderFilterSupported: false);
+    }
+    await DuskLiquidShaderCache.ensureLoaded();
     return LiquidGlassBackendState(
-      shaderFilterSupported: ImageFilter.isShaderFilterSupported,
+      shaderFilterSupported: true,
+      loadError: DuskLiquidShaderCache.loadError,
     );
   }
 }

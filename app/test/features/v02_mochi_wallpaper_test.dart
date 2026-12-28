@@ -14,11 +14,11 @@ import 'package:dusk_tavern/design_system/tokens/dusk_motion.dart';
 import 'package:dusk_tavern/design_system/widgets/dusk_background_canvas.dart';
 import 'package:dusk_tavern/design_system/widgets/dusk_glass_scope.dart';
 import 'package:dusk_tavern/design_system/widgets/dusk_glass_surface.dart';
+import 'package:dusk_tavern/design_system/widgets/dusk_liquid_glass_box.dart';
 import 'package:dusk_tavern/design_system/widgets/dusk_liquid_tab_bar.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:liquid_glass_renderer/liquid_glass_renderer.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 class _FakeWallpaperFetcher extends WallpaperFetcher {
@@ -546,7 +546,7 @@ void main() {
   );
 
   testWidgets(
-    'DuskGlassSurface liquid mode uses anti-aliased LiquidRoundedRectangle without mismatched outer clips',
+    'DuskGlassSurface liquid mode uses analytical DuskLiquidGlassBox without mismatched outer clips',
     (tester) async {
       await tester.pumpWidget(
         MaterialApp(
@@ -576,20 +576,30 @@ void main() {
 
       final liquidFinder = find.descendant(
         of: find.byKey(const Key('liquid_pill_test')),
-        matching: find.byType(LiquidGlass),
+        matching: find.byType(DuskLiquidGlassBox),
       );
       expect(liquidFinder, findsOneWidget);
-      final liquidWidget = tester.widget<LiquidGlass>(liquidFinder);
-      expect(liquidWidget.clipBehavior, Clip.antiAlias);
-      expect(liquidWidget.shape, isA<LiquidRoundedRectangle>());
+      final liquidWidget = tester.widget<DuskLiquidGlassBox>(liquidFinder);
+      expect(liquidWidget.isPill, isTrue);
+      expect(liquidWidget.fake, isFalse);
 
-      // No redundant outer ClipRRect/ClipPath between DuskGlassSurface and LiquidGlass.
+      // No redundant outer ClipRRect/ClipPath wrapping DuskLiquidGlassBox.
       expect(
         find.ancestor(
           of: liquidFinder,
           matching: find.descendant(
             of: find.byKey(const Key('liquid_pill_test')),
             matching: find.byType(ClipRRect),
+          ),
+        ),
+        findsNothing,
+      );
+      expect(
+        find.ancestor(
+          of: liquidFinder,
+          matching: find.descendant(
+            of: find.byKey(const Key('liquid_pill_test')),
+            matching: find.byType(ClipPath),
           ),
         ),
         findsNothing,

@@ -374,15 +374,6 @@ jobs:
           BUILD_CHANNEL: ${{ needs.prepare-meta.outputs.build_channel }}
         run: |
           $ErrorActionPreference = 'Stop'
-          $pubCache = if ($env:PUB_CACHE) { $env:PUB_CACHE } else { Join-Path $env:LOCALAPPDATA "Pub\Cache" }
-          $shaderDir = Join-Path $pubCache "hosted\pub.dev\liquid_glass_renderer-0.2.0-dev.4\lib\assets\shaders"
-          $stubFrag = "#version 460 core`n#include <flutter/runtime_effect.glsl>`nout vec4 fragColor;`nvoid main() { fragColor = vec4(0.0); }`n"
-          foreach ($name in @('liquid_glass_geometry_blended.frag', 'liquid_glass_arbitrary.frag', 'liquid_glass_filter.frag')) {
-            $p = Join-Path $shaderDir $name
-            if (Test-Path $p) {
-              Set-Content -Path $p -Value $stubFrag -NoNewline -Encoding ascii
-            }
-          }
           flutter build windows --release `
             --build-number="$($env:BUILD_NUMBER)" `
             --dart-define="DUSK_BUILD_NUMBER=$($env:BUILD_NUMBER)" `

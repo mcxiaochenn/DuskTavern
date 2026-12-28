@@ -6,11 +6,11 @@ import 'package:dusk_tavern/design_system/theme/dusk_theme.dart';
 import 'package:dusk_tavern/design_system/tokens/dusk_radius.dart';
 import 'package:dusk_tavern/design_system/tokens/dusk_spacing.dart';
 import 'package:dusk_tavern/design_system/widgets/dusk_glass_surface.dart';
+import 'package:dusk_tavern/design_system/widgets/dusk_liquid_glass_box.dart';
 import 'package:dusk_tavern/design_system/widgets/dusk_pill_button.dart';
 import 'package:dusk_tavern/design_system/widgets/squircle_card.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:liquid_glass_renderer/liquid_glass_renderer.dart';
 
 double _linearize(double c) {
   return c <= 0.04045
@@ -285,7 +285,7 @@ void main() {
       );
 
       expect(find.byType(BackdropFilter), findsNothing);
-      expect(find.byType(LiquidGlass), findsNothing);
+      expect(find.byType(DuskLiquidGlassBox), findsNothing);
       expect(find.text('pill'), findsOneWidget);
     });
 
@@ -343,7 +343,7 @@ void main() {
     });
 
     testWidgets(
-      'liquid style uses LiquidGlass in full/balanced and skips it in lowOverhead',
+      'liquid style uses DuskLiquidGlassBox in full/balanced and skips it in lowOverhead',
       (tester) async {
         await tester.pumpWidget(
           _wrap(
@@ -356,7 +356,11 @@ void main() {
             ),
           ),
         );
-        expect(find.byType(LiquidGlass), findsOneWidget);
+        final fullBox = tester.widget<DuskLiquidGlassBox>(
+          find.byType(DuskLiquidGlassBox),
+        );
+        expect(fullBox.fake, isFalse);
+        expect(fullBox.isPill, isTrue);
         expect(find.text('liquid-full'), findsOneWidget);
 
         await tester.pumpWidget(
@@ -370,8 +374,11 @@ void main() {
             ),
           ),
         );
-        expect(find.byType(LiquidGlass), findsOneWidget);
-        expect(find.byType(FakeGlass), findsOneWidget);
+        final balancedBox = tester.widget<DuskLiquidGlassBox>(
+          find.byType(DuskLiquidGlassBox),
+        );
+        expect(balancedBox.fake, isTrue);
+        expect(find.byType(BackdropFilter), findsOneWidget);
 
         await tester.pumpWidget(
           _wrap(
@@ -384,8 +391,7 @@ void main() {
             ),
           ),
         );
-        expect(find.byType(LiquidGlass), findsNothing);
-        expect(find.byType(FakeGlass), findsNothing);
+        expect(find.byType(DuskLiquidGlassBox), findsNothing);
         expect(find.byType(BackdropFilter), findsNothing);
       },
     );

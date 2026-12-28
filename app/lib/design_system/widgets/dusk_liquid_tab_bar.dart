@@ -8,11 +8,11 @@ import 'package:dusk_tavern/design_system/tokens/dusk_spacing.dart';
 import 'package:dusk_tavern/design_system/tokens/dusk_typography.dart';
 import 'package:dusk_tavern/design_system/widgets/dusk_glass_scope.dart';
 import 'package:dusk_tavern/design_system/widgets/dusk_glass_surface.dart';
+import 'package:dusk_tavern/design_system/widgets/dusk_liquid_glass_box.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/scheduler.dart';
 import 'package:flutter/services.dart';
-import 'package:liquid_glass_renderer/liquid_glass_renderer.dart';
 
 /// Fixed pill height ensuring crisp 1:1 half-height capsule curvature and
 /// concentric protrusion geometry (`62dp` bar, `54dp` track, `4dp` inset).
@@ -779,9 +779,32 @@ class _ProtrudingLiquidLens extends StatelessWidget {
     );
 
     if (useRealLiquidGlass) {
+      // Let the analytical SDF shader render the smooth bevel rim without
+      // stacking a separate hard-edged outer StadiumBorder stroke on top.
+      final subtleInnerSheen = DecoratedBox(
+        decoration: ShapeDecoration(
+          shape: const StadiumBorder(),
+          gradient: LinearGradient(
+            begin: Alignment.topLeft,
+            end: Alignment.bottomRight,
+            colors: <Color>[
+              Colors.white.withValues(
+                alpha: (isLight ? 0.16 : 0.10) * visibility,
+              ),
+              Colors.transparent,
+              accentColor.withValues(
+                alpha: (isLight ? 0.08 : 0.11) * visibility,
+              ),
+            ],
+            stops: const <double>[0.0, 0.50, 1.0],
+          ),
+        ),
+        child: const SizedBox.expand(),
+      );
+
       return DecoratedBox(
         decoration: ShapeDecoration(
-          shape: const LiquidRoundedRectangle(borderRadius: 999.0),
+          shape: const StadiumBorder(),
           shadows: <BoxShadow>[
             BoxShadow(
               color: shadowColor.withValues(alpha: 0.45 * visibility),
@@ -790,15 +813,14 @@ class _ProtrudingLiquidLens extends StatelessWidget {
             ),
           ],
         ),
-        child: LiquidGlass.withOwnLayer(
-          shape: const LiquidRoundedRectangle(borderRadius: 999.0),
+        child: DuskLiquidGlassBox(
+          isPill: true,
           settings: DuskGlassSurface.liquidLensSettingsFor(
             refraction: refraction,
             isLight: isLight,
             visibility: visibility,
           ),
-          clipBehavior: Clip.antiAlias,
-          child: rimOverlay,
+          child: subtleInnerSheen,
         ),
       );
     }

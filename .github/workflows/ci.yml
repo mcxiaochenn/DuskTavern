@@ -341,19 +341,6 @@ jobs:
         working-directory: app
         run: |
           $ErrorActionPreference = 'Stop'
-          # Windows desktop runs Skia (FakeGlass) and never loads Impeller-only
-          # liquid_glass_renderer shaders, yet impellerc's non-fatal SkSL
-          # compatibility errors trigger MSBuild CustomBuild MSB8066. Replace
-          # those 3 cached shaders with valid no-op GLSL stubs during CI build.
-          $pubCache = if ($env:PUB_CACHE) { $env:PUB_CACHE } else { Join-Path $env:LOCALAPPDATA "Pub\Cache" }
-          $shaderDir = Join-Path $pubCache "hosted\pub.dev\liquid_glass_renderer-0.2.0-dev.4\lib\assets\shaders"
-          $stubFrag = "#version 460 core`n#include <flutter/runtime_effect.glsl>`nout vec4 fragColor;`nvoid main() { fragColor = vec4(0.0); }`n"
-          foreach ($name in @('liquid_glass_geometry_blended.frag', 'liquid_glass_arbitrary.frag', 'liquid_glass_filter.frag')) {
-            $p = Join-Path $shaderDir $name
-            if (Test-Path $p) {
-              Set-Content -Path $p -Value $stubFrag -NoNewline -Encoding ascii
-            }
-          }
           $buildNumber = (git rev-list --count HEAD).Trim()
           $gitSha = (git rev-parse --short HEAD).Trim()
           flutter build windows --release `
