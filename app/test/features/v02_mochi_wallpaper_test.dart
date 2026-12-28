@@ -598,7 +598,7 @@ void main() {
   );
 
   testWidgets(
-    'DuskLiquidTabBar lifts protruding liquid lens on long-press and selects target on drag',
+    'DuskLiquidTabBar inflates lens immediately on pointer-down (0ms), scrubs smoothly, and glides on tap',
     (tester) async {
       int selected = 0;
       const destinations = <DuskTabDestination>[
@@ -635,12 +635,16 @@ void main() {
                     style: GlassStyle.liquid,
                     quality: GlassQuality.full,
                   ),
-                  child: DuskLiquidTabBar(
-                    destinations: destinations,
-                    currentIndex: selected,
-                    quality: GlassQuality.full,
-                    isLight: false,
-                    onSelect: (index) => selected = index,
+                  child: StatefulBuilder(
+                    builder: (context, setState) {
+                      return DuskLiquidTabBar(
+                        destinations: destinations,
+                        currentIndex: selected,
+                        quality: GlassQuality.full,
+                        isLight: false,
+                        onSelect: (index) => setState(() => selected = index),
+                      );
+                    },
                   ),
                 ),
               ),
@@ -652,34 +656,33 @@ void main() {
       // Resting state has no protruding lens.
       expect(find.byKey(const Key('tab_bar_liquid_lens')), findsNothing);
 
-      // Start horizontal drag from tab 0 to tab 2.
+      // Immediate pointer-down inflates the lens within 80ms (no 500ms delay).
       final start = tester.getCenter(find.byKey(const Key('tab_0')));
       final end = tester.getCenter(find.byKey(const Key('tab_2')));
-      final gesture = await tester.startGesture(start);
-      await tester.pump(const Duration(milliseconds: 16));
-      await gesture.moveTo(Offset((start.dx + end.dx) / 2, start.dy));
+      final holdGesture = await tester.startGesture(start);
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 80));
-
-      // Protruding lens should now be visible above the bar.
       expect(find.byKey(const Key('tab_bar_liquid_lens')), findsOneWidget);
 
-      await gesture.moveTo(end);
-      await tester.pump(const Duration(milliseconds: 40));
-      await gesture.up();
+      // Scrub across from tab 0 to tab 2, then release.
+      await holdGesture.moveTo(Offset((start.dx + end.dx) / 2, start.dy));
+      await tester.pump(const Duration(milliseconds: 32));
+      await holdGesture.moveTo(end);
+      await tester.pump(const Duration(milliseconds: 32));
+      await holdGesture.up();
       await tester.pumpAndSettle();
 
       expect(selected, 2);
       expect(find.byKey(const Key('tab_bar_liquid_lens')), findsNothing);
 
-      // Long-press in place also lifts the protruding lens.
-      final holdGesture = await tester.startGesture(start);
-      await tester.pump(const Duration(milliseconds: 650));
-      await tester.pump(const Duration(milliseconds: 80));
-      expect(find.byKey(const Key('tab_bar_liquid_lens')), findsOneWidget);
-      await holdGesture.up();
-      await tester.pumpAndSettle();
+      // Quick single tap on distant tab 0 triggers Release Handoff lens glide.
+      await tester.tap(find.byKey(const Key('tab_0')));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 48));
       expect(selected, 0);
+      expect(find.byKey(const Key('tab_bar_liquid_lens')), findsOneWidget);
+
+      await tester.pumpAndSettle();
       expect(find.byKey(const Key('tab_bar_liquid_lens')), findsNothing);
     },
   );

@@ -158,27 +158,33 @@ class DuskGlassSurface extends StatelessWidget {
   }
 
   /// Builds high-clarity convex lens [LiquidGlassSettings] for the interactive
-  /// tab-bar scrubbing magnifier (inspired by Apple iOS 26 / SukiSU Nova).
+  /// tab-bar scrubbing magnifier, smoothly interpolating optical thickness,
+  /// refraction, and dispersion with [visibility] (`pressProgress`).
   static LiquidGlassSettings liquidLensSettingsFor({
     required double refraction,
     required bool isLight,
     double visibility = 1.0,
   }) {
     final refrT = refraction.clamp(0.0, 1.0);
+    final visT = visibility.clamp(0.0, 1.0);
+    final maxThickness = lerpDouble(14.0, 28.0, refrT)!;
+    final maxRefractiveIndex = lerpDouble(1.20, 1.48, refrT)!;
+    final maxDispersion = lerpDouble(0.14, 0.38, refrT)!;
+
     return LiquidGlassSettings(
-      visibility: visibility.clamp(0.0, 1.0),
+      visibility: visT,
       glassColor:
           isLight
-              ? Colors.white.withValues(alpha: 0.14)
-              : Colors.white.withValues(alpha: 0.06),
-      thickness: lerpDouble(14.0, 28.0, refrT)!,
-      blur: 0.6,
-      refractiveIndex: lerpDouble(1.18, 1.48, refrT)!,
-      chromaticAberration: lerpDouble(0.12, 0.38, refrT)!,
+              ? Colors.white.withValues(alpha: 0.14 * visT)
+              : Colors.white.withValues(alpha: 0.06 * visT),
+      thickness: lerpDouble(0.0, maxThickness, visT)!,
+      blur: lerpDouble(0.0, 0.55, visT)!,
+      refractiveIndex: lerpDouble(1.0, maxRefractiveIndex, visT)!,
+      chromaticAberration: lerpDouble(0.0, maxDispersion, visT)!,
       lightAngle: 0.25 * math.pi,
-      lightIntensity: isLight ? 0.82 : 0.90,
-      ambientStrength: isLight ? 0.24 : 0.22,
-      saturation: 1.35,
+      lightIntensity: (isLight ? 0.84 : 0.92) * visT,
+      ambientStrength: (isLight ? 0.24 : 0.22) * visT,
+      saturation: lerpDouble(1.0, 1.35, visT)!,
     );
   }
 

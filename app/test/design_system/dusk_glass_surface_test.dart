@@ -321,6 +321,24 @@ void main() {
       expect(lens.refractiveIndex, greaterThan(1.4));
       expect(lens.chromaticAberration, greaterThan(0.25));
       expect(lens.lightIntensity, greaterThanOrEqualTo(0.8));
+
+      final lensHalf = DuskGlassSurface.liquidLensSettingsFor(
+        refraction: 0.8,
+        isLight: false,
+        visibility: 0.5,
+      );
+      expect(lensHalf.thickness, closeTo(lens.thickness * 0.5, 1e-4));
+      expect(lensHalf.refractiveIndex, greaterThan(1.0));
+      expect(lensHalf.refractiveIndex, lessThan(lens.refractiveIndex));
+
+      final lensZero = DuskGlassSurface.liquidLensSettingsFor(
+        refraction: 0.8,
+        isLight: false,
+        visibility: 0.0,
+      );
+      expect(lensZero.thickness, closeTo(0.0, 1e-4));
+      expect(lensZero.refractiveIndex, closeTo(1.0, 1e-4));
+      expect(lensZero.chromaticAberration, closeTo(0.0, 1e-4));
       expect(dense.chromaticAberration, closeTo(0.0, 1e-4));
     });
 

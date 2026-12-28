@@ -1,22 +1,22 @@
 import 'dart:math' as math;
 
 import 'package:dusk_tavern/core/providers/appearance/glass_settings_provider.dart';
-import 'package:dusk_tavern/design_system/motion/mochi_motion.dart';
+import 'package:dusk_tavern/design_system/motion/dusk_tab_physics.dart';
 import 'package:dusk_tavern/design_system/theme/dusk_theme.dart';
 import 'package:dusk_tavern/design_system/theme/dusk_ui_style.dart';
 import 'package:dusk_tavern/design_system/tokens/dusk_spacing.dart';
 import 'package:dusk_tavern/design_system/tokens/dusk_typography.dart';
 import 'package:dusk_tavern/design_system/widgets/dusk_glass_scope.dart';
 import 'package:dusk_tavern/design_system/widgets/dusk_glass_surface.dart';
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
-import 'package:flutter/physics.dart';
+import 'package:flutter/scheduler.dart';
 import 'package:flutter/services.dart';
 import 'package:liquid_glass_renderer/liquid_glass_renderer.dart';
 
 /// Fixed pill height ensuring crisp 1:1 half-height capsule curvature and
-/// generous clearance for the protruding interactive liquid-glass lens.
-const double _kTabBarHeight = 60.0;
-const double _kTrackInset = DuskSpacing.space1;
+/// concentric protrusion geometry (`62dp` bar, `54dp` track, `4dp` inset).
+const double _kTabBarHeight = 62.0;
 
 /// Descriptor for a single destination in [DuskLiquidTabBar].
 @immutable
@@ -36,13 +36,23 @@ class DuskTabDestination {
   final bool showBadge;
 }
 
-/// Floating pill glass navigation bar aligned with iOS 26 / SukiSU Nova:
-/// - Resting state: subtle translucent inset capsule under the active tab.
-/// - Interactive state (long-press or horizontal drag): smoothly morphs into
-///   an oversized protruding `LiquidGlass` optical magnifier lens rendered
-///   *above* the tab icons and labels so they refract and disperse live
-///   through the glass droplet, with velocity-coupled jelly squash-and-stretch
-///   and haptic slot ticks.
+/// Floating pill glass navigation bar powered by a single-ticker closed-form
+/// harmonic spring physics engine ([DuskTabPhysicsEngine]):
+///
+/// - **0ms press response**: touching any tab immediately inflates a concentric
+///   protruding liquid-glass droplet (`+9dp` uniform protrusion), pops the
+///   whole bar capsule (`+3.6%`), and illuminates an internal finger-tracking
+///   highlight.
+/// - **Damped scrubbing & jelly deformation**: dragging past `4dp` smoothly
+///   absorbs off-center touch bias into damped spring tracking with hyperbolic-
+///   tangent edge rubber-banding, whole-bar traction shift, and low-damping
+///   velocity-driven squash-and-stretch (`ζ = 0.24`).
+/// - **Release handoff**: tapping a distant tab or flinging across slots keeps
+///   the liquid droplet inflated as it glides across and shrinks cleanly upon
+///   arrival with a crisp jelly rebound.
+/// - **Zero idle overhead**: once all spring channels converge, the `Ticker`
+///   stops completely and the protruding lens unmounts, leaving a single
+///   anti-aliased glass layer.
 class DuskLiquidTabBar extends StatefulWidget {
   const DuskLiquidTabBar({
     super.key,
@@ -64,178 +74,215 @@ class DuskLiquidTabBar extends StatefulWidget {
 }
 
 class _DuskLiquidTabBarState extends State<DuskLiquidTabBar>
-    with TickerProviderStateMixin {
-  late final AnimationController _posController;
-  late final AnimationController _liftController;
-  late final AnimationController _stretchController;
+    with SingleTickerProviderStateMixin {
+  late final DuskTabPhysicsEngine _engine;
+  late final Ticker _ticker;
+  final DuskTabDragTracker _dragTracker = DuskTabDragTracker();
+  final GlobalKey _gestureSurfaceKey = GlobalKey();
 
-  bool _scrubbing = false;
+  Duration? _lastTickElapsed;
+  double _lastBarWidth = 0.0;
   int _hoverIndex = 0;
-  double? _lastLongPressX;
+  int _pressInitialTab = 0;
+  bool _hasMovedBeyondSlop = false;
 
   @override
   void initState() {
     super.initState();
     _hoverIndex = widget.currentIndex;
-    _posController = AnimationController.unbounded(
-      vsync: this,
-      value: widget.currentIndex.toDouble(),
+    _engine = DuskTabPhysicsEngine(
+      initialIndex: widget.currentIndex.toDouble(),
+      lastIndex: math.max(0, widget.destinations.length - 1).toDouble(),
     );
-    _liftController = AnimationController.unbounded(vsync: this, value: 0.0);
-    _stretchController = AnimationController.unbounded(vsync: this, value: 0.0);
+    _ticker = createTicker(_onTick);
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _syncReduceMotion();
   }
 
   @override
   void didUpdateWidget(covariant DuskLiquidTabBar oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (!_scrubbing && oldWidget.currentIndex != widget.currentIndex) {
+    final newLast = math.max(0, widget.destinations.length - 1).toDouble();
+    _engine.lastIndex = newLast;
+    _syncReduceMotion();
+
+    if (!_engine.held && oldWidget.currentIndex != widget.currentIndex) {
       _hoverIndex = widget.currentIndex;
-      _animatePositionTo(widget.currentIndex.toDouble());
+      if (_engine.target.round() != widget.currentIndex) {
+        _engine.slideTo(widget.currentIndex.toDouble());
+        _ensureTickerRunning();
+      }
     }
   }
 
   @override
   void dispose() {
-    _posController.dispose();
-    _liftController.dispose();
-    _stretchController.dispose();
+    _ticker.dispose();
+    _engine.dispose();
     super.dispose();
   }
 
-  bool get _reduceMotion =>
-      MediaQuery.maybeOf(context)?.disableAnimations ?? false;
-
-  void _animatePositionTo(double target, {double velocity = 0.0}) {
-    if (_reduceMotion) {
-      _posController.value = target;
-      _stretchController.value = 0.0;
-      return;
+  void _syncReduceMotion() {
+    final disable = MediaQuery.maybeOf(context)?.disableAnimations ?? false;
+    _engine.reduceMotion = disable;
+    if (disable && _ticker.isActive) {
+      _ticker.stop();
+      _lastTickElapsed = null;
     }
-    final distance = (target - _posController.value).abs();
-    final simulation = SpringSimulation(
-      MochiMotionTokens.liquidBounce,
-      _posController.value,
-      target,
-      velocity,
-    );
-    _posController.animateWith(simulation);
-
-    final impulse = (distance * 0.14).clamp(0.05, 0.24);
-    _stretchController.animateWith(
-      SpringSimulation(MochiMotionTokens.liquidBounce, impulse, 0.0, -1.8),
-    );
   }
 
-  void _animateLift(double target) {
-    if (_reduceMotion) {
-      _liftController.value = target;
-      return;
+  void _ensureTickerRunning() {
+    if (_engine.reduceMotion) return;
+    if (!_ticker.isActive) {
+      _lastTickElapsed = null;
+      _ticker.start();
     }
-    final spring =
-        target > 0.5
-            ? MochiMotionTokens.liquidBounce
-            : MochiMotionTokens.liquidBounce;
-    _liftController.animateWith(
-      SpringSimulation(spring, _liftController.value, target, 0.0),
-    );
   }
 
-  int _indexFromTrackX(double trackX, double trackWidth) {
+  void _onTick(Duration elapsed) {
+    final dt =
+        _lastTickElapsed == null
+            ? 1.0 / 60.0
+            : (elapsed - _lastTickElapsed!).inMicroseconds / 1e6;
+    _lastTickElapsed = elapsed;
+    final active = _engine.stepFrame(dt);
+    if (!active) {
+      _ticker.stop();
+      _lastTickElapsed = null;
+    }
+  }
+
+  Offset? _globalToLocal(Offset globalPosition) {
+    final renderBox =
+        _gestureSurfaceKey.currentContext?.findRenderObject() as RenderBox?;
+    if (renderBox == null || !renderBox.hasSize) return null;
+    return renderBox.globalToLocal(globalPosition);
+  }
+
+  double _rawIndexAt(double localX, double barWidth) {
     final count = widget.destinations.length;
-    if (count <= 1 || trackWidth <= 0) return 0;
+    if (count <= 1) return 0.0;
+    final trackWidth = math.max(1.0, barWidth - kTabBarTrackInset * 2);
     final slotWidth = trackWidth / count;
-    return (trackX / slotWidth).floor().clamp(0, count - 1);
+    return (localX - kTabBarTrackInset) / slotWidth - 0.5;
   }
 
-  double _rubberBandPos(double rawPos, int maxIndex) {
-    if (rawPos < 0) {
-      return rawPos * 0.22;
-    }
-    if (rawPos > maxIndex) {
-      return maxIndex + (rawPos - maxIndex) * 0.22;
-    }
-    return rawPos;
-  }
-
-  void _beginScrub(double localX, double trackWidth) {
-    final trackX = localX - _kTrackInset;
+  void _handlePointerDown(Offset globalPosition) {
+    final local = _globalToLocal(globalPosition);
+    if (local == null || _lastBarWidth <= 0) return;
     final count = widget.destinations.length;
-    final slotWidth = count > 0 ? trackWidth / count : 1.0;
-    final idx = _indexFromTrackX(trackX, trackWidth);
+    if (count <= 0) return;
 
-    _scrubbing = true;
-    _posController.stop();
-    if (count > 1 && trackWidth > 0) {
-      final rawPos = (trackX / slotWidth) - 0.5;
-      _posController.value = _rubberBandPos(rawPos, count - 1);
-    }
-    _animateLift(1.0);
-    if (idx != _hoverIndex) {
-      _hoverIndex = idx;
-      HapticFeedback.selectionClick();
-    } else {
-      HapticFeedback.lightImpact();
-    }
-    setState(() {});
+    _hasMovedBeyondSlop = false;
+    final initialTab = _dragTracker.onDown(
+      local.dx,
+      count,
+      (x) => _rawIndexAt(x, _lastBarWidth),
+    );
+    _pressInitialTab = initialTab;
+    _hoverIndex = initialTab;
+
+    _engine.press(initialTab.toDouble(), local.dx);
+    _ensureTickerRunning();
+    HapticFeedback.lightImpact();
   }
 
-  void _updateScrub(double localX, double deltaX, double trackWidth) {
-    if (!_scrubbing) return;
+  void _handlePointerMove(Offset globalPosition) {
+    if (!_engine.held) return;
+    final local = _globalToLocal(globalPosition);
+    if (local == null || _lastBarWidth <= 0) return;
     final count = widget.destinations.length;
-    if (count <= 1 || trackWidth <= 0) return;
-    final trackX = localX - _kTrackInset;
-    final slotWidth = trackWidth / count;
-    final rawPos = (trackX / slotWidth) - 0.5;
-    final dampedPos = _rubberBandPos(rawPos, count - 1);
-    _posController.value = dampedPos;
+    if (count <= 0) return;
 
-    final targetStretch = (deltaX.abs() / 24.0).clamp(0.0, 0.28);
-    _stretchController.value =
-        _stretchController.value * 0.58 + targetStretch * 0.42;
+    final moved = _dragTracker.onMove(
+      local.dx,
+      (x) => _rawIndexAt(x, _lastBarWidth),
+    );
+    if (!moved) return;
+    _hasMovedBeyondSlop = true;
 
-    final nextHover = dampedPos.round().clamp(0, count - 1);
+    _engine.drag(
+      _dragTracker.currentIndex,
+      _dragTracker.effectiveDragDx(local.dx),
+      local.dx,
+    );
+    _ensureTickerRunning();
+
+    final nextHover = _engine.target.round().clamp(0, count - 1);
     if (nextHover != _hoverIndex) {
       _hoverIndex = nextHover;
       HapticFeedback.selectionClick();
-      setState(() {});
     }
   }
 
-  void _endScrub({double primaryVelocity = 0.0, required double trackWidth}) {
-    if (!_scrubbing) return;
-    _scrubbing = false;
-    _lastLongPressX = null;
+  void _handlePointerUp(Offset globalPosition, double velocityPxPerSec) {
+    if (!_engine.held) return;
     final count = widget.destinations.length;
-    final slotWidth = count > 0 ? trackWidth / count : 1.0;
-    final velocityInSlots = slotWidth > 0 ? primaryVelocity / slotWidth : 0.0;
+    if (count <= 0) {
+      _engine.release(0);
+      _ensureTickerRunning();
+      return;
+    }
 
-    final projected = _posController.value + velocityInSlots * 0.08;
-    final targetIndex = projected.round().clamp(0, count - 1);
+    final local = _globalToLocal(globalPosition);
+    final trackWidth = math.max(1.0, _lastBarWidth - kTabBarTrackInset * 2);
+    final slotWidth = trackWidth / count;
+    final velocityInSlots = slotWidth > 0 ? velocityPxPerSec / slotWidth : 0.0;
+
+    int targetIndex;
+    bool shouldSelect = true;
+    if (!_hasMovedBeyondSlop) {
+      // Quick tap: allow forgiving vertical hit slop and resolve to the tapped
+      // tab cell immediately on first touch.
+      final inVerticalBounds =
+          local == null ||
+          (local.dy >= -_kTabBarHeight * 0.6 &&
+              local.dy <= _kTabBarHeight * 1.6);
+      if (inVerticalBounds) {
+        targetIndex = _pressInitialTab.clamp(0, count - 1);
+      } else {
+        targetIndex = widget.currentIndex.clamp(0, count - 1);
+        shouldSelect = false;
+      }
+    } else {
+      // Scrub / fling release: blend a subtle fling projection so quick flicks
+      // feel effortless while slow drags snap cleanly to the nearest tab.
+      final projected = _engine.target + velocityInSlots * 0.045;
+      targetIndex = projected.round().clamp(0, count - 1);
+    }
+
     _hoverIndex = targetIndex;
-
-    _animateLift(0.0);
-    _animatePositionTo(
+    _dragTracker.reset();
+    _engine.release(
       targetIndex.toDouble(),
-      velocity: velocityInSlots.clamp(-14.0, 14.0),
+      velocityInSlots: _hasMovedBeyondSlop ? velocityInSlots : null,
     );
-    setState(() {});
-    widget.onSelect(targetIndex);
+    _ensureTickerRunning();
+
+    if (shouldSelect) {
+      if (!_hasMovedBeyondSlop && targetIndex != widget.currentIndex) {
+        HapticFeedback.selectionClick();
+      }
+      widget.onSelect(targetIndex);
+    }
   }
 
-  void _cancelScrub() {
-    if (!_scrubbing) return;
-    _scrubbing = false;
-    _lastLongPressX = null;
+  void _handlePointerCancel() {
+    if (!_engine.held) return;
+    _dragTracker.reset();
     _hoverIndex = widget.currentIndex;
-    _animateLift(0.0);
-    _animatePositionTo(widget.currentIndex.toDouble());
-    setState(() {});
+    _engine.release(widget.currentIndex.toDouble());
+    _ensureTickerRunning();
   }
 
-  void _handleTapItem(int index) {
+  void _handleSemanticTap(int index) {
     _hoverIndex = index;
-    _animateLift(0.0);
-    _animatePositionTo(index.toDouble());
+    _engine.slideTo(index.toDouble());
+    _ensureTickerRunning();
     HapticFeedback.selectionClick();
     widget.onSelect(index);
   }
@@ -273,205 +320,382 @@ class _DuskLiquidTabBarState extends State<DuskLiquidTabBar>
       child: LayoutBuilder(
         builder: (context, constraints) {
           final totalWidth = constraints.maxWidth;
-          final trackWidth = math.max(0.0, totalWidth - _kTrackInset * 2);
+          final trackWidth = math.max(0.0, totalWidth - kTabBarTrackInset * 2);
           final slotWidth = count > 0 ? trackWidth / count : 0.0;
+          final innerHeight = _kTabBarHeight - kTabBarTrackInset * 2;
 
-          return GestureDetector(
+          _lastBarWidth = totalWidth;
+          if (slotWidth > 1.0) {
+            _engine.unitDp = slotWidth;
+          }
+
+          return RawGestureDetector(
+            key: _gestureSurfaceKey,
             behavior: HitTestBehavior.opaque,
-            onHorizontalDragStart:
-                (d) => _beginScrub(d.localPosition.dx, trackWidth),
-            onHorizontalDragUpdate:
-                (d) => _updateScrub(
-                  d.localPosition.dx,
-                  d.primaryDelta ?? 0.0,
-                  trackWidth,
-                ),
-            onHorizontalDragEnd:
-                (d) => _endScrub(
-                  primaryVelocity: d.primaryVelocity ?? 0.0,
-                  trackWidth: trackWidth,
-                ),
-            onHorizontalDragCancel: _cancelScrub,
-            onLongPressStart: (d) {
-              _lastLongPressX = d.localPosition.dx;
-              _beginScrub(d.localPosition.dx, trackWidth);
+            gestures: <Type, GestureRecognizerFactory>{
+              _TabBarScrubGestureRecognizer:
+                  GestureRecognizerFactoryWithHandlers<
+                    _TabBarScrubGestureRecognizer
+                  >(() => _TabBarScrubGestureRecognizer(debugOwner: this), (
+                    _TabBarScrubGestureRecognizer instance,
+                  ) {
+                    instance
+                      ..onDown = _handlePointerDown
+                      ..onMove = _handlePointerMove
+                      ..onUp = _handlePointerUp
+                      ..onCancel = _handlePointerCancel;
+                  }),
             },
-            onLongPressMoveUpdate: (d) {
-              final prev = _lastLongPressX ?? d.localPosition.dx;
-              final delta = d.localPosition.dx - prev;
-              _lastLongPressX = d.localPosition.dx;
-              _updateScrub(d.localPosition.dx, delta, trackWidth);
-            },
-            onLongPressEnd:
-                (d) => _endScrub(
-                  primaryVelocity: d.velocity.pixelsPerSecond.dx,
-                  trackWidth: trackWidth,
-                ),
-            onLongPressCancel: _cancelScrub,
-            child: Stack(
-              clipBehavior: Clip.none,
-              children: <Widget>[
-                // 1. Base floating pill glass capsule (zero corner jaggies).
-                Positioned.fill(
-                  child: DuskGlassSurface(
-                    tier: GlassTier.standard,
-                    quality: widget.quality,
-                    isPill: true,
-                    padding: const EdgeInsets.all(_kTrackInset),
-                    child: Stack(
-                      clipBehavior: Clip.none,
-                      children: <Widget>[
-                        // 2. Resting inset capsule (fades out as lens lifts).
-                        AnimatedBuilder(
-                          animation: Listenable.merge(<Listenable>[
-                            _posController,
-                            _liftController,
-                            _stretchController,
-                          ]),
-                          builder: (context, _) {
-                            final maxIdx = math.max(0, count - 1).toDouble();
-                            final clampedPos = _posController.value.clamp(
-                              0.0,
-                              maxIdx,
-                            );
-                            final lift = _liftController.value.clamp(0.0, 1.0);
-                            final restOpacity = (1.0 - lift * 1.4).clamp(
-                              0.0,
-                              1.0,
-                            );
-                            if (restOpacity <= 0.01) {
-                              return const SizedBox.shrink();
-                            }
-                            final stretch = _stretchController.value.clamp(
-                              -0.16,
-                              0.22,
-                            );
-                            final scaleX = (1.0 + stretch * 0.7).clamp(
-                              0.88,
-                              1.18,
-                            );
-                            final scaleY = (1.0 - stretch * 0.25).clamp(
-                              0.90,
-                              1.08,
-                            );
-                            return Positioned(
-                              left: clampedPos * slotWidth,
-                              top: 0,
-                              bottom: 0,
-                              width: slotWidth,
-                              child: IgnorePointer(
-                                child: Opacity(
-                                  opacity: restOpacity,
-                                  child: Transform.scale(
-                                    scaleX: scaleX,
-                                    scaleY: scaleY,
-                                    child: _RestingIndicatorPill(
-                                      fillColor: restPillFill,
-                                      borderColor:
-                                          widget.isLight
-                                              ? colors.borderSubtle
-                                              : Colors.white.withValues(
-                                                alpha: 0.12,
-                                              ),
-                                      isMochi: uiStyle.isMochi,
+            child: AnimatedBuilder(
+              animation: _engine,
+              builder: (context, _) {
+                final pos = _engine.value;
+                final maxIdx = math.max(0, count - 1).toDouble();
+                final clampedPos = pos.clamp(0.0, maxIdx);
+                final press = _engine.pressProgress.clamp(0.0, 1.0);
+                final growX = _engine.growX.clamp(0.0, 1.3);
+                final growY = _engine.growY.clamp(0.0, 1.3);
+                final stretch = _engine.stretch;
+                final lensActive = _engine.isLensActive;
+
+                final barShift = _engine.barShift;
+                final barScaleX = _engine.barScaleX;
+                final barScaleY = _engine.barScaleY;
+
+                final restOpacity = (1.0 - press * 1.15).clamp(0.0, 1.0);
+                final restScaleX = lensStretchScaleX(stretch * 0.72);
+                final restScaleY = lensStretchScaleY(stretch * 0.72);
+
+                final lensWidth = slotWidth + kLensGrowX * 2.0 * growX;
+                final lensHeight = innerHeight + kLensGrowY * 2.0 * growY;
+                final lensCenterX = kTabBarTrackInset + (pos + 0.5) * slotWidth;
+                final lensLeft = lensCenterX - lensWidth / 2.0;
+                final lensTop = (_kTabBarHeight - lensHeight) / 2.0;
+                final lensScaleX = lensStretchScaleX(stretch);
+                final lensScaleY = lensStretchScaleY(stretch);
+
+                final glowProgress = _engine.glowProgress.clamp(0.0, 1.0);
+
+                return Transform(
+                  alignment: Alignment.center,
+                  transform: Matrix4.translationValues(barShift, 0.0, 0.0)
+                    ..scaleByDouble(barScaleX, barScaleY, 1.0, 1.0),
+                  child: Stack(
+                    clipBehavior: Clip.none,
+                    children: <Widget>[
+                      // 1. Base floating pill glass capsule (zero corner jaggies).
+                      Positioned.fill(
+                        child: DuskGlassSurface(
+                          tier: GlassTier.standard,
+                          quality: widget.quality,
+                          isPill: true,
+                          padding: const EdgeInsets.all(kTabBarTrackInset),
+                          child: Stack(
+                            clipBehavior: Clip.none,
+                            children: <Widget>[
+                              // 1b. Finger-tracking internal radial glow.
+                              if (glowProgress > 0.005)
+                                Positioned.fill(
+                                  child: IgnorePointer(
+                                    child: _TabBarInteractiveGlow(
+                                      centerX:
+                                          _engine.glowX - kTabBarTrackInset,
+                                      progress: glowProgress,
+                                      scale: _engine.glowScale,
+                                      isLight: widget.isLight,
+                                      accentColor: colors.brandPrimary,
                                     ),
                                   ),
                                 ),
-                              ),
-                            );
-                          },
-                        ),
-                        // 3. Foreground tab items (refracted by the lens above).
-                        Row(
-                          children: <Widget>[
-                            for (var i = 0; i < count; i++)
-                              Expanded(
-                                child: _LiquidTabItem(
-                                  spec: widget.destinations[i],
-                                  selected:
-                                      _scrubbing
-                                          ? i == _hoverIndex
-                                          : i == widget.currentIndex,
-                                  activeForeground: activeForeground,
-                                  inactiveForeground: colors.textSecondary,
-                                  onTap: () => _handleTapItem(i),
+                              // 2. Resting inset capsule (cross-fades with lens).
+                              if (restOpacity > 0.01 && slotWidth > 0)
+                                Positioned(
+                                  left: clampedPos * slotWidth,
+                                  top: 0,
+                                  bottom: 0,
+                                  width: slotWidth,
+                                  child: IgnorePointer(
+                                    child: Opacity(
+                                      opacity: restOpacity,
+                                      child: Transform.scale(
+                                        scaleX: restScaleX,
+                                        scaleY: restScaleY,
+                                        child: _RestingIndicatorPill(
+                                          fillColor: restPillFill,
+                                          borderColor:
+                                              widget.isLight
+                                                  ? colors.borderSubtle
+                                                  : Colors.white.withValues(
+                                                    alpha: 0.12,
+                                                  ),
+                                          isMochi: uiStyle.isMochi,
+                                        ),
+                                      ),
+                                    ),
+                                  ),
                                 ),
+                              // 3. Foreground tab items with localized focus zoom.
+                              Row(
+                                children: <Widget>[
+                                  for (var i = 0; i < count; i++)
+                                    Expanded(
+                                      child: _LiquidTabItem(
+                                        spec: widget.destinations[i],
+                                        selected:
+                                            _engine.held
+                                                ? i == _hoverIndex
+                                                : i == widget.currentIndex,
+                                        focus: _engine.selectedness(i),
+                                        pressProgress: press,
+                                        activeForeground: activeForeground,
+                                        inactiveForeground:
+                                            colors.textSecondary,
+                                        onSemanticTap:
+                                            () => _handleSemanticTap(i),
+                                      ),
+                                    ),
+                                ],
                               ),
-                          ],
-                        ),
-                      ],
-                    ),
-                  ),
-                ),
-                // 4. Protruding SukiSU Nova-style liquid glass magnifier lens.
-                AnimatedBuilder(
-                  animation: Listenable.merge(<Listenable>[
-                    _posController,
-                    _liftController,
-                    _stretchController,
-                  ]),
-                  builder: (context, _) {
-                    final lift = _liftController.value.clamp(0.0, 1.25);
-                    if (lift <= 0.02 || slotWidth <= 0) {
-                      return const SizedBox.shrink();
-                    }
-                    final rawPos = _posController.value;
-                    final maxIdx = math.max(0, count - 1).toDouble();
-                    final clampedPos = rawPos.clamp(0.0, maxIdx);
-                    final overscroll = (rawPos - clampedPos).abs();
-                    final stretch = _stretchController.value.clamp(-0.18, 0.28);
-
-                    final lensWidth = slotWidth * (1.0 + 0.16 * lift);
-                    final lensHeight =
-                        (_kTabBarHeight - _kTrackInset * 2) + 14.0 * lift;
-                    final slotCenterX =
-                        _kTrackInset + (clampedPos + 0.5) * slotWidth;
-                    final left = slotCenterX - lensWidth / 2;
-                    final top = (_kTabBarHeight - lensHeight) / 2;
-
-                    final edgeSquish = (overscroll * 0.24).clamp(0.0, 0.14);
-                    final scaleX = (1.0 + stretch - edgeSquish).clamp(
-                      0.86,
-                      1.24,
-                    );
-                    final scaleY = (1.0 - stretch * 0.32 + edgeSquish * 0.30)
-                        .clamp(0.86, 1.14);
-
-                    return Positioned(
-                      left: left,
-                      top: top,
-                      width: lensWidth,
-                      height: lensHeight,
-                      child: IgnorePointer(
-                        child: Transform.scale(
-                          scaleX: scaleX,
-                          scaleY: scaleY,
-                          alignment:
-                              rawPos < 0
-                                  ? Alignment.centerLeft
-                                  : rawPos > maxIdx
-                                  ? Alignment.centerRight
-                                  : Alignment.center,
-                          child: _ProtrudingLiquidLens(
-                            key: const Key('tab_bar_liquid_lens'),
-                            useRealLiquidGlass: useRealLiquidLens,
-                            refraction: glassScope.refraction,
-                            visibility: lift.clamp(0.0, 1.0),
-                            isLight: widget.isLight,
-                            accentColor: colors.brandPrimary,
-                            shadowColor: colors.glassShadow,
+                            ],
                           ),
                         ),
                       ),
-                    );
-                  },
-                ),
-              ],
+                      // 4. Concentric protruding liquid-glass magnifier lens.
+                      if (lensActive && slotWidth > 0)
+                        Positioned(
+                          left: lensLeft,
+                          top: lensTop,
+                          width: lensWidth,
+                          height: lensHeight,
+                          child: IgnorePointer(
+                            child: Transform.scale(
+                              scaleX: lensScaleX,
+                              scaleY: lensScaleY,
+                              alignment: Alignment.center,
+                              child: _ProtrudingLiquidLens(
+                                key: const Key('tab_bar_liquid_lens'),
+                                useRealLiquidGlass: useRealLiquidLens,
+                                refraction: glassScope.refraction,
+                                visibility: press,
+                                isLight: widget.isLight,
+                                accentColor: colors.brandPrimary,
+                                shadowColor: colors.glassShadow,
+                              ),
+                            ),
+                          ),
+                        ),
+                    ],
+                  ),
+                );
+              },
             ),
           );
         },
       ),
     );
+  }
+}
+
+/// Immediate 0ms single-pointer recognizer for the floating tab bar.
+///
+/// Fires [onDown] on the first pointer-down frame (no 500ms long-press delay),
+/// claims the gesture arena as soon as horizontal motion exceeds [kTabDragSlop],
+/// yields cleanly to upward/downward vertical swipes (e.g. system gesture bar),
+/// and resolves taps immediately on pointer-up.
+class _TabBarScrubGestureRecognizer extends OneSequenceGestureRecognizer {
+  _TabBarScrubGestureRecognizer({super.debugOwner});
+
+  void Function(Offset globalPosition)? onDown;
+  void Function(Offset globalPosition)? onMove;
+  void Function(Offset globalPosition, double velocityPxPerSec)? onUp;
+  VoidCallback? onCancel;
+
+  int? _activePointer;
+  Offset _downGlobal = Offset.zero;
+  bool _accepted = false;
+  bool _dispatchedEnd = false;
+  VelocityTracker? _velocityTracker;
+
+  @override
+  String get debugDescription => 'dusk_tab_bar_scrub';
+
+  @override
+  void addAllowedPointer(PointerDownEvent event) {
+    if (_activePointer != null) {
+      return;
+    }
+    _activePointer = event.pointer;
+    _downGlobal = event.position;
+    _accepted = false;
+    _dispatchedEnd = false;
+    _velocityTracker = VelocityTracker.withKind(event.kind)
+      ..addPosition(event.timeStamp, event.position);
+    startTrackingPointer(event.pointer, event.transform);
+    onDown?.call(event.position);
+  }
+
+  @override
+  void handleEvent(PointerEvent event) {
+    if (event.pointer != _activePointer) return;
+
+    if (event is PointerMoveEvent) {
+      _velocityTracker?.addPosition(event.timeStamp, event.position);
+      final delta = event.position - _downGlobal;
+
+      if (!_accepted) {
+        if (delta.dy.abs() > 18.0 && delta.dy.abs() > delta.dx.abs() * 1.5) {
+          _abortAndReject(event.pointer);
+          return;
+        }
+        if (delta.dx.abs() > kTabDragSlop) {
+          _accepted = true;
+          resolve(GestureDisposition.accepted);
+        }
+      }
+
+      onMove?.call(event.position);
+    } else if (event is PointerUpEvent) {
+      final velocity =
+          _velocityTracker?.getVelocity().pixelsPerSecond.dx ?? 0.0;
+      final pointer = event.pointer;
+      if (!_accepted) {
+        _accepted = true;
+        resolve(GestureDisposition.accepted);
+      }
+      _finishTracking(pointer);
+      if (!_dispatchedEnd) {
+        _dispatchedEnd = true;
+        onUp?.call(event.position, velocity);
+      }
+    } else if (event is PointerCancelEvent) {
+      _abortAndReject(event.pointer);
+    }
+  }
+
+  void _abortAndReject(int pointer) {
+    resolve(GestureDisposition.rejected);
+    _finishTracking(pointer);
+    if (!_dispatchedEnd) {
+      _dispatchedEnd = true;
+      onCancel?.call();
+    }
+  }
+
+  void _finishTracking(int pointer) {
+    stopTrackingPointer(pointer);
+    _activePointer = null;
+    _velocityTracker = null;
+    _accepted = false;
+  }
+
+  @override
+  void acceptGesture(int pointer) {
+    if (pointer == _activePointer) {
+      _accepted = true;
+    }
+  }
+
+  @override
+  void rejectGesture(int pointer) {
+    if (pointer == _activePointer) {
+      _finishTracking(pointer);
+      if (!_dispatchedEnd) {
+        _dispatchedEnd = true;
+        onCancel?.call();
+      }
+    }
+  }
+
+  @override
+  void didStopTrackingLastPointer(int pointer) {
+    _activePointer = null;
+    _velocityTracker = null;
+    _accepted = false;
+  }
+}
+
+/// Soft finger-tracking radial glow painted inside the glass pill capsule
+/// (pure Canvas paint — zero extra `BackdropFilter` nodes).
+class _TabBarInteractiveGlow extends StatelessWidget {
+  const _TabBarInteractiveGlow({
+    required this.centerX,
+    required this.progress,
+    required this.scale,
+    required this.isLight,
+    required this.accentColor,
+  });
+
+  final double centerX;
+  final double progress;
+  final double scale;
+  final bool isLight;
+  final Color accentColor;
+
+  @override
+  Widget build(BuildContext context) {
+    return ClipRRect(
+      borderRadius: BorderRadius.circular(999),
+      child: CustomPaint(
+        painter: _InteractiveGlowPainter(
+          centerX: centerX,
+          progress: progress,
+          scale: scale,
+          isLight: isLight,
+          accentColor: accentColor,
+        ),
+      ),
+    );
+  }
+}
+
+class _InteractiveGlowPainter extends CustomPainter {
+  const _InteractiveGlowPainter({
+    required this.centerX,
+    required this.progress,
+    required this.scale,
+    required this.isLight,
+    required this.accentColor,
+  });
+
+  final double centerX;
+  final double progress;
+  final double scale;
+  final bool isLight;
+  final Color accentColor;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    if (size.isEmpty || progress <= 0.005) return;
+    final clampedX = centerX.clamp(0.0, size.width);
+    final center = Offset(clampedX, size.height * 0.5);
+    final radius = math.max(24.0, size.height * 0.92 * scale.clamp(0.8, 4.0));
+
+    final coreAlpha = (isLight ? 0.24 : 0.18) * progress;
+    final midAlpha = (isLight ? 0.08 : 0.09) * progress;
+    final shader = RadialGradient(
+      colors: <Color>[
+        Colors.white.withValues(alpha: coreAlpha),
+        accentColor.withValues(alpha: midAlpha),
+        Colors.transparent,
+      ],
+      stops: const <double>[0.0, 0.45, 1.0],
+    ).createShader(Rect.fromCircle(center: center, radius: radius));
+
+    canvas.drawRect(
+      Offset.zero & size,
+      Paint()
+        ..shader = shader
+        ..blendMode = BlendMode.plus,
+    );
+  }
+
+  @override
+  bool shouldRepaint(_InteractiveGlowPainter oldDelegate) {
+    return oldDelegate.centerX != centerX ||
+        oldDelegate.progress != progress ||
+        oldDelegate.scale != scale ||
+        oldDelegate.isLight != isLight ||
+        oldDelegate.accentColor != accentColor;
   }
 }
 
@@ -503,9 +727,9 @@ class _RestingIndicatorPill extends StatelessWidget {
   }
 }
 
-/// Protruding optical liquid-glass magnifier capsule shown while pressing or
-/// dragging across tabs. Renders above the tab icons/labels so Impeller
-/// refracts and disperses them live like SukiSU Nova / Apple iOS 26.
+/// Protruding optical liquid-glass magnifier capsule shown while pressing,
+/// scrubbing, or gliding across tabs. Renders above the tab icons/labels so
+/// Impeller refracts and disperses them live.
 class _ProtrudingLiquidLens extends StatelessWidget {
   const _ProtrudingLiquidLens({
     super.key,
@@ -532,9 +756,9 @@ class _ProtrudingLiquidLens extends StatelessWidget {
           side: BorderSide(
             color:
                 isLight
-                    ? Colors.white.withValues(alpha: 0.85 * visibility)
-                    : Colors.white.withValues(alpha: 0.55 * visibility),
-            width: 1.2,
+                    ? Colors.white.withValues(alpha: 0.88 * visibility)
+                    : Colors.white.withValues(alpha: 0.62 * visibility),
+            width: 1.25,
             strokeAlign: BorderSide.strokeAlignInside,
           ),
         ),
@@ -543,10 +767,10 @@ class _ProtrudingLiquidLens extends StatelessWidget {
           end: Alignment.bottomRight,
           colors: <Color>[
             Colors.white.withValues(
-              alpha: (isLight ? 0.34 : 0.22) * visibility,
+              alpha: (isLight ? 0.36 : 0.24) * visibility,
             ),
             Colors.transparent,
-            accentColor.withValues(alpha: (isLight ? 0.10 : 0.14) * visibility),
+            accentColor.withValues(alpha: (isLight ? 0.11 : 0.16) * visibility),
           ],
           stops: const <double>[0.0, 0.48, 1.0],
         ),
@@ -561,7 +785,7 @@ class _ProtrudingLiquidLens extends StatelessWidget {
           shadows: <BoxShadow>[
             BoxShadow(
               color: shadowColor.withValues(alpha: 0.45 * visibility),
-              blurRadius: 16,
+              blurRadius: 18,
               offset: const Offset(0, 6),
             ),
           ],
@@ -613,28 +837,39 @@ class _LiquidTabItem extends StatelessWidget {
   const _LiquidTabItem({
     required this.spec,
     required this.selected,
+    required this.focus,
+    required this.pressProgress,
     required this.activeForeground,
     required this.inactiveForeground,
-    required this.onTap,
+    required this.onSemanticTap,
   });
 
   final DuskTabDestination spec;
   final bool selected;
+  final double focus;
+  final double pressProgress;
   final Color activeForeground;
   final Color inactiveForeground;
-  final VoidCallback onTap;
+  final VoidCallback onSemanticTap;
 
   @override
   Widget build(BuildContext context) {
-    final fg = selected ? activeForeground : inactiveForeground;
+    final fg =
+        Color.lerp(
+          inactiveForeground,
+          activeForeground,
+          focus.clamp(0.0, 1.0),
+        ) ??
+        (selected ? activeForeground : inactiveForeground);
+    final zoomScale =
+        1.0 + kIconPressScale * pressProgress * focus.clamp(0.0, 1.0);
 
     return Semantics(
       button: true,
       selected: selected,
-      child: GestureDetector(
+      onTap: onSemanticTap,
+      child: KeyedSubtree(
         key: Key(spec.keyName),
-        behavior: HitTestBehavior.opaque,
-        onTap: onTap,
         child: ConstrainedBox(
           constraints: const BoxConstraints(
             minHeight: DuskSpacing.minTouchTarget,
@@ -645,24 +880,28 @@ class _LiquidTabItem extends StatelessWidget {
               horizontal: DuskSpacing.space1,
               vertical: DuskSpacing.space1,
             ),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              mainAxisAlignment: MainAxisAlignment.center,
-              children: <Widget>[
-                _LiquidTabIconWithBadge(
-                  icon: selected ? spec.selectedIcon : spec.icon,
-                  size: 20,
-                  color: fg,
-                  showBadge: spec.showBadge,
-                ),
-                const SizedBox(height: 2),
-                Text(
-                  spec.label,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: DuskTypography.caption(fg),
-                ),
-              ],
+            child: Transform.scale(
+              scale: zoomScale,
+              alignment: Alignment.center,
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: <Widget>[
+                  _LiquidTabIconWithBadge(
+                    icon: selected ? spec.selectedIcon : spec.icon,
+                    size: 20,
+                    color: fg,
+                    showBadge: spec.showBadge,
+                  ),
+                  const SizedBox(height: 2),
+                  Text(
+                    spec.label,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: DuskTypography.caption(fg),
+                  ),
+                ],
+              ),
             ),
           ),
         ),
