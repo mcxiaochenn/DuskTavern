@@ -8,6 +8,7 @@ import 'package:dusk_tavern/design_system/theme/dusk_palette.dart';
 import 'package:dusk_tavern/design_system/theme/dusk_theme.dart';
 import 'package:dusk_tavern/design_system/widgets/dusk_glass_surface.dart';
 import 'package:dusk_tavern/features/chat/widgets/message_bubble.dart';
+import 'package:dusk_tavern/features/settings/appearance/glass_settings_screen.dart';
 import 'package:dusk_tavern/features/settings/backup/backup_screen.dart';
 import 'package:dusk_tavern/features/settings/storage/storage_screen.dart';
 import 'package:dusk_tavern/features/settings/update/update_screen.dart';
@@ -488,5 +489,42 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.byKey(const Key('update_available_title')), findsOneWidget);
     expect(find.text('发现新版本 0.2.1+100'), findsOneWidget);
+  });
+
+  test('DuskGlassSurface.liquidFillAlphaFor stays clearer than frosted', () {
+    for (final q in <GlassQuality>[GlassQuality.full, GlassQuality.balanced]) {
+      final frostedMid = DuskGlassSurface.fillAlphaFor(0.5, q);
+      final liquidMid = DuskGlassSurface.liquidFillAlphaFor(0.5, q);
+      expect(liquidMid, lessThan(frostedMid));
+      expect(
+        DuskGlassSurface.liquidFillAlphaFor(1.0, q),
+        lessThan(DuskGlassSurface.liquidFillAlphaFor(0.0, q)),
+      );
+    }
+    expect(
+      DuskGlassSurface.liquidFillAlphaFor(0.5, GlassQuality.lowOverhead),
+      equals(DuskGlassSurface.fillAlphaFor(0.5, GlassQuality.lowOverhead)),
+    );
+  });
+
+  testWidgets('GlassSettingsScreen shows backend status and liquid preview', (
+    tester,
+  ) async {
+    await tester.pumpWidget(
+      ProviderScope(
+        child: MaterialApp(
+          theme: DuskTheme.dark(),
+          home: const GlassSettingsScreen(),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('glass_preview_surface')), findsOneWidget);
+    expect(find.byKey(const Key('glass_backend_status_label')), findsOneWidget);
+
+    await tester.tap(find.byKey(const Key('glass_style_liquid')));
+    await tester.pumpAndSettle();
+    expect(find.text('液态玻璃实时预览'), findsOneWidget);
+    expect(find.textContaining('当前渲染：'), findsOneWidget);
   });
 }

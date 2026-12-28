@@ -157,23 +157,59 @@ final glassSettingsProvider =
       GlassSettingsNotifier.new,
     );
 
-/// Asynchronously loads `shaders/dusk_liquid_glass.frag` on Impeller platforms.
-/// Gracefully resolves to `null` in unit tests or unsupported backends.
-class LiquidGlassProgramNotifier extends AsyncNotifier<FragmentProgram?> {
+/// Runtime status of the Impeller liquid glass shader backend.
+@immutable
+class LiquidGlassBackendState {
+  const LiquidGlassBackendState({
+    required this.shaderFilterSupported,
+    this.program,
+    this.loadError,
+  });
+
+  final bool shaderFilterSupported;
+  final FragmentProgram? program;
+  final String? loadError;
+
+  bool get shaderReady => shaderFilterSupported && program != null;
+}
+
+/// Asynchronously loads `shaders/dusk_liquid_glass.frag` on Impeller platforms
+/// and exposes diagnostic status for the Glass Settings & Glass Lab screens.
+class LiquidGlassBackendNotifier
+    extends AsyncNotifier<LiquidGlassBackendState> {
   @override
-  Future<FragmentProgram?> build() async {
-    if (!ImageFilter.isShaderFilterSupported) {
-      return null;
+  Future<LiquidGlassBackendState> build() async {
+    final supported = ImageFilter.isShaderFilterSupported;
+    if (!supported) {
+      return const LiquidGlassBackendState(shaderFilterSupported: false);
     }
     try {
-      return await FragmentProgram.fromAsset('shaders/dusk_liquid_glass.frag');
-    } catch (_) {
-      return null;
+      final program = await FragmentProgram.fromAsset(
+        'shaders/dusk_liquid_glass.frag',
+      );
+      return LiquidGlassBackendState(
+        shaderFilterSupported: true,
+        program: program,
+      );
+    } catch (error) {
+      return LiquidGlassBackendState(
+        shaderFilterSupported: true,
+        loadError: error.toString(),
+      );
     }
   }
 }
 
-final liquidGlassProgramProvider =
-    AsyncNotifierProvider<LiquidGlassProgramNotifier, FragmentProgram?>(
-      LiquidGlassProgramNotifier.new,
+final liquidGlassBackendProvider =
+    AsyncNotifierProvider<LiquidGlassBackendNotifier, LiquidGlassBackendState>(
+      LiquidGlassBackendNotifier.new,
     );
+
+/// Compatibility provider yielding the compiled [FragmentProgram], or `null`
+/// on non-Impeller backends and unit tests.
+final liquidGlassProgramProvider = Provider<AsyncValue<FragmentProgram?>>((
+  ref,
+) {
+  final backend = ref.watch(liquidGlassBackendProvider);
+  return backend.whenData((state) => state.program);
+});

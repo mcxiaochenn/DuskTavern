@@ -133,13 +133,23 @@ class DuskGlassSurface extends StatelessWidget {
     };
   }
 
-  /// Maps translucency slider (`0.0` opaque → `1.0` airy) to fill alpha.
+  /// Maps translucency slider (`0.0` opaque → `1.0` airy) to fill alpha for frosted glass.
   static double fillAlphaFor(double opacitySlider, GlassQuality quality) {
     final t = opacitySlider.clamp(0.0, 1.0);
     if (quality == GlassQuality.lowOverhead) {
       return lerpDouble(0.96, 0.90, t)!;
     }
     return lerpDouble(0.95, 0.35, t)!;
+  }
+
+  /// Maps translucency slider (`0.0` opaque → `1.0` airy) to fill alpha for FakeLiquid
+  /// fallback (Skia / balanced), staying significantly clearer than frosted glass.
+  static double liquidFillAlphaFor(double opacitySlider, GlassQuality quality) {
+    final t = opacitySlider.clamp(0.0, 1.0);
+    if (quality == GlassQuality.lowOverhead) {
+      return lerpDouble(0.96, 0.90, t)!;
+    }
+    return lerpDouble(0.52, 0.14, t)!;
   }
 
   /// Builds the [ImageFilter] for [tier] and [quality], or null when disabled.
@@ -149,10 +159,14 @@ class DuskGlassSurface extends StatelessWidget {
     GlassStyle style = GlassStyle.frosted,
     double? blurStrength,
   }) {
-    final sigma = blurSigmaFor(tier, quality, blurStrength: blurStrength);
-    if (sigma <= 0) {
+    final baseSigma = blurSigmaFor(tier, quality, blurStrength: blurStrength);
+    if (baseSigma <= 0) {
       return null;
     }
+    final sigma =
+        style == GlassStyle.liquid
+            ? (baseSigma * 0.55).clamp(4.0, baseSigma)
+            : baseSigma;
     final blur = ImageFilter.blur(sigmaX: sigma, sigmaY: sigma);
     if (quality == GlassQuality.full) {
       final matrix =
@@ -214,8 +228,35 @@ class DuskGlassSurface extends StatelessWidget {
     final OutlinedBorder clipShape =
         isPill ? DuskRadius.pillShape() : DuskRadius.squircle(effectiveRadius);
 
+    final resolvedBlurNorm =
+        effectiveBlurStrength ??
+        switch (tier) {
+          GlassTier.subtle => 0.25,
+          GlassTier.standard => 0.5,
+          GlassTier.heavy => 0.8,
+          GlassTier.none => 0.0,
+        };
+
+    final double resolvedAlpha =
+        isLiquid
+            ? liquidFillAlphaFor(effectiveOpacity, effectiveQuality)
+            : fillAlphaFor(effectiveOpacity, effectiveQuality);
+
+    final Color tintColor =
+        fillColor ??
+        (tier == GlassTier.none
+            ? colors.surfaceElevated1
+            : effectiveQuality == GlassQuality.lowOverhead
+            ? colors.glassFillLowOverhead
+            : tier == GlassTier.heavy
+            ? colors.glassFillHeavy
+            : colors.glassFill);
+
     Color resolvedFill;
-    if (fillColor != null) {
+    if (useShaderLiquid && fillColor == null) {
+      // Single-pass shader applies tint directly so we avoid double opaque coating.
+      resolvedFill = Colors.transparent;
+    } else if (fillColor != null) {
       resolvedFill = fillColor!;
     } else if (tier == GlassTier.none) {
       resolvedFill = colors.surfaceElevated1;
@@ -227,10 +268,10 @@ class DuskGlassSurface extends StatelessWidget {
       resolvedFill = colors.glassFill;
     }
 
-    if (tier != GlassTier.none && fillColor == null && scope != null) {
-      resolvedFill = resolvedFill.withValues(
-        alpha: fillAlphaFor(effectiveOpacity, effectiveQuality),
-      );
+    if (tier != GlassTier.none && fillColor == null && !useShaderLiquid) {
+      if (scope != null || isLiquid) {
+        resolvedFill = resolvedFill.withValues(alpha: resolvedAlpha);
+      }
     }
 
     final content =
@@ -246,8 +287,10 @@ class DuskGlassSurface extends StatelessWidget {
                         shape: clipShape,
                         highlightColor: colors.glassTopHighlight,
                         accentColor: colors.brandPrimary,
+                        secondaryAccent: colors.semanticInfo,
                         isLight: isLight,
                         refraction: effectiveRefraction,
+                        shaderActive: useShaderLiquid,
                       )
                       : _DuskGlassHighlightPainter(
                         shape: clipShape,
@@ -268,22 +311,30 @@ class DuskGlassSurface extends StatelessWidget {
     } else if (useShaderLiquid) {
       body = LayoutBuilder(
         builder: (context, constraints) {
-          final w =
-              constraints.hasBoundedWidth && constraints.maxWidth.isFinite
-                  ? constraints.maxWidth
-                  : 320.0;
-          final h =
-              constraints.hasBoundedHeight && constraints.maxHeight.isFinite
-                  ? constraints.maxHeight
-                  : 64.0;
+          final double radiusRatio;
+          if (isPill) {
+            radiusRatio = 0.5;
+          } else if (constraints.hasBoundedWidth &&
+              constraints.hasBoundedHeight &&
+              constraints.maxWidth.isFinite &&
+              constraints.maxHeight.isFinite) {
+            final minDim =
+                constraints.maxWidth < constraints.maxHeight
+                    ? constraints.maxWidth
+                    : constraints.maxHeight;
+            radiusRatio = (effectiveRadius / (minDim > 1.0 ? minDim : 1.0))
+                .clamp(0.02, 0.5);
+          } else {
+            radiusRatio = 0.28;
+          }
           final filter = _buildLiquidShaderFilter(
             program: effectiveProgram,
-            sigma: sigma,
-            width: w,
-            height: h,
-            radius: isPill ? h * 0.5 : effectiveRadius,
+            radiusRatio: radiusRatio,
             refraction: effectiveRefraction,
-            tint: resolvedFill,
+            blurNorm: resolvedBlurNorm,
+            opacity: effectiveOpacity,
+            isLight: isLight,
+            tint: tintColor,
           );
           return ClipPath(
             clipper: DuskRadius.clipper(clipShape),
@@ -329,32 +380,27 @@ class DuskGlassSurface extends StatelessWidget {
 
   static ImageFilter _buildLiquidShaderFilter({
     required FragmentProgram program,
-    required double sigma,
-    required double width,
-    required double height,
-    required double radius,
+    required double radiusRatio,
     required double refraction,
+    required double blurNorm,
+    required double opacity,
+    required bool isLight,
     required Color tint,
   }) {
     final shader = program.fragmentShader();
-    // uSize (0,1) is auto-populated by ImageFilter.shader; set remaining uniforms.
-    shader.setFloat(2, 0.0); // uOrigin.x
-    shader.setFloat(3, 0.0); // uOrigin.y
-    shader.setFloat(4, width.clamp(2.0, 4096.0)); // uRectSize.x
-    shader.setFloat(5, height.clamp(2.0, 4096.0)); // uRectSize.y
-    shader.setFloat(6, radius.clamp(1.0, 200.0)); // uRadius
-    shader.setFloat(7, refraction.clamp(0.0, 1.0)); // uRefraction
-    shader.setFloat(8, (height * 0.28).clamp(10.0, 28.0)); // uThickness
-    shader.setFloat(9, refraction * 0.65); // uChromatic
-    shader.setFloat(10, -0.6); // uLightDir.x
-    shader.setFloat(11, -0.8); // uLightDir.y
-    shader.setFloat(12, tint.r);
-    shader.setFloat(13, tint.g);
-    shader.setFloat(14, tint.b);
-    shader.setFloat(15, tint.a);
+    // uSize (indices 0, 1) is auto-populated by Impeller in physical pixels.
+    shader.setFloat(2, radiusRatio.clamp(0.02, 0.5)); // uRadiusRatio
+    shader.setFloat(3, refraction.clamp(0.0, 1.0)); // uRefraction
+    shader.setFloat(4, blurNorm.clamp(0.0, 1.0)); // uBlurNorm
+    shader.setFloat(5, opacity.clamp(0.0, 1.0)); // uOpacity
+    shader.setFloat(6, (refraction * 0.85).clamp(0.0, 1.0)); // uChromatic
+    shader.setFloat(7, isLight ? 1.0 : 0.0); // uIsLight
+    shader.setFloat(8, tint.r); // uTint.r
+    shader.setFloat(9, tint.g); // uTint.g
+    shader.setFloat(10, tint.b); // uTint.b
+    shader.setFloat(11, tint.a); // uTint.a
 
-    final blur = ImageFilter.blur(sigmaX: sigma, sigmaY: sigma);
-    return ImageFilter.compose(outer: ImageFilter.shader(shader), inner: blur);
+    return ImageFilter.shader(shader);
   }
 }
 
@@ -403,21 +449,26 @@ class _DuskGlassHighlightPainter extends CustomPainter {
   }
 }
 
-/// FakeLiquid specular rim & inner glow painter for Skia/balanced platforms.
+/// Specular rim & inner caustic painter for FakeLiquid fallback on Skia/balanced
+/// backends, and crisp thin edge overlay when the Impeller shader is active.
 class _LiquidRimPainter extends CustomPainter {
   const _LiquidRimPainter({
     required this.shape,
     required this.highlightColor,
     required this.accentColor,
+    required this.secondaryAccent,
     required this.isLight,
     required this.refraction,
+    required this.shaderActive,
   });
 
   final OutlinedBorder shape;
   final Color highlightColor;
   final Color accentColor;
+  final Color secondaryAccent;
   final bool isLight;
   final double refraction;
+  final bool shaderActive;
 
   @override
   void paint(Canvas canvas, Size size) {
@@ -426,41 +477,92 @@ class _LiquidRimPainter extends CustomPainter {
     }
     final rect = Offset.zero & size;
     final path = shape.getOuterPath(rect);
+    final strength = 0.35 + refraction.clamp(0.0, 1.0) * 0.65;
 
     canvas.save();
     canvas.clipPath(path);
 
-    // Subtle inner top-left sheen simulating curved liquid meniscus.
-    final innerGlow =
+    if (!shaderActive) {
+      // Meniscus sheen simulating curved glass depth on Skia / balanced backends.
+      final innerGlow =
+          Paint()
+            ..shader = LinearGradient(
+              begin: Alignment.topLeft,
+              end: Alignment.bottomRight,
+              colors: <Color>[
+                highlightColor.withValues(
+                  alpha: (isLight ? 0.56 : 0.28) * strength,
+                ),
+                Colors.transparent,
+                secondaryAccent.withValues(
+                  alpha: (isLight ? 0.10 : 0.14) * strength,
+                ),
+                accentColor.withValues(
+                  alpha: (isLight ? 0.12 : 0.18) * strength,
+                ),
+              ],
+              stops: const <double>[0.0, 0.40, 0.78, 1.0],
+            ).createShader(rect);
+      canvas.drawRect(rect, innerGlow);
+
+      // Soft top specular band.
+      final bandRect = Rect.fromLTWH(0, 0, size.width, size.height * 0.45);
+      final bandPaint =
+          Paint()
+            ..shader = LinearGradient(
+              begin: Alignment.topCenter,
+              end: Alignment.bottomCenter,
+              colors: <Color>[
+                highlightColor.withValues(
+                  alpha: (isLight ? 0.36 : 0.16) * strength,
+                ),
+                Colors.transparent,
+              ],
+            ).createShader(bandRect);
+      canvas.drawRect(bandRect, bandPaint);
+
+      // Subtle inner chromatic dispersion ring scaled by refraction slider.
+      final chromaPaint =
+          Paint()
+            ..style = PaintingStyle.stroke
+            ..strokeWidth = 2.6 * strength
+            ..shader = LinearGradient(
+              begin: Alignment.topLeft,
+              end: Alignment.bottomRight,
+              colors: <Color>[
+                secondaryAccent.withValues(alpha: 0.42 * strength),
+                Colors.transparent,
+                accentColor.withValues(alpha: 0.42 * strength),
+              ],
+              stops: const <double>[0.0, 0.5, 1.0],
+            ).createShader(rect);
+      canvas.drawPath(path, chromaPaint);
+    }
+
+    // Crisp outer specular rim (top-left bright + bottom-right bounce).
+    final rimPaint =
         Paint()
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = shaderActive ? 1.1 : 1.7
           ..shader = LinearGradient(
             begin: Alignment.topLeft,
             end: Alignment.bottomRight,
             colors: <Color>[
               highlightColor.withValues(
-                alpha: (isLight ? 0.42 : 0.20) * (0.5 + refraction * 0.5),
+                alpha:
+                    shaderActive
+                        ? (isLight ? 0.65 : 0.40)
+                        : (isLight ? 0.96 : 0.72),
               ),
-              Colors.transparent,
-              accentColor.withValues(alpha: isLight ? 0.05 : 0.08),
+              highlightColor.withValues(alpha: isLight ? 0.16 : 0.08),
+              highlightColor.withValues(
+                alpha:
+                    shaderActive
+                        ? (isLight ? 0.35 : 0.24)
+                        : (isLight ? 0.55 : 0.42) * strength,
+              ),
             ],
             stops: const <double>[0.0, 0.48, 1.0],
-          ).createShader(rect);
-    canvas.drawRect(rect, innerGlow);
-
-    // 1.5px diagonal specular rim stroke.
-    final rimPaint =
-        Paint()
-          ..style = PaintingStyle.stroke
-          ..strokeWidth = 1.5
-          ..shader = LinearGradient(
-            begin: Alignment.topLeft,
-            end: Alignment.bottomRight,
-            colors: <Color>[
-              highlightColor.withValues(alpha: isLight ? 0.92 : 0.52),
-              highlightColor.withValues(alpha: isLight ? 0.14 : 0.06),
-              accentColor.withValues(alpha: isLight ? 0.22 : 0.28),
-            ],
-            stops: const <double>[0.0, 0.5, 1.0],
           ).createShader(rect);
     canvas.drawPath(path, rimPaint);
 
@@ -472,7 +574,9 @@ class _LiquidRimPainter extends CustomPainter {
     return oldDelegate.shape != shape ||
         oldDelegate.highlightColor != highlightColor ||
         oldDelegate.accentColor != accentColor ||
+        oldDelegate.secondaryAccent != secondaryAccent ||
         oldDelegate.isLight != isLight ||
-        oldDelegate.refraction != refraction;
+        oldDelegate.refraction != refraction ||
+        oldDelegate.shaderActive != shaderActive;
   }
 }

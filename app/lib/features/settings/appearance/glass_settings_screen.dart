@@ -19,10 +19,20 @@ class GlassSettingsScreen extends ConsumerWidget {
     final colors = DuskThemeColors.of(context);
     final glass = ref.watch(glassSettingsProvider);
     final notifier = ref.read(glassSettingsProvider.notifier);
+    final backendAsync = ref.watch(liquidGlassBackendProvider);
+    final backend = switch (backendAsync) {
+      AsyncData(:final value) => value,
+      _ => null,
+    };
     final disableAnimations =
         MediaQuery.maybeOf(context)?.disableAnimations ?? false;
     final effectiveQuality =
         disableAnimations ? GlassQuality.lowOverhead : glass.quality;
+    final backendStatusLabel = _describeBackendStatus(
+      glass: glass,
+      effectiveQuality: effectiveQuality,
+      backend: backend,
+    );
     final bottomPadding =
         MediaQuery.paddingOf(context).bottom + DuskSpacing.space6;
 
@@ -71,39 +81,67 @@ class GlassSettingsScreen extends ConsumerWidget {
                         ),
                       ),
                       child: Stack(
+                        fit: StackFit.expand,
                         children: <Widget>[
+                          CustomPaint(
+                            painter: _PreviewGridPainter(
+                              lineColor: colors.textOnPrimary.withValues(
+                                alpha: 0.24,
+                              ),
+                            ),
+                          ),
                           Positioned(
-                            left: 24,
-                            top: 20,
+                            left: 20,
+                            top: 16,
                             child: Container(
-                              width: 72,
-                              height: 72,
+                              width: 78,
+                              height: 78,
                               decoration: BoxDecoration(
                                 color: colors.semanticWarning.withValues(
-                                  alpha: 0.72,
+                                  alpha: 0.85,
                                 ),
                                 shape: BoxShape.circle,
                               ),
                             ),
                           ),
                           Positioned(
-                            right: 30,
-                            bottom: 18,
+                            right: 26,
+                            bottom: 14,
                             child: Container(
-                              width: 84,
-                              height: 84,
+                              width: 88,
+                              height: 88,
                               decoration: BoxDecoration(
                                 color: colors.semanticDanger.withValues(
-                                  alpha: 0.65,
+                                  alpha: 0.80,
                                 ),
                                 shape: BoxShape.circle,
                               ),
                             ),
                           ),
                           Center(
+                            child: IgnorePointer(
+                              child: FittedBox(
+                                fit: BoxFit.scaleDown,
+                                child: Text(
+                                  'DUSK • LIQUID • GLASS',
+                                  maxLines: 1,
+                                  style: DuskTypography.display(
+                                    colors.textOnPrimary.withValues(
+                                      alpha: 0.72,
+                                    ),
+                                  ).copyWith(
+                                    fontSize: 28,
+                                    letterSpacing: 3.0,
+                                    fontWeight: FontWeight.w800,
+                                  ),
+                                ),
+                              ),
+                            ),
+                          ),
+                          Center(
                             child: SizedBox(
-                              width: 240,
-                              height: 64,
+                              width: 248,
+                              height: 68,
                               child: DuskGlassSurface(
                                 key: const Key('glass_preview_surface'),
                                 tier: GlassTier.standard,
@@ -163,6 +201,20 @@ class GlassSettingsScreen extends ConsumerWidget {
                         Text(
                           '液态玻璃在支持 Impeller 着色器的平台启用边缘折射与色散，其余平台自动降级为仿液态高光描边。',
                           style: DuskTypography.caption(colors.textSecondary),
+                        ),
+                        const SizedBox(height: DuskSpacing.space1),
+                        Text(
+                          backendStatusLabel,
+                          key: const Key('glass_backend_status_label'),
+                          style: DuskTypography.caption(
+                            backend?.loadError != null
+                                ? colors.semanticWarning
+                                : backend?.shaderReady == true &&
+                                    glass.style == GlassStyle.liquid &&
+                                    effectiveQuality == GlassQuality.full
+                                ? colors.brandPrimary
+                                : colors.textMuted,
+                          ),
                         ),
                         const SizedBox(height: DuskSpacing.space5),
                         Text(
@@ -251,6 +303,58 @@ class GlassSettingsScreen extends ConsumerWidget {
       ),
     );
   }
+}
+
+class _PreviewGridPainter extends CustomPainter {
+  const _PreviewGridPainter({required this.lineColor});
+
+  final Color lineColor;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final paint =
+        Paint()
+          ..color = lineColor
+          ..strokeWidth = 1.4;
+    for (double x = 0; x < size.width; x += 22) {
+      canvas.drawLine(Offset(x, 0), Offset(x, size.height), paint);
+    }
+    for (double y = 0; y < size.height; y += 22) {
+      canvas.drawLine(Offset(0, y), Offset(size.width, y), paint);
+    }
+  }
+
+  @override
+  bool shouldRepaint(_PreviewGridPainter oldDelegate) =>
+      oldDelegate.lineColor != lineColor;
+}
+
+String _describeBackendStatus({
+  required GlassSettings glass,
+  required GlassQuality effectiveQuality,
+  required LiquidGlassBackendState? backend,
+}) {
+  if (effectiveQuality == GlassQuality.lowOverhead) {
+    return '当前渲染：低开销模式（已跳过 BackdropFilter 动态模糊）';
+  }
+  if (glass.style != GlassStyle.liquid) {
+    return '当前渲染：标准毛玻璃（BackdropFilter 高斯模糊）';
+  }
+  if (backend == null) {
+    return '当前渲染：正在检测液态玻璃着色器后端…';
+  }
+  if (backend.loadError != null) {
+    return '当前渲染：仿液态高光降级（着色器加载失败：${backend.loadError}）';
+  }
+  if (!backend.shaderFilterSupported) {
+    return '当前渲染：仿液态高光降级（当前后端不支持 ImageFilter.shader）';
+  }
+  if (effectiveQuality != GlassQuality.full) {
+    return '当前渲染：仿液态高光降级（均衡档位，切至「完整玻璃」启用真折射）';
+  }
+  return backend.shaderReady
+      ? '当前渲染：Impeller 实时折射着色器已激活'
+      : '当前渲染：仿液态高光降级（着色器未就绪）';
 }
 
 class _SliderRow extends StatelessWidget {

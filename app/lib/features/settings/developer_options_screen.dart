@@ -10,6 +10,7 @@ import 'package:dusk_tavern/design_system/tokens/dusk_spacing.dart';
 import 'package:dusk_tavern/design_system/tokens/dusk_typography.dart';
 import 'package:dusk_tavern/core/providers/appearance/glass_settings_provider.dart';
 import 'package:dusk_tavern/design_system/widgets/dusk_glass_surface.dart';
+import 'package:dusk_tavern/design_system/widgets/dusk_option_pill.dart';
 import 'package:dusk_tavern/design_system/widgets/dusk_pill_button.dart';
 import 'package:dusk_tavern/design_system/widgets/squircle_card.dart';
 import 'package:dusk_tavern/src/rust/api/lifecycle.dart';
@@ -534,21 +535,38 @@ class _DeveloperOptionsScreenState
   }
 }
 
-class _GlassLabCard extends StatefulWidget {
+class _GlassLabCard extends ConsumerStatefulWidget {
   const _GlassLabCard();
 
   @override
-  State<_GlassLabCard> createState() => _GlassLabCardState();
+  ConsumerState<_GlassLabCard> createState() => _GlassLabCardState();
 }
 
-class _GlassLabCardState extends State<_GlassLabCard> {
-  double _refraction = 0.6;
-  double _blurStrength = 0.6;
-  double _opacity = 0.6;
+class _GlassLabCardState extends ConsumerState<_GlassLabCard> {
+  GlassStyle _style = GlassStyle.liquid;
+  double _refraction = 0.75;
+  double _blurStrength = 0.35;
+  double _opacity = 0.65;
 
   @override
   Widget build(BuildContext context) {
     final colors = DuskThemeColors.of(context);
+    final backendAsync = ref.watch(liquidGlassBackendProvider);
+    final backend = switch (backendAsync) {
+      AsyncData(:final value) => value,
+      _ => null,
+    };
+    final shaderStatus =
+        backend == null
+            ? '检测中…'
+            : backend.loadError != null
+            ? '加载失败: ${backend.loadError}'
+            : backend.shaderReady
+            ? 'Impeller 着色器已就绪'
+            : backend.shaderFilterSupported
+            ? '支持 shader 但未加载'
+            : '非 Impeller（FakeLiquid）';
+
     return SquircleCard(
       borderRadius: DuskRadius.lg,
       padding: const EdgeInsets.all(DuskSpacing.space5),
@@ -558,14 +576,35 @@ class _GlassLabCardState extends State<_GlassLabCard> {
           Text('玻璃实验室（调试）', style: DuskTypography.title(colors.textPrimary)),
           const SizedBox(height: DuskSpacing.space2),
           Text(
-            '在高对比网格上实时预览液态玻璃折射、模糊与通透度。',
+            '在高对比网格与文字上强制以「完整玻璃」预览实时折射、模糊与通透度。',
             style: DuskTypography.bodyCompact(colors.textSecondary),
+          ),
+          const SizedBox(height: DuskSpacing.space2),
+          Text(
+            '后端状态：$shaderStatus',
+            style: DuskTypography.mono(colors.brandPrimary),
+          ),
+          const SizedBox(height: DuskSpacing.space3),
+          Wrap(
+            spacing: DuskSpacing.space2,
+            children: <Widget>[
+              DuskOptionPill(
+                label: '液态玻璃',
+                selected: _style == GlassStyle.liquid,
+                onTap: () => setState(() => _style = GlassStyle.liquid),
+              ),
+              DuskOptionPill(
+                label: '毛玻璃',
+                selected: _style == GlassStyle.frosted,
+                onTap: () => setState(() => _style = GlassStyle.frosted),
+              ),
+            ],
           ),
           const SizedBox(height: DuskSpacing.space3),
           ClipRRect(
             borderRadius: BorderRadius.circular(DuskRadius.md),
             child: SizedBox(
-              height: 120,
+              height: 132,
               child: Stack(
                 fit: StackFit.expand,
                 children: <Widget>[
@@ -577,19 +616,32 @@ class _GlassLabCardState extends State<_GlassLabCard> {
                     ),
                   ),
                   Center(
+                    child: IgnorePointer(
+                      child: Text(
+                        'REFRACTION • 120Hz',
+                        style: DuskTypography.title(
+                          colors.textPrimary.withValues(alpha: 0.72),
+                        ).copyWith(letterSpacing: 2.0),
+                      ),
+                    ),
+                  ),
+                  Center(
                     child: SizedBox(
-                      width: 220,
-                      height: 68,
+                      width: 236,
+                      height: 70,
                       child: DuskGlassSurface(
                         tier: GlassTier.heavy,
-                        styleOverride: GlassStyle.liquid,
+                        quality: GlassQuality.full,
+                        styleOverride: _style,
                         refractionOverride: _refraction,
                         blurStrengthOverride: _blurStrength,
                         opacityOverride: _opacity,
-                        borderRadius: DuskRadius.lg,
+                        isPill: true,
                         child: Center(
                           child: Text(
-                            'Liquid Glass',
+                            _style == GlassStyle.liquid
+                                ? 'Liquid Glass'
+                                : 'Frosted Glass',
                             style: DuskTypography.subtitle(colors.textPrimary),
                           ),
                         ),
