@@ -424,6 +424,10 @@ mod tests {
         let mut overrides = UserCatalogOverrides::default();
         set_builtin_rule_enabled(&mut overrides, "deepseek-flash", false);
         let merged = merged_model_catalog(&overrides);
+        let matched = match_model_profile(&merged, "deepseek-flash", "https://api.deepseek.com");
+        assert_ne!(matched.map(|m| m.id.as_str()), Some("deepseek-flash"));
+        set_builtin_rule_enabled(&mut overrides, "siliconflow-deepseek", false);
+        let merged = merged_model_catalog(&overrides);
         assert!(
             match_model_profile(&merged, "deepseek-flash", "https://api.deepseek.com").is_none()
         );
