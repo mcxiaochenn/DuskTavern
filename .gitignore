@@ -53,6 +53,8 @@ GoogleService-Info.plist
 # --- Local Runtime Data & Test Vaults ---
 /local_vault/
 /test_vault/
+/dist/
+/release-assets/
 *.sqlite
 *.sqlite3
 *.db

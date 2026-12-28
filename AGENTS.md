@@ -86,7 +86,11 @@
 
 ## 6. 构建、提交与工程纪律
 
-1. **CI 优先策略**：构建与发布流程必须面向 **GitHub Actions** 可复现执行（Android arm64 + Windows + Linux），不得引入仅在特定开发者本机可用的路径、私有脚本或未锁版本的构建步骤。
+1. **纯云端 CI 构建铁律（禁止本地构建）**：
+   - **一律使用 GitHub Actions CI / Release workflow 完成构建**：本项目所有平台（Android arm64 APK、Windows x64 ZIP、Linux x64 tar.gz）的安装包与原生产物构建**必须且仅允许**通过 `.github/workflows/ci.yml` 或 `.github/workflows/release.yml` 在云端执行，完成后通过 `gh run download` / `gh release download` 拉取到本地目录（如已忽略的 `dist/`）用于真机验证或交付。
+   - **禁止本地构建产物**：不得在开发者本机执行 `flutter build ...`、`cargo ndk ...`、`cargo build --release` 等打包构建命令，以避免本机 Flutter / NDK / JDK 版本漂移导致 `pubspec.lock`、Gradle 配置污染或产出与官方环境不一致的安装包。
+   - **可复现前提**：构建与发布流程必须面向 **GitHub Actions** 完全可复现执行，不得引入仅在特定开发者本机可用的路径、私有脚本或未锁版本的构建步骤。
+   - **本地仅限轻量校验**：本机仅用于代码编写、格式化（`cargo fmt` / `dart format`）、静态检查（`cargo clippy` / `flutter analyze`）、单元测试（`cargo test` / `flutter test`）与 FRB 绑定生成，且完成后必须确保未产生锁文件或编译产物残留。
 2. **提交规范（Conventional Commits）**：
    - 格式：`<type>(<scope>): <concise summary>`
    - 常用 `type`：`feat`、`fix`、`docs`、`refactor`、`perf`、`test`、`ci`、`chore`。
