@@ -3,12 +3,17 @@
 
 // ignore_for_file: unused_import, unused_element, unnecessary_import, duplicate_ignore, invalid_use_of_internal_member, annotate_overrides, non_constant_identifier_names, curly_braces_in_flow_control_structures, prefer_const_literals_to_create_immutables, unused_field
 
+import 'api/backup.dart';
 import 'api/chat.dart';
 import 'api/entities.dart';
+import 'api/fonts.dart';
 import 'api/lifecycle.dart';
 import 'api/logs.dart';
 import 'api/providers.dart';
+import 'api/storage.dart';
 import 'api/types.dart';
+import 'api/update.dart';
+import 'api/usage.dart';
 import 'dart:async';
 import 'dart:convert';
 import 'dart:ffi' as ffi;
@@ -28,6 +33,10 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   AnyhowException dco_decode_AnyhowException(dynamic raw);
 
   @protected
+  RustStreamSink<BackupProgressDto>
+  dco_decode_StreamSink_backup_progress_dto_Sse(dynamic raw);
+
+  @protected
   RustStreamSink<ChatStreamEventDto>
   dco_decode_StreamSink_chat_stream_event_dto_Sse(dynamic raw);
 
@@ -35,6 +44,10 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   RustStreamSink<CoreHeartbeat> dco_decode_StreamSink_core_heartbeat_Sse(
     dynamic raw,
   );
+
+  @protected
+  RustStreamSink<UpdateDownloadProgressDto>
+  dco_decode_StreamSink_update_download_progress_dto_Sse(dynamic raw);
 
   @protected
   String dco_decode_String(dynamic raw);
@@ -55,6 +68,27 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   AuthorNoteDto dco_decode_author_note_dto(dynamic raw);
 
   @protected
+  AutoBackupPolicyDto dco_decode_auto_backup_policy_dto(dynamic raw);
+
+  @protected
+  BackupCountsDto dco_decode_backup_counts_dto(dynamic raw);
+
+  @protected
+  BackupCreateResultDto dco_decode_backup_create_result_dto(dynamic raw);
+
+  @protected
+  BackupManifestDto dco_decode_backup_manifest_dto(dynamic raw);
+
+  @protected
+  BackupOptionsDto dco_decode_backup_options_dto(dynamic raw);
+
+  @protected
+  BackupProgressDto dco_decode_backup_progress_dto(dynamic raw);
+
+  @protected
+  BackupScopeDto dco_decode_backup_scope_dto(dynamic raw);
+
+  @protected
   bool dco_decode_bool(dynamic raw);
 
   @protected
@@ -64,12 +98,28 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   AuthorNoteDto dco_decode_box_autoadd_author_note_dto(dynamic raw);
 
   @protected
+  AutoBackupPolicyDto dco_decode_box_autoadd_auto_backup_policy_dto(
+    dynamic raw,
+  );
+
+  @protected
+  BackupCreateResultDto dco_decode_box_autoadd_backup_create_result_dto(
+    dynamic raw,
+  );
+
+  @protected
+  BackupOptionsDto dco_decode_box_autoadd_backup_options_dto(dynamic raw);
+
+  @protected
   CharacterDetailDto dco_decode_box_autoadd_character_detail_dto(dynamic raw);
 
   @protected
   ClientAuditLogInputDto dco_decode_box_autoadd_client_audit_log_input_dto(
     dynamic raw,
   );
+
+  @protected
+  ContextParamsDto dco_decode_box_autoadd_context_params_dto(dynamic raw);
 
   @protected
   CoreInitConfig dco_decode_box_autoadd_core_init_config(dynamic raw);
@@ -87,6 +137,16 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   MessageRoleDto dco_decode_box_autoadd_message_role_dto(dynamic raw);
 
   @protected
+  ModelCatalogEntryDto dco_decode_box_autoadd_model_catalog_entry_dto(
+    dynamic raw,
+  );
+
+  @protected
+  ModelPricingSpecDto dco_decode_box_autoadd_model_pricing_spec_dto(
+    dynamic raw,
+  );
+
+  @protected
   PersonaDto dco_decode_box_autoadd_persona_dto(dynamic raw);
 
   @protected
@@ -96,6 +156,20 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   ProviderProbeRequestDto dco_decode_box_autoadd_provider_probe_request_dto(
     dynamic raw,
   );
+
+  @protected
+  ReasoningEffortDto dco_decode_box_autoadd_reasoning_effort_dto(dynamic raw);
+
+  @protected
+  ReasoningModeDto dco_decode_box_autoadd_reasoning_mode_dto(dynamic raw);
+
+  @protected
+  ReasoningOverrideDto dco_decode_box_autoadd_reasoning_override_dto(
+    dynamic raw,
+  );
+
+  @protected
+  ReasoningParamsDto dco_decode_box_autoadd_reasoning_params_dto(dynamic raw);
 
   @protected
   RegenerateRequestDto dco_decode_box_autoadd_regenerate_request_dto(
@@ -111,7 +185,26 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   int dco_decode_box_autoadd_u_32(dynamic raw);
 
   @protected
+  UpdateAssetDto dco_decode_box_autoadd_update_asset_dto(dynamic raw);
+
+  @protected
+  UpdateCheckRequestDto dco_decode_box_autoadd_update_check_request_dto(
+    dynamic raw,
+  );
+
+  @protected
+  UpdateManifestDto dco_decode_box_autoadd_update_manifest_dto(dynamic raw);
+
+  @protected
+  UsageBudgetConfigDto dco_decode_box_autoadd_usage_budget_config_dto(
+    dynamic raw,
+  );
+
+  @protected
   WorldInfoDto dco_decode_box_autoadd_world_info_dto(dynamic raw);
+
+  @protected
+  CacheKindDto dco_decode_cache_kind_dto(dynamic raw);
 
   @protected
   CharacterAssetDto dco_decode_character_asset_dto(dynamic raw);
@@ -121,6 +214,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   CharacterSummaryDto dco_decode_character_summary_dto(dynamic raw);
+
+  @protected
+  ChatExportFormatDto dco_decode_chat_export_format_dto(dynamic raw);
 
   @protected
   ChatMessageDto dco_decode_chat_message_dto(dynamic raw);
@@ -141,7 +237,13 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   ChatTreeDto dco_decode_chat_tree_dto(dynamic raw);
 
   @protected
+  ChatUsageReportDto dco_decode_chat_usage_report_dto(dynamic raw);
+
+  @protected
   ClientAuditLogInputDto dco_decode_client_audit_log_input_dto(dynamic raw);
+
+  @protected
+  ContextParamsDto dco_decode_context_params_dto(dynamic raw);
 
   @protected
   CoreHeartbeat dco_decode_core_heartbeat(dynamic raw);
@@ -151,6 +253,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   CoreStatus dco_decode_core_status(dynamic raw);
+
+  @protected
+  CurrencyCostDto dco_decode_currency_cost_dto(dynamic raw);
 
   @protected
   DuskError dco_decode_dusk_error(dynamic raw);
@@ -165,6 +270,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   double dco_decode_f_64(dynamic raw);
 
   @protected
+  FontFaceDto dco_decode_font_face_dto(dynamic raw);
+
+  @protected
+  GcReportDto dco_decode_gc_report_dto(dynamic raw);
+
+  @protected
   HitokotoQuoteDto dco_decode_hitokoto_quote_dto(dynamic raw);
 
   @protected
@@ -175,6 +286,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   ImportCharacterResultDto dco_decode_import_character_result_dto(dynamic raw);
+
+  @protected
+  LargestChatItemDto dco_decode_largest_chat_item_dto(dynamic raw);
 
   @protected
   List<String> dco_decode_list_String(dynamic raw);
@@ -195,7 +309,24 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<ChatSummaryDto> dco_decode_list_chat_summary_dto(dynamic raw);
 
   @protected
+  List<CurrencyCostDto> dco_decode_list_currency_cost_dto(dynamic raw);
+
+  @protected
+  List<FontFaceDto> dco_decode_list_font_face_dto(dynamic raw);
+
+  @protected
+  List<LargestChatItemDto> dco_decode_list_largest_chat_item_dto(dynamic raw);
+
+  @protected
+  List<LocalBackupItemDto> dco_decode_list_local_backup_item_dto(dynamic raw);
+
+  @protected
   List<MessageSwipeDto> dco_decode_list_message_swipe_dto(dynamic raw);
+
+  @protected
+  List<ModelCatalogEntryDto> dco_decode_list_model_catalog_entry_dto(
+    dynamic raw,
+  );
 
   @protected
   ListModelsResultDto dco_decode_list_models_result_dto(dynamic raw);
@@ -219,6 +350,20 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<ProviderModelDto> dco_decode_list_provider_model_dto(dynamic raw);
 
   @protected
+  List<StorageCategoryItemDto> dco_decode_list_storage_category_item_dto(
+    dynamic raw,
+  );
+
+  @protected
+  List<UpdateAssetDto> dco_decode_list_update_asset_dto(dynamic raw);
+
+  @protected
+  List<UsageBucketDto> dco_decode_list_usage_bucket_dto(dynamic raw);
+
+  @protected
+  List<UsageEntryDto> dco_decode_list_usage_entry_dto(dynamic raw);
+
+  @protected
   List<WorldInfoEntryDto> dco_decode_list_world_info_entry_dto(dynamic raw);
 
   @protected
@@ -228,13 +373,33 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   LlmProviderKindDto dco_decode_llm_provider_kind_dto(dynamic raw);
 
   @protected
+  LocalBackupItemDto dco_decode_local_backup_item_dto(dynamic raw);
+
+  @protected
   MessageRoleDto dco_decode_message_role_dto(dynamic raw);
 
   @protected
   MessageSwipeDto dco_decode_message_swipe_dto(dynamic raw);
 
   @protected
+  ModelCatalogEntryDto dco_decode_model_catalog_entry_dto(dynamic raw);
+
+  @protected
+  ModelPricingSpecDto dco_decode_model_pricing_spec_dto(dynamic raw);
+
+  @protected
+  ModelReasoningSpecDto dco_decode_model_reasoning_spec_dto(dynamic raw);
+
+  @protected
   String? dco_decode_opt_String(dynamic raw);
+
+  @protected
+  BackupCreateResultDto? dco_decode_opt_box_autoadd_backup_create_result_dto(
+    dynamic raw,
+  );
+
+  @protected
+  ContextParamsDto? dco_decode_opt_box_autoadd_context_params_dto(dynamic raw);
 
   @protected
   DuskError? dco_decode_opt_box_autoadd_dusk_error(dynamic raw);
@@ -249,7 +414,46 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   MessageRoleDto? dco_decode_opt_box_autoadd_message_role_dto(dynamic raw);
 
   @protected
+  ModelCatalogEntryDto? dco_decode_opt_box_autoadd_model_catalog_entry_dto(
+    dynamic raw,
+  );
+
+  @protected
+  ModelPricingSpecDto? dco_decode_opt_box_autoadd_model_pricing_spec_dto(
+    dynamic raw,
+  );
+
+  @protected
+  ReasoningEffortDto? dco_decode_opt_box_autoadd_reasoning_effort_dto(
+    dynamic raw,
+  );
+
+  @protected
+  ReasoningModeDto? dco_decode_opt_box_autoadd_reasoning_mode_dto(dynamic raw);
+
+  @protected
+  ReasoningOverrideDto? dco_decode_opt_box_autoadd_reasoning_override_dto(
+    dynamic raw,
+  );
+
+  @protected
+  ReasoningParamsDto? dco_decode_opt_box_autoadd_reasoning_params_dto(
+    dynamic raw,
+  );
+
+  @protected
   int? dco_decode_opt_box_autoadd_u_32(dynamic raw);
+
+  @protected
+  UpdateAssetDto? dco_decode_opt_box_autoadd_update_asset_dto(dynamic raw);
+
+  @protected
+  UpdateManifestDto? dco_decode_opt_box_autoadd_update_manifest_dto(
+    dynamic raw,
+  );
+
+  @protected
+  List<String>? dco_decode_opt_list_String(dynamic raw);
 
   @protected
   PersonaDto dco_decode_persona_dto(dynamic raw);
@@ -281,10 +485,31 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   ProviderVerifyResultDto dco_decode_provider_verify_result_dto(dynamic raw);
 
   @protected
+  ReasoningDialectDto dco_decode_reasoning_dialect_dto(dynamic raw);
+
+  @protected
+  ReasoningEffortDto dco_decode_reasoning_effort_dto(dynamic raw);
+
+  @protected
+  ReasoningModeDto dco_decode_reasoning_mode_dto(dynamic raw);
+
+  @protected
+  ReasoningOverrideDto dco_decode_reasoning_override_dto(dynamic raw);
+
+  @protected
+  ReasoningParamsDto dco_decode_reasoning_params_dto(dynamic raw);
+
+  @protected
   RebuildStatsDto dco_decode_rebuild_stats_dto(dynamic raw);
 
   @protected
   RegenerateRequestDto dco_decode_regenerate_request_dto(dynamic raw);
+
+  @protected
+  RestoreModeDto dco_decode_restore_mode_dto(dynamic raw);
+
+  @protected
+  RestoreReportDto dco_decode_restore_report_dto(dynamic raw);
 
   @protected
   SamplingParamsDto dco_decode_sampling_params_dto(dynamic raw);
@@ -294,6 +519,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   SendMessageRequestDto dco_decode_send_message_request_dto(dynamic raw);
+
+  @protected
+  StorageCategoryItemDto dco_decode_storage_category_item_dto(dynamic raw);
+
+  @protected
+  StorageReportDto dco_decode_storage_report_dto(dynamic raw);
 
   @protected
   int dco_decode_u_32(dynamic raw);
@@ -306,6 +537,47 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void dco_decode_unit(dynamic raw);
+
+  @protected
+  UpdateAssetDto dco_decode_update_asset_dto(dynamic raw);
+
+  @protected
+  UpdateChannelDto dco_decode_update_channel_dto(dynamic raw);
+
+  @protected
+  UpdateCheckRequestDto dco_decode_update_check_request_dto(dynamic raw);
+
+  @protected
+  UpdateCheckResultDto dco_decode_update_check_result_dto(dynamic raw);
+
+  @protected
+  UpdateDownloadProgressDto dco_decode_update_download_progress_dto(
+    dynamic raw,
+  );
+
+  @protected
+  UpdateManifestDto dco_decode_update_manifest_dto(dynamic raw);
+
+  @protected
+  UsageBucketDto dco_decode_usage_bucket_dto(dynamic raw);
+
+  @protected
+  UsageBudgetConfigDto dco_decode_usage_budget_config_dto(dynamic raw);
+
+  @protected
+  UsageBudgetStatusDto dco_decode_usage_budget_status_dto(dynamic raw);
+
+  @protected
+  UsageEntryDto dco_decode_usage_entry_dto(dynamic raw);
+
+  @protected
+  UsageGroupByDto dco_decode_usage_group_by_dto(dynamic raw);
+
+  @protected
+  UsageSummaryReportDto dco_decode_usage_summary_report_dto(dynamic raw);
+
+  @protected
+  UsageTotalsDto dco_decode_usage_totals_dto(dynamic raw);
 
   @protected
   WorldInfoDto dco_decode_world_info_dto(dynamic raw);
@@ -323,11 +595,21 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   AnyhowException sse_decode_AnyhowException(SseDeserializer deserializer);
 
   @protected
+  RustStreamSink<BackupProgressDto>
+  sse_decode_StreamSink_backup_progress_dto_Sse(SseDeserializer deserializer);
+
+  @protected
   RustStreamSink<ChatStreamEventDto>
   sse_decode_StreamSink_chat_stream_event_dto_Sse(SseDeserializer deserializer);
 
   @protected
   RustStreamSink<CoreHeartbeat> sse_decode_StreamSink_core_heartbeat_Sse(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  RustStreamSink<UpdateDownloadProgressDto>
+  sse_decode_StreamSink_update_download_progress_dto_Sse(
     SseDeserializer deserializer,
   );
 
@@ -354,6 +636,35 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   AuthorNoteDto sse_decode_author_note_dto(SseDeserializer deserializer);
 
   @protected
+  AutoBackupPolicyDto sse_decode_auto_backup_policy_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  BackupCountsDto sse_decode_backup_counts_dto(SseDeserializer deserializer);
+
+  @protected
+  BackupCreateResultDto sse_decode_backup_create_result_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  BackupManifestDto sse_decode_backup_manifest_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  BackupOptionsDto sse_decode_backup_options_dto(SseDeserializer deserializer);
+
+  @protected
+  BackupProgressDto sse_decode_backup_progress_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  BackupScopeDto sse_decode_backup_scope_dto(SseDeserializer deserializer);
+
+  @protected
   bool sse_decode_bool(SseDeserializer deserializer);
 
   @protected
@@ -367,12 +678,32 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  AutoBackupPolicyDto sse_decode_box_autoadd_auto_backup_policy_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  BackupCreateResultDto sse_decode_box_autoadd_backup_create_result_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  BackupOptionsDto sse_decode_box_autoadd_backup_options_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   CharacterDetailDto sse_decode_box_autoadd_character_detail_dto(
     SseDeserializer deserializer,
   );
 
   @protected
   ClientAuditLogInputDto sse_decode_box_autoadd_client_audit_log_input_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  ContextParamsDto sse_decode_box_autoadd_context_params_dto(
     SseDeserializer deserializer,
   );
 
@@ -396,6 +727,16 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  ModelCatalogEntryDto sse_decode_box_autoadd_model_catalog_entry_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  ModelPricingSpecDto sse_decode_box_autoadd_model_pricing_spec_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   PersonaDto sse_decode_box_autoadd_persona_dto(SseDeserializer deserializer);
 
   @protected
@@ -403,6 +744,26 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   ProviderProbeRequestDto sse_decode_box_autoadd_provider_probe_request_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  ReasoningEffortDto sse_decode_box_autoadd_reasoning_effort_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  ReasoningModeDto sse_decode_box_autoadd_reasoning_mode_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  ReasoningOverrideDto sse_decode_box_autoadd_reasoning_override_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  ReasoningParamsDto sse_decode_box_autoadd_reasoning_params_dto(
     SseDeserializer deserializer,
   );
 
@@ -420,9 +781,32 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   int sse_decode_box_autoadd_u_32(SseDeserializer deserializer);
 
   @protected
+  UpdateAssetDto sse_decode_box_autoadd_update_asset_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  UpdateCheckRequestDto sse_decode_box_autoadd_update_check_request_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  UpdateManifestDto sse_decode_box_autoadd_update_manifest_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  UsageBudgetConfigDto sse_decode_box_autoadd_usage_budget_config_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   WorldInfoDto sse_decode_box_autoadd_world_info_dto(
     SseDeserializer deserializer,
   );
+
+  @protected
+  CacheKindDto sse_decode_cache_kind_dto(SseDeserializer deserializer);
 
   @protected
   CharacterAssetDto sse_decode_character_asset_dto(
@@ -436,6 +820,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   CharacterSummaryDto sse_decode_character_summary_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  ChatExportFormatDto sse_decode_chat_export_format_dto(
     SseDeserializer deserializer,
   );
 
@@ -462,9 +851,17 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   ChatTreeDto sse_decode_chat_tree_dto(SseDeserializer deserializer);
 
   @protected
+  ChatUsageReportDto sse_decode_chat_usage_report_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   ClientAuditLogInputDto sse_decode_client_audit_log_input_dto(
     SseDeserializer deserializer,
   );
+
+  @protected
+  ContextParamsDto sse_decode_context_params_dto(SseDeserializer deserializer);
 
   @protected
   CoreHeartbeat sse_decode_core_heartbeat(SseDeserializer deserializer);
@@ -474,6 +871,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   CoreStatus sse_decode_core_status(SseDeserializer deserializer);
+
+  @protected
+  CurrencyCostDto sse_decode_currency_cost_dto(SseDeserializer deserializer);
 
   @protected
   DuskError sse_decode_dusk_error(SseDeserializer deserializer);
@@ -490,6 +890,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   double sse_decode_f_64(SseDeserializer deserializer);
 
   @protected
+  FontFaceDto sse_decode_font_face_dto(SseDeserializer deserializer);
+
+  @protected
+  GcReportDto sse_decode_gc_report_dto(SseDeserializer deserializer);
+
+  @protected
   HitokotoQuoteDto sse_decode_hitokoto_quote_dto(SseDeserializer deserializer);
 
   @protected
@@ -500,6 +906,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   ImportCharacterResultDto sse_decode_import_character_result_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  LargestChatItemDto sse_decode_largest_chat_item_dto(
     SseDeserializer deserializer,
   );
 
@@ -532,7 +943,30 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  List<CurrencyCostDto> sse_decode_list_currency_cost_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  List<FontFaceDto> sse_decode_list_font_face_dto(SseDeserializer deserializer);
+
+  @protected
+  List<LargestChatItemDto> sse_decode_list_largest_chat_item_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  List<LocalBackupItemDto> sse_decode_list_local_backup_item_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   List<MessageSwipeDto> sse_decode_list_message_swipe_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  List<ModelCatalogEntryDto> sse_decode_list_model_catalog_entry_dto(
     SseDeserializer deserializer,
   );
 
@@ -564,6 +998,26 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  List<StorageCategoryItemDto> sse_decode_list_storage_category_item_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  List<UpdateAssetDto> sse_decode_list_update_asset_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  List<UsageBucketDto> sse_decode_list_usage_bucket_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  List<UsageEntryDto> sse_decode_list_usage_entry_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   List<WorldInfoEntryDto> sse_decode_list_world_info_entry_dto(
     SseDeserializer deserializer,
   );
@@ -579,13 +1033,43 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  LocalBackupItemDto sse_decode_local_backup_item_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   MessageRoleDto sse_decode_message_role_dto(SseDeserializer deserializer);
 
   @protected
   MessageSwipeDto sse_decode_message_swipe_dto(SseDeserializer deserializer);
 
   @protected
+  ModelCatalogEntryDto sse_decode_model_catalog_entry_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  ModelPricingSpecDto sse_decode_model_pricing_spec_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  ModelReasoningSpecDto sse_decode_model_reasoning_spec_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   String? sse_decode_opt_String(SseDeserializer deserializer);
+
+  @protected
+  BackupCreateResultDto? sse_decode_opt_box_autoadd_backup_create_result_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  ContextParamsDto? sse_decode_opt_box_autoadd_context_params_dto(
+    SseDeserializer deserializer,
+  );
 
   @protected
   DuskError? sse_decode_opt_box_autoadd_dusk_error(
@@ -604,7 +1088,50 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  ModelCatalogEntryDto? sse_decode_opt_box_autoadd_model_catalog_entry_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  ModelPricingSpecDto? sse_decode_opt_box_autoadd_model_pricing_spec_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  ReasoningEffortDto? sse_decode_opt_box_autoadd_reasoning_effort_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  ReasoningModeDto? sse_decode_opt_box_autoadd_reasoning_mode_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  ReasoningOverrideDto? sse_decode_opt_box_autoadd_reasoning_override_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  ReasoningParamsDto? sse_decode_opt_box_autoadd_reasoning_params_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   int? sse_decode_opt_box_autoadd_u_32(SseDeserializer deserializer);
+
+  @protected
+  UpdateAssetDto? sse_decode_opt_box_autoadd_update_asset_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  UpdateManifestDto? sse_decode_opt_box_autoadd_update_manifest_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  List<String>? sse_decode_opt_list_String(SseDeserializer deserializer);
 
   @protected
   PersonaDto sse_decode_persona_dto(SseDeserializer deserializer);
@@ -646,12 +1173,41 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  ReasoningDialectDto sse_decode_reasoning_dialect_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  ReasoningEffortDto sse_decode_reasoning_effort_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  ReasoningModeDto sse_decode_reasoning_mode_dto(SseDeserializer deserializer);
+
+  @protected
+  ReasoningOverrideDto sse_decode_reasoning_override_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  ReasoningParamsDto sse_decode_reasoning_params_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   RebuildStatsDto sse_decode_rebuild_stats_dto(SseDeserializer deserializer);
 
   @protected
   RegenerateRequestDto sse_decode_regenerate_request_dto(
     SseDeserializer deserializer,
   );
+
+  @protected
+  RestoreModeDto sse_decode_restore_mode_dto(SseDeserializer deserializer);
+
+  @protected
+  RestoreReportDto sse_decode_restore_report_dto(SseDeserializer deserializer);
 
   @protected
   SamplingParamsDto sse_decode_sampling_params_dto(
@@ -669,6 +1225,14 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  StorageCategoryItemDto sse_decode_storage_category_item_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  StorageReportDto sse_decode_storage_report_dto(SseDeserializer deserializer);
+
+  @protected
   int sse_decode_u_32(SseDeserializer deserializer);
 
   @protected
@@ -679,6 +1243,59 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_decode_unit(SseDeserializer deserializer);
+
+  @protected
+  UpdateAssetDto sse_decode_update_asset_dto(SseDeserializer deserializer);
+
+  @protected
+  UpdateChannelDto sse_decode_update_channel_dto(SseDeserializer deserializer);
+
+  @protected
+  UpdateCheckRequestDto sse_decode_update_check_request_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  UpdateCheckResultDto sse_decode_update_check_result_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  UpdateDownloadProgressDto sse_decode_update_download_progress_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  UpdateManifestDto sse_decode_update_manifest_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  UsageBucketDto sse_decode_usage_bucket_dto(SseDeserializer deserializer);
+
+  @protected
+  UsageBudgetConfigDto sse_decode_usage_budget_config_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  UsageBudgetStatusDto sse_decode_usage_budget_status_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  UsageEntryDto sse_decode_usage_entry_dto(SseDeserializer deserializer);
+
+  @protected
+  UsageGroupByDto sse_decode_usage_group_by_dto(SseDeserializer deserializer);
+
+  @protected
+  UsageSummaryReportDto sse_decode_usage_summary_report_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  UsageTotalsDto sse_decode_usage_totals_dto(SseDeserializer deserializer);
 
   @protected
   WorldInfoDto sse_decode_world_info_dto(SseDeserializer deserializer);
@@ -705,6 +1322,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_StreamSink_backup_progress_dto_Sse(
+    RustStreamSink<BackupProgressDto> self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_StreamSink_chat_stream_event_dto_Sse(
     RustStreamSink<ChatStreamEventDto> self,
     SseSerializer serializer,
@@ -713,6 +1336,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_StreamSink_core_heartbeat_Sse(
     RustStreamSink<CoreHeartbeat> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_StreamSink_update_download_progress_dto_Sse(
+    RustStreamSink<UpdateDownloadProgressDto> self,
     SseSerializer serializer,
   );
 
@@ -747,6 +1376,48 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_author_note_dto(AuthorNoteDto self, SseSerializer serializer);
 
   @protected
+  void sse_encode_auto_backup_policy_dto(
+    AutoBackupPolicyDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_backup_counts_dto(
+    BackupCountsDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_backup_create_result_dto(
+    BackupCreateResultDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_backup_manifest_dto(
+    BackupManifestDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_backup_options_dto(
+    BackupOptionsDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_backup_progress_dto(
+    BackupProgressDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_backup_scope_dto(
+    BackupScopeDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_bool(bool self, SseSerializer serializer);
 
   @protected
@@ -762,6 +1433,24 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_box_autoadd_auto_backup_policy_dto(
+    AutoBackupPolicyDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_box_autoadd_backup_create_result_dto(
+    BackupCreateResultDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_box_autoadd_backup_options_dto(
+    BackupOptionsDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_box_autoadd_character_detail_dto(
     CharacterDetailDto self,
     SseSerializer serializer,
@@ -770,6 +1459,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_box_autoadd_client_audit_log_input_dto(
     ClientAuditLogInputDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_box_autoadd_context_params_dto(
+    ContextParamsDto self,
     SseSerializer serializer,
   );
 
@@ -798,6 +1493,18 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_box_autoadd_model_catalog_entry_dto(
+    ModelCatalogEntryDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_box_autoadd_model_pricing_spec_dto(
+    ModelPricingSpecDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_box_autoadd_persona_dto(
     PersonaDto self,
     SseSerializer serializer,
@@ -812,6 +1519,30 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_box_autoadd_provider_probe_request_dto(
     ProviderProbeRequestDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_box_autoadd_reasoning_effort_dto(
+    ReasoningEffortDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_box_autoadd_reasoning_mode_dto(
+    ReasoningModeDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_box_autoadd_reasoning_override_dto(
+    ReasoningOverrideDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_box_autoadd_reasoning_params_dto(
+    ReasoningParamsDto self,
     SseSerializer serializer,
   );
 
@@ -831,10 +1562,37 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_box_autoadd_u_32(int self, SseSerializer serializer);
 
   @protected
+  void sse_encode_box_autoadd_update_asset_dto(
+    UpdateAssetDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_box_autoadd_update_check_request_dto(
+    UpdateCheckRequestDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_box_autoadd_update_manifest_dto(
+    UpdateManifestDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_box_autoadd_usage_budget_config_dto(
+    UsageBudgetConfigDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_box_autoadd_world_info_dto(
     WorldInfoDto self,
     SseSerializer serializer,
   );
+
+  @protected
+  void sse_encode_cache_kind_dto(CacheKindDto self, SseSerializer serializer);
 
   @protected
   void sse_encode_character_asset_dto(
@@ -851,6 +1609,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_character_summary_dto(
     CharacterSummaryDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_chat_export_format_dto(
+    ChatExportFormatDto self,
     SseSerializer serializer,
   );
 
@@ -885,8 +1649,20 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_chat_tree_dto(ChatTreeDto self, SseSerializer serializer);
 
   @protected
+  void sse_encode_chat_usage_report_dto(
+    ChatUsageReportDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_client_audit_log_input_dto(
     ClientAuditLogInputDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_context_params_dto(
+    ContextParamsDto self,
     SseSerializer serializer,
   );
 
@@ -901,6 +1677,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_core_status(CoreStatus self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_currency_cost_dto(
+    CurrencyCostDto self,
+    SseSerializer serializer,
+  );
 
   @protected
   void sse_encode_dusk_error(DuskError self, SseSerializer serializer);
@@ -918,6 +1700,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_f_64(double self, SseSerializer serializer);
 
   @protected
+  void sse_encode_font_face_dto(FontFaceDto self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_gc_report_dto(GcReportDto self, SseSerializer serializer);
+
+  @protected
   void sse_encode_hitokoto_quote_dto(
     HitokotoQuoteDto self,
     SseSerializer serializer,
@@ -932,6 +1720,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_import_character_result_dto(
     ImportCharacterResultDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_largest_chat_item_dto(
+    LargestChatItemDto self,
     SseSerializer serializer,
   );
 
@@ -969,8 +1763,38 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_list_currency_cost_dto(
+    List<CurrencyCostDto> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_list_font_face_dto(
+    List<FontFaceDto> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_list_largest_chat_item_dto(
+    List<LargestChatItemDto> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_list_local_backup_item_dto(
+    List<LocalBackupItemDto> self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_list_message_swipe_dto(
     List<MessageSwipeDto> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_list_model_catalog_entry_dto(
+    List<ModelCatalogEntryDto> self,
     SseSerializer serializer,
   );
 
@@ -1014,6 +1838,30 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_list_storage_category_item_dto(
+    List<StorageCategoryItemDto> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_list_update_asset_dto(
+    List<UpdateAssetDto> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_list_usage_bucket_dto(
+    List<UsageBucketDto> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_list_usage_entry_dto(
+    List<UsageEntryDto> self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_list_world_info_entry_dto(
     List<WorldInfoEntryDto> self,
     SseSerializer serializer,
@@ -1032,6 +1880,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_local_backup_item_dto(
+    LocalBackupItemDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_message_role_dto(
     MessageRoleDto self,
     SseSerializer serializer,
@@ -1044,7 +1898,37 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_model_catalog_entry_dto(
+    ModelCatalogEntryDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_model_pricing_spec_dto(
+    ModelPricingSpecDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_model_reasoning_spec_dto(
+    ModelReasoningSpecDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_opt_String(String? self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_opt_box_autoadd_backup_create_result_dto(
+    BackupCreateResultDto? self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_opt_box_autoadd_context_params_dto(
+    ContextParamsDto? self,
+    SseSerializer serializer,
+  );
 
   @protected
   void sse_encode_opt_box_autoadd_dusk_error(
@@ -1065,7 +1949,58 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_opt_box_autoadd_model_catalog_entry_dto(
+    ModelCatalogEntryDto? self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_opt_box_autoadd_model_pricing_spec_dto(
+    ModelPricingSpecDto? self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_opt_box_autoadd_reasoning_effort_dto(
+    ReasoningEffortDto? self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_opt_box_autoadd_reasoning_mode_dto(
+    ReasoningModeDto? self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_opt_box_autoadd_reasoning_override_dto(
+    ReasoningOverrideDto? self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_opt_box_autoadd_reasoning_params_dto(
+    ReasoningParamsDto? self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_opt_box_autoadd_u_32(int? self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_opt_box_autoadd_update_asset_dto(
+    UpdateAssetDto? self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_opt_box_autoadd_update_manifest_dto(
+    UpdateManifestDto? self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_opt_list_String(List<String>? self, SseSerializer serializer);
 
   @protected
   void sse_encode_persona_dto(PersonaDto self, SseSerializer serializer);
@@ -1116,6 +2051,36 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_reasoning_dialect_dto(
+    ReasoningDialectDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_reasoning_effort_dto(
+    ReasoningEffortDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_reasoning_mode_dto(
+    ReasoningModeDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_reasoning_override_dto(
+    ReasoningOverrideDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_reasoning_params_dto(
+    ReasoningParamsDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_rebuild_stats_dto(
     RebuildStatsDto self,
     SseSerializer serializer,
@@ -1124,6 +2089,18 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_regenerate_request_dto(
     RegenerateRequestDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_restore_mode_dto(
+    RestoreModeDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_restore_report_dto(
+    RestoreReportDto self,
     SseSerializer serializer,
   );
 
@@ -1146,6 +2123,18 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_storage_category_item_dto(
+    StorageCategoryItemDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_storage_report_dto(
+    StorageReportDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_u_32(int self, SseSerializer serializer);
 
   @protected
@@ -1156,6 +2145,81 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_unit(void self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_update_asset_dto(
+    UpdateAssetDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_update_channel_dto(
+    UpdateChannelDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_update_check_request_dto(
+    UpdateCheckRequestDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_update_check_result_dto(
+    UpdateCheckResultDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_update_download_progress_dto(
+    UpdateDownloadProgressDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_update_manifest_dto(
+    UpdateManifestDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_usage_bucket_dto(
+    UsageBucketDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_usage_budget_config_dto(
+    UsageBudgetConfigDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_usage_budget_status_dto(
+    UsageBudgetStatusDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_usage_entry_dto(UsageEntryDto self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_usage_group_by_dto(
+    UsageGroupByDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_usage_summary_report_dto(
+    UsageSummaryReportDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_usage_totals_dto(
+    UsageTotalsDto self,
+    SseSerializer serializer,
+  );
 
   @protected
   void sse_encode_world_info_dto(WorldInfoDto self, SseSerializer serializer);

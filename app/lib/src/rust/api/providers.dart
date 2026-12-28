@@ -21,3 +21,12 @@ Future<ProviderVerifyResultDto> verifyProviderConnection({
 /// Fetches a fresh quote from the public Hitokoto (一言) API for the About screen.
 Future<HitokotoQuoteDto> fetchHitokotoQuote() =>
     RustLib.instance.api.crateApiProvidersFetchHitokotoQuote();
+
+/// Fetches a GitHub user's avatar PNG/JPEG with 7-day caching under `local/cache/avatars/`.
+Future<Uint8List> fetchGithubAvatar({
+  required String login,
+  required int size,
+}) => RustLib.instance.api.crateApiProvidersFetchGithubAvatar(
+  login: login,
+  size: size,
+);

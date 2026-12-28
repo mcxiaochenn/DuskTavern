@@ -109,3 +109,18 @@ Future<ChatMetaDto> updateAuthorNote({
   chatId: chatId,
   note: note,
 );
+
+/// Reads the local per-chat reasoning override from `local/view_state.json`.
+Future<ReasoningOverrideDto?> getChatGenerationOverride({
+  required String chatId,
+}) =>
+    RustLib.instance.api.crateApiChatGetChatGenerationOverride(chatId: chatId);
+
+/// Persists or clears the local per-chat reasoning override in `local/view_state.json`.
+Future<void> setChatGenerationOverride({
+  required String chatId,
+  ReasoningOverrideDto? overrideDto,
+}) => RustLib.instance.api.crateApiChatSetChatGenerationOverride(
+  chatId: chatId,
+  overrideDto: overrideDto,
+);
