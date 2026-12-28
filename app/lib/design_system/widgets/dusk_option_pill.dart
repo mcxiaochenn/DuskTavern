@@ -48,52 +48,56 @@ class DuskOptionPill extends StatelessWidget {
               ),
             );
 
-    final pill = Semantics(
-      button: true,
-      selected: selected,
-      child: Material(
-        color: background,
-        shape: shape,
-        clipBehavior: Clip.antiAlias,
-        child: InkWell(
-          customBorder: shape,
-          onTap: onTap,
-          child: ConstrainedBox(
-            constraints: const BoxConstraints(
-              minHeight: DuskSpacing.minTouchTarget,
-              minWidth: DuskSpacing.minTouchTarget,
+    final pillBody = Material(
+      color: background,
+      shape: shape,
+      clipBehavior: Clip.antiAlias,
+      child: InkWell(
+        customBorder: shape,
+        onTap: onTap,
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(
+            minHeight: DuskSpacing.minTouchTarget,
+            minWidth: DuskSpacing.minTouchTarget,
+          ),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(
+              horizontal: DuskSpacing.space4,
+              vertical: DuskSpacing.space2,
             ),
-            child: Padding(
-              padding: const EdgeInsets.symmetric(
-                horizontal: DuskSpacing.space4,
-                vertical: DuskSpacing.space2,
-              ),
-              child: Row(
-                mainAxisSize: MainAxisSize.min,
-                children: <Widget>[
-                  if (icon != null) ...<Widget>[
-                    Icon(icon, size: 16, color: foreground),
-                    const SizedBox(width: DuskSpacing.space1),
-                  ],
-                  Flexible(
-                    child: Text(
-                      label,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: DuskTypography.subtitle(foreground),
-                    ),
-                  ),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: <Widget>[
+                if (icon != null) ...<Widget>[
+                  Icon(icon, size: 16, color: foreground),
+                  const SizedBox(width: DuskSpacing.space1),
                 ],
-              ),
+                Flexible(
+                  child: Text(
+                    label,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: DuskTypography.subtitle(foreground),
+                  ),
+                ),
+              ],
             ),
           ),
         ),
       ),
     );
 
-    if (uiStyle.isMochi) {
-      return MochiElasticTap(onTap: onTap, pressedScale: 0.94, child: pill);
-    }
-    return pill;
+    return Semantics(
+      button: true,
+      selected: selected,
+      child:
+          uiStyle.isMochi
+              ? MochiElasticTap(
+                onTap: onTap,
+                pressedScale: 0.94,
+                child: pillBody,
+              )
+              : pillBody,
+    );
   }
 }

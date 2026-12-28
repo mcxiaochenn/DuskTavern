@@ -771,7 +771,7 @@ void main() {
         );
         await tester.ensureVisible(find.byKey(const Key('heartbeat_toggle')));
         await tester.pumpAndSettle();
-
+        // Verify button rect & label for diagnostics
         await tester.tap(find.byKey(const Key('heartbeat_toggle')));
         await tester.pump();
         controller.add(
@@ -781,7 +781,7 @@ void main() {
             timestampMs: 12345,
           ),
         );
-        await tester.pump();
+        await tester.pumpAndSettle();
 
         expect(find.text('job-42'), findsOneWidget);
         expect(find.text('7'), findsOneWidget);
