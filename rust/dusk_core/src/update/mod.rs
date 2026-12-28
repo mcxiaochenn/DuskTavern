@@ -19,6 +19,7 @@ mod tests {
     use super::*;
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
     use tokio::net::TcpListener;
+    use tokio_util::sync::CancellationToken;
 
     #[test]
     fn version_comparison_guards_against_downgrade() {

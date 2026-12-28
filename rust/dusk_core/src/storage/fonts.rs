@@ -9,6 +9,7 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
+use skrifa::{string::StringId, FontRef, MetadataProvider};
 
 use crate::domain::{DuskError, DuskErrorCode};
 use crate::storage::vault::atomic_write_json;
@@ -124,7 +125,7 @@ fn collect_font_files(dir: &Path, depth: u32, out: &mut Vec<PathBuf>) {
 
 fn parse_face_names(bytes: &[u8], fallback_name: &str) -> (String, Option<String>, String, bool) {
     let is_collection = bytes.len() >= 4 && &bytes[0..4] == b"ttcf";
-    let face = match ttf_parser::Face::parse(bytes, 0) {
+    let font = match FontRef::from_index(bytes, 0) {
         Ok(f) => f,
         Err(_) => {
             return (
@@ -140,29 +141,34 @@ fn parse_face_names(bytes: &[u8], fallback_name: &str) -> (String, Option<String
     let mut localized_zh: Option<String> = None;
     let mut style: Option<String> = None;
 
-    for name in face.names() {
-        if let Some(val) = name.to_string() {
-            let trimmed = val.trim();
+    for id in [StringId::TYPOGRAPHIC_FAMILY_NAME, StringId::FAMILY_NAME] {
+        for s in font.localized_strings(id) {
+            let text = s.to_string();
+            let trimmed = text.trim();
             if trimmed.is_empty() {
                 continue;
             }
-            match name.name_id {
-                ttf_parser::name_id::FAMILY | ttf_parser::name_id::TYPOGRAPHIC_FAMILY => {
-                    let lang = name.language_id;
-                    if matches!(lang, 0x0804 | 0x0404 | 0x0C04 | 0x1004) && localized_zh.is_none() {
-                        localized_zh = Some(trimmed.to_owned());
-                    } else if name.name_id == ttf_parser::name_id::TYPOGRAPHIC_FAMILY
-                        || family.is_none()
-                    {
-                        family = Some(trimmed.to_owned());
-                    }
-                }
-                ttf_parser::name_id::SUBFAMILY | ttf_parser::name_id::TYPOGRAPHIC_SUBFAMILY => {
-                    if style.is_none() {
-                        style = Some(trimmed.to_owned());
-                    }
-                }
-                _ => {}
+            let is_zh = s
+                .language()
+                .is_some_and(|lang| lang.to_ascii_lowercase().starts_with("zh"));
+            if is_zh && localized_zh.is_none() {
+                localized_zh = Some(trimmed.to_owned());
+            } else if id == StringId::TYPOGRAPHIC_FAMILY_NAME || family.is_none() {
+                family = Some(trimmed.to_owned());
+            }
+        }
+    }
+
+    for id in [
+        StringId::TYPOGRAPHIC_SUBFAMILY_NAME,
+        StringId::SUBFAMILY_NAME,
+    ] {
+        for s in font.localized_strings(id) {
+            let text = s.to_string();
+            let trimmed = text.trim();
+            if !trimmed.is_empty() && style.is_none() {
+                style = Some(trimmed.to_owned());
+                break;
             }
         }
     }

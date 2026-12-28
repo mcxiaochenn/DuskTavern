@@ -663,7 +663,7 @@ pub fn create_backup(
         )
     })?;
 
-    let mut finished = zip.finish().map_err(|err| {
+    let finished = zip.finish().map_err(|err| {
         let _ = fs::remove_file(&tmp_path);
         DuskError::new(
             DuskErrorCode::IoFailure,
@@ -716,7 +716,18 @@ fn read_zip_entry_bounded(
             false,
         )
     })?;
-    let name = validate_archive_rel_path(entry.name())?;
+    let raw_name = entry
+        .name()
+        .map_err(|err| {
+            DuskError::new(
+                DuskErrorCode::InvalidInput,
+                "error.backup.unsafe_path",
+                format!("invalid archive entry name: {err}"),
+                false,
+            )
+        })?
+        .into_owned();
+    let name = validate_archive_rel_path(&raw_name)?;
     if entry.is_dir() {
         return Ok((name, Vec::new()));
     }
@@ -1069,8 +1080,24 @@ fn compare_entity_json(
         .get("hlc")
         .and_then(serde_json::Value::as_str)
         .and_then(|s| Hlc::parse(s).ok());
-    let incoming_wins = match (ex_hlc, inc_hlc) {
-        (Some(a), Some(b)) => compare_hlc_with_tie_breaker(&b, &a).is_gt(),
+    let ex_device = ex_hlc
+        .as_ref()
+        .map(|h| h.device_short.as_str())
+        .unwrap_or("");
+    let inc_device = inc_hlc
+        .as_ref()
+        .map(|h| h.device_short.as_str())
+        .unwrap_or("");
+    let incoming_wins = match (ex_hlc.as_ref(), inc_hlc.as_ref()) {
+        (Some(a), Some(b)) => compare_hlc_with_tie_breaker(
+            b,
+            inc_device,
+            inc_hash.unwrap_or(""),
+            a,
+            ex_device,
+            ex_hash.unwrap_or(""),
+        )
+        .is_gt(),
         _ => false,
     };
     (false, incoming_wins)
@@ -1110,8 +1137,24 @@ fn merge_jsonl_messages(
             }
             let ex_hlc = Hlc::parse(&ex.hlc).ok();
             let inc_hlc = Hlc::parse(&inc.hlc).ok();
-            let inc_wins = match (ex_hlc, inc_hlc) {
-                (Some(a), Some(b)) => compare_hlc_with_tie_breaker(&b, &a).is_gt(),
+            let ex_dev = ex_hlc
+                .as_ref()
+                .map(|h| h.device_short.as_str())
+                .unwrap_or("");
+            let inc_dev = inc_hlc
+                .as_ref()
+                .map(|h| h.device_short.as_str())
+                .unwrap_or("");
+            let inc_wins = match (ex_hlc.as_ref(), inc_hlc.as_ref()) {
+                (Some(a), Some(b)) => compare_hlc_with_tie_breaker(
+                    b,
+                    inc_dev,
+                    &inc.content_hash,
+                    a,
+                    ex_dev,
+                    &ex.content_hash,
+                )
+                .is_gt(),
                 _ => false,
             };
             let conflict_path =

@@ -306,7 +306,7 @@ mod tests {
             meta: EntityMeta::new("c1", "1000-0000-dev", Timestamp::UNIX_EPOCH, "sha256:x"),
             data: CharacterData {
                 name: "Test".to_owned(),
-                avatar_blob: live_ref,
+                avatar_blob: Some(live_ref),
                 ..CharacterData::default()
             },
         };

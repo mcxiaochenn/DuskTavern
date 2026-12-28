@@ -33,7 +33,7 @@ thiserror.workspace = true
 tokio = { version = "1.43", features = ["rt-multi-thread", "macros", "sync", "time"] }
 tokio-util = { version = "0.7", features = ["rt"] }
 tracing = "0.1"
-ttf-parser = "0.25"
+skrifa = "0.50"
 uuid = { version = ">=1.12, <1.27", features = ["v4", "v7", "serde"] }
 zeroize = { version = "1.8", features = ["derive"] }
 zip = { version = "9.0", default-features = false, features = ["deflate"] }
