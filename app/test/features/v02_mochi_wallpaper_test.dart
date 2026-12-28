@@ -12,11 +12,13 @@ import 'package:dusk_tavern/design_system/theme/dusk_theme.dart';
 import 'package:dusk_tavern/design_system/theme/dusk_ui_style.dart';
 import 'package:dusk_tavern/design_system/tokens/dusk_motion.dart';
 import 'package:dusk_tavern/design_system/widgets/dusk_background_canvas.dart';
+import 'package:dusk_tavern/design_system/widgets/dusk_glass_scope.dart';
 import 'package:dusk_tavern/design_system/widgets/dusk_glass_surface.dart';
 import 'package:dusk_tavern/design_system/widgets/dusk_liquid_tab_bar.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:liquid_glass_renderer/liquid_glass_renderer.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 class _FakeWallpaperFetcher extends WallpaperFetcher {
@@ -540,6 +542,145 @@ void main() {
         findsOneWidget,
       );
       expect(find.text('正在获取新壁纸… 60%'), findsOneWidget);
+    },
+  );
+
+  testWidgets(
+    'DuskGlassSurface liquid mode uses anti-aliased LiquidRoundedRectangle without mismatched outer clips',
+    (tester) async {
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: DuskTheme.light(),
+          home: Scaffold(
+            body: DuskGlassScope(
+              settings: const GlassSettings(
+                style: GlassStyle.liquid,
+                quality: GlassQuality.full,
+              ),
+              child: const Center(
+                child: SizedBox(
+                  width: 240,
+                  height: 60,
+                  child: DuskGlassSurface(
+                    key: Key('liquid_pill_test'),
+                    tier: GlassTier.standard,
+                    isPill: true,
+                    child: Center(child: Text('Liquid')),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+
+      final liquidFinder = find.descendant(
+        of: find.byKey(const Key('liquid_pill_test')),
+        matching: find.byType(LiquidGlass),
+      );
+      expect(liquidFinder, findsOneWidget);
+      final liquidWidget = tester.widget<LiquidGlass>(liquidFinder);
+      expect(liquidWidget.clipBehavior, Clip.antiAlias);
+      expect(liquidWidget.shape, isA<LiquidRoundedRectangle>());
+
+      // No redundant outer ClipRRect/ClipPath between DuskGlassSurface and LiquidGlass.
+      expect(
+        find.ancestor(
+          of: liquidFinder,
+          matching: find.descendant(
+            of: find.byKey(const Key('liquid_pill_test')),
+            matching: find.byType(ClipRRect),
+          ),
+        ),
+        findsNothing,
+      );
+    },
+  );
+
+  testWidgets(
+    'DuskLiquidTabBar lifts protruding liquid lens on long-press and selects target on drag',
+    (tester) async {
+      int selected = 0;
+      const destinations = <DuskTabDestination>[
+        DuskTabDestination(
+          label: '角色',
+          icon: Icons.style_outlined,
+          selectedIcon: Icons.style,
+          keyName: 'tab_0',
+        ),
+        DuskTabDestination(
+          label: '对话',
+          icon: Icons.chat_bubble_outline,
+          selectedIcon: Icons.chat_bubble,
+          keyName: 'tab_1',
+        ),
+        DuskTabDestination(
+          label: '世界书',
+          icon: Icons.menu_book_outlined,
+          selectedIcon: Icons.menu_book,
+          keyName: 'tab_2',
+        ),
+      ];
+
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: DuskTheme.dark(),
+          home: Scaffold(
+            body: Align(
+              alignment: Alignment.bottomCenter,
+              child: Padding(
+                padding: const EdgeInsets.all(16),
+                child: DuskGlassScope(
+                  settings: const GlassSettings(
+                    style: GlassStyle.liquid,
+                    quality: GlassQuality.full,
+                  ),
+                  child: DuskLiquidTabBar(
+                    destinations: destinations,
+                    currentIndex: selected,
+                    quality: GlassQuality.full,
+                    isLight: false,
+                    onSelect: (index) => selected = index,
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+
+      // Resting state has no protruding lens.
+      expect(find.byKey(const Key('tab_bar_liquid_lens')), findsNothing);
+
+      // Start horizontal drag from tab 0 to tab 2.
+      final start = tester.getCenter(find.byKey(const Key('tab_0')));
+      final end = tester.getCenter(find.byKey(const Key('tab_2')));
+      final gesture = await tester.startGesture(start);
+      await tester.pump(const Duration(milliseconds: 16));
+      await gesture.moveTo(Offset((start.dx + end.dx) / 2, start.dy));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 80));
+
+      // Protruding lens should now be visible above the bar.
+      expect(find.byKey(const Key('tab_bar_liquid_lens')), findsOneWidget);
+
+      await gesture.moveTo(end);
+      await tester.pump(const Duration(milliseconds: 40));
+      await gesture.up();
+      await tester.pumpAndSettle();
+
+      expect(selected, 2);
+      expect(find.byKey(const Key('tab_bar_liquid_lens')), findsNothing);
+
+      // Long-press in place also lifts the protruding lens.
+      final holdGesture = await tester.startGesture(start);
+      await tester.pump(const Duration(milliseconds: 650));
+      await tester.pump(const Duration(milliseconds: 80));
+      expect(find.byKey(const Key('tab_bar_liquid_lens')), findsOneWidget);
+      await holdGesture.up();
+      await tester.pumpAndSettle();
+      expect(selected, 0);
+      expect(find.byKey(const Key('tab_bar_liquid_lens')), findsNothing);
     },
   );
 }

@@ -19,6 +19,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
 const String _kFallbackMotto = '暮色渐浓，故事正好';
+const String _kAuthorGithubUrl = 'https://github.com/mcxiaochenn';
 const String _kAuthorBlogUrl = 'https://blog.mcxiaochen.top';
 const String _kRepoUrl = 'https://github.com/mcxiaochenn/DuskTavern';
 const String _kIssuesUrl = 'https://github.com/mcxiaochenn/DuskTavern/issues';
@@ -207,7 +208,7 @@ class _AboutScreenState extends ConsumerState<AboutScreen> {
             style: DuskTypography.title(colors.textPrimary),
           ),
           content: Text(
-            '感谢 Flutter、Rust、flutter_rust_bridge、Riverpod、go_router、skrifa、fl_chart、flutter_svg、dynamic_color、flutter_animate、animations、一言（Hitokoto）以及开放角色卡规范社区。液态玻璃着色器算法思路参考 liquid_glass_renderer（MIT）。',
+            '感谢 Flutter、Rust、flutter_rust_bridge、Riverpod、go_router、skrifa、fl_chart、flutter_svg、dynamic_color、flutter_animate、animations、liquid_glass_renderer（MIT）、一言（Hitokoto）以及开放角色卡规范社区。液态弹性交互理念参考 mochi-compose（Apache-2.0）。',
             style: DuskTypography.bodyCompact(colors.textSecondary),
           ),
           actions: <Widget>[
@@ -285,7 +286,13 @@ class _AboutScreenState extends ConsumerState<AboutScreen> {
                               minWidth: DuskSpacing.minTouchTarget,
                               minHeight: DuskSpacing.minTouchTarget,
                             ),
-                            onPressed: () => context.go(AppRoutes.settings),
+                            onPressed: () {
+                              if (context.canPop()) {
+                                context.pop();
+                              } else {
+                                context.go(AppRoutes.settings);
+                              }
+                            },
                             icon: Icon(
                               Icons.arrow_back_rounded,
                               color: colors.textPrimary,
@@ -362,7 +369,7 @@ class _AboutScreenState extends ConsumerState<AboutScreen> {
                         horizontal: DuskSpacing.space4,
                         vertical: DuskSpacing.space3,
                       ),
-                      onTap: () => _openLink(_kAuthorBlogUrl),
+                      onTap: () => _openLink(_kAuthorGithubUrl),
                       child: Row(
                         children: <Widget>[
                           _AuthorAvatar(colors: colors),

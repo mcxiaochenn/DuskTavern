@@ -990,6 +990,18 @@ void main() {
         await tester.pumpAndSettle();
         expect(
           platformBridge.openedUrls,
+          contains('https://github.com/mcxiaochenn'),
+        );
+
+        await tester.scrollUntilVisible(
+          find.byKey(const Key('about_blog_row')),
+          200,
+          scrollable: aboutScroll,
+        );
+        await tester.tap(find.byKey(const Key('about_blog_row')));
+        await tester.pumpAndSettle();
+        expect(
+          platformBridge.openedUrls,
           contains('https://blog.mcxiaochen.top'),
         );
 

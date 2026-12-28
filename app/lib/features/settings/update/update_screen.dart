@@ -198,8 +198,14 @@ class _UpdateScreenState extends ConsumerState<UpdateScreen> {
     return Scaffold(
       appBar: AppBar(
         leading: IconButton(
-          tooltip: '返回设置',
-          onPressed: () => context.go(AppRoutes.settings),
+          tooltip: '返回',
+          onPressed: () {
+            if (context.canPop()) {
+              context.pop();
+            } else {
+              context.go(AppRoutes.settings);
+            }
+          },
           icon: const Icon(Icons.arrow_back_rounded),
         ),
         title: const Text('应用更新'),

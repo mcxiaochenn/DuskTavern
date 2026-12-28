@@ -142,18 +142,43 @@ class DuskGlassSurface extends StatelessWidget {
     final refrT = refraction.clamp(0.0, 1.0);
 
     final glassAlpha =
-        lerpDouble(isLight ? 0.42 : 0.36, isLight ? 0.10 : 0.08, opacityT)!;
+        lerpDouble(isLight ? 0.38 : 0.34, isLight ? 0.08 : 0.07, opacityT)!;
 
     return LiquidGlassSettings(
       glassColor: tintColor.withValues(alpha: glassAlpha),
-      thickness: lerpDouble(6.0, 26.0, refrT)!,
-      blur: lerpDouble(0.0, 9.0, blurT)!,
-      refractiveIndex: lerpDouble(1.0, 1.38, refrT)!,
-      chromaticAberration: lerpDouble(0.0, 0.04, refrT)!,
+      thickness: lerpDouble(8.0, 26.0, refrT)!,
+      blur: lerpDouble(0.0, 8.5, blurT)!,
+      refractiveIndex: lerpDouble(1.0, 1.42, refrT)!,
+      chromaticAberration: lerpDouble(0.0, 0.14, refrT)!,
       lightAngle: 0.25 * math.pi,
-      lightIntensity: isLight ? 0.55 : 0.45,
-      ambientStrength: isLight ? 0.16 : 0.10,
-      saturation: 1.25,
+      lightIntensity: isLight ? 0.62 : 0.58,
+      ambientStrength: isLight ? 0.18 : 0.14,
+      saturation: 1.28,
+    );
+  }
+
+  /// Builds high-clarity convex lens [LiquidGlassSettings] for the interactive
+  /// tab-bar scrubbing magnifier (inspired by Apple iOS 26 / SukiSU Nova).
+  static LiquidGlassSettings liquidLensSettingsFor({
+    required double refraction,
+    required bool isLight,
+    double visibility = 1.0,
+  }) {
+    final refrT = refraction.clamp(0.0, 1.0);
+    return LiquidGlassSettings(
+      visibility: visibility.clamp(0.0, 1.0),
+      glassColor:
+          isLight
+              ? Colors.white.withValues(alpha: 0.14)
+              : Colors.white.withValues(alpha: 0.06),
+      thickness: lerpDouble(14.0, 28.0, refrT)!,
+      blur: 0.6,
+      refractiveIndex: lerpDouble(1.18, 1.48, refrT)!,
+      chromaticAberration: lerpDouble(0.12, 0.38, refrT)!,
+      lightAngle: 0.25 * math.pi,
+      lightIntensity: isLight ? 0.82 : 0.90,
+      ambientStrength: isLight ? 0.24 : 0.22,
+      saturation: 1.35,
     );
   }
 
@@ -218,11 +243,19 @@ class DuskGlassSurface extends StatelessWidget {
             : DuskRadius.squircle(effectiveRadius, side: side);
     final OutlinedBorder clipShape =
         isPill ? DuskRadius.pillShape() : DuskRadius.squircle(effectiveRadius);
+    // `sdf.glsl` renders rounded-rectangle SDF and clamps `r` to half the
+    // shortest side. Using `LiquidRoundedRectangle` directly (without any
+    // mismatched outer ClipPath/ClipRRect) keeps the SDF edge, internal
+    // anti-aliased clip, and drop shadow 100% pixel-aligned with zero jaggies.
+    final LiquidShape liquidShape = LiquidRoundedRectangle(
+      borderRadius: isPill ? 999.0 : effectiveRadius,
+    );
 
     final content =
         padding == null ? child : Padding(padding: padding!, child: child);
 
     Widget body;
+    OutlinedBorder shadowShape = clipShape;
     if (sigma <= 0) {
       // Low-overhead, GlassTier.none, or reduced-motion: zero BackdropFilter / LiquidGlass.
       Color solidFill;
@@ -274,40 +307,14 @@ class DuskGlassSurface extends StatelessWidget {
         isLight: isLight,
       );
 
-      if (isPill) {
-        // Compute exact half-height radius so LiquidRoundedRectangle matches
-        // StadiumBorder curvature 1:1 without superellipse 999px SDF aliasing.
-        body = LayoutBuilder(
-          builder: (context, constraints) {
-            final exactRadius =
-                constraints.hasBoundedHeight && constraints.hasBoundedWidth
-                    ? math.min(constraints.maxWidth, constraints.maxHeight) / 2
-                    : 30.0;
-            final clampedRadius = exactRadius.clamp(12.0, 48.0);
-            return ClipRRect(
-              borderRadius: BorderRadius.circular(clampedRadius),
-              clipBehavior: Clip.antiAlias,
-              child: LiquidGlass.withOwnLayer(
-                shape: LiquidRoundedRectangle(borderRadius: clampedRadius),
-                settings: liquidSettings,
-                fake: effectiveQuality != GlassQuality.full,
-                child: content,
-              ),
-            );
-          },
-        );
-      } else {
-        body = ClipPath(
-          clipper: DuskRadius.clipper(clipShape),
-          clipBehavior: Clip.antiAlias,
-          child: LiquidGlass.withOwnLayer(
-            shape: LiquidRoundedSuperellipse(borderRadius: effectiveRadius),
-            settings: liquidSettings,
-            fake: effectiveQuality != GlassQuality.full,
-            child: content,
-          ),
-        );
-      }
+      shadowShape = liquidShape;
+      body = LiquidGlass.withOwnLayer(
+        shape: liquidShape,
+        settings: liquidSettings,
+        fake: effectiveQuality != GlassQuality.full,
+        clipBehavior: Clip.antiAlias,
+        child: content,
+      );
     } else {
       Color resolvedFill;
       if (fillColor != null) {
@@ -355,7 +362,7 @@ class DuskGlassSurface extends StatelessWidget {
             ? body
             : DecoratedBox(
               decoration: ShapeDecoration(
-                shape: clipShape,
+                shape: shadowShape,
                 shadows: <BoxShadow>[
                   BoxShadow(
                     color: colors.glassShadow,

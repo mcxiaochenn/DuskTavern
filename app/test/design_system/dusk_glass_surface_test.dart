@@ -297,11 +297,11 @@ void main() {
         refraction: 0.65,
         isLight: true,
       );
-      expect(airy.glassColor.a, closeTo(0.10, 1e-4));
-      expect(airy.blur, closeTo(4.5, 1e-4));
+      expect(airy.glassColor.a, closeTo(0.08, 1e-4));
+      expect(airy.blur, closeTo(4.25, 1e-4));
       expect(airy.thickness, greaterThan(15.0));
       expect(airy.refractiveIndex, greaterThan(1.2));
-      expect(airy.chromaticAberration, lessThanOrEqualTo(0.04));
+      expect(airy.chromaticAberration, lessThanOrEqualTo(0.14));
 
       final dense = DuskGlassSurface.liquidGlassSettingsFor(
         tintColor: const Color(0xFF000000),
@@ -310,9 +310,17 @@ void main() {
         refraction: 0.0,
         isLight: false,
       );
-      expect(dense.glassColor.a, closeTo(0.36, 1e-4));
+      expect(dense.glassColor.a, closeTo(0.34, 1e-4));
       expect(dense.blur, closeTo(0.0, 1e-4));
       expect(dense.refractiveIndex, closeTo(1.0, 1e-4));
+
+      final lens = DuskGlassSurface.liquidLensSettingsFor(
+        refraction: 0.8,
+        isLight: false,
+      );
+      expect(lens.refractiveIndex, greaterThan(1.4));
+      expect(lens.chromaticAberration, greaterThan(0.25));
+      expect(lens.lightIntensity, greaterThanOrEqualTo(0.8));
       expect(dense.chromaticAberration, closeTo(0.0, 1e-4));
     });
 
