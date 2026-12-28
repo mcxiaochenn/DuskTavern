@@ -4,6 +4,9 @@ import 'dart:ui';
 import 'package:dusk_tavern/core/providers/appearance/background_settings_provider.dart';
 import 'package:dusk_tavern/core/providers/appearance/glass_settings_provider.dart';
 import 'package:dusk_tavern/design_system/theme/dusk_theme.dart';
+import 'package:dusk_tavern/design_system/tokens/dusk_radius.dart';
+import 'package:dusk_tavern/design_system/tokens/dusk_spacing.dart';
+import 'package:dusk_tavern/design_system/tokens/dusk_typography.dart';
 import 'package:dusk_tavern/design_system/widgets/dusk_glass_surface.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -57,8 +60,22 @@ class _DuskBackgroundCanvasState extends ConsumerState<DuskBackgroundCanvas> {
 
     final provider =
         bg.hasActiveImage ? _resolveProvider(bg.activeImagePath) : null;
+    final downloadState = ref.watch(wallpaperDownloadStateProvider);
+    final progressOverlay = _WallpaperDownloadProgressOverlay(
+      state: downloadState,
+    );
+
     if (provider == null) {
-      return ColoredBox(color: colors.surfaceCanvas, child: widget.child);
+      if (!downloadState.isDownloading) {
+        return ColoredBox(color: colors.surfaceCanvas, child: widget.child);
+      }
+      return Stack(
+        fit: StackFit.expand,
+        children: <Widget>[
+          ColoredBox(color: colors.surfaceCanvas, child: widget.child),
+          progressOverlay,
+        ],
+      );
     }
 
     final effectiveBlur =
@@ -107,7 +124,88 @@ class _DuskBackgroundCanvasState extends ConsumerState<DuskBackgroundCanvas> {
           ),
         ),
         widget.child,
+        progressOverlay,
       ],
+    );
+  }
+}
+
+class _WallpaperDownloadProgressOverlay extends StatelessWidget {
+  const _WallpaperDownloadProgressOverlay({required this.state});
+
+  final WallpaperDownloadState state;
+
+  @override
+  Widget build(BuildContext context) {
+    if (!state.isDownloading) {
+      return const SizedBox.shrink();
+    }
+    final colors = DuskThemeColors.of(context);
+    final topInset = MediaQuery.paddingOf(context).top;
+    final progress = state.progress;
+    final percentLabel =
+        progress != null ? ' ${(progress * 100).round()}%' : '';
+
+    return Positioned(
+      top: topInset + DuskSpacing.space2,
+      left: DuskSpacing.space4,
+      right: DuskSpacing.space4,
+      child: IgnorePointer(
+        child: Center(
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 320),
+            child: DecoratedBox(
+              key: const Key('wallpaper_download_progress_overlay'),
+              decoration: ShapeDecoration(
+                color: colors.surfaceElevated1.withValues(alpha: 0.90),
+                shape: DuskRadius.squircle(
+                  DuskRadius.md,
+                  side: BorderSide(color: colors.borderStrong),
+                ),
+              ),
+              child: Padding(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: DuskSpacing.space3,
+                  vertical: DuskSpacing.space2,
+                ),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: <Widget>[
+                    Row(
+                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                      children: <Widget>[
+                        Text(
+                          '${state.label ?? '正在获取新壁纸…'}$percentLabel',
+                          style: DuskTypography.caption(colors.textPrimary),
+                        ),
+                        Icon(
+                          Icons.downloading_rounded,
+                          size: 14,
+                          color: colors.brandPrimary,
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 6),
+                    ClipRRect(
+                      borderRadius: BorderRadius.circular(999),
+                      child: LinearProgressIndicator(
+                        key: const Key('wallpaper_download_progress_bar'),
+                        value: progress,
+                        minHeight: 3.5,
+                        backgroundColor: colors.surfaceElevated3,
+                        valueColor: AlwaysStoppedAnimation<Color>(
+                          colors.brandPrimary,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
     );
   }
 }

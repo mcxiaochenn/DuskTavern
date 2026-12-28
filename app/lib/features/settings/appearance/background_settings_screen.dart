@@ -62,6 +62,8 @@ class _BackgroundSettingsScreenState
     if (_fetching) return;
     setState(() => _fetching = true);
     try {
+      final size = MediaQuery.sizeOf(context);
+      final preferPortrait = size.height >= size.width;
       final notifier = ref.read(backgroundSettingsProvider.notifier);
       if (ref.read(backgroundSettingsProvider).apiPreset ==
           WallpaperApiPreset.custom) {
@@ -69,6 +71,7 @@ class _BackgroundSettingsScreenState
       }
       final res = await notifier.fetchApiWallpaper(
         bypassNonWifiPrompt: bypassPrompt,
+        preferPortrait: preferPortrait,
       );
       if (!mounted) return;
       if (res.outcome == WallpaperFetchOutcome.requiresNonWifiConsent) {
@@ -161,7 +164,10 @@ class _BackgroundSettingsScreenState
     final colors = DuskThemeColors.of(context);
     final uiStyle = DuskUiStyleTheme.of(context);
     final bg = ref.watch(backgroundSettingsProvider);
+    final downloadState = ref.watch(wallpaperDownloadStateProvider);
     final notifier = ref.read(backgroundSettingsProvider.notifier);
+    final size = MediaQuery.sizeOf(context);
+    final preferPortrait = size.height >= size.width;
     final bottomPadding =
         MediaQuery.paddingOf(context).bottom + DuskSpacing.space6;
 
@@ -275,7 +281,7 @@ class _BackgroundSettingsScreenState
                           const SizedBox(height: DuskSpacing.space2),
                           if (bg.apiPreset != WallpaperApiPreset.custom)
                             Text(
-                              '当前端点：${bg.apiPreset.defaultUrl}',
+                              '当前端点（${preferPortrait ? '竖屏' : '横屏'}）：${bg.resolveApiUrl(preferPortrait: preferPortrait)}',
                               style: DuskTypography.mono(colors.textSecondary),
                             )
                           else
@@ -290,6 +296,13 @@ class _BackgroundSettingsScreenState
                               ),
                               onChanged: notifier.setCustomApiUrl,
                             ),
+                          const SizedBox(height: DuskSpacing.space2),
+                          Text(
+                            bg.hasPrefetchedImage
+                                ? '已预存下一张壁纸，下次启动或换图可瞬切。'
+                                : '首次获取将自动存 2 张，后续每次冷启动自动轮换并预存下一张。',
+                            style: DuskTypography.caption(colors.textSecondary),
+                          ),
                           const SizedBox(height: DuskSpacing.space3),
                           Wrap(
                             spacing: DuskSpacing.space2,
@@ -297,7 +310,12 @@ class _BackgroundSettingsScreenState
                             children: <Widget>[
                               DuskPillButton(
                                 key: const Key('bg_fetch_now_button'),
-                                label: _fetching ? '获取中…' : '立即获取新壁纸',
+                                label:
+                                    _fetching
+                                        ? '获取中…'
+                                        : (bg.hasPrefetchedImage
+                                            ? '切换下一张壁纸'
+                                            : '立即获取新壁纸'),
                                 icon: Icons.refresh_rounded,
                                 isLoading: _fetching,
                                 onPressed:
@@ -317,6 +335,35 @@ class _BackgroundSettingsScreenState
                                 },
                               ),
                             ],
+                          ),
+                          if (downloadState.isDownloading) ...<Widget>[
+                            const SizedBox(height: DuskSpacing.space3),
+                            ClipRRect(
+                              borderRadius: BorderRadius.circular(999),
+                              child: LinearProgressIndicator(
+                                value: downloadState.progress,
+                                minHeight: 4,
+                              ),
+                            ),
+                          ],
+                          const SizedBox(height: DuskSpacing.space3),
+                          SwitchListTile.adaptive(
+                            key: const Key('bg_auto_rotate_cold_start_switch'),
+                            contentPadding: EdgeInsets.zero,
+                            title: Text(
+                              '每次冷启动切换新壁纸',
+                              style: DuskTypography.subtitle(
+                                colors.textPrimary,
+                              ),
+                            ),
+                            subtitle: Text(
+                              '开启后将预存下一张壁纸，冷启动自动切换并在后台补充预存。',
+                              style: DuskTypography.caption(
+                                colors.textSecondary,
+                              ),
+                            ),
+                            value: bg.autoRotateOnColdStart,
+                            onChanged: notifier.setAutoRotateOnColdStart,
                           ),
                           const SizedBox(height: DuskSpacing.space5),
                           Text(

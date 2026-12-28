@@ -229,7 +229,9 @@ PageTransitionsTheme buildDuskPageTransitionsTheme(
   UiStyleMode uiStyle = UiStyleMode.mochi,
 }) {
   final PageTransitionsBuilder builder = switch (mode) {
-    BackGestureMode.predictive => const PredictiveBackPageTransitionsBuilder(),
+    BackGestureMode.predictive => const PredictiveBackPageTransitionsBuilder(
+      fallbackColor: Colors.transparent,
+    ),
     BackGestureMode.iosSwipe => DuskSwipeBackPageTransitionsBuilder(
       swipeZone: zone,
       motionLevel: level,

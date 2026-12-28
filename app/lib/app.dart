@@ -40,6 +40,20 @@ class _DuskTavernAppState extends ConsumerState<DuskTavernApp> {
     // Schedule best-effort background auto-backup & update check after boot
     // so startup frame times remain unaffected and tests don't leak timers/network calls.
     if (!kIsWeb && !Platform.environment.containsKey('FLUTTER_TEST')) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted) return;
+        final size = MediaQuery.maybeSizeOf(context);
+        final preferPortrait =
+            size != null
+                ? size.height >= size.width
+                : defaultPreferPortraitWallpaper;
+        unawaited(
+          ref
+              .read(backgroundSettingsProvider.notifier)
+              .onAppColdStart(preferPortrait: preferPortrait)
+              .catchError((_) {}),
+        );
+      });
       _startupBackupTimer = Timer(const Duration(seconds: 30), () {
         if (!mounted) return;
         final status = ref.read(coreStatusProvider);
