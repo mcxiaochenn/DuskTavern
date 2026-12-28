@@ -1082,11 +1082,11 @@ fn compare_entity_json(
         .and_then(|s| Hlc::parse(s).ok());
     let ex_device = ex_hlc
         .as_ref()
-        .map(|h| h.device_short.as_str())
+        .map(|h| h.device_short().as_str())
         .unwrap_or("");
     let inc_device = inc_hlc
         .as_ref()
-        .map(|h| h.device_short.as_str())
+        .map(|h| h.device_short().as_str())
         .unwrap_or("");
     let incoming_wins = match (ex_hlc.as_ref(), inc_hlc.as_ref()) {
         (Some(a), Some(b)) => compare_hlc_with_tie_breaker(
@@ -1139,11 +1139,11 @@ fn merge_jsonl_messages(
             let inc_hlc = Hlc::parse(&inc.hlc).ok();
             let ex_dev = ex_hlc
                 .as_ref()
-                .map(|h| h.device_short.as_str())
+                .map(|h| h.device_short().as_str())
                 .unwrap_or("");
             let inc_dev = inc_hlc
                 .as_ref()
-                .map(|h| h.device_short.as_str())
+                .map(|h| h.device_short().as_str())
                 .unwrap_or("");
             let inc_wins = match (ex_hlc.as_ref(), inc_hlc.as_ref()) {
                 (Some(a), Some(b)) => compare_hlc_with_tie_breaker(
