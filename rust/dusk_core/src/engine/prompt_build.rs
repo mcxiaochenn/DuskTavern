@@ -84,16 +84,39 @@ impl PromptHistoryMessage {
     /// into [`PromptHistoryMessage`] entries, skipping soft-deleted nodes and resolving each
     /// node's active swipe.
     pub fn from_chat_messages(messages: &[ChatMessage]) -> Vec<Self> {
+        Self::from_chat_messages_with_options(messages, false)
+    }
+
+    /// Variant of [`Self::from_chat_messages`] that optionally prepends stored reasoning text
+    /// for assistant turns when `include_reasoning` is enabled.
+    pub fn from_chat_messages_with_options(
+        messages: &[ChatMessage],
+        include_reasoning: bool,
+    ) -> Vec<Self> {
         messages
             .iter()
             .filter(|msg| !msg.deleted)
             .filter_map(|msg| {
                 let swipe = msg.active_swipe_ref()?;
+                let content = if include_reasoning {
+                    if let Some(reasoning) = swipe
+                        .reasoning
+                        .as_deref()
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty())
+                    {
+                        format!("<think>\n{reasoning}\n</think>\n{}", swipe.content)
+                    } else {
+                        swipe.content.clone()
+                    }
+                } else {
+                    swipe.content.clone()
+                };
                 Some(Self {
                     id: msg.id.clone(),
                     role: PromptRole::from(msg.role),
                     speaker_name: msg.speaker_name.clone(),
-                    content: swipe.content.clone(),
+                    content,
                 })
             })
             .collect()
@@ -646,10 +669,26 @@ pub fn build_prompt(input: &PromptAssemblyInput) -> Result<PromptAssemblyOutput,
             fixed_tokens.saturating_add(estimate_chat_message_tokens(&inj.message.content));
     }
 
-    // 6. Trim conversation history from newest to oldest within remaining budget.
+    // 6. Trim conversation history from newest to oldest within remaining budget
+    //    and optional `context.max_history_messages` cap.
     let history_budget = available_prompt_budget.saturating_sub(fixed_tokens);
     let (kept_history, trimmed_history_count) = if has_chat_history_marker {
-        trim_history_to_budget(&input.history, history_budget)
+        let max_msgs = input
+            .preset
+            .context
+            .as_ref()
+            .and_then(|c| c.max_history_messages)
+            .filter(|&v| v > 0)
+            .map(|v| v as usize);
+        let (sliced, pre_trimmed) = match max_msgs {
+            Some(limit) if input.history.len() > limit => {
+                let cut = input.history.len() - limit;
+                (&input.history[cut..], cut)
+            }
+            _ => (input.history.as_slice(), 0),
+        };
+        let (kept, budget_trimmed) = trim_history_to_budget(sliced, history_budget);
+        (kept, pre_trimmed + budget_trimmed)
     } else {
         (Vec::new(), 0)
     };

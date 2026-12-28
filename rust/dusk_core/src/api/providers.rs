@@ -124,3 +124,9 @@ pub async fn verify_provider_connection(
 pub async fn fetch_hitokoto_quote() -> Result<HitokotoQuoteDto, DuskError> {
     fetch_hitokoto().await.map(Into::into)
 }
+
+/// Fetches a GitHub user's avatar PNG/JPEG with 7-day caching under `local/cache/avatars/`.
+pub async fn fetch_github_avatar(login: String, size: u32) -> Result<Vec<u8>, DuskError> {
+    let runtime = global_state().runtime()?;
+    crate::llm::fetch_github_avatar(runtime.storage.local_root(), &login, size).await
+}

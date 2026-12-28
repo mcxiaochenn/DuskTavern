@@ -104,6 +104,90 @@ impl Default for SamplingParams {
     }
 }
 
+/// Reasoning activation mode configured on a preset or chat-level override.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ReasoningMode {
+    #[default]
+    Auto,
+    Enabled,
+    Disabled,
+}
+
+/// Provider-agnostic reasoning effort level mapped onto provider dialects.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ReasoningEffort {
+    Minimal,
+    Low,
+    #[default]
+    Medium,
+    High,
+    Max,
+}
+
+/// Provider-specific wire dialect used when forwarding reasoning controls.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ReasoningDialect {
+    #[default]
+    Auto,
+    OpenAiEffort,
+    OpenRouter,
+    QwenEnableThinking,
+    GlmThinking,
+    DeepSeek,
+    None,
+}
+
+/// Optional reasoning/thinking configuration stored on [`PresetData`].
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ReasoningParams {
+    #[serde(default)]
+    pub mode: ReasoningMode,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub effort: Option<ReasoningEffort>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub budget_tokens: Option<u32>,
+    #[serde(default)]
+    pub dialect: ReasoningDialect,
+    #[serde(default = "default_true")]
+    pub show_reasoning: bool,
+}
+
+impl Default for ReasoningParams {
+    fn default() -> Self {
+        Self {
+            mode: ReasoningMode::Auto,
+            effort: None,
+            budget_tokens: None,
+            dialect: ReasoningDialect::Auto,
+            show_reasoning: true,
+        }
+    }
+}
+
+/// Optional context assembly preferences stored on [`PresetData`].
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ContextParams {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_history_messages: Option<u32>,
+    #[serde(default)]
+    pub include_reasoning_in_history: bool,
+    #[serde(default = "default_true")]
+    pub auto_context_from_catalog: bool,
+}
+
+impl Default for ContextParams {
+    fn default() -> Self {
+        Self {
+            max_history_messages: None,
+            include_reasoning_in_history: false,
+            auto_context_from_catalog: true,
+        }
+    }
+}
+
 /// Canonical business payload of a Preset entity.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct PresetData {
@@ -120,6 +204,12 @@ pub struct PresetData {
     pub sampling: SamplingParams,
     #[serde(default = "PresetData::default_prompt_order")]
     pub prompt_order: Vec<PromptOrderItem>,
+    /// Optional reasoning/thinking configuration. Omitted when `None` to keep legacy hashes stable.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reasoning: Option<ReasoningParams>,
+    /// Optional context assembly preferences. Omitted when `None` to keep legacy hashes stable.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub context: Option<ContextParams>,
     /// Lossless storage for unrecognized community preset extensions.
     #[serde(default)]
     pub extensions: Map<String, Value>,
@@ -170,6 +260,8 @@ impl Default for PresetData {
             max_response_tokens: default_max_response_tokens(),
             sampling: SamplingParams::default(),
             prompt_order: Self::default_prompt_order(),
+            reasoning: None,
+            context: None,
             extensions: Map::new(),
         }
     }

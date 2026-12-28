@@ -14,20 +14,28 @@ use tracing::warn;
 use crate::api::lifecycle::{global_state, CoreRuntime, CoreState};
 use crate::api::types::{
     AuthorNoteDto, ChatMessageDto, ChatMetaDto, ChatStreamEventDto, ChatSummaryDto, ChatTreeDto,
-    MessageSwipeDto, RegenerateRequestDto, SendMessageRequestDto,
+    MessageSwipeDto, ReasoningOverrideDto, RegenerateRequestDto, SendMessageRequestDto,
 };
 use crate::domain::{
     new_uuid_v7, rfc3339_ms, AuthorNote, Character, ChatMessage, ChatMeta, ChatMetaData, DuskError,
     DuskErrorCode, EntityMeta, MessageRole, MessageSwipe, Persona, PersonaData, PresetData,
     WorldInfoData, CURRENT_SCHEMA_VERSION,
 };
+use crate::engine::model_catalog::{
+    load_user_catalog_overrides, match_model_profile, merged_model_catalog,
+};
 use crate::engine::{
-    build_prompt, expand_macros, MacroContext, PromptAssemblyInput, PromptHistoryMessage,
-    PromptRole, WorldInfoScanConfig,
+    build_prompt, estimate_tokens, expand_macros, MacroContext, PromptAssemblyInput,
+    PromptHistoryMessage, PromptRole, WorldInfoScanConfig,
 };
 use crate::frb_generated::StreamSink;
-use crate::llm::{stream_llm, LlmRequest, LlmStreamChunk, SecretApiKey};
-use crate::storage::{AuditRecordInput, ChatKind, ChatViewState};
+use crate::llm::{
+    resolve_reasoning, stream_llm, LlmRequest, LlmStreamChunk, ReasoningOverride, SecretApiKey,
+};
+use crate::storage::usage_ledger::{
+    compute_current_month_budget_status, record_usage, UsageRecordInput,
+};
+use crate::storage::{AuditRecordInput, ChatGenerationOverride, ChatKind, ChatViewState};
 
 const PREVIEW_MAX_CHARS: usize = 120;
 
@@ -122,6 +130,25 @@ pub async fn update_author_note(
     note: AuthorNoteDto,
 ) -> Result<ChatMetaDto, DuskError> {
     update_author_note_in(global_state(), &chat_id, note)
+}
+
+/// Reads the local per-chat reasoning override from `local/view_state.json`.
+pub async fn get_chat_generation_override(
+    chat_id: String,
+) -> Result<Option<ReasoningOverrideDto>, DuskError> {
+    let runtime = global_state().runtime()?;
+    let vs = runtime.storage.get_chat_view_state(&chat_id)?;
+    Ok(vs.and_then(|c| c.generation_override).map(Into::into))
+}
+
+/// Persists or clears the local per-chat reasoning override in `local/view_state.json`.
+pub async fn set_chat_generation_override(
+    chat_id: String,
+    override_dto: Option<ReasoningOverrideDto>,
+) -> Result<(), DuskError> {
+    let runtime = global_state().runtime()?;
+    let val: Option<ChatGenerationOverride> = override_dto.map(Into::into);
+    runtime.storage.set_generation_override(&chat_id, val)
 }
 
 /// Rust-only streaming entry point for integration tests (ignored by FRB v2 codegen).
@@ -740,6 +767,8 @@ fn prepare_prompt_context(
     view_state: Option<&ChatViewState>,
     leaf_id: Option<&str>,
     utc_offset_seconds: i32,
+    model_id: &str,
+    base_url: &str,
 ) -> Result<PreparedPromptContext, DuskError> {
     let character = load_active_character(runtime, &meta.data.character_id)?;
 
@@ -756,7 +785,7 @@ fn prepare_prompt_context(
         None => find_default_persona(runtime)?.map(|p| p.data),
     };
 
-    let preset: PresetData = match meta.data.preset_id.as_deref() {
+    let mut preset: PresetData = match meta.data.preset_id.as_deref() {
         Some(prid) => match runtime.storage.load_preset(prid) {
             Ok(p) if !p.meta.deleted => p.data,
             Ok(_) => PresetData::default(),
@@ -768,6 +797,25 @@ fn prepare_prompt_context(
         },
         None => PresetData::default(),
     };
+
+    let auto_ctx = preset
+        .context
+        .as_ref()
+        .map(|c| c.auto_context_from_catalog)
+        .unwrap_or(true);
+    if auto_ctx {
+        if let Ok(overrides) = load_user_catalog_overrides(runtime.storage.local_root()) {
+            let catalog = merged_model_catalog(&overrides);
+            if let Some(matched) = match_model_profile(&catalog, model_id, base_url) {
+                if matched.context_window > 0 {
+                    let capped = preset.max_context_tokens.min(matched.context_window);
+                    if capped > preset.max_response_tokens {
+                        preset.max_context_tokens = capped;
+                    }
+                }
+            }
+        }
+    }
 
     // Merge character-bound World Info IDs + chat-level extra World Info IDs without duplicates.
     let mut seen_wi = HashSet::new();
@@ -793,6 +841,10 @@ fn prepare_prompt_context(
     let path_ids = build_active_path_ids(messages, leaf_id);
     let by_id: HashMap<&str, &ChatMessage> = messages.iter().map(|m| (m.id.as_str(), m)).collect();
 
+    let include_reasoning = preset
+        .context
+        .as_ref()
+        .is_some_and(|c| c.include_reasoning_in_history);
     let mut history = Vec::with_capacity(path_ids.len());
     for id in &path_ids {
         if let Some(msg) = by_id.get(id.as_str()) {
@@ -801,11 +853,25 @@ fn prepare_prompt_context(
             }
             let eff_swipe = resolve_effective_swipe(msg, view_state) as usize;
             if let Some(swipe) = msg.swipes.get(eff_swipe) {
+                let content = if include_reasoning {
+                    if let Some(reasoning) = swipe
+                        .reasoning
+                        .as_deref()
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty())
+                    {
+                        format!("<think>\n{reasoning}\n</think>\n{}", swipe.content)
+                    } else {
+                        swipe.content.clone()
+                    }
+                } else {
+                    swipe.content.clone()
+                };
                 history.push(PromptHistoryMessage {
                     id: msg.id.clone(),
                     role: PromptRole::from(msg.role),
                     speaker_name: msg.speaker_name.clone(),
-                    content: swipe.content.clone(),
+                    content,
                 });
             }
         }
@@ -998,6 +1064,8 @@ where
         view_state.as_ref(),
         Some(&user_msg_id),
         utc_offset,
+        &req.model_id,
+        &req.base_url,
     )?;
 
     // 3. Register cancellable generation job and emit `Started`.
@@ -1021,6 +1089,34 @@ where
     }
 
     // 4. Stream from configured LLM provider.
+    let started_at = std::time::Instant::now();
+    let catalog_overrides =
+        load_user_catalog_overrides(runtime.storage.local_root()).unwrap_or_default();
+    let catalog = merged_model_catalog(&catalog_overrides);
+    let catalog_match = match_model_profile(&catalog, &trimmed_model, &req.base_url);
+    let saved_override: Option<ReasoningOverride> = view_state
+        .as_ref()
+        .and_then(|v| v.generation_override.as_ref())
+        .map(|o| ReasoningOverride {
+            mode: o.reasoning_mode,
+            effort: o.reasoning_effort,
+            budget_tokens: None,
+        });
+    let req_override: Option<ReasoningOverride> = req.reasoning_override.map(Into::into);
+    let effective_override = req_override.or(saved_override);
+    let resolved_reasoning = resolve_reasoning(
+        prepared.preset.reasoning.as_ref(),
+        effective_override.as_ref(),
+        req.provider.into(),
+        &req.base_url,
+        &trimmed_model,
+        catalog_match,
+    );
+    let provider_profile_id = req.provider_profile_id.unwrap_or_default();
+    let base_url_for_usage = req.base_url.clone();
+    let provider_label = format!("{:?}", req.provider);
+    let estimated_prompt = prepared.output.estimated_prompt_tokens;
+
     let llm_req = LlmRequest {
         provider: req.provider.into(),
         base_url: req.base_url,
@@ -1029,6 +1125,7 @@ where
         messages: prepared.output.messages,
         sampling: prepared.preset.sampling,
         max_response_tokens: prepared.preset.max_response_tokens,
+        reasoning: resolved_reasoning,
     };
 
     let (chunk_tx, mut chunk_rx) = mpsc::channel::<LlmStreamChunk>(64);
@@ -1038,7 +1135,10 @@ where
 
     let mut content_buf = String::new();
     let mut reasoning_buf = String::new();
+    let mut prompt_tokens_seen: Option<u32> = None;
     let mut completion_tokens: Option<u32> = None;
+    let mut cached_tokens_seen: Option<u32> = None;
+    let mut reasoning_tokens_seen: Option<u32> = None;
     let mut sink_disconnected = false;
 
     while let Some(chunk) = chunk_rx.recv().await {
@@ -1066,8 +1166,13 @@ where
             LlmStreamChunk::Usage {
                 prompt_tokens,
                 completion_tokens: out_tokens,
+                cached_prompt_tokens,
+                reasoning_tokens,
             } => {
+                prompt_tokens_seen = Some(prompt_tokens);
                 completion_tokens = Some(out_tokens);
+                cached_tokens_seen = cached_prompt_tokens;
+                reasoning_tokens_seen = reasoning_tokens;
                 emit(ChatStreamEventDto::usage(
                     job_id.clone(),
                     req.chat_id.clone(),
@@ -1075,6 +1180,8 @@ where
                     0,
                     prompt_tokens,
                     out_tokens,
+                    cached_prompt_tokens,
+                    reasoning_tokens,
                 ))
             }
             LlmStreamChunk::Done => true,
@@ -1106,6 +1213,36 @@ where
 
     match final_res {
         Ok(()) => {
+            let latency_ms = started_at.elapsed().as_millis() as u64;
+            let est_out =
+                estimate_tokens(&content_buf).saturating_add(estimate_tokens(&reasoning_buf));
+            let is_estimated = prompt_tokens_seen.is_none() && completion_tokens.is_none();
+            let _ = record_usage(
+                runtime.storage.local_root(),
+                UsageRecordInput {
+                    chat_id: req.chat_id.clone(),
+                    character_id: prepared.character.meta.id.clone(),
+                    message_id: assistant_msg_id.clone(),
+                    swipe_id: "0".to_owned(),
+                    kind: "send".to_owned(),
+                    provider: provider_label.clone(),
+                    provider_profile_id: provider_profile_id.clone(),
+                    base_url: base_url_for_usage.clone(),
+                    model_id: trimmed_model.clone(),
+                    prompt_tokens: prompt_tokens_seen.unwrap_or(estimated_prompt),
+                    completion_tokens: completion_tokens.unwrap_or(est_out),
+                    cached_prompt_tokens: cached_tokens_seen.unwrap_or(0),
+                    reasoning_tokens: reasoning_tokens_seen.unwrap_or(0),
+                    estimated: is_estimated,
+                    outcome: "success".to_owned(),
+                    latency_ms,
+                },
+            );
+            let budget_alert =
+                compute_current_month_budget_status(runtime.storage.local_root(), &catalog)
+                    .ok()
+                    .filter(|b| b.alert_level != "none")
+                    .map(|b| b.alert_level);
             if let Err(err) = persist_new_assistant_message(
                 &runtime,
                 &req.chat_id,
@@ -1136,16 +1273,50 @@ where
                 outcome: "success".to_owned(),
                 error_code: None,
             });
-            let _ = emit(ChatStreamEventDto::done(
+            let mut done_ev = ChatStreamEventDto::done(
                 job_id,
                 req.chat_id,
                 Some(user_msg_id),
                 assistant_msg_id,
                 0,
-            ));
+            );
+            done_ev.budget_alert_level = budget_alert;
+            let _ = emit(done_ev);
             Ok(())
         }
         Err(err) => {
+            if err.code == DuskErrorCode::Cancelled
+                && (!content_buf.is_empty()
+                    || !reasoning_buf.is_empty()
+                    || prompt_tokens_seen.is_some()
+                    || completion_tokens.is_some())
+            {
+                let latency_ms = started_at.elapsed().as_millis() as u64;
+                let est_out =
+                    estimate_tokens(&content_buf).saturating_add(estimate_tokens(&reasoning_buf));
+                let is_estimated = prompt_tokens_seen.is_none() && completion_tokens.is_none();
+                let _ = record_usage(
+                    runtime.storage.local_root(),
+                    UsageRecordInput {
+                        chat_id: req.chat_id.clone(),
+                        character_id: prepared.character.meta.id.clone(),
+                        message_id: assistant_msg_id.clone(),
+                        swipe_id: "0".to_owned(),
+                        kind: "send".to_owned(),
+                        provider: provider_label.clone(),
+                        provider_profile_id: provider_profile_id.clone(),
+                        base_url: base_url_for_usage.clone(),
+                        model_id: trimmed_model.clone(),
+                        prompt_tokens: prompt_tokens_seen.unwrap_or(estimated_prompt),
+                        completion_tokens: completion_tokens.unwrap_or(est_out),
+                        cached_prompt_tokens: cached_tokens_seen.unwrap_or(0),
+                        reasoning_tokens: reasoning_tokens_seen.unwrap_or(0),
+                        estimated: is_estimated,
+                        outcome: "cancelled".to_owned(),
+                        latency_ms,
+                    },
+                );
+            }
             // Preserve partial reply on user cancellation when non-empty output already arrived.
             if err.code == DuskErrorCode::Cancelled
                 && (!content_buf.is_empty() || !reasoning_buf.is_empty())
@@ -1301,6 +1472,8 @@ where
         view_state.as_ref(),
         prompt_leaf_id,
         utc_offset,
+        &req.model_id,
+        &req.base_url,
     )?;
 
     let (job_id, cancel_token, _job_guard) = state.register_job()?;
@@ -1330,6 +1503,34 @@ where
         return Err(crate::llm::cancelled_error());
     }
 
+    let started_at = std::time::Instant::now();
+    let catalog_overrides =
+        load_user_catalog_overrides(runtime.storage.local_root()).unwrap_or_default();
+    let catalog = merged_model_catalog(&catalog_overrides);
+    let catalog_match = match_model_profile(&catalog, &trimmed_model, &req.base_url);
+    let saved_override: Option<ReasoningOverride> = view_state
+        .as_ref()
+        .and_then(|v| v.generation_override.as_ref())
+        .map(|o| ReasoningOverride {
+            mode: o.reasoning_mode,
+            effort: o.reasoning_effort,
+            budget_tokens: None,
+        });
+    let req_override: Option<ReasoningOverride> = req.reasoning_override.map(Into::into);
+    let effective_override = req_override.or(saved_override);
+    let resolved_reasoning = resolve_reasoning(
+        prepared.preset.reasoning.as_ref(),
+        effective_override.as_ref(),
+        req.provider.into(),
+        &req.base_url,
+        &trimmed_model,
+        catalog_match,
+    );
+    let provider_profile_id = req.provider_profile_id.unwrap_or_default();
+    let base_url_for_usage = req.base_url.clone();
+    let provider_label = format!("{:?}", req.provider);
+    let estimated_prompt = prepared.output.estimated_prompt_tokens;
+
     let llm_req = LlmRequest {
         provider: req.provider.into(),
         base_url: req.base_url,
@@ -1338,6 +1539,7 @@ where
         messages: prepared.output.messages,
         sampling: prepared.preset.sampling,
         max_response_tokens: prepared.preset.max_response_tokens,
+        reasoning: resolved_reasoning,
     };
 
     let (chunk_tx, mut chunk_rx) = mpsc::channel::<LlmStreamChunk>(64);
@@ -1347,7 +1549,10 @@ where
 
     let mut content_buf = String::new();
     let mut reasoning_buf = String::new();
+    let mut prompt_tokens_seen: Option<u32> = None;
     let mut completion_tokens: Option<u32> = None;
+    let mut cached_tokens_seen: Option<u32> = None;
+    let mut reasoning_tokens_seen: Option<u32> = None;
     let mut sink_disconnected = false;
 
     while let Some(chunk) = chunk_rx.recv().await {
@@ -1375,8 +1580,13 @@ where
             LlmStreamChunk::Usage {
                 prompt_tokens,
                 completion_tokens: out_tokens,
+                cached_prompt_tokens,
+                reasoning_tokens,
             } => {
+                prompt_tokens_seen = Some(prompt_tokens);
                 completion_tokens = Some(out_tokens);
+                cached_tokens_seen = cached_prompt_tokens;
+                reasoning_tokens_seen = reasoning_tokens;
                 emit(ChatStreamEventDto::usage(
                     job_id.clone(),
                     req.chat_id.clone(),
@@ -1384,6 +1594,8 @@ where
                     predicted_swipe_index,
                     prompt_tokens,
                     out_tokens,
+                    cached_prompt_tokens,
+                    reasoning_tokens,
                 ))
             }
             LlmStreamChunk::Done => true,
@@ -1413,6 +1625,36 @@ where
 
     match final_res {
         Ok(()) => {
+            let latency_ms = started_at.elapsed().as_millis() as u64;
+            let est_out =
+                estimate_tokens(&content_buf).saturating_add(estimate_tokens(&reasoning_buf));
+            let is_estimated = prompt_tokens_seen.is_none() && completion_tokens.is_none();
+            let _ = record_usage(
+                runtime.storage.local_root(),
+                UsageRecordInput {
+                    chat_id: req.chat_id.clone(),
+                    character_id: prepared.character.meta.id.clone(),
+                    message_id: assistant_msg_id.clone(),
+                    swipe_id: predicted_swipe_index.to_string(),
+                    kind: "regenerate".to_owned(),
+                    provider: provider_label.clone(),
+                    provider_profile_id: provider_profile_id.clone(),
+                    base_url: base_url_for_usage.clone(),
+                    model_id: trimmed_model.clone(),
+                    prompt_tokens: prompt_tokens_seen.unwrap_or(estimated_prompt),
+                    completion_tokens: completion_tokens.unwrap_or(est_out),
+                    cached_prompt_tokens: cached_tokens_seen.unwrap_or(0),
+                    reasoning_tokens: reasoning_tokens_seen.unwrap_or(0),
+                    estimated: is_estimated,
+                    outcome: "success".to_owned(),
+                    latency_ms,
+                },
+            );
+            let budget_alert =
+                compute_current_month_budget_status(runtime.storage.local_root(), &catalog)
+                    .ok()
+                    .filter(|b| b.alert_level != "none")
+                    .map(|b| b.alert_level);
             let persist_res = if retry_from_user_leaf {
                 persist_new_assistant_message(
                     &runtime,
@@ -1462,16 +1704,50 @@ where
                 outcome: "success".to_owned(),
                 error_code: None,
             });
-            let _ = emit(ChatStreamEventDto::done(
+            let mut done_ev = ChatStreamEventDto::done(
                 job_id,
                 req.chat_id,
                 user_parent_id,
                 assistant_msg_id,
                 final_swipe_idx,
-            ));
+            );
+            done_ev.budget_alert_level = budget_alert;
+            let _ = emit(done_ev);
             Ok(())
         }
         Err(err) => {
+            if err.code == DuskErrorCode::Cancelled
+                && (!content_buf.is_empty()
+                    || !reasoning_buf.is_empty()
+                    || prompt_tokens_seen.is_some()
+                    || completion_tokens.is_some())
+            {
+                let latency_ms = started_at.elapsed().as_millis() as u64;
+                let est_out =
+                    estimate_tokens(&content_buf).saturating_add(estimate_tokens(&reasoning_buf));
+                let is_estimated = prompt_tokens_seen.is_none() && completion_tokens.is_none();
+                let _ = record_usage(
+                    runtime.storage.local_root(),
+                    UsageRecordInput {
+                        chat_id: req.chat_id.clone(),
+                        character_id: prepared.character.meta.id.clone(),
+                        message_id: assistant_msg_id.clone(),
+                        swipe_id: predicted_swipe_index.to_string(),
+                        kind: "regenerate".to_owned(),
+                        provider: provider_label.clone(),
+                        provider_profile_id: provider_profile_id.clone(),
+                        base_url: base_url_for_usage.clone(),
+                        model_id: trimmed_model.clone(),
+                        prompt_tokens: prompt_tokens_seen.unwrap_or(estimated_prompt),
+                        completion_tokens: completion_tokens.unwrap_or(est_out),
+                        cached_prompt_tokens: cached_tokens_seen.unwrap_or(0),
+                        reasoning_tokens: reasoning_tokens_seen.unwrap_or(0),
+                        estimated: is_estimated,
+                        outcome: "cancelled".to_owned(),
+                        latency_ms,
+                    },
+                );
+            }
             if err.code == DuskErrorCode::Cancelled
                 && (!content_buf.is_empty() || !reasoning_buf.is_empty())
             {

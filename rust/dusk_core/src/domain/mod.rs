@@ -35,7 +35,8 @@ pub use hlc::{
 pub use jiff::Timestamp;
 pub use persona::{Persona, PersonaData, PersonaEntity, PersonaInjectionPosition};
 pub use preset::{
-    Preset, PresetData, PresetEntity, PromptBlockKind, PromptOrderItem, SamplingParams,
+    ContextParams, Preset, PresetData, PresetEntity, PromptBlockKind, PromptOrderItem,
+    ReasoningDialect, ReasoningEffort, ReasoningMode, ReasoningParams, SamplingParams,
 };
 pub use world_info::{
     SelectiveLogic, WorldInfo, WorldInfoData, WorldInfoEntity, WorldInfoEntry, WorldInfoPosition,

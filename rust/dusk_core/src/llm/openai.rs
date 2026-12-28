@@ -369,6 +369,10 @@ fn build_request_body(req: &LlmRequest, include_stream_usage: bool) -> Value {
         body.insert("stop".to_owned(), json!(stops));
     }
 
+    if let Some(ref reasoning) = req.reasoning {
+        crate::llm::reasoning::apply_openai_reasoning(&mut body, reasoning);
+    }
+
     Value::Object(body)
 }
 
@@ -437,12 +441,26 @@ async fn handle_sse_data(
             .or_else(|| usage.get("output_tokens").and_then(Value::as_u64))
             .and_then(|v| u32::try_from(v).ok());
 
+        let cached_prompt_tokens = usage
+            .get("prompt_tokens_details")
+            .and_then(|d| d.get("cached_tokens"))
+            .and_then(Value::as_u64)
+            .or_else(|| usage.get("prompt_cache_hit_tokens").and_then(Value::as_u64))
+            .and_then(|v| u32::try_from(v).ok());
+        let reasoning_tokens = usage
+            .get("completion_tokens_details")
+            .and_then(|d| d.get("reasoning_tokens"))
+            .and_then(Value::as_u64)
+            .and_then(|v| u32::try_from(v).ok());
+
         if let (Some(p), Some(c)) = (prompt_tokens, completion_tokens) {
             send_chunk(
                 tx,
                 LlmStreamChunk::Usage {
                     prompt_tokens: p,
                     completion_tokens: c,
+                    cached_prompt_tokens,
+                    reasoning_tokens,
                 },
                 cancel,
             )

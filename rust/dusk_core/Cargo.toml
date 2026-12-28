@@ -20,9 +20,11 @@ hex = "0.4"
 jiff = { version = "0.2", default-features = false, features = ["std", "serde"] }
 png = "0.17"
 rand = "0.8"
+regex = "1"
 reqwest = { version = "0.12", default-features = false, features = ["rustls-tls-webpki-roots", "stream", "json", "http2"] }
 rusqlite = { version = "0.41", features = ["bundled", "modern_sqlite"] }
 ryu-js = "0.2"
+semver = "1"
 serde.workspace = true
 serde_json = "1.0"
 sha2 = "0.10"
@@ -31,6 +33,7 @@ thiserror.workspace = true
 tokio = { version = "1.43", features = ["rt-multi-thread", "macros", "sync", "time"] }
 tokio-util = { version = "0.7", features = ["rt"] }
 tracing = "0.1"
+ttf-parser = "0.25"
 uuid = { version = ">=1.12, <1.27", features = ["v4", "v7", "serde"] }
 zeroize = { version = "1.8", features = ["derive"] }
 zip = { version = "9.0", default-features = false, features = ["deflate"] }

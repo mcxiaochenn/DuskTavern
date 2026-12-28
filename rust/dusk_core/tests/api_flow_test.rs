@@ -379,6 +379,8 @@ async fn full_v01_ffi_business_flow_end_to_end() {
                 content: None,
             },
         ],
+        reasoning: None,
+        context: None,
         extensions_json: "{}".to_owned(),
         updated_at: String::new(),
     })
@@ -460,6 +462,8 @@ async fn full_v01_ffi_business_flow_end_to_end() {
         api_key: TEST_API_KEY.to_owned(),
         model_id: "dusk-v1".to_owned(),
         utc_offset_seconds: Some(28_800),
+        provider_profile_id: None,
+        reasoning_override: None,
     };
     // Verify Debug output redacts api_key.
     assert!(!format!("{send_req:?}").contains(TEST_API_KEY));
@@ -550,6 +554,8 @@ async fn full_v01_ffi_business_flow_end_to_end() {
         api_key: TEST_API_KEY.to_owned(),
         model_id: "claude-sonnet-4".to_owned(),
         utc_offset_seconds: Some(0),
+        provider_profile_id: None,
+        reasoning_override: None,
     };
     assert!(!format!("{regen_req:?}").contains(TEST_API_KEY));
 
@@ -620,6 +626,8 @@ async fn full_v01_ffi_business_flow_end_to_end() {
             api_key: TEST_API_KEY.to_owned(),
             model_id: "dusk-v1".to_owned(),
             utc_offset_seconds: None,
+            provider_profile_id: None,
+            reasoning_override: None,
         },
         ev_tx3,
     )
@@ -683,6 +691,8 @@ async fn full_v01_ffi_business_flow_end_to_end() {
             api_key: TEST_API_KEY.to_owned(),
             model_id: "dusk-v1".to_owned(),
             utc_offset_seconds: None,
+            provider_profile_id: None,
+            reasoning_override: None,
         },
         ev_tx_bad_regen,
     )
@@ -734,6 +744,8 @@ async fn full_v01_ffi_business_flow_end_to_end() {
                 api_key: TEST_API_KEY.to_owned(),
                 model_id: "dusk-v1".to_owned(),
                 utc_offset_seconds: None,
+                provider_profile_id: None,
+                reasoning_override: None,
             },
             ev_tx4,
         )
@@ -829,6 +841,8 @@ async fn full_v01_ffi_business_flow_end_to_end() {
                 api_key: TEST_API_KEY.to_owned(),
                 model_id: "dusk-v1".to_owned(),
                 utc_offset_seconds: None,
+                provider_profile_id: None,
+                reasoning_override: None,
             },
             ev_tx_conc,
         )
@@ -896,6 +910,8 @@ async fn full_v01_ffi_business_flow_end_to_end() {
             api_key: TEST_API_KEY.to_owned(),
             model_id: "dusk-v1".to_owned(),
             utc_offset_seconds: None,
+            provider_profile_id: None,
+            reasoning_override: None,
         },
         ev_tx5,
     )
@@ -946,6 +962,8 @@ async fn full_v01_ffi_business_flow_end_to_end() {
             api_key: TEST_API_KEY.to_owned(),
             model_id: "dusk-v1".to_owned(),
             utc_offset_seconds: None,
+            provider_profile_id: None,
+            reasoning_override: None,
         },
         ev_tx_retry,
     )
@@ -1064,6 +1082,8 @@ async fn full_v01_ffi_business_flow_end_to_end() {
                 api_key: TEST_API_KEY.to_owned(),
                 model_id: "dusk-v1".to_owned(),
                 utc_offset_seconds: None,
+                provider_profile_id: None,
+                reasoning_override: None,
             },
             tx,
         )
@@ -1185,6 +1205,8 @@ async fn full_v01_ffi_business_flow_end_to_end() {
                 api_key: TEST_API_KEY.to_owned(),
                 model_id: "dusk-v1".to_owned(),
                 utc_offset_seconds: None,
+                provider_profile_id: None,
+                reasoning_override: None,
             },
             ev_tx_r,
         )
@@ -1254,6 +1276,8 @@ async fn full_v01_ffi_business_flow_end_to_end() {
                 api_key: TEST_API_KEY.to_owned(),
                 model_id: "dusk-v1".to_owned(),
                 utc_offset_seconds: None,
+                provider_profile_id: None,
+                reasoning_override: None,
             },
             ev_tx_pf,
         )

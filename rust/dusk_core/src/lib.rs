@@ -7,5 +7,6 @@ pub mod formats;
 mod frb_generated;
 pub mod llm;
 pub mod storage;
+pub mod update;
 
 pub use domain::common::{DuskError, DuskErrorCode};
