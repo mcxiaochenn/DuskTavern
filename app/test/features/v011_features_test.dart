@@ -116,6 +116,10 @@ class _FakePlatformBridge implements PlatformBridge {
 
   @override
   Future<bool> installApk(String path) async => true;
+
+  @override
+  Future<NetworkTransportType> getNetworkTransport() async =>
+      NetworkTransportType.wifi;
 }
 
 class _InMemoryAuditLogRepository implements AuditLogRepository {

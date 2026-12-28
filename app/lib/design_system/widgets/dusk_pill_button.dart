@@ -1,4 +1,6 @@
+import 'package:dusk_tavern/design_system/motion/mochi_motion.dart';
 import 'package:dusk_tavern/design_system/theme/dusk_theme.dart';
+import 'package:dusk_tavern/design_system/theme/dusk_ui_style.dart';
 import 'package:dusk_tavern/design_system/tokens/dusk_radius.dart';
 import 'package:dusk_tavern/design_system/tokens/dusk_spacing.dart';
 import 'package:dusk_tavern/design_system/tokens/dusk_typography.dart';
@@ -114,7 +116,8 @@ class DuskPillButton extends StatelessWidget {
       ],
     );
 
-    return Material(
+    final uiStyle = DuskUiStyleTheme.of(context);
+    final button = Material(
       color: effectiveBackground,
       shape: shape,
       clipBehavior: Clip.antiAlias,
@@ -130,5 +133,13 @@ class DuskPillButton extends StatelessWidget {
         ),
       ),
     );
+    if (interactive && uiStyle.isMochi) {
+      return MochiElasticTap(
+        onTap: onPressed,
+        pressedScale: 0.95,
+        child: button,
+      );
+    }
+    return button;
   }
 }

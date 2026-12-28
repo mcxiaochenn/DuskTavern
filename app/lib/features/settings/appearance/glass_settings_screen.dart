@@ -1,5 +1,6 @@
 import 'package:dusk_tavern/core/providers/appearance/glass_settings_provider.dart';
 import 'package:dusk_tavern/design_system/theme/dusk_theme.dart';
+import 'package:dusk_tavern/design_system/theme/dusk_ui_style.dart';
 import 'package:dusk_tavern/design_system/tokens/dusk_radius.dart';
 import 'package:dusk_tavern/design_system/tokens/dusk_spacing.dart';
 import 'package:dusk_tavern/design_system/tokens/dusk_typography.dart';
@@ -10,13 +11,15 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
-/// Glass material tuning screen (`/settings/appearance/glass`) with live preview.
+/// Glass material tuning screen (`/settings/appearance/glass`) with pinned live
+/// preview (isolated from scroll overscroll transforms) and one-tap Reset.
 class GlassSettingsScreen extends ConsumerWidget {
   const GlassSettingsScreen({super.key});
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final colors = DuskThemeColors.of(context);
+    final uiStyle = DuskUiStyleTheme.of(context);
     final glass = ref.watch(glassSettingsProvider);
     final notifier = ref.read(glassSettingsProvider.notifier);
     final backendAsync = ref.watch(liquidGlassBackendProvider);
@@ -37,7 +40,10 @@ class GlassSettingsScreen extends ConsumerWidget {
         MediaQuery.paddingOf(context).bottom + DuskSpacing.space6;
 
     return Scaffold(
-      backgroundColor: colors.surfaceCanvas,
+      backgroundColor:
+          uiStyle.hasBackgroundImage
+              ? Colors.transparent
+              : colors.surfaceCanvas,
       appBar: AppBar(
         leading: IconButton(
           tooltip: '返回',
@@ -45,30 +51,47 @@ class GlassSettingsScreen extends ConsumerWidget {
           icon: const Icon(Icons.arrow_back_rounded),
         ),
         title: const Text('玻璃材质'),
+        actions: <Widget>[
+          TextButton.icon(
+            key: const Key('glass_reset_button'),
+            onPressed: () async {
+              await notifier.resetToDefaults();
+              if (!context.mounted) return;
+              ScaffoldMessenger.of(context).showSnackBar(
+                const SnackBar(
+                  content: Text('已重置为默认参数（通透度 100% / 模糊 12.0 px / 折射 80%）'),
+                ),
+              );
+            },
+            icon: const Icon(Icons.restart_alt_rounded, size: 18),
+            label: const Text('重置'),
+          ),
+          const SizedBox(width: DuskSpacing.space2),
+        ],
       ),
-      body: ListView(
-        padding: EdgeInsets.fromLTRB(
-          DuskSpacing.pagePaddingHorizontal,
-          DuskSpacing.space3,
-          DuskSpacing.pagePaddingHorizontal,
-          bottomPadding,
-        ),
+      body: Column(
         children: <Widget>[
-          Center(
-            child: ConstrainedBox(
-              constraints: const BoxConstraints(
-                maxWidth: DuskSpacing.maxReadingWidth,
-              ),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: <Widget>[
-                  // Live preview over vibrant gradient (only 1 BackdropFilter node on screen)
-                  ClipPath(
+          // Pinned outside the scrollable list so overscroll physics never
+          // warp the Impeller shader sampling matrix of the live glass preview.
+          Padding(
+            padding: const EdgeInsets.fromLTRB(
+              DuskSpacing.pagePaddingHorizontal,
+              DuskSpacing.space2,
+              DuskSpacing.pagePaddingHorizontal,
+              DuskSpacing.space3,
+            ),
+            child: Center(
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(
+                  maxWidth: DuskSpacing.maxReadingWidth,
+                ),
+                child: RepaintBoundary(
+                  child: ClipPath(
                     clipper: DuskRadius.clipper(
-                      DuskRadius.squircle(DuskRadius.lg),
+                      uiStyle.cardShape(DuskRadius.lg),
                     ),
                     child: Container(
-                      height: 156,
+                      height: 152,
                       decoration: BoxDecoration(
                         gradient: LinearGradient(
                           begin: Alignment.topLeft,
@@ -166,137 +189,159 @@ class GlassSettingsScreen extends ConsumerWidget {
                       ),
                     ),
                   ),
-                  const SizedBox(height: DuskSpacing.space4),
-                  SquircleCard(
-                    borderRadius: DuskRadius.lg,
-                    padding: const EdgeInsets.all(DuskSpacing.space5),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: <Widget>[
-                        Text(
-                          '玻璃风格',
-                          style: DuskTypography.title(colors.textPrimary),
-                        ),
-                        const SizedBox(height: DuskSpacing.space2),
-                        Wrap(
-                          spacing: DuskSpacing.space2,
-                          runSpacing: DuskSpacing.space2,
-                          children: <Widget>[
-                            DuskOptionPill(
-                              key: const Key('glass_style_frosted'),
-                              label: '毛玻璃',
-                              selected: glass.style == GlassStyle.frosted,
-                              onTap:
-                                  () => notifier.setStyle(GlassStyle.frosted),
-                            ),
-                            DuskOptionPill(
-                              key: const Key('glass_style_liquid'),
-                              label: '液态玻璃',
-                              selected: glass.style == GlassStyle.liquid,
-                              onTap: () => notifier.setStyle(GlassStyle.liquid),
-                            ),
-                          ],
-                        ),
-                        const SizedBox(height: DuskSpacing.space2),
-                        Text(
-                          '液态玻璃在支持 Impeller 着色器的平台启用边缘折射与色散，其余平台自动降级为仿液态高光描边。',
-                          style: DuskTypography.caption(colors.textSecondary),
-                        ),
-                        const SizedBox(height: DuskSpacing.space1),
-                        Text(
-                          backendStatusLabel,
-                          key: const Key('glass_backend_status_label'),
-                          style: DuskTypography.caption(
-                            backend?.loadError != null
-                                ? colors.semanticWarning
-                                : backend?.shaderReady == true &&
-                                    glass.style == GlassStyle.liquid &&
-                                    effectiveQuality == GlassQuality.full
-                                ? colors.brandPrimary
-                                : colors.textMuted,
+                ),
+              ),
+            ),
+          ),
+          Expanded(
+            child: ListView(
+              padding: EdgeInsets.fromLTRB(
+                DuskSpacing.pagePaddingHorizontal,
+                DuskSpacing.space1,
+                DuskSpacing.pagePaddingHorizontal,
+                bottomPadding,
+              ),
+              children: <Widget>[
+                Center(
+                  child: ConstrainedBox(
+                    constraints: const BoxConstraints(
+                      maxWidth: DuskSpacing.maxReadingWidth,
+                    ),
+                    child: SquircleCard(
+                      borderRadius: DuskRadius.lg,
+                      padding: const EdgeInsets.all(DuskSpacing.space5),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: <Widget>[
+                          Text(
+                            '玻璃风格',
+                            style: DuskTypography.title(colors.textPrimary),
                           ),
-                        ),
-                        const SizedBox(height: DuskSpacing.space5),
-                        Text(
-                          '画质档位',
-                          style: DuskTypography.title(colors.textPrimary),
-                        ),
-                        const SizedBox(height: DuskSpacing.space2),
-                        Wrap(
-                          spacing: DuskSpacing.space2,
-                          runSpacing: DuskSpacing.space2,
-                          children: <Widget>[
-                            DuskOptionPill(
-                              key: const Key('glass_quality_full'),
-                              label: '完整玻璃',
-                              selected: glass.quality == GlassQuality.full,
-                              onTap:
-                                  () => notifier.setQuality(GlassQuality.full),
-                            ),
-                            DuskOptionPill(
-                              key: const Key('glass_quality_balanced'),
-                              label: '均衡模式',
-                              selected: glass.quality == GlassQuality.balanced,
-                              onTap:
-                                  () => notifier.setQuality(
-                                    GlassQuality.balanced,
-                                  ),
-                            ),
-                            DuskOptionPill(
-                              key: const Key('glass_quality_low_overhead'),
-                              label: '低开销',
-                              selected:
-                                  glass.quality == GlassQuality.lowOverhead,
-                              onTap:
-                                  () => notifier.setQuality(
-                                    GlassQuality.lowOverhead,
-                                  ),
-                            ),
-                          ],
-                        ),
-                        if (disableAnimations) ...<Widget>[
+                          const SizedBox(height: DuskSpacing.space2),
+                          Wrap(
+                            spacing: DuskSpacing.space2,
+                            runSpacing: DuskSpacing.space2,
+                            children: <Widget>[
+                              DuskOptionPill(
+                                key: const Key('glass_style_frosted'),
+                                label: '毛玻璃',
+                                selected: glass.style == GlassStyle.frosted,
+                                onTap:
+                                    () => notifier.setStyle(GlassStyle.frosted),
+                              ),
+                              DuskOptionPill(
+                                key: const Key('glass_style_liquid'),
+                                label: '液态玻璃',
+                                selected: glass.style == GlassStyle.liquid,
+                                onTap:
+                                    () => notifier.setStyle(GlassStyle.liquid),
+                              ),
+                            ],
+                          ),
                           const SizedBox(height: DuskSpacing.space2),
                           Text(
-                            '已随系统「减弱动态效果」自动切换为低开销模式。',
+                            '液态玻璃在支持 Impeller 着色器的平台启用边缘折射与色散，其余平台自动降级为仿液态高光描边。',
+                            style: DuskTypography.caption(colors.textSecondary),
+                          ),
+                          const SizedBox(height: DuskSpacing.space1),
+                          Text(
+                            backendStatusLabel,
+                            key: const Key('glass_backend_status_label'),
                             style: DuskTypography.caption(
-                              colors.semanticWarning,
+                              backend?.loadError != null
+                                  ? colors.semanticWarning
+                                  : backend?.shaderReady == true &&
+                                      glass.style == GlassStyle.liquid &&
+                                      effectiveQuality == GlassQuality.full
+                                  ? colors.brandPrimary
+                                  : colors.textMuted,
                             ),
                           ),
-                        ],
-                        const SizedBox(height: DuskSpacing.space5),
-                        _SliderRow(
-                          label: '通透度',
-                          valueLabel: '${(glass.opacity * 100).round()}%',
-                          value: glass.opacity,
-                          onChanged: notifier.setOpacity,
-                        ),
-                        _SliderRow(
-                          label: '模糊强度',
-                          valueLabel:
-                              effectiveQuality == GlassQuality.lowOverhead
-                                  ? '已关闭'
-                                  : '${DuskGlassSurface.blurSigmaFor(GlassTier.standard, effectiveQuality, blurStrength: glass.blurStrength).toStringAsFixed(1)} px',
-                          value: glass.blurStrength,
-                          onChanged:
-                              effectiveQuality == GlassQuality.lowOverhead
-                                  ? null
-                                  : notifier.setBlurStrength,
-                        ),
-                        if (glass.style == GlassStyle.liquid)
+                          const SizedBox(height: DuskSpacing.space5),
+                          Text(
+                            '画质档位',
+                            style: DuskTypography.title(colors.textPrimary),
+                          ),
+                          const SizedBox(height: DuskSpacing.space2),
+                          Wrap(
+                            spacing: DuskSpacing.space2,
+                            runSpacing: DuskSpacing.space2,
+                            children: <Widget>[
+                              DuskOptionPill(
+                                key: const Key('glass_quality_full'),
+                                label: '完整玻璃',
+                                selected: glass.quality == GlassQuality.full,
+                                onTap:
+                                    () =>
+                                        notifier.setQuality(GlassQuality.full),
+                              ),
+                              DuskOptionPill(
+                                key: const Key('glass_quality_balanced'),
+                                label: '均衡模式',
+                                selected:
+                                    glass.quality == GlassQuality.balanced,
+                                onTap:
+                                    () => notifier.setQuality(
+                                      GlassQuality.balanced,
+                                    ),
+                              ),
+                              DuskOptionPill(
+                                key: const Key('glass_quality_low_overhead'),
+                                label: '低开销',
+                                selected:
+                                    glass.quality == GlassQuality.lowOverhead,
+                                onTap:
+                                    () => notifier.setQuality(
+                                      GlassQuality.lowOverhead,
+                                    ),
+                              ),
+                            ],
+                          ),
+                          if (disableAnimations) ...<Widget>[
+                            const SizedBox(height: DuskSpacing.space2),
+                            Text(
+                              '已随系统「减弱动态效果」自动切换为低开销模式。',
+                              style: DuskTypography.caption(
+                                colors.semanticWarning,
+                              ),
+                            ),
+                          ],
+                          const SizedBox(height: DuskSpacing.space5),
                           _SliderRow(
-                            label: '折射强度',
-                            valueLabel: '${(glass.refraction * 100).round()}%',
-                            value: glass.refraction,
+                            label: '通透度',
+                            valueLabel: '${(glass.opacity * 100).round()}%',
+                            value: glass.opacity,
+                            onChanged: notifier.setOpacity,
+                          ),
+                          _SliderRow(
+                            label: '模糊强度',
+                            valueLabel:
+                                effectiveQuality == GlassQuality.lowOverhead
+                                    ? '已关闭'
+                                    : '${DuskGlassSurface.blurSigmaFor(GlassTier.standard, effectiveQuality, blurStrength: glass.blurStrength).toStringAsFixed(1)} px',
+                            value: glass.blurStrength,
                             onChanged:
                                 effectiveQuality == GlassQuality.lowOverhead
                                     ? null
-                                    : notifier.setRefraction,
+                                    : notifier.setBlurStrength,
                           ),
-                      ],
+                          if (glass.style == GlassStyle.liquid)
+                            _SliderRow(
+                              label: '折射强度',
+                              valueLabel:
+                                  '${(glass.refraction * 100).round()}%',
+                              value: glass.refraction,
+                              onChanged:
+                                  effectiveQuality == GlassQuality.lowOverhead
+                                      ? null
+                                      : notifier.setRefraction,
+                            ),
+                        ],
+                      ),
                     ),
                   ),
-                ],
-              ),
+                ),
+              ],
             ),
           ),
         ],

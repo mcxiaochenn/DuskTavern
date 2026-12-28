@@ -1,7 +1,9 @@
+import 'package:dusk_tavern/design_system/theme/dusk_ui_style.dart';
 import 'package:dusk_tavern/design_system/tokens/dusk_colors.dart';
 import 'package:dusk_tavern/design_system/tokens/dusk_radius.dart';
 import 'package:dusk_tavern/design_system/tokens/dusk_typography.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 /// Complete Dusklight Glass color tokens from `docs/DESIGN_SYSTEM.md` §2.
 @immutable
@@ -265,12 +267,18 @@ abstract final class DuskTheme {
     DuskThemeColors? colors,
     String? fontFamily,
     PageTransitionsTheme? pageTransitionsTheme,
+    UiStyleMode uiStyle = UiStyleMode.mochi,
+    double cardOpacity = 1.0,
+    bool hasBackgroundImage = false,
   }) {
     return _buildTheme(
       brightness: Brightness.dark,
       colors: colors ?? DuskThemeColors.dark,
       fontFamily: fontFamily,
       pageTransitionsTheme: pageTransitionsTheme,
+      uiStyle: uiStyle,
+      cardOpacity: cardOpacity,
+      hasBackgroundImage: hasBackgroundImage,
     );
   }
 
@@ -278,12 +286,18 @@ abstract final class DuskTheme {
     DuskThemeColors? colors,
     String? fontFamily,
     PageTransitionsTheme? pageTransitionsTheme,
+    UiStyleMode uiStyle = UiStyleMode.mochi,
+    double cardOpacity = 1.0,
+    bool hasBackgroundImage = false,
   }) {
     return _buildTheme(
       brightness: Brightness.light,
       colors: colors ?? DuskThemeColors.light,
       fontFamily: fontFamily,
       pageTransitionsTheme: pageTransitionsTheme,
+      uiStyle: uiStyle,
+      cardOpacity: cardOpacity,
+      hasBackgroundImage: hasBackgroundImage,
     );
   }
 
@@ -292,8 +306,17 @@ abstract final class DuskTheme {
     required DuskThemeColors colors,
     String? fontFamily,
     PageTransitionsTheme? pageTransitionsTheme,
+    UiStyleMode uiStyle = UiStyleMode.mochi,
+    double cardOpacity = 1.0,
+    bool hasBackgroundImage = false,
   }) {
     final isLight = brightness == Brightness.light;
+    final isMochi = uiStyle == UiStyleMode.mochi;
+    final styleTheme = DuskUiStyleTheme(
+      mode: uiStyle,
+      cardOpacity: cardOpacity,
+      hasBackgroundImage: hasBackgroundImage,
+    );
     final primaryContainer = Color.alphaBlend(
       colors.brandTintSubtle,
       colors.surfaceBase,
@@ -340,15 +363,37 @@ abstract final class DuskTheme {
             ? baseTheme
             : baseTheme.apply(fontFamily: fontFamily);
 
+    final overlayStyle =
+        isLight
+            ? SystemUiOverlayStyle.dark.copyWith(
+              statusBarColor: Colors.transparent,
+              systemNavigationBarColor: Colors.transparent,
+              statusBarIconBrightness: Brightness.dark,
+              systemNavigationBarIconBrightness: Brightness.dark,
+              statusBarBrightness: Brightness.light,
+            )
+            : SystemUiOverlayStyle.light.copyWith(
+              statusBarColor: Colors.transparent,
+              systemNavigationBarColor: Colors.transparent,
+              statusBarIconBrightness: Brightness.light,
+              systemNavigationBarIconBrightness: Brightness.light,
+              statusBarBrightness: Brightness.dark,
+            );
+
     return ThemeData(
       useMaterial3: true,
       brightness: brightness,
       fontFamily: fontFamily,
       colorScheme: colorScheme,
       pageTransitionsTheme: pageTransitionsTheme,
-      scaffoldBackgroundColor: colors.surfaceCanvas,
+      splashFactory:
+          isMochi ? NoSplash.splashFactory : InkSparkle.splashFactory,
+      highlightColor:
+          isMochi ? colors.brandTintSubtle.withValues(alpha: 0.08) : null,
+      scaffoldBackgroundColor:
+          hasBackgroundImage ? Colors.transparent : colors.surfaceCanvas,
       canvasColor: colors.surfaceBase,
-      cardColor: colors.surfaceElevated1,
+      cardColor: styleTheme.resolveCardColor(colors.surfaceElevated1),
       dividerColor: colors.borderSubtle,
       textTheme: textTheme,
       appBarTheme: AppBarTheme(
@@ -357,15 +402,57 @@ abstract final class DuskTheme {
         elevation: 0,
         scrolledUnderElevation: 0,
         surfaceTintColor: Colors.transparent,
+        systemOverlayStyle: overlayStyle,
         titleTextStyle: DuskTypography.title(colors.textPrimary),
       ),
       cardTheme: CardThemeData(
-        color: colors.surfaceElevated1,
+        color: styleTheme.resolveCardColor(colors.surfaceElevated1),
         elevation: 0,
         margin: EdgeInsets.zero,
-        shape: DuskRadius.squircle(
+        shape: styleTheme.cardShape(
           DuskRadius.md,
           side: BorderSide(color: colors.borderSubtle),
+        ),
+      ),
+      dialogTheme: DialogThemeData(
+        backgroundColor: colors.surfaceElevated1,
+        shape: styleTheme.cardShape(
+          DuskRadius.lg,
+          side: BorderSide(color: colors.borderSubtle),
+        ),
+      ),
+      bottomSheetTheme: BottomSheetThemeData(
+        backgroundColor: colors.surfaceElevated1,
+        shape: styleTheme.sheetShape(DuskRadius.xl),
+      ),
+      switchTheme: SwitchThemeData(
+        trackOutlineColor: WidgetStateProperty.resolveWith((states) {
+          if (isMochi) return Colors.transparent;
+          return states.contains(WidgetState.selected)
+              ? Colors.transparent
+              : colors.borderStrong;
+        }),
+        thumbColor: WidgetStateProperty.resolveWith((states) {
+          if (isMochi) return Colors.white;
+          return states.contains(WidgetState.selected)
+              ? colors.textOnPrimary
+              : colors.textSecondary;
+        }),
+        trackColor: WidgetStateProperty.resolveWith((states) {
+          if (states.contains(WidgetState.selected)) {
+            return colors.brandPrimary;
+          }
+          return colors.surfaceElevated3;
+        }),
+      ),
+      sliderTheme: SliderThemeData(
+        activeTrackColor: colors.brandPrimary,
+        inactiveTrackColor: colors.surfaceElevated3,
+        thumbColor: isMochi ? Colors.white : colors.brandPrimary,
+        trackHeight: isMochi ? 6.0 : 4.0,
+        thumbShape: RoundSliderThumbShape(
+          enabledThumbRadius: isMochi ? 11.0 : 10.0,
+          elevation: isMochi ? 3.0 : 1.0,
         ),
       ),
       dividerTheme: DividerThemeData(
@@ -373,7 +460,7 @@ abstract final class DuskTheme {
         thickness: 1,
         space: 1,
       ),
-      extensions: <ThemeExtension<dynamic>>[colors],
+      extensions: <ThemeExtension<dynamic>>[colors, styleTheme],
     );
   }
 }

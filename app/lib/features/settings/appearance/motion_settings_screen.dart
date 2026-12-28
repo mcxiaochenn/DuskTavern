@@ -1,5 +1,6 @@
 import 'package:dusk_tavern/core/providers/appearance/motion_settings_provider.dart';
 import 'package:dusk_tavern/design_system/theme/dusk_theme.dart';
+import 'package:dusk_tavern/design_system/theme/dusk_ui_style.dart';
 import 'package:dusk_tavern/design_system/tokens/dusk_motion.dart';
 import 'package:dusk_tavern/design_system/tokens/dusk_radius.dart';
 import 'package:dusk_tavern/design_system/tokens/dusk_spacing.dart';
@@ -10,20 +11,26 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
-/// Animation intensity & swipe-back gesture settings (`/settings/appearance/motion`).
+/// Animation intensity & swipe-back / predictive-back gesture settings
+/// (`/settings/appearance/motion`).
 class MotionSettingsScreen extends ConsumerWidget {
   const MotionSettingsScreen({super.key});
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final colors = DuskThemeColors.of(context);
+    final uiStyle = DuskUiStyleTheme.of(context);
     final motion = ref.watch(motionSettingsProvider);
     final notifier = ref.read(motionSettingsProvider.notifier);
+    final predictiveEnabled = motion.backGesture == BackGestureMode.predictive;
     final bottomPadding =
         MediaQuery.paddingOf(context).bottom + DuskSpacing.space6;
 
     return Scaffold(
-      backgroundColor: colors.surfaceCanvas,
+      backgroundColor:
+          uiStyle.hasBackgroundImage
+              ? Colors.transparent
+              : colors.surfaceCanvas,
       appBar: AppBar(
         leading: IconButton(
           tooltip: '返回',
@@ -96,41 +103,55 @@ class MotionSettingsScreen extends ConsumerWidget {
                           style: DuskTypography.title(colors.textPrimary),
                         ),
                         const SizedBox(height: DuskSpacing.space2),
-                        Wrap(
-                          spacing: DuskSpacing.space2,
-                          runSpacing: DuskSpacing.space2,
-                          children: <Widget>[
-                            DuskOptionPill(
-                              label: '侧滑返回',
-                              selected:
-                                  motion.backGesture ==
-                                  BackGestureMode.iosSwipe,
-                              onTap:
-                                  () => notifier.setBackGesture(
-                                    BackGestureMode.iosSwipe,
-                                  ),
-                            ),
-                            DuskOptionPill(
-                              label: '预测性返回',
-                              selected:
-                                  motion.backGesture ==
-                                  BackGestureMode.predictive,
-                              onTap:
-                                  () => notifier.setBackGesture(
-                                    BackGestureMode.predictive,
-                                  ),
-                            ),
-                            DuskOptionPill(
-                              label: '系统默认',
-                              selected:
-                                  motion.backGesture == BackGestureMode.system,
-                              onTap:
-                                  () => notifier.setBackGesture(
-                                    BackGestureMode.system,
-                                  ),
-                            ),
-                          ],
+                        SwitchListTile.adaptive(
+                          key: const Key('predictive_back_switch'),
+                          contentPadding: EdgeInsets.zero,
+                          title: Text(
+                            '预测性返回手势（默认关闭）',
+                            style: DuskTypography.subtitle(colors.textPrimary),
+                          ),
+                          subtitle: Text(
+                            'Android 14+ 边缘侧滑时实时缩略预览上一页；关闭则使用应用内侧滑或共享轴转场。',
+                            style: DuskTypography.caption(colors.textSecondary),
+                          ),
+                          value: predictiveEnabled,
+                          onChanged: (enabled) {
+                            notifier.setBackGesture(
+                              enabled
+                                  ? BackGestureMode.predictive
+                                  : BackGestureMode.iosSwipe,
+                            );
+                          },
                         ),
+                        if (!predictiveEnabled) ...<Widget>[
+                          const SizedBox(height: DuskSpacing.space3),
+                          Wrap(
+                            spacing: DuskSpacing.space2,
+                            runSpacing: DuskSpacing.space2,
+                            children: <Widget>[
+                              DuskOptionPill(
+                                label: '侧滑返回',
+                                selected:
+                                    motion.backGesture ==
+                                    BackGestureMode.iosSwipe,
+                                onTap:
+                                    () => notifier.setBackGesture(
+                                      BackGestureMode.iosSwipe,
+                                    ),
+                              ),
+                              DuskOptionPill(
+                                label: '系统默认',
+                                selected:
+                                    motion.backGesture ==
+                                    BackGestureMode.system,
+                                onTap:
+                                    () => notifier.setBackGesture(
+                                      BackGestureMode.system,
+                                    ),
+                              ),
+                            ],
+                          ),
+                        ],
                         if (motion.backGesture ==
                             BackGestureMode.iosSwipe) ...<Widget>[
                           const SizedBox(height: DuskSpacing.space4),
@@ -144,7 +165,7 @@ class MotionSettingsScreen extends ConsumerWidget {
                             runSpacing: DuskSpacing.space2,
                             children: <Widget>[
                               DuskOptionPill(
-                                label: '屏幕边缘 (24dp)',
+                                label: '屏幕边缘 (28dp)',
                                 selected:
                                     motion.swipeZone == SwipeBackZone.edge,
                                 onTap:

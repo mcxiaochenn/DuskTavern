@@ -374,6 +374,16 @@ jobs:
           BUILD_CHANNEL: ${{ needs.prepare-meta.outputs.build_channel }}
         run: |
           $ErrorActionPreference = 'Stop'
+          New-Item -ItemType Directory -Force -Path "build/windows/x64" | Out-Null
+          @"
+          <Project>
+            <ItemDefinitionGroup>
+              <CustomBuild>
+                <IgnoreStandardErrorWarningFormat>true</IgnoreStandardErrorWarningFormat>
+              </CustomBuild>
+            </ItemDefinitionGroup>
+          </Project>
+          "@ | Set-Content -Path "build/windows/x64/Directory.Build.props" -Encoding utf8
           flutter build windows --release `
             --build-number="$($env:BUILD_NUMBER)" `
             --dart-define="DUSK_BUILD_NUMBER=$($env:BUILD_NUMBER)" `

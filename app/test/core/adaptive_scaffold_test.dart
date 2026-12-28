@@ -137,6 +137,10 @@ class _StubPlatformBridge implements PlatformBridge {
 
   @override
   Future<bool> installApk(String path) async => true;
+
+  @override
+  Future<NetworkTransportType> getNetworkTransport() async =>
+      NetworkTransportType.wifi;
 }
 
 class _CountingCoreStatusNotifier extends CoreStatusNotifier {

@@ -1,10 +1,14 @@
+import 'package:dusk_tavern/design_system/motion/mochi_motion.dart';
 import 'package:dusk_tavern/design_system/theme/dusk_theme.dart';
+import 'package:dusk_tavern/design_system/theme/dusk_ui_style.dart';
 import 'package:dusk_tavern/design_system/tokens/dusk_radius.dart';
 import 'package:dusk_tavern/design_system/tokens/dusk_spacing.dart';
 import 'package:dusk_tavern/design_system/tokens/dusk_typography.dart';
 import 'package:flutter/material.dart';
 
 /// Selectable pill chip used in Settings and Appearance submenus.
+///
+/// Hot-switches between Mochi elastic capsule and Material 3 tonal chip.
 class DuskOptionPill extends StatelessWidget {
   const DuskOptionPill({
     super.key,
@@ -22,25 +26,37 @@ class DuskOptionPill extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final colors = DuskThemeColors.of(context);
+    final uiStyle = DuskUiStyleTheme.of(context);
     final background = selected ? colors.brandPrimary : colors.surfaceElevated2;
     final foreground = selected ? colors.textOnPrimary : colors.textPrimary;
     final border = selected ? Colors.transparent : colors.borderSubtle;
+    final shape =
+        uiStyle.isMochi
+            ? DuskRadius.pillShape(
+              side: BorderSide(
+                color: border,
+                width: 1,
+                strokeAlign: BorderSide.strokeAlignInside,
+              ),
+            )
+            : RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(12),
+              side: BorderSide(
+                color: border,
+                width: 1,
+                strokeAlign: BorderSide.strokeAlignInside,
+              ),
+            );
 
-    return Semantics(
+    final pill = Semantics(
       button: true,
       selected: selected,
       child: Material(
         color: background,
-        shape: DuskRadius.pillShape(
-          side: BorderSide(
-            color: border,
-            width: 1,
-            strokeAlign: BorderSide.strokeAlignInside,
-          ),
-        ),
+        shape: shape,
         clipBehavior: Clip.antiAlias,
         child: InkWell(
-          customBorder: DuskRadius.pillShape(),
+          customBorder: shape,
           onTap: onTap,
           child: ConstrainedBox(
             constraints: const BoxConstraints(
@@ -74,5 +90,10 @@ class DuskOptionPill extends StatelessWidget {
         ),
       ),
     );
+
+    if (uiStyle.isMochi) {
+      return MochiElasticTap(onTap: onTap, pressedScale: 0.94, child: pill);
+    }
+    return pill;
   }
 }

@@ -1,4 +1,5 @@
 import 'package:dusk_tavern/core/router/adaptive_scaffold.dart';
+import 'package:dusk_tavern/design_system/motion/dusk_page_transitions.dart';
 import 'package:dusk_tavern/features/chat/chat_list_screen.dart';
 import 'package:dusk_tavern/features/chat/chat_screen.dart';
 import 'package:dusk_tavern/features/gallery/character_detail_screen.dart';
@@ -7,6 +8,7 @@ import 'package:dusk_tavern/features/gallery/gallery_screen.dart';
 import 'package:dusk_tavern/features/personas/personas_screen.dart';
 import 'package:dusk_tavern/features/settings/about_screen.dart';
 import 'package:dusk_tavern/features/settings/appearance/appearance_hub_screen.dart';
+import 'package:dusk_tavern/features/settings/appearance/background_settings_screen.dart';
 import 'package:dusk_tavern/features/settings/appearance/glass_settings_screen.dart';
 import 'package:dusk_tavern/features/settings/appearance/icon_settings_screen.dart';
 import 'package:dusk_tavern/features/settings/appearance/motion_settings_screen.dart';
@@ -40,6 +42,7 @@ abstract final class AppRoutes {
   static const settingsPresets = '/settings/presets';
   static const settingsAppearance = '/settings/appearance';
   static const appearanceTheme = '/settings/appearance/theme';
+  static const appearanceBackground = '/settings/appearance/background';
   static const appearanceGlass = '/settings/appearance/glass';
   static const appearanceTypography = '/settings/appearance/typography';
   static const appearanceMotion = '/settings/appearance/motion';
@@ -94,7 +97,11 @@ GoRouter createAppRouter({String initialLocation = AppRoutes.gallery}) {
                 routes: <RouteBase>[
                   GoRoute(
                     path: 'new',
-                    builder: (context, state) => const CharacterEditorScreen(),
+                    pageBuilder:
+                        (context, state) => buildDuskModalPage(
+                          key: state.pageKey,
+                          child: const CharacterEditorScreen(),
+                        ),
                   ),
                   GoRoute(
                     path: ':charId',
@@ -108,11 +115,14 @@ GoRouter createAppRouter({String initialLocation = AppRoutes.gallery}) {
                     routes: <RouteBase>[
                       GoRoute(
                         path: 'edit',
-                        builder: (context, state) {
+                        pageBuilder: (context, state) {
                           final charId = state.pathParameters['charId'] ?? '';
-                          return CharacterEditorScreen(
-                            key: ValueKey<String>('edit_$charId'),
-                            characterId: charId,
+                          return buildDuskModalPage(
+                            key: state.pageKey,
+                            child: CharacterEditorScreen(
+                              key: ValueKey<String>('edit_$charId'),
+                              characterId: charId,
+                            ),
                           );
                         },
                       ),
@@ -188,6 +198,12 @@ GoRouter createAppRouter({String initialLocation = AppRoutes.gallery}) {
                         path: 'theme',
                         builder:
                             (context, state) => const ThemeSettingsScreen(),
+                      ),
+                      GoRoute(
+                        path: 'background',
+                        builder:
+                            (context, state) =>
+                                const BackgroundSettingsScreen(),
                       ),
                       GoRoute(
                         path: 'glass',

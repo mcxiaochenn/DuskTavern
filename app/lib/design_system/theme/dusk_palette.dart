@@ -2,7 +2,7 @@ import 'package:dusk_tavern/design_system/theme/dusk_theme.dart';
 import 'package:dusk_tavern/design_system/tokens/dusk_colors.dart';
 import 'package:flutter/material.dart';
 
-/// 8 curated seed presets for custom theme generation (zero raw colors in screens).
+/// Curated seed presets for custom theme generation (zero raw colors in screens).
 @immutable
 class DuskSeedPreset {
   const DuskSeedPreset({
@@ -17,7 +17,7 @@ class DuskSeedPreset {
 }
 
 const List<DuskSeedPreset> kDuskSeedPresets = <DuskSeedPreset>[
-  DuskSeedPreset(id: 'dusklight', label: '暮光青', color: Color(0xFF13C097)),
+  DuskSeedPreset(id: 'dusklight', label: '默认', color: Color(0xFF13C097)),
   DuskSeedPreset(id: 'sakura', label: '樱粉', color: Color(0xFFE86C9B)),
   DuskSeedPreset(id: 'amber', label: '琥珀', color: Color(0xFFE09F3E)),
   DuskSeedPreset(id: 'indigo', label: '靛蓝', color: Color(0xFF5B7CFA)),
@@ -25,10 +25,41 @@ const List<DuskSeedPreset> kDuskSeedPresets = <DuskSeedPreset>[
   DuskSeedPreset(id: 'coral', label: '珊瑚', color: Color(0xFFEB6F5D)),
   DuskSeedPreset(id: 'pine', label: '松绿', color: Color(0xFF2E9E6E)),
   DuskSeedPreset(id: 'slate', label: '石墨', color: Color(0xFF6B7B8C)),
+  DuskSeedPreset(id: 'azure', label: '天青', color: Color(0xFF2FA4E7)),
+  DuskSeedPreset(id: 'osmanthus', label: '金桂', color: Color(0xFFD9A62E)),
+  DuskSeedPreset(id: 'deepsea', label: '深海', color: Color(0xFF2D6A9F)),
+  DuskSeedPreset(id: 'rose', label: '玫瑰', color: Color(0xFFD65780)),
 ];
 
-/// Dynamic palette generator preserving Dusklight's tonal hierarchy while
-/// enforcing WCAG 2.1 AA (>= 4.5:1) contrast on foreground text tokens.
+/// Monet contrast standard presets mapped to Flutter's `contrastLevel`.
+enum MonetContrastLevel {
+  standard(0.0, '标准'),
+  medium(0.5, '中等对比'),
+  high(1.0, '高对比');
+
+  const MonetContrastLevel(this.level, this.label);
+
+  final double level;
+  final String label;
+}
+
+/// Human-readable Chinese labels for Flutter's native [DynamicSchemeVariant].
+String monetVariantLabel(DynamicSchemeVariant variant) {
+  return switch (variant) {
+    DynamicSchemeVariant.tonalSpot => '柔和标准',
+    DynamicSchemeVariant.vibrant => '鲜艳活力',
+    DynamicSchemeVariant.expressive => '表现力撞色',
+    DynamicSchemeVariant.fidelity => '高保真',
+    DynamicSchemeVariant.content => '内容和谐',
+    DynamicSchemeVariant.neutral => '低饱和中性',
+    DynamicSchemeVariant.monochrome => '极简单色',
+    DynamicSchemeVariant.rainbow => '彩虹多色',
+    DynamicSchemeVariant.fruitSalad => '果味撞色',
+  };
+}
+
+/// Dynamic palette generator powered by Material Color Utilities (Monet)
+/// while enforcing WCAG 2.1 AA (>= 4.5:1) contrast on foreground text tokens.
 abstract final class DuskPalette {
   static double contrastRatio(Color fg, Color bg) {
     final l1 = fg.computeLuminance();
@@ -75,60 +106,79 @@ abstract final class DuskPalette {
     return contrastRatio(fallback, background) > bestRatio ? fallback : best;
   }
 
-  /// Generates a full [DuskThemeColors] token set from [seed] and [brightness].
-  static DuskThemeColors fromSeed(Color seed, Brightness brightness) {
-    final seedHsl = HSLColor.fromColor(seed);
-    final hue = seedHsl.hue;
-    final chroma = seedHsl.saturation.clamp(0.08, 0.85);
+  /// Generates a full [DuskThemeColors] token set from [seed], [brightness],
+  /// Monet [variant], and [contrastLevel].
+  static DuskThemeColors fromSeed(
+    Color seed,
+    Brightness brightness, {
+    DynamicSchemeVariant variant = DynamicSchemeVariant.tonalSpot,
+    MonetContrastLevel contrastLevel = MonetContrastLevel.standard,
+  }) {
+    final scheme = ColorScheme.fromSeed(
+      seedColor: seed,
+      brightness: brightness,
+      dynamicSchemeVariant: variant,
+      contrastLevel: contrastLevel.level,
+    );
     final isLight = brightness == Brightness.light;
+    final minBodyRatio = switch (contrastLevel) {
+      MonetContrastLevel.standard => 4.5,
+      MonetContrastLevel.medium => 5.5,
+      MonetContrastLevel.high => 7.0,
+    };
 
-    Color tone(double sFactor, double lightness, {double alpha = 1.0}) {
-      return HSLColor.fromAHSL(
-        alpha,
-        hue,
-        (chroma * sFactor).clamp(0.0, 0.92),
-        lightness.clamp(0.0, 1.0),
-      ).toColor();
-    }
+    final surfaceCanvas =
+        isLight ? scheme.surfaceContainerLow : scheme.surfaceContainerLowest;
+    final surfaceBase = scheme.surface;
+    final surfaceElevated1 =
+        isLight ? scheme.surfaceContainerLowest : scheme.surfaceContainerLow;
+    final surfaceElevated2 = scheme.surfaceContainer;
+    final surfaceElevated3 = scheme.surfaceContainerHigh;
+
+    final brandPrimary = ensureContrast(
+      scheme.primary,
+      surfaceBase,
+      minRatio: minBodyRatio,
+    );
+    final brandHsl = HSLColor.fromColor(brandPrimary);
+    final brandPrimaryHover =
+        brandHsl
+            .withLightness(
+              (brandHsl.lightness + (isLight ? -0.05 : 0.06)).clamp(0.08, 0.92),
+            )
+            .toColor();
+    final brandPrimaryDeep =
+        brandHsl
+            .withLightness((brandHsl.lightness - 0.10).clamp(0.06, 0.85))
+            .toColor();
+
+    final textPrimary = ensureContrast(
+      scheme.onSurface,
+      surfaceElevated1,
+      minRatio: 7.0,
+    );
+    final textSecondary = ensureContrast(
+      scheme.onSurfaceVariant,
+      surfaceCanvas,
+      minRatio: minBodyRatio,
+    );
+    final textMuted = ensureContrast(
+      Color.lerp(scheme.onSurfaceVariant, surfaceCanvas, 0.18)!,
+      surfaceCanvas,
+      minRatio: 4.5,
+    );
+    final textOnPrimary = ensureContrast(
+      scheme.onPrimary,
+      brandPrimary,
+      minRatio: 4.5,
+    );
 
     if (isLight) {
-      final brandPrimary = ensureContrast(
-        tone(0.95, 0.28),
-        tone(0.28, 0.96),
-        minRatio: 4.5,
-      );
-      final surfaceCanvas = tone(0.26, 0.94);
-      final surfaceBase = tone(0.30, 0.97);
-      const surfaceElevated1 = Color(0xFFFFFFFF);
-      final surfaceElevated2 = tone(0.26, 0.91);
-      final surfaceElevated3 = tone(0.26, 0.87);
-
-      final textPrimary = ensureContrast(
-        tone(0.20, 0.08),
-        surfaceElevated1,
-        minRatio: 7.0,
-      );
-      final textSecondary = ensureContrast(
-        tone(0.18, 0.28),
-        surfaceCanvas,
-        minRatio: 4.5,
-      );
-      final textMuted = ensureContrast(
-        tone(0.16, 0.36),
-        surfaceCanvas,
-        minRatio: 4.5,
-      );
-      final textOnPrimary = ensureContrast(
-        const Color(0xFFFFFFFF),
-        brandPrimary,
-        minRatio: 4.5,
-      );
-
       return DuskThemeColors(
         brandPrimary: brandPrimary,
-        brandPrimaryHover: tone(0.95, 0.24),
-        brandPrimaryDeep: tone(0.98, 0.21),
-        brandSecondary: tone(0.75, 0.34),
+        brandPrimaryHover: brandPrimaryHover,
+        brandPrimaryDeep: brandPrimaryDeep,
+        brandSecondary: scheme.secondary,
         brandTintSubtle: brandPrimary.withValues(alpha: 0.11),
         surfaceCanvas: surfaceCanvas,
         surfaceBase: surfaceBase,
@@ -139,9 +189,9 @@ abstract final class DuskPalette {
         glassFillHeavy: const Color(0xFFFFFFFF).withValues(alpha: 0.82),
         glassFillLowOverhead: surfaceBase.withValues(alpha: 0.95),
         glassTopHighlight: const Color(0xFFFFFFFF).withValues(alpha: 0.85),
-        glassShadow: tone(0.35, 0.08, alpha: 0.08),
-        borderSubtle: tone(0.20, 0.08, alpha: 0.09),
-        borderStrong: tone(0.20, 0.08, alpha: 0.18),
+        glassShadow: scheme.shadow.withValues(alpha: 0.08),
+        borderSubtle: scheme.outlineVariant.withValues(alpha: 0.55),
+        borderStrong: scheme.outline.withValues(alpha: 0.55),
         textPrimary: textPrimary,
         textSecondary: textSecondary,
         textMuted: textMuted,
@@ -157,39 +207,11 @@ abstract final class DuskPalette {
       );
     }
 
-    final brandPrimary = tone(0.92, 0.45);
-    final surfaceCanvas = tone(0.28, 0.035);
-    final surfaceBase = tone(0.30, 0.06);
-    final surfaceElevated1 = tone(0.28, 0.09);
-    final surfaceElevated2 = tone(0.28, 0.125);
-    final surfaceElevated3 = tone(0.28, 0.165);
-
-    final textPrimary = ensureContrast(
-      tone(0.30, 0.94),
-      surfaceElevated1,
-      minRatio: 7.0,
-    );
-    final textSecondary = ensureContrast(
-      tone(0.18, 0.72),
-      surfaceElevated1,
-      minRatio: 4.5,
-    );
-    final textMuted = ensureContrast(
-      tone(0.16, 0.62),
-      surfaceElevated1,
-      minRatio: 4.5,
-    );
-    final textOnPrimary = ensureContrast(
-      const Color(0xFF04120E),
-      brandPrimary,
-      minRatio: 4.5,
-    );
-
     return DuskThemeColors(
       brandPrimary: brandPrimary,
-      brandPrimaryHover: tone(0.95, 0.50),
-      brandPrimaryDeep: tone(0.92, 0.34),
-      brandSecondary: tone(0.70, 0.62),
+      brandPrimaryHover: brandPrimaryHover,
+      brandPrimaryDeep: brandPrimaryDeep,
+      brandSecondary: scheme.secondary,
       brandTintSubtle: brandPrimary.withValues(alpha: 0.14),
       surfaceCanvas: surfaceCanvas,
       surfaceBase: surfaceBase,
@@ -199,10 +221,10 @@ abstract final class DuskPalette {
       glassFill: surfaceElevated1.withValues(alpha: 0.68),
       glassFillHeavy: surfaceBase.withValues(alpha: 0.78),
       glassFillLowOverhead: surfaceElevated1.withValues(alpha: 0.94),
-      glassTopHighlight: tone(0.65, 0.90, alpha: 0.15),
+      glassTopHighlight: scheme.primaryContainer.withValues(alpha: 0.22),
       glassShadow: const Color(0xFF000000).withValues(alpha: 0.36),
-      borderSubtle: tone(0.35, 0.76, alpha: 0.11),
-      borderStrong: tone(0.35, 0.76, alpha: 0.24),
+      borderSubtle: scheme.outlineVariant.withValues(alpha: 0.42),
+      borderStrong: scheme.outline.withValues(alpha: 0.50),
       textPrimary: textPrimary,
       textSecondary: textSecondary,
       textMuted: textMuted,

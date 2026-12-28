@@ -2,8 +2,11 @@ package top.mcxiaochen.dusktavern
 
 import android.content.ActivityNotFoundException
 import android.content.ComponentName
+import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
 import android.net.Uri
 import android.os.Build
 import android.provider.Settings
@@ -94,6 +97,10 @@ class MainActivity : FlutterActivity() {
                     result.success(launchApkInstaller(apkPath))
                 }
 
+                "getNetworkTransport" -> {
+                    result.success(resolveNetworkTransport())
+                }
+
                 else -> result.notImplemented()
             }
         }
@@ -151,6 +158,23 @@ class MainActivity : FlutterActivity() {
             true
         } catch (_: Throwable) {
             false
+        }
+    }
+
+    private fun resolveNetworkTransport(): String {
+        return try {
+            val cm = getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+                ?: return "unknown"
+            val network = cm.activeNetwork ?: return "none"
+            val caps = cm.getNetworkCapabilities(network) ?: return "none"
+            when {
+                caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) -> "wifi"
+                caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET) -> "ethernet"
+                caps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) -> "cellular"
+                else -> "other"
+            }
+        } catch (_: Throwable) {
+            "unknown"
         }
     }
 

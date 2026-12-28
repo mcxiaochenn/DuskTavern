@@ -341,6 +341,18 @@ jobs:
         working-directory: app
         run: |
           $ErrorActionPreference = 'Stop'
+          # Prevent MSBuild CustomBuild from treating non-fatal impellerc SkSL
+          # compatibility warnings in third-party shader packages as MSB8066 errors.
+          New-Item -ItemType Directory -Force -Path "build/windows/x64" | Out-Null
+          @"
+          <Project>
+            <ItemDefinitionGroup>
+              <CustomBuild>
+                <IgnoreStandardErrorWarningFormat>true</IgnoreStandardErrorWarningFormat>
+              </CustomBuild>
+            </ItemDefinitionGroup>
+          </Project>
+          "@ | Set-Content -Path "build/windows/x64/Directory.Build.props" -Encoding utf8
           $buildNumber = (git rev-list --count HEAD).Trim()
           $gitSha = (git rev-parse --short HEAD).Trim()
           flutter build windows --release `

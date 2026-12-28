@@ -24,8 +24,11 @@ class DeviceEnvironmentInfo {
   final String osBuild;
 }
 
+/// Network transport type reported by the host OS.
+enum NetworkTransportType { wifi, ethernet, cellular, none, unknown }
+
 /// Abstract platform bridge for device info, launcher icons, APK install,
-/// and opening external HTTPS links.
+/// network transport checks, and opening external HTTPS links.
 abstract class PlatformBridge {
   Future<DeviceEnvironmentInfo> getDeviceInfo();
   Future<bool> openExternalUrl(String url);
@@ -34,6 +37,7 @@ abstract class PlatformBridge {
   Future<bool> canInstallPackages();
   Future<bool> openInstallPermissionSettings();
   Future<bool> installApk(String path);
+  Future<NetworkTransportType> getNetworkTransport();
 }
 
 /// Production [PlatformBridge] backed by native Android `MethodChannel` and
@@ -208,6 +212,29 @@ class NativePlatformBridge implements PlatformBridge {
       return ok ?? false;
     } catch (_) {
       return false;
+    }
+  }
+
+  @override
+  Future<NetworkTransportType> getNetworkTransport() async {
+    if (kIsWeb) return NetworkTransportType.wifi;
+    if (!Platform.isAndroid) {
+      // Desktop hosts are treated as unmetered broadband by default.
+      return NetworkTransportType.ethernet;
+    }
+    try {
+      final raw = await _platformChannel.invokeMethod<String>(
+        'getNetworkTransport',
+      );
+      return switch (raw) {
+        'wifi' => NetworkTransportType.wifi,
+        'ethernet' => NetworkTransportType.ethernet,
+        'cellular' => NetworkTransportType.cellular,
+        'none' => NetworkTransportType.none,
+        _ => NetworkTransportType.unknown,
+      };
+    } catch (_) {
+      return NetworkTransportType.unknown;
     }
   }
 }

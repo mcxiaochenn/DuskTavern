@@ -96,7 +96,8 @@ add_custom_command(
     ${PHONY_OUTPUT}
   COMMAND ${CMAKE_COMMAND} -E env
     ${FLUTTER_TOOL_ENVIRONMENT}
-    powershell -NoProfile -Command "& { $ErrorActionPreference = 'Continue'; & '${FLUTTER_ROOT}/packages/flutter_tools/bin/tool_backend.bat' '${FLUTTER_TARGET_PLATFORM}' '$<CONFIG>' 2>&1 | ForEach-Object { $_ -replace '(?i)\\berror\\s*:', 'diag:' }; exit $LASTEXITCODE }"
+    "${FLUTTER_ROOT}/packages/flutter_tools/bin/tool_backend.bat"
+      ${FLUTTER_TARGET_PLATFORM} $<CONFIG>
   VERBATIM
 )
 add_custom_target(flutter_assemble DEPENDS

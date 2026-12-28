@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:io';
 
+import 'package:dusk_tavern/core/providers/appearance/background_settings_provider.dart';
 import 'package:dusk_tavern/core/providers/appearance_provider.dart';
 import 'package:dusk_tavern/core/providers/backup_storage_provider.dart';
 import 'package:dusk_tavern/core/providers/core_provider.dart';
@@ -9,6 +10,7 @@ import 'package:dusk_tavern/core/router/app_router.dart';
 import 'package:dusk_tavern/design_system/motion/dusk_page_transitions.dart';
 import 'package:dusk_tavern/design_system/theme/dusk_palette.dart';
 import 'package:dusk_tavern/design_system/theme/dusk_theme.dart';
+import 'package:dusk_tavern/design_system/theme/dusk_ui_style.dart';
 import 'package:dusk_tavern/design_system/widgets/dusk_glass_scope.dart';
 import 'package:dusk_tavern/src/rust/api/types.dart';
 import 'package:dynamic_color/dynamic_color.dart';
@@ -16,8 +18,9 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
-/// Root application widget wired with Dusklight Glass, dynamic color,
-/// tunable liquid/frosted glass scope, typography scaling, and `go_router`.
+/// Root application widget wired with hot-switchable Mochi / MD3 design system,
+/// Monet dynamic color presets, wallpaper canvas, tunable liquid/frosted glass
+/// scope, typography scaling, and `go_router`.
 class DuskTavernApp extends ConsumerStatefulWidget {
   const DuskTavernApp({super.key});
 
@@ -77,6 +80,7 @@ class _DuskTavernAppState extends ConsumerState<DuskTavernApp> {
     // which route is opened first (see docs/ARCHITECTURE.md §4.1).
     ref.listen<AsyncValue<CoreStatus>>(coreStatusProvider, (_, _) {});
     final themeSettings = ref.watch(themeSettingsProvider);
+    final backgroundSettings = ref.watch(backgroundSettingsProvider);
     final glassSettings = ref.watch(glassSettingsProvider);
     final typoSettings = ref.watch(typographySettingsProvider);
     final motionSettings = ref.watch(motionSettingsProvider);
@@ -85,11 +89,13 @@ class _DuskTavernAppState extends ConsumerState<DuskTavernApp> {
       motionSettings.backGesture,
       motionSettings.swipeZone,
       motionSettings.level,
+      uiStyle: themeSettings.uiStyle,
     );
     final globalFont =
         typoSettings.fontScope == FontScope.global
             ? typoSettings.fontFamilyOverride
             : null;
+    final hasBgImage = backgroundSettings.hasActiveImage;
 
     return DynamicColorBuilder(
       builder: (lightDynamic, darkDynamic) {
@@ -98,28 +104,71 @@ class _DuskTavernAppState extends ConsumerState<DuskTavernApp> {
 
         switch (themeSettings.source) {
           case DuskColorSource.dusklight:
-            lightColors = null;
-            darkColors = null;
+            if (themeSettings.monetVariant == DynamicSchemeVariant.tonalSpot &&
+                themeSettings.contrastLevel == MonetContrastLevel.standard) {
+              lightColors = null;
+              darkColors = null;
+            } else {
+              lightColors = DuskPalette.fromSeed(
+                kDuskSeedPresets.first.color,
+                Brightness.light,
+                variant: themeSettings.monetVariant,
+                contrastLevel: themeSettings.contrastLevel,
+              );
+              darkColors = DuskPalette.fromSeed(
+                kDuskSeedPresets.first.color,
+                Brightness.dark,
+                variant: themeSettings.monetVariant,
+                contrastLevel: themeSettings.contrastLevel,
+              );
+            }
           case DuskColorSource.dynamicSystem:
             lightColors =
                 lightDynamic != null
                     ? DuskPalette.fromSeed(
                       lightDynamic.primary,
                       Brightness.light,
+                      variant: themeSettings.monetVariant,
+                      contrastLevel: themeSettings.contrastLevel,
                     )
                     : null;
             darkColors =
                 darkDynamic != null
-                    ? DuskPalette.fromSeed(darkDynamic.primary, Brightness.dark)
+                    ? DuskPalette.fromSeed(
+                      darkDynamic.primary,
+                      Brightness.dark,
+                      variant: themeSettings.monetVariant,
+                      contrastLevel: themeSettings.contrastLevel,
+                    )
                     : null;
           case DuskColorSource.custom:
             lightColors = DuskPalette.fromSeed(
               themeSettings.customSeed,
               Brightness.light,
+              variant: themeSettings.monetVariant,
+              contrastLevel: themeSettings.contrastLevel,
             );
             darkColors = DuskPalette.fromSeed(
               themeSettings.customSeed,
               Brightness.dark,
+              variant: themeSettings.monetVariant,
+              contrastLevel: themeSettings.contrastLevel,
+            );
+          case DuskColorSource.wallpaper:
+            final wallpaperSeed =
+                backgroundSettings.extractedSeedColor ??
+                themeSettings.customSeed;
+            lightColors = DuskPalette.fromSeed(
+              wallpaperSeed,
+              Brightness.light,
+              variant: themeSettings.monetVariant,
+              contrastLevel: themeSettings.contrastLevel,
+            );
+            darkColors = DuskPalette.fromSeed(
+              wallpaperSeed,
+              Brightness.dark,
+              variant: themeSettings.monetVariant,
+              contrastLevel: themeSettings.contrastLevel,
             );
         }
 
@@ -128,15 +177,22 @@ class _DuskTavernAppState extends ConsumerState<DuskTavernApp> {
           child: MaterialApp.router(
             title: 'DuskTavern',
             debugShowCheckedModeBanner: false,
+            scrollBehavior: DuskScrollBehavior(uiStyle: themeSettings.uiStyle),
             theme: DuskTheme.light(
               colors: lightColors,
               fontFamily: globalFont,
               pageTransitionsTheme: transitionsTheme,
+              uiStyle: themeSettings.uiStyle,
+              cardOpacity: backgroundSettings.cardOpacity,
+              hasBackgroundImage: hasBgImage,
             ),
             darkTheme: DuskTheme.dark(
               colors: darkColors,
               fontFamily: globalFont,
               pageTransitionsTheme: transitionsTheme,
+              uiStyle: themeSettings.uiStyle,
+              cardOpacity: backgroundSettings.cardOpacity,
+              hasBackgroundImage: hasBgImage,
             ),
             themeMode: themeSettings.mode,
             routerConfig: router,
