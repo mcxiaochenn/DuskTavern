@@ -328,6 +328,7 @@ class _BubbleHeader extends StatelessWidget {
     final isAssistant = role == MessageRoleDto.assistant;
 
     return Row(
+      mainAxisSize: MainAxisSize.min,
       children: <Widget>[
         if (isAssistant) ...<Widget>[
           ClipPath(

@@ -1,0 +1,155 @@
+import 'dart:io';
+
+import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+
+const MethodChannel _platformChannel = MethodChannel(
+  'top.mcxiaochen.dusktavern/platform',
+);
+
+/// Device & OS metadata shown on the About screen without external plugins.
+@immutable
+class DeviceEnvironmentInfo {
+  const DeviceEnvironmentInfo({
+    required this.deviceModel,
+    required this.osName,
+    required this.osVersion,
+    required this.osBuild,
+  });
+
+  final String deviceModel;
+  final String osName;
+  final String osVersion;
+  final String osBuild;
+}
+
+/// Abstract platform bridge for device info and opening external HTTPS links.
+abstract class PlatformBridge {
+  Future<DeviceEnvironmentInfo> getDeviceInfo();
+
+  Future<bool> openExternalUrl(String url);
+}
+
+/// Production [PlatformBridge] backed by native Android `MethodChannel` and
+/// desktop OS launchers, requiring zero third-party plugins.
+class NativePlatformBridge implements PlatformBridge {
+  const NativePlatformBridge();
+
+  @override
+  Future<DeviceEnvironmentInfo> getDeviceInfo() async {
+    if (!kIsWeb && Platform.isAndroid) {
+      try {
+        final map = await _platformChannel.invokeMapMethod<String, dynamic>(
+          'getDeviceInfo',
+        );
+        if (map != null) {
+          final model = (map['deviceModel'] as String?)?.trim();
+          final androidVer = (map['osVersion'] as String?)?.trim();
+          final osBuild = (map['osBuild'] as String?)?.trim();
+          return DeviceEnvironmentInfo(
+            deviceModel:
+                (model != null && model.isNotEmpty) ? model : 'Android 设备',
+            osName: 'Android 版本',
+            osVersion:
+                (androidVer != null && androidVer.isNotEmpty)
+                    ? androidVer
+                    : '未知',
+            osBuild: (osBuild != null && osBuild.isNotEmpty) ? osBuild : '未知',
+          );
+        }
+      } catch (_) {
+        // Fall through to generic Dart Platform info.
+      }
+    }
+
+    if (kIsWeb) {
+      return const DeviceEnvironmentInfo(
+        deviceModel: 'Web 浏览器',
+        osName: '运行环境',
+        osVersion: 'Web',
+        osBuild: 'Browser',
+      );
+    }
+
+    final osLabel = switch (Platform.operatingSystem) {
+      'windows' => 'Windows',
+      'linux' => 'Linux',
+      'macos' => 'macOS',
+      'android' => 'Android',
+      'ios' => 'iOS',
+      final other => other,
+    };
+    final host = Platform.localHostname.trim();
+    return DeviceEnvironmentInfo(
+      deviceModel: host.isEmpty ? '$osLabel 桌面端' : host,
+      osName: '操作系统',
+      osVersion: osLabel,
+      osBuild: Platform.operatingSystemVersion.trim(),
+    );
+  }
+
+  @override
+  Future<bool> openExternalUrl(String rawUrl) async {
+    final uri = Uri.tryParse(rawUrl.trim());
+    if (uri == null || (uri.scheme != 'https' && uri.scheme != 'http')) {
+      return false;
+    }
+    final normalized = uri.toString();
+
+    if (!kIsWeb && Platform.isAndroid) {
+      try {
+        final opened = await _platformChannel.invokeMethod<bool>(
+          'openExternalUrl',
+          <String, String>{'url': normalized},
+        );
+        return opened ?? false;
+      } catch (_) {
+        return false;
+      }
+    }
+
+    if (!kIsWeb && Platform.isWindows) {
+      try {
+        final res = await Process.run('rundll32', <String>[
+          'url.dll,FileProtocolHandler',
+          normalized,
+        ]);
+        return res.exitCode == 0;
+      } catch (_) {
+        return false;
+      }
+    }
+
+    if (!kIsWeb && Platform.isLinux) {
+      try {
+        final res = await Process.run('xdg-open', <String>[normalized]);
+        return res.exitCode == 0;
+      } catch (_) {
+        return false;
+      }
+    }
+
+    if (!kIsWeb && Platform.isMacOS) {
+      try {
+        final res = await Process.run('open', <String>[normalized]);
+        return res.exitCode == 0;
+      } catch (_) {
+        return false;
+      }
+    }
+
+    return false;
+  }
+}
+
+/// Overridable platform bridge provider (mockable in pure Dart Widget tests).
+final platformBridgeProvider = Provider<PlatformBridge>((ref) {
+  return const NativePlatformBridge();
+});
+
+/// Async provider loading device & OS info for the About screen.
+final deviceInfoProvider = FutureProvider<DeviceEnvironmentInfo>((ref) {
+  final bridge = ref.watch(platformBridgeProvider);
+  return bridge.getDeviceInfo();
+});

@@ -38,21 +38,14 @@ class SquircleCard extends StatelessWidget {
     final content =
         onTap == null
             ? padded
-            : Material(
-              type: MaterialType.transparency,
-              child: InkWell(
-                customBorder: clipShape,
-                onTap: onTap,
-                child: padded,
-              ),
-            );
+            : InkWell(customBorder: clipShape, onTap: onTap, child: padded);
 
     return DecoratedBox(
       position: DecorationPosition.foreground,
       decoration: ShapeDecoration(shape: borderShape),
       child: ClipPath(
         clipper: DuskRadius.clipper(clipShape),
-        child: ColoredBox(
+        child: Material(
           color: color ?? colors.surfaceElevated1,
           child: content,
         ),

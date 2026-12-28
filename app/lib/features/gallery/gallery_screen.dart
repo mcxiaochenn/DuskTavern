@@ -222,9 +222,7 @@ class _GalleryScreenState extends ConsumerState<GalleryScreen> {
               Text('角色库', style: DuskTypography.display(colors.textPrimary)),
               const SizedBox(height: DuskSpacing.space1),
               Text(
-                totalCount == 0
-                    ? '支持 SillyTavern V2/V3 PNG、JSON 与 .charx 无损导入'
-                    : '共 $totalCount 张角色卡',
+                totalCount == 0 ? '创建属于你的角色，或从文件导入角色卡' : '共 $totalCount 张角色卡',
                 style: DuskTypography.bodyCompact(colors.textSecondary),
               ),
             ],
@@ -254,8 +252,24 @@ class _GalleryScreenState extends ConsumerState<GalleryScreen> {
           key: const Key('gallery_import_button'),
           label: '导入',
           icon: Icons.file_upload_outlined,
+          variant: DuskPillButtonVariant.secondary,
           isLoading: _isImporting,
+          padding: const EdgeInsets.symmetric(
+            horizontal: DuskSpacing.space3,
+            vertical: DuskSpacing.space2,
+          ),
           onPressed: _importCharacter,
+        ),
+        const SizedBox(width: DuskSpacing.space2),
+        DuskPillButton(
+          key: const Key('gallery_create_button'),
+          label: '新建',
+          icon: Icons.add_rounded,
+          padding: const EdgeInsets.symmetric(
+            horizontal: DuskSpacing.space3,
+            vertical: DuskSpacing.space2,
+          ),
+          onPressed: () => context.go(AppRoutes.galleryNew),
         ),
       ],
     );
@@ -461,17 +475,31 @@ class _GalleryScreenState extends ConsumerState<GalleryScreen> {
                       ),
                       const SizedBox(height: DuskSpacing.space2),
                       Text(
-                        '你的角色库还是空的。导入第一张 SillyTavern PNG、JSON 或 .charx 角色卡即可开启沉浸式本地对话，内嵌世界书与扩展字段将自动无损保留。',
+                        '这里还没有角色，可以手动新建一个，或从文件导入已有角色卡。',
                         textAlign: TextAlign.center,
                         style: DuskTypography.bodyCompact(colors.textSecondary),
                       ),
                       const SizedBox(height: DuskSpacing.space5),
-                      DuskPillButton(
-                        key: const Key('gallery_empty_import_button'),
-                        label: '导入角色卡（PNG / JSON / CharX）',
-                        icon: Icons.file_upload_outlined,
-                        isLoading: _isImporting,
-                        onPressed: _importCharacter,
+                      Wrap(
+                        alignment: WrapAlignment.center,
+                        spacing: DuskSpacing.space3,
+                        runSpacing: DuskSpacing.space3,
+                        children: <Widget>[
+                          DuskPillButton(
+                            key: const Key('gallery_empty_create_button'),
+                            label: '新建角色',
+                            icon: Icons.edit_outlined,
+                            onPressed: () => context.go(AppRoutes.galleryNew),
+                          ),
+                          DuskPillButton(
+                            key: const Key('gallery_empty_import_button'),
+                            label: '导入角色卡',
+                            icon: Icons.file_upload_outlined,
+                            variant: DuskPillButtonVariant.secondary,
+                            isLoading: _isImporting,
+                            onPressed: _importCharacter,
+                          ),
+                        ],
                       ),
                     ],
                   ),

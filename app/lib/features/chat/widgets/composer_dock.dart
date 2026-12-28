@@ -336,11 +336,8 @@ class _ComposerActionButton extends StatelessWidget {
         child: InkWell(
           customBorder: const StadiumBorder(),
           onTap: onPressed,
-          child: ConstrainedBox(
-            constraints: const BoxConstraints(
-              minWidth: DuskSpacing.minTouchTarget,
-              minHeight: DuskSpacing.minTouchTarget,
-            ),
+          child: SizedBox.square(
+            dimension: DuskSpacing.minTouchTarget,
             child: Center(child: Icon(icon, size: 22, color: foregroundColor)),
           ),
         ),

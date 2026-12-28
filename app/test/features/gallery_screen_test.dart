@@ -1,9 +1,12 @@
 import 'dart:typed_data';
 
 import 'package:dusk_tavern/app.dart';
+import 'package:dusk_tavern/core/platform/device_info_service.dart';
 import 'package:dusk_tavern/core/providers/appearance_provider.dart';
+import 'package:dusk_tavern/core/providers/audit_log_provider.dart';
 import 'package:dusk_tavern/core/providers/chat_session_provider.dart';
 import 'package:dusk_tavern/core/providers/core_provider.dart';
+import 'package:dusk_tavern/core/providers/developer_mode_provider.dart';
 import 'package:dusk_tavern/core/providers/gallery_provider.dart';
 import 'package:dusk_tavern/core/providers/preset_provider.dart';
 import 'package:dusk_tavern/core/providers/settings_providers.dart';
@@ -41,11 +44,15 @@ class _FakeCoreStatusNotifier extends CoreStatusNotifier {
 
 class _FakeFileTransfer implements CharacterFileTransfer {
   PickedCharacterFile? nextImport;
+  PickedCharacterFile? nextAvatar;
   String? savedFileName;
   Uint8List? savedBytes;
 
   @override
   Future<PickedCharacterFile?> pickImportFile() async => nextImport;
+
+  @override
+  Future<PickedCharacterFile?> pickAvatarImage() async => nextAvatar;
 
   @override
   Future<String?> saveExportedPng({
@@ -56,6 +63,74 @@ class _FakeFileTransfer implements CharacterFileTransfer {
     savedBytes = pngBytes;
     return '/tmp/$suggestedFileName';
   }
+}
+
+class _StubAuditLogRepository implements AuditLogRepository {
+  @override
+  Future<AuditLogPolicyDto> getPolicy() async => const AuditLogPolicyDto(
+    enabled: false,
+    retentionDays: 30,
+    maxEntries: 1000,
+  );
+
+  @override
+  Future<AuditLogPolicyDto> updatePolicy(AuditLogPolicyDto policy) async =>
+      policy;
+
+  @override
+  Future<AuditLogPageDto> listLogs({
+    String? category,
+    int limit = 100,
+    int offset = 0,
+  }) async =>
+      const AuditLogPageDto(entries: <AuditLogEntryDto>[], totalCount: 0);
+
+  @override
+  Future<bool> appendClientLog(ClientAuditLogInputDto entry) async => false;
+
+  @override
+  Future<AuditLogPruneResultDto> pruneLogs() async =>
+      const AuditLogPruneResultDto(removedCount: 0, remainingCount: 0);
+
+  @override
+  Future<int> clearLogs() async => 0;
+
+  @override
+  Future<String> exportJsonl() async => '';
+}
+
+class _StubProbeGateway implements ProviderProbeGateway {
+  @override
+  Future<ListModelsResultDto> listModels(ProviderProbeRequestDto req) async =>
+      const ListModelsResultDto(models: <ProviderModelDto>[], latencyMs: 10);
+
+  @override
+  Future<ProviderVerifyResultDto> verifyConnection(
+    ProviderProbeRequestDto req,
+  ) async => const ProviderVerifyResultDto(
+    ok: true,
+    latencyMs: 10,
+    checkMode: ProviderVerifyModeDto.chatCompletion,
+    message: 'OK',
+  );
+
+  @override
+  Future<HitokotoQuoteDto> fetchHitokoto() async =>
+      const HitokotoQuoteDto(text: '暮色渐浓，故事正好');
+}
+
+class _StubPlatformBridge implements PlatformBridge {
+  @override
+  Future<DeviceEnvironmentInfo> getDeviceInfo() async =>
+      const DeviceEnvironmentInfo(
+        deviceModel: 'Stub Device',
+        osName: 'Android 版本',
+        osVersion: '16',
+        osBuild: 'StubOS',
+      );
+
+  @override
+  Future<bool> openExternalUrl(String url) async => true;
 }
 
 class _FakeGalleryRepository implements GalleryRepository {
@@ -167,6 +242,12 @@ class _FakeGalleryRepository implements GalleryRepository {
 
   @override
   Future<Uint8List> getBlobBytes(String relPath) async => Uint8List(0);
+
+  @override
+  Future<String> putBlobBytes({
+    required Uint8List bytes,
+    required String ext,
+  }) async => 'blobs/ab/stub.$ext';
 
   @override
   Future<ChatMetaDto> createChat({
@@ -613,6 +694,11 @@ void main() {
             chatRepositoryProvider.overrideWithValue(_FakeChatRepository()),
             worldInfoRepositoryProvider.overrideWithValue(wiRepo),
             settingsRepositoryProvider.overrideWithValue(settingsRepo),
+            auditLogRepositoryProvider.overrideWithValue(
+              _StubAuditLogRepository(),
+            ),
+            providerProbeGatewayProvider.overrideWithValue(_StubProbeGateway()),
+            platformBridgeProvider.overrideWithValue(_StubPlatformBridge()),
             presetRepositoryProvider.overrideWithValue(_FakePresetRepository()),
             characterFileTransferProvider.overrideWithValue(fileTransfer),
             secretStorageBackendProvider.overrideWithValue(secretBackend),
@@ -860,7 +946,7 @@ void main() {
         await tester.tap(find.byKey(const Key('export_confirm_button')));
         await tester.pumpAndSettle();
         expect(galleryRepo.lastExportBackfillFlag, isTrue);
-        expect(find.text('V3 → V2 兼容降级警告'), findsOneWidget);
+        expect(find.text('兼容性提示'), findsOneWidget);
         await tester.tap(
           find.byKey(const Key('export_warnings_proceed_button')),
         );
@@ -1048,9 +1134,11 @@ void main() {
     );
 
     testWidgets(
-      'settings rebuilds local index (refreshing personas), manages personas & providers without overwriting default',
+      'settings rebuilds local index via developer options (refreshing personas), manages personas & providers without overwriting default',
       (tester) async {
-        SharedPreferences.setMockInitialValues(<String, Object>{});
+        SharedPreferences.setMockInitialValues(<String, Object>{
+          kDeveloperModeEnabledKey: true,
+        });
         final prefs = await SharedPreferences.getInstance();
         final galleryRepo = _FakeGalleryRepository();
         final wiRepo = _FakeWorldInfoRepository();
@@ -1072,8 +1160,23 @@ void main() {
         await tester.pumpAndSettle();
         final personasCallsBeforeRebuild = settingsRepo.listPersonasCalls;
 
-        // 1. Trigger manual local index rebuild -> refreshes personaListProvider too.
-        final listScrollable =
+        // 1. Enter Developer Options and trigger manual local index rebuild -> refreshes personaListProvider too.
+        final settingsScroll =
+            find
+                .descendant(
+                  of: find.byType(ListView),
+                  matching: find.byType(Scrollable),
+                )
+                .first;
+        await tester.scrollUntilVisible(
+          find.byKey(const Key('settings_nav_developer')),
+          200,
+          scrollable: settingsScroll,
+        );
+        await tester.tap(find.byKey(const Key('settings_nav_developer')));
+        await tester.pumpAndSettle();
+
+        final devScroll =
             find
                 .descendant(
                   of: find.byType(ListView),
@@ -1083,26 +1186,36 @@ void main() {
         await tester.scrollUntilVisible(
           find.byKey(const Key('rebuild_local_index_button')),
           200,
-          scrollable: listScrollable,
+          scrollable: devScroll,
         );
         await tester.tap(find.byKey(const Key('rebuild_local_index_button')));
         await tester.pumpAndSettle();
 
         expect(settingsRepo.rebuildCalls, 1);
         expect(
-          settingsRepo.listPersonasCalls,
-          greaterThan(personasCallsBeforeRebuild),
-        );
-        expect(
           find.byKey(const Key('rebuild_index_stats_text')),
           findsOneWidget,
         );
         expect(find.textContaining('消息 42'), findsOneWidget);
 
+        await tester.tap(find.byKey(const Key('developer_back_button')));
+        await tester.pumpAndSettle();
+        expect(
+          settingsRepo.listPersonasCalls,
+          greaterThan(personasCallsBeforeRebuild),
+        );
+
+        final settingsScrollBack =
+            find
+                .descendant(
+                  of: find.byType(ListView),
+                  matching: find.byType(Scrollable),
+                )
+                .first;
         await tester.scrollUntilVisible(
           find.byKey(const Key('settings_nav_personas')),
           -200,
-          scrollable: listScrollable,
+          scrollable: settingsScrollBack,
         );
         await tester.pumpAndSettle();
 

@@ -97,7 +97,7 @@ class _PresetsScreenState extends ConsumerState<PresetsScreen> {
             style: DuskTypography.title(colors.textPrimary),
           ),
           content: Text(
-            '预设将被软删除（保留同步墓碑）。已创建的对话如绑定了此预设，将在下次请求时回退至内置默认参数。',
+            '删除后，已绑定该预设的对话将恢复使用默认参数。',
             style: DuskTypography.bodyCompact(colors.textSecondary),
           ),
           actions: <Widget>[
@@ -181,7 +181,7 @@ class _PresetsScreenState extends ConsumerState<PresetsScreen> {
                               style: DuskTypography.display(colors.textPrimary),
                             ),
                             Text(
-                              '配置全局系统提示词、上下文/回复长度上限与采样超参数，新建对话将自动应用默认预设。',
+                              '调节回复风格、长度上限与通用提示词，新对话默认生效。',
                               style: DuskTypography.bodyCompact(
                                 colors.textSecondary,
                               ),
@@ -249,7 +249,7 @@ class _PresetsScreenState extends ConsumerState<PresetsScreen> {
                             ),
                             const SizedBox(height: DuskSpacing.space2),
                             Text(
-                              '未配置预设时，对话将采用内置默认参数（上下文 32768 / 回复 1024 / Temperature 0.85 / Top-P 0.95）。你可以创建预设以调节回复风格或编写全局主系统提示词。',
+                              '还没有自定义预设，当前将使用默认参数。新建预设可按喜好调节回复风格与长度。',
                               textAlign: TextAlign.center,
                               style: DuskTypography.bodyCompact(
                                 colors.textSecondary,
@@ -678,8 +678,8 @@ class _PresetEditorDialogState extends State<_PresetEditorDialog> {
               minLines: 3,
               maxLines: 6,
               decoration: const InputDecoration(
-                labelText: '主系统提示词（main_system，支持 {{char}}/{{user}} 等宏）',
-                hintText: '留空则仅使用角色卡自身系统提示词与设定',
+                labelText: '全局系统提示词',
+                hintText: '留空则仅使用角色自身设定',
                 alignLabelWithHint: true,
               ),
             ),

@@ -23,6 +23,8 @@ class PickedCharacterFile {
 abstract class CharacterFileTransfer {
   Future<PickedCharacterFile?> pickImportFile();
 
+  Future<PickedCharacterFile?> pickAvatarImage();
+
   Future<String?> saveExportedPng({
     required String suggestedFileName,
     required Uint8List pngBytes,
@@ -32,6 +34,9 @@ abstract class CharacterFileTransfer {
 /// Maximum single import file size read into memory before handing off to Rust
 /// (matches Rust `.charx` total archive safety budget of 128 MiB).
 const int kMaxImportFileBytes = 128 * 1024 * 1024;
+
+/// Maximum avatar image upload size (matches Rust `put_blob_bytes` 16 MiB cap).
+const int kMaxAvatarImageBytes = 16 * 1024 * 1024;
 
 /// Production [CharacterFileTransfer] powered by `file_picker`.
 ///
@@ -76,6 +81,40 @@ class FilePickerCharacterTransfer implements CharacterFileTransfer {
       throw StateError('无法读取所选文件内容，请确认文件可读后重试');
     }
     final filename = picked.name.trim().isEmpty ? 'character.png' : picked.name;
+    return PickedCharacterFile(filename: filename, bytes: bytes);
+  }
+
+  @override
+  Future<PickedCharacterFile?> pickAvatarImage() async {
+    final result = await FilePicker.platform.pickFiles(
+      dialogTitle: '选择角色头像图片',
+      type: FileType.image,
+      withData: false,
+      allowMultiple: false,
+    );
+    if (result == null || result.files.isEmpty) {
+      return null;
+    }
+    final picked = result.files.first;
+    final path = picked.path;
+    Uint8List? bytes;
+    if (path != null && path.isNotEmpty) {
+      final file = File(path);
+      final fileLength = await file.length();
+      if (fileLength > kMaxAvatarImageBytes) {
+        throw const FormatException('所选头像图片超过 16 MB，请换一张较小的图片');
+      }
+      bytes = await file.readAsBytes();
+    } else if (picked.bytes != null) {
+      if (picked.bytes!.length > kMaxAvatarImageBytes) {
+        throw const FormatException('所选头像图片超过 16 MB，请换一张较小的图片');
+      }
+      bytes = picked.bytes;
+    }
+    if (bytes == null) {
+      throw StateError('无法读取所选图片，请重试');
+    }
+    final filename = picked.name.trim().isEmpty ? 'avatar.png' : picked.name;
     return PickedCharacterFile(filename: filename, bytes: bytes);
   }
 
@@ -134,6 +173,8 @@ abstract class GalleryRepository {
 
   Future<Uint8List> getBlobBytes(String relPath);
 
+  Future<String> putBlobBytes({required Uint8List bytes, required String ext});
+
   Future<ChatMetaDto> createChat({
     required String characterId,
     String? personaId,
@@ -181,6 +222,12 @@ class RustGalleryRepository implements GalleryRepository {
   @override
   Future<Uint8List> getBlobBytes(String relPath) =>
       rust_entities.getBlobBytes(relPath: relPath);
+
+  @override
+  Future<String> putBlobBytes({
+    required Uint8List bytes,
+    required String ext,
+  }) => rust_entities.putBlobBytes(bytes: bytes, ext: ext);
 
   @override
   Future<ChatMetaDto> createChat({
@@ -337,13 +384,22 @@ class GalleryNotifier extends AsyncNotifier<List<CharacterSummaryDto>> {
     return result;
   }
 
-  /// Saves edits to an existing character and refreshes detail + summary views.
+  /// Saves a newly authored or edited character and refreshes detail + summary views.
   Future<CharacterDetailDto> saveCharacter(CharacterDetailDto dto) async {
     final repo = ref.read(galleryRepositoryProvider);
     final saved = await repo.upsertCharacter(dto);
     await refresh();
     ref.invalidate(characterDetailProvider(saved.id));
     return saved;
+  }
+
+  /// Stores an uploaded avatar image in content-addressed `vault/blobs/` via Rust.
+  Future<String> uploadAvatarBlob({
+    required Uint8List bytes,
+    required String ext,
+  }) {
+    final repo = ref.read(galleryRepositoryProvider);
+    return repo.putBlobBytes(bytes: bytes, ext: ext);
   }
 
   /// Exports a character card to PNG bytes via Rust (`ccv3` + optional V2

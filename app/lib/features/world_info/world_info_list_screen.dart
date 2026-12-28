@@ -63,7 +63,7 @@ class _WorldInfoListScreenState extends ConsumerState<WorldInfoListScreen> {
             style: DuskTypography.title(colors.textPrimary),
           ),
           content: Text(
-            '世界书将被软删除（保留同步墓碑）。',
+            '删除后该世界书将从列表中移除。',
             style: DuskTypography.bodyCompact(colors.textSecondary),
           ),
           actions: <Widget>[
@@ -140,7 +140,7 @@ class _WorldInfoListScreenState extends ConsumerState<WorldInfoListScreen> {
                             ),
                             const SizedBox(height: DuskSpacing.space1),
                             Text(
-                              '管理常驻设定与关键词触发条目，动态注入 Prompt 上下文。',
+                              '存放世界观与背景设定，聊天提到关键词时自动生效。',
                               style: DuskTypography.bodyCompact(
                                 colors.textSecondary,
                               ),
@@ -246,7 +246,7 @@ class _WorldInfoListScreenState extends ConsumerState<WorldInfoListScreen> {
               Text('尚无世界书', style: DuskTypography.title(colors.textPrimary)),
               const SizedBox(height: DuskSpacing.space2),
               Text(
-                '新建独立世界书，或导入含内嵌设定集的角色卡时自动提取。',
+                '新建一本世界书，或在导入带设定的角色卡时自动提取。',
                 textAlign: TextAlign.center,
                 style: DuskTypography.bodyCompact(colors.textSecondary),
               ),

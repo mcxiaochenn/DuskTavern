@@ -228,11 +228,9 @@ class _CompactActionIcon extends StatelessWidget {
         child: InkWell(
           customBorder: const StadiumBorder(),
           onTap: onPressed,
-          child: ConstrainedBox(
-            constraints: const BoxConstraints(
-              minWidth: DuskSpacing.minTouchTarget,
-              minHeight: DuskSpacing.minTouchTarget,
-            ),
+          child: SizedBox(
+            width: DuskSpacing.minTouchTarget,
+            height: DuskSpacing.minTouchTarget,
             child: Center(child: Icon(icon, size: 18, color: effectiveColor)),
           ),
         ),

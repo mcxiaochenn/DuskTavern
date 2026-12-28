@@ -249,7 +249,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
           ),
           title: Text('删除消息', style: DuskTypography.title(colors.textPrimary)),
           content: Text(
-            '确定要软删除这条来自「${msg.speakerName}」的消息吗？如删除当前叶节点，会话会自动回锚到上一有效消息。',
+            '确定删除这条来自「${msg.speakerName}」的消息吗？',
             style: DuskTypography.bodyCompact(colors.textSecondary),
           ),
           actions: <Widget>[
@@ -770,7 +770,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
     required bool hasRecoverableBranches,
   }) {
     if (session.isStreaming) {
-      return '正在流式生成回复…';
+      return '正在回复…';
     }
     final parts = <String>[];
     if (activeProvider != null) {
@@ -819,7 +819,7 @@ class _EmptyConversationPlaceholder extends StatelessWidget {
               ),
               const SizedBox(height: DuskSpacing.space2),
               Text(
-                '在下方输入第一句话即可开始流式角色扮演，或点击右上角设置作者注释。',
+                '在下方输入第一句话即可开始对话，也可以在右上角设置作者注释。',
                 textAlign: TextAlign.center,
                 style: DuskTypography.bodyCompact(colors.textSecondary),
               ),

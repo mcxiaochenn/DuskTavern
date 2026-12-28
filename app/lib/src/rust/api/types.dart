@@ -8,7 +8,130 @@ import '../frb_generated.dart';
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
 // These functions are ignored because they are not marked as `pub`: `content_delta`, `done`, `error`, `reasoning_delta`, `started`, `usage`
-// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`
+// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`
+
+/// Single sanitized audit log entry displayed in the log viewer.
+class AuditLogEntryDto {
+  final String id;
+  final String timestamp;
+  final PlatformInt64 timestampMs;
+  final String category;
+  final String action;
+  final String? targetId;
+  final String summary;
+  final List<String> changedFields;
+  final String outcome;
+  final String? errorCode;
+
+  const AuditLogEntryDto({
+    required this.id,
+    required this.timestamp,
+    required this.timestampMs,
+    required this.category,
+    required this.action,
+    this.targetId,
+    required this.summary,
+    required this.changedFields,
+    required this.outcome,
+    this.errorCode,
+  });
+
+  @override
+  int get hashCode =>
+      id.hashCode ^
+      timestamp.hashCode ^
+      timestampMs.hashCode ^
+      category.hashCode ^
+      action.hashCode ^
+      targetId.hashCode ^
+      summary.hashCode ^
+      changedFields.hashCode ^
+      outcome.hashCode ^
+      errorCode.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is AuditLogEntryDto &&
+          runtimeType == other.runtimeType &&
+          id == other.id &&
+          timestamp == other.timestamp &&
+          timestampMs == other.timestampMs &&
+          category == other.category &&
+          action == other.action &&
+          targetId == other.targetId &&
+          summary == other.summary &&
+          changedFields == other.changedFields &&
+          outcome == other.outcome &&
+          errorCode == other.errorCode;
+}
+
+/// Paginated audit log list returned to Flutter.
+class AuditLogPageDto {
+  final List<AuditLogEntryDto> entries;
+  final int totalCount;
+
+  const AuditLogPageDto({required this.entries, required this.totalCount});
+
+  @override
+  int get hashCode => entries.hashCode ^ totalCount.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is AuditLogPageDto &&
+          runtimeType == other.runtimeType &&
+          entries == other.entries &&
+          totalCount == other.totalCount;
+}
+
+/// Audit log switch and automatic pruning configuration.
+class AuditLogPolicyDto {
+  final bool enabled;
+  final int? retentionDays;
+  final int? maxEntries;
+
+  const AuditLogPolicyDto({
+    required this.enabled,
+    this.retentionDays,
+    this.maxEntries,
+  });
+
+  @override
+  int get hashCode =>
+      enabled.hashCode ^ retentionDays.hashCode ^ maxEntries.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is AuditLogPolicyDto &&
+          runtimeType == other.runtimeType &&
+          enabled == other.enabled &&
+          retentionDays == other.retentionDays &&
+          maxEntries == other.maxEntries;
+}
+
+/// Result returned after pruning expired or excess audit logs.
+class AuditLogPruneResultDto {
+  final int removedCount;
+  final int remainingCount;
+
+  const AuditLogPruneResultDto({
+    required this.removedCount,
+    required this.remainingCount,
+  });
+
+  @override
+  int get hashCode => removedCount.hashCode ^ remainingCount.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is AuditLogPruneResultDto &&
+          runtimeType == other.runtimeType &&
+          removedCount == other.removedCount &&
+          remainingCount == other.remainingCount;
+}
 
 /// Per-chat Author's Note configuration DTO.
 class AuthorNoteDto {
@@ -480,6 +603,50 @@ class ChatTreeDto {
           activePathIds == other.activePathIds;
 }
 
+/// Client-side sanitized change log input passed from Flutter UI settings changes.
+class ClientAuditLogInputDto {
+  final String category;
+  final String action;
+  final String? targetId;
+  final String summary;
+  final List<String> changedFields;
+  final String outcome;
+  final String? errorCode;
+
+  const ClientAuditLogInputDto({
+    required this.category,
+    required this.action,
+    this.targetId,
+    required this.summary,
+    required this.changedFields,
+    required this.outcome,
+    this.errorCode,
+  });
+
+  @override
+  int get hashCode =>
+      category.hashCode ^
+      action.hashCode ^
+      targetId.hashCode ^
+      summary.hashCode ^
+      changedFields.hashCode ^
+      outcome.hashCode ^
+      errorCode.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is ClientAuditLogInputDto &&
+          runtimeType == other.runtimeType &&
+          category == other.category &&
+          action == other.action &&
+          targetId == other.targetId &&
+          summary == other.summary &&
+          changedFields == other.changedFields &&
+          outcome == other.outcome &&
+          errorCode == other.errorCode;
+}
+
 /// Periodic heartbeat event emitted via `StreamSink` for FFI smoke verification.
 class CoreHeartbeat {
   final String jobId;
@@ -595,6 +762,27 @@ class ExportPngResultDto {
           wroteV2Backfill == other.wroteV2Backfill;
 }
 
+/// Public quote fetched from Hitokoto (一言) for the About screen.
+class HitokotoQuoteDto {
+  final String text;
+  final String? from;
+  final String? fromWho;
+
+  const HitokotoQuoteDto({required this.text, this.from, this.fromWho});
+
+  @override
+  int get hashCode => text.hashCode ^ from.hashCode ^ fromWho.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is HitokotoQuoteDto &&
+          runtimeType == other.runtimeType &&
+          text == other.text &&
+          from == other.from &&
+          fromWho == other.fromWho;
+}
+
 /// Result returned after importing a PNG / JSON / `.charx` character card.
 class ImportCharacterResultDto {
   final CharacterDetailDto character;
@@ -619,6 +807,25 @@ class ImportCharacterResultDto {
           character == other.character &&
           embeddedWorldInfoId == other.embeddedWorldInfoId &&
           warnings == other.warnings;
+}
+
+/// Result returned by `list_provider_models`.
+class ListModelsResultDto {
+  final List<ProviderModelDto> models;
+  final int latencyMs;
+
+  const ListModelsResultDto({required this.models, required this.latencyMs});
+
+  @override
+  int get hashCode => models.hashCode ^ latencyMs.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is ListModelsResultDto &&
+          runtimeType == other.runtimeType &&
+          models == other.models &&
+          latencyMs == other.latencyMs;
 }
 
 /// LLM wire protocol family mirrored across the FFI boundary.
@@ -816,6 +1023,97 @@ class PromptOrderItemDto {
           enabled == other.enabled &&
           role == other.role &&
           content == other.content;
+}
+
+/// Discovered upstream model metadata.
+class ProviderModelDto {
+  final String id;
+  final String? displayName;
+  final String? ownedBy;
+
+  const ProviderModelDto({required this.id, this.displayName, this.ownedBy});
+
+  @override
+  int get hashCode => id.hashCode ^ displayName.hashCode ^ ownedBy.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is ProviderModelDto &&
+          runtimeType == other.runtimeType &&
+          id == other.id &&
+          displayName == other.displayName &&
+          ownedBy == other.ownedBy;
+}
+
+/// Transient probe request for listing upstream models or verifying an API key.
+///
+/// `api_key` is redacted in `Debug`, never serialized via Serde, and wiped via `SecretApiKey`.
+class ProviderProbeRequestDto {
+  final LlmProviderKindDto provider;
+  final String baseUrl;
+  final String apiKey;
+  final String? modelId;
+
+  const ProviderProbeRequestDto({
+    required this.provider,
+    required this.baseUrl,
+    required this.apiKey,
+    this.modelId,
+  });
+
+  @override
+  int get hashCode =>
+      provider.hashCode ^ baseUrl.hashCode ^ apiKey.hashCode ^ modelId.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is ProviderProbeRequestDto &&
+          runtimeType == other.runtimeType &&
+          provider == other.provider &&
+          baseUrl == other.baseUrl &&
+          apiKey == other.apiKey &&
+          modelId == other.modelId;
+}
+
+/// Strategy used by `verify_provider_connection`.
+enum ProviderVerifyModeDto { chatCompletion, modelsEndpoint }
+
+/// Result returned by `verify_provider_connection`.
+class ProviderVerifyResultDto {
+  final bool ok;
+  final int latencyMs;
+  final ProviderVerifyModeDto checkMode;
+  final int? detectedModelCount;
+  final String message;
+
+  const ProviderVerifyResultDto({
+    required this.ok,
+    required this.latencyMs,
+    required this.checkMode,
+    this.detectedModelCount,
+    required this.message,
+  });
+
+  @override
+  int get hashCode =>
+      ok.hashCode ^
+      latencyMs.hashCode ^
+      checkMode.hashCode ^
+      detectedModelCount.hashCode ^
+      message.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is ProviderVerifyResultDto &&
+          runtimeType == other.runtimeType &&
+          ok == other.ok &&
+          latencyMs == other.latencyMs &&
+          checkMode == other.checkMode &&
+          detectedModelCount == other.detectedModelCount &&
+          message == other.message;
 }
 
 /// Summary statistics returned by `rebuild_local_index`.

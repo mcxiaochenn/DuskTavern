@@ -11,7 +11,10 @@ use crate::domain::{
     AuthorNote, CharacterAsset, DuskError, MessageRole, PersonaInjectionPosition, PromptBlockKind,
     PromptOrderItem, SamplingParams, SelectiveLogic, WorldInfoPosition,
 };
-use crate::llm::LlmProviderKind;
+use crate::llm::{
+    HitokotoQuote, LlmProviderKind, ProviderModelInfo, ProviderVerifyMode, ProviderVerifyResult,
+};
+use crate::storage::{AuditLogEntry, AuditLogPage, AuditLogPolicy, AuditLogPruneResult};
 
 // ============================================================================
 // Core Lifecycle DTOs (v0.1 baseline — preserved verbatim for Flutter callers)
@@ -820,4 +823,220 @@ impl ChatStreamEventDto {
             error: Some(error),
         }
     }
+}
+
+// ============================================================================
+// Provider Discovery, Verification & Hitokoto DTOs (v0.1.1)
+// ============================================================================
+
+/// Transient probe request for listing upstream models or verifying an API key.
+///
+/// `api_key` is redacted in `Debug`, never serialized via Serde, and wiped via `SecretApiKey`.
+#[derive(Clone, PartialEq, Eq)]
+pub struct ProviderProbeRequestDto {
+    pub provider: LlmProviderKindDto,
+    pub base_url: String,
+    pub api_key: String,
+    pub model_id: Option<String>,
+}
+
+impl fmt::Debug for ProviderProbeRequestDto {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("ProviderProbeRequestDto")
+            .field("provider", &self.provider)
+            .field("base_url", &self.base_url)
+            .field("api_key", &"[REDACTED]")
+            .field("model_id", &self.model_id)
+            .finish()
+    }
+}
+
+/// Discovered upstream model metadata.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ProviderModelDto {
+    pub id: String,
+    pub display_name: Option<String>,
+    pub owned_by: Option<String>,
+}
+
+impl From<ProviderModelInfo> for ProviderModelDto {
+    fn from(value: ProviderModelInfo) -> Self {
+        Self {
+            id: value.id,
+            display_name: value.display_name,
+            owned_by: value.owned_by,
+        }
+    }
+}
+
+/// Result returned by `list_provider_models`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ListModelsResultDto {
+    pub models: Vec<ProviderModelDto>,
+    pub latency_ms: u32,
+}
+
+/// Strategy used by `verify_provider_connection`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum ProviderVerifyModeDto {
+    ChatCompletion,
+    ModelsEndpoint,
+}
+
+impl From<ProviderVerifyMode> for ProviderVerifyModeDto {
+    fn from(value: ProviderVerifyMode) -> Self {
+        match value {
+            ProviderVerifyMode::ChatCompletion => Self::ChatCompletion,
+            ProviderVerifyMode::ModelsEndpoint => Self::ModelsEndpoint,
+        }
+    }
+}
+
+/// Result returned by `verify_provider_connection`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ProviderVerifyResultDto {
+    pub ok: bool,
+    pub latency_ms: u32,
+    pub check_mode: ProviderVerifyModeDto,
+    pub detected_model_count: Option<u32>,
+    pub message: String,
+}
+
+impl From<ProviderVerifyResult> for ProviderVerifyResultDto {
+    fn from(value: ProviderVerifyResult) -> Self {
+        Self {
+            ok: value.ok,
+            latency_ms: value.latency_ms,
+            check_mode: value.check_mode.into(),
+            detected_model_count: value.detected_model_count,
+            message: value.message,
+        }
+    }
+}
+
+/// Public quote fetched from Hitokoto (一言) for the About screen.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct HitokotoQuoteDto {
+    pub text: String,
+    pub from: Option<String>,
+    pub from_who: Option<String>,
+}
+
+impl From<HitokotoQuote> for HitokotoQuoteDto {
+    fn from(value: HitokotoQuote) -> Self {
+        Self {
+            text: value.text,
+            from: value.from,
+            from_who: value.from_who,
+        }
+    }
+}
+
+// ============================================================================
+// Sanitized Audit Log DTOs (v0.1.1, persisted under `local/logs/`)
+// ============================================================================
+
+/// Audit log switch and automatic pruning configuration.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AuditLogPolicyDto {
+    pub enabled: bool,
+    pub retention_days: Option<u32>,
+    pub max_entries: Option<u32>,
+}
+
+impl From<AuditLogPolicy> for AuditLogPolicyDto {
+    fn from(value: AuditLogPolicy) -> Self {
+        Self {
+            enabled: value.enabled,
+            retention_days: value.retention_days,
+            max_entries: value.max_entries,
+        }
+    }
+}
+
+impl From<AuditLogPolicyDto> for AuditLogPolicy {
+    fn from(value: AuditLogPolicyDto) -> Self {
+        Self {
+            schema_version: 1,
+            enabled: value.enabled,
+            retention_days: value.retention_days,
+            max_entries: value.max_entries,
+        }
+    }
+}
+
+/// Single sanitized audit log entry displayed in the log viewer.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AuditLogEntryDto {
+    pub id: String,
+    pub timestamp: String,
+    pub timestamp_ms: i64,
+    pub category: String,
+    pub action: String,
+    pub target_id: Option<String>,
+    pub summary: String,
+    pub changed_fields: Vec<String>,
+    pub outcome: String,
+    pub error_code: Option<String>,
+}
+
+impl From<AuditLogEntry> for AuditLogEntryDto {
+    fn from(value: AuditLogEntry) -> Self {
+        Self {
+            id: value.id,
+            timestamp: value.timestamp,
+            timestamp_ms: value.timestamp_ms,
+            category: value.category,
+            action: value.action,
+            target_id: value.target_id,
+            summary: value.summary,
+            changed_fields: value.changed_fields,
+            outcome: value.outcome,
+            error_code: value.error_code,
+        }
+    }
+}
+
+/// Paginated audit log list returned to Flutter.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AuditLogPageDto {
+    pub entries: Vec<AuditLogEntryDto>,
+    pub total_count: u32,
+}
+
+impl From<AuditLogPage> for AuditLogPageDto {
+    fn from(value: AuditLogPage) -> Self {
+        Self {
+            entries: value.entries.into_iter().map(Into::into).collect(),
+            total_count: value.total_count,
+        }
+    }
+}
+
+/// Result returned after pruning expired or excess audit logs.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AuditLogPruneResultDto {
+    pub removed_count: u32,
+    pub remaining_count: u32,
+}
+
+impl From<AuditLogPruneResult> for AuditLogPruneResultDto {
+    fn from(value: AuditLogPruneResult) -> Self {
+        Self {
+            removed_count: value.removed_count,
+            remaining_count: value.remaining_count,
+        }
+    }
+}
+
+/// Client-side sanitized change log input passed from Flutter UI settings changes.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ClientAuditLogInputDto {
+    pub category: String,
+    pub action: String,
+    pub target_id: Option<String>,
+    pub summary: String,
+    pub changed_fields: Vec<String>,
+    pub outcome: String,
+    pub error_code: Option<String>,
 }

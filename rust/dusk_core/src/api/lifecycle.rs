@@ -17,7 +17,7 @@ use crate::domain::common::{DuskError, DuskErrorCode};
 use crate::domain::{rfc3339_ms, HlcClock, Timestamp, MAX_CLOCK_DRIFT_MS, MAX_HLC_COUNTER};
 use crate::frb_generated::StreamSink;
 use crate::storage::vault::atomic_write_bytes;
-use crate::storage::StorageEngine;
+use crate::storage::{AuditLogStore, AuditRecordInput, StorageEngine};
 
 const DEVICE_FILE_NAME: &str = "device.json";
 
@@ -31,6 +31,7 @@ pub(crate) struct CoreRuntime {
     #[allow(dead_code)]
     pub(crate) app_version: String,
     pub(crate) storage: StorageEngine,
+    pub(crate) audit_log: AuditLogStore,
     hlc: Mutex<HlcClock>,
     pub(crate) persona_default_lock: Mutex<()>,
 }
@@ -41,6 +42,13 @@ impl CoreRuntime {
         let mut clock = self.hlc.lock().map_err(|_| lock_error("hlc"))?;
         let hlc = clock.tick_local(now.as_millisecond())?;
         Ok((hlc, now))
+    }
+
+    /// Best-effort sanitized audit log write that never interrupts the primary operation.
+    pub(crate) fn record_audit(&self, input: AuditRecordInput) {
+        if let Err(err) = self.audit_log.record(input) {
+            warn!(error = %err, "failed to append sanitized audit log entry");
+        }
     }
 }
 
@@ -282,6 +290,7 @@ pub(crate) fn init_core_in(
 
     let device_id = resolve_or_persist_device_id(&local_path, &config.device_id)?;
     let storage = StorageEngine::open(vault_path.clone(), local_path.clone())?;
+    let audit_log = AuditLogStore::open(&local_path)?;
     let now_ms = current_timestamp_ms();
     let hlc = match storage.max_persisted_hlc()? {
         Some(max_hlc) => {
@@ -310,6 +319,7 @@ pub(crate) fn init_core_in(
         device_id,
         app_version: config.app_version.trim().to_string(),
         storage,
+        audit_log,
         hlc: Mutex::new(hlc),
         persona_default_lock: Mutex::new(()),
     });

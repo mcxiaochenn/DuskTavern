@@ -131,18 +131,35 @@ jobs:
     outputs:
       version_label: ${{ steps.meta.outputs.version_label }}
       is_tag: ${{ steps.meta.outputs.is_tag }}
+      build_number: ${{ steps.meta.outputs.build_number }}
+      git_sha: ${{ steps.meta.outputs.git_sha }}
+      build_channel: ${{ steps.meta.outputs.build_channel }}
     steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
       - name: Compute version label
         id: meta
         run: |
           set -euo pipefail
+          BUILD_NUMBER="$(git rev-list --count HEAD)"
+          SHORT_SHA="$(git rev-parse --short HEAD)"
+          echo "build_number=${BUILD_NUMBER}" >> "$GITHUB_OUTPUT"
+          echo "git_sha=${SHORT_SHA}" >> "$GITHUB_OUTPUT"
           if [ "${GITHUB_EVENT_NAME}" = "push" ] && [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
             echo "version_label=${GITHUB_REF_NAME}" >> "$GITHUB_OUTPUT"
             echo "is_tag=true" >> "$GITHUB_OUTPUT"
+            if [[ "${GITHUB_REF_NAME}" == *-* ]]; then
+              echo "build_channel=prerelease" >> "$GITHUB_OUTPUT"
+            else
+              echo "build_channel=release" >> "$GITHUB_OUTPUT"
+            fi
           else
-            SHORT_SHA="${GITHUB_SHA::7}"
             echo "version_label=dev-${SHORT_SHA}" >> "$GITHUB_OUTPUT"
             echo "is_tag=false" >> "$GITHUB_OUTPUT"
+            echo "build_channel=canary" >> "$GITHUB_OUTPUT"
           fi
 
   build-android-arm64:
@@ -254,12 +271,19 @@ jobs:
         env:
           IS_TAG: ${{ needs.prepare-meta.outputs.is_tag }}
           VERSION_LABEL: ${{ needs.prepare-meta.outputs.version_label }}
+          BUILD_NUMBER: ${{ needs.prepare-meta.outputs.build_number }}
+          GIT_SHA: ${{ needs.prepare-meta.outputs.git_sha }}
+          BUILD_CHANNEL: ${{ needs.prepare-meta.outputs.build_channel }}
           ANDROID_CI_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_CI_KEYSTORE_PASSWORD }}
           ANDROID_CI_KEY_ALIAS: ${{ secrets.ANDROID_CI_KEY_ALIAS }}
           ANDROID_CI_KEY_PASSWORD: ${{ secrets.ANDROID_CI_KEY_PASSWORD }}
         run: |
           set -euo pipefail
-          flutter build apk --release --target-platform android-arm64
+          flutter build apk --release --target-platform android-arm64 \
+            --build-number="$BUILD_NUMBER" \
+            --dart-define="DUSK_BUILD_NUMBER=$BUILD_NUMBER" \
+            --dart-define="DUSK_GIT_SHA=$GIT_SHA" \
+            --dart-define="DUSK_BUILD_CHANNEL=$BUILD_CHANNEL"
           APK_SRC="build/app/outputs/flutter-apk/app-release.apk"
           test -s "$APK_SRC"
           APK_ENTRIES="$(unzip -Z1 "$APK_SRC")"
@@ -344,7 +368,17 @@ jobs:
       - name: Build Windows x64 release bundle
         shell: pwsh
         working-directory: app
-        run: flutter build windows --release
+        env:
+          BUILD_NUMBER: ${{ needs.prepare-meta.outputs.build_number }}
+          GIT_SHA: ${{ needs.prepare-meta.outputs.git_sha }}
+          BUILD_CHANNEL: ${{ needs.prepare-meta.outputs.build_channel }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          flutter build windows --release `
+            --build-number="$($env:BUILD_NUMBER)" `
+            --dart-define="DUSK_BUILD_NUMBER=$($env:BUILD_NUMBER)" `
+            --dart-define="DUSK_GIT_SHA=$($env:GIT_SHA)" `
+            --dart-define="DUSK_BUILD_CHANNEL=$($env:BUILD_CHANNEL)"
 
       - name: Package Windows x64 ZIP
         shell: pwsh
@@ -428,7 +462,17 @@ jobs:
 
       - name: Build Linux x64 release bundle
         working-directory: app
-        run: flutter build linux --release
+        env:
+          BUILD_NUMBER: ${{ needs.prepare-meta.outputs.build_number }}
+          GIT_SHA: ${{ needs.prepare-meta.outputs.git_sha }}
+          BUILD_CHANNEL: ${{ needs.prepare-meta.outputs.build_channel }}
+        run: |
+          set -euo pipefail
+          flutter build linux --release \
+            --build-number="$BUILD_NUMBER" \
+            --dart-define="DUSK_BUILD_NUMBER=$BUILD_NUMBER" \
+            --dart-define="DUSK_GIT_SHA=$GIT_SHA" \
+            --dart-define="DUSK_BUILD_CHANNEL=$BUILD_CHANNEL"
 
       - name: Package Linux x64 tar.gz
         env:

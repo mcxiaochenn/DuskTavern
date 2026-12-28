@@ -339,7 +339,7 @@ abstract final class DuskTheme {
         surfaceTintColor: Colors.transparent,
         titleTextStyle: DuskTypography.title(colors.textPrimary),
       ),
-      cardTheme: CardTheme(
+      cardTheme: CardThemeData(
         color: colors.surfaceElevated1,
         elevation: 0,
         margin: EdgeInsets.zero,

@@ -62,12 +62,12 @@ class _BootstrapErrorApp extends StatelessWidget {
                           ),
                           const SizedBox(height: DuskSpacing.space3),
                           Text(
-                            '核心运行库启动失败',
+                            '应用启动失败',
                             style: DuskTypography.title(colors.textPrimary),
                           ),
                           const SizedBox(height: DuskSpacing.space2),
                           Text(
-                            '未能加载 DuskTavern 原生引擎或本地配置。请尝试重新安装对应架构的安装包，或检查系统运行库完整性。',
+                            '应用初始化遇到问题，请尝试重启或重新安装对应版本的安装包。',
                             style: DuskTypography.bodyCompact(
                               colors.textSecondary,
                             ),

@@ -6,8 +6,37 @@ import 'package:dusk_tavern/src/rust/domain/common.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:path_provider/path_provider.dart';
 
-/// Current application version aligned with `pubspec.yaml` (`0.1.0+1`) and `dusk_core`.
-const String kAppVersion = '0.1.0';
+/// Semantic application version aligned with `pubspec.yaml` and `dusk_core`.
+const String kAppVersion = '0.1.1';
+
+/// Build number injected by CI via `--dart-define=DUSK_BUILD_NUMBER=<git commit count>`.
+const String kAppBuildNumber = String.fromEnvironment(
+  'DUSK_BUILD_NUMBER',
+  defaultValue: '71',
+);
+
+/// Short Git commit SHA injected by CI via `--dart-define=DUSK_GIT_SHA=<sha>`.
+const String kAppGitSha = String.fromEnvironment(
+  'DUSK_GIT_SHA',
+  defaultValue: '',
+);
+
+/// Release channel injected by CI (`release` / `prerelease` / `canary` / `dev`).
+const String kAppBuildChannel = String.fromEnvironment(
+  'DUSK_BUILD_CHANNEL',
+  defaultValue: 'dev',
+);
+
+/// Formatted display version string for the About screen, e.g.
+/// `0.1.1+72-a1b2c3d | release` or `0.1.1+71 | dev`.
+String formatDisplayAppVersion() {
+  final buildPart =
+      kAppBuildNumber.trim().isEmpty ? '' : '+${kAppBuildNumber.trim()}';
+  final shaPart = kAppGitSha.trim().isEmpty ? '' : '-${kAppGitSha.trim()}';
+  final channel =
+      kAppBuildChannel.trim().isEmpty ? 'dev' : kAppBuildChannel.trim();
+  return '$kAppVersion$buildPart$shaPart | $channel';
+}
 
 /// Hand-written Riverpod 3.x notifier managing the Rust core lifecycle status.
 ///

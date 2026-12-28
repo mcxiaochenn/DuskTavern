@@ -2,8 +2,12 @@ import 'package:dusk_tavern/core/router/adaptive_scaffold.dart';
 import 'package:dusk_tavern/features/chat/chat_list_screen.dart';
 import 'package:dusk_tavern/features/chat/chat_screen.dart';
 import 'package:dusk_tavern/features/gallery/character_detail_screen.dart';
+import 'package:dusk_tavern/features/gallery/character_editor_screen.dart';
 import 'package:dusk_tavern/features/gallery/gallery_screen.dart';
 import 'package:dusk_tavern/features/personas/personas_screen.dart';
+import 'package:dusk_tavern/features/settings/about_screen.dart';
+import 'package:dusk_tavern/features/settings/audit_log_screen.dart';
+import 'package:dusk_tavern/features/settings/developer_options_screen.dart';
 import 'package:dusk_tavern/features/settings/presets_screen.dart';
 import 'package:dusk_tavern/features/settings/provider_profiles_screen.dart';
 import 'package:dusk_tavern/features/settings/settings_screen.dart';
@@ -16,15 +20,22 @@ import 'package:go_router/go_router.dart';
 /// Top-level and nested route paths for DuskTavern.
 abstract final class AppRoutes {
   static const gallery = '/gallery';
+  static const galleryNew = '/gallery/new';
   static const chat = '/chat';
   static const worldInfo = '/world-info';
   static const settings = '/settings';
   static const settingsPersonas = '/settings/personas';
   static const settingsProviders = '/settings/providers';
   static const settingsPresets = '/settings/presets';
+  static const settingsLogs = '/settings/logs';
+  static const settingsAbout = '/settings/about';
+  static const settingsDeveloper = '/settings/developer';
 
   static String galleryDetail(String charId) =>
       '$gallery/${Uri.encodeComponent(charId)}';
+
+  static String galleryEdit(String charId) =>
+      '$gallery/${Uri.encodeComponent(charId)}/edit';
 
   static String chatDetail(String chatId) =>
       '$chat/${Uri.encodeComponent(chatId)}';
@@ -60,6 +71,10 @@ GoRouter createAppRouter({String initialLocation = AppRoutes.gallery}) {
                 builder: (context, state) => const GalleryScreen(),
                 routes: <RouteBase>[
                   GoRoute(
+                    path: 'new',
+                    builder: (context, state) => const CharacterEditorScreen(),
+                  ),
+                  GoRoute(
                     path: ':charId',
                     builder: (context, state) {
                       final charId = state.pathParameters['charId'] ?? '';
@@ -68,6 +83,18 @@ GoRouter createAppRouter({String initialLocation = AppRoutes.gallery}) {
                         characterId: charId,
                       );
                     },
+                    routes: <RouteBase>[
+                      GoRoute(
+                        path: 'edit',
+                        builder: (context, state) {
+                          final charId = state.pathParameters['charId'] ?? '';
+                          return CharacterEditorScreen(
+                            key: ValueKey<String>('edit_$charId'),
+                            characterId: charId,
+                          );
+                        },
+                      ),
+                    ],
                   ),
                 ],
               ),
@@ -130,6 +157,18 @@ GoRouter createAppRouter({String initialLocation = AppRoutes.gallery}) {
                   GoRoute(
                     path: 'presets',
                     builder: (context, state) => const PresetsScreen(),
+                  ),
+                  GoRoute(
+                    path: 'logs',
+                    builder: (context, state) => const AuditLogScreen(),
+                  ),
+                  GoRoute(
+                    path: 'about',
+                    builder: (context, state) => const AboutScreen(),
+                  ),
+                  GoRoute(
+                    path: 'developer',
+                    builder: (context, state) => const DeveloperOptionsScreen(),
                   ),
                 ],
               ),

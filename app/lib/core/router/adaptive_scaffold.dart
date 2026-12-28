@@ -4,6 +4,7 @@ import 'package:dusk_tavern/design_system/tokens/dusk_spacing.dart';
 import 'package:dusk_tavern/design_system/tokens/dusk_typography.dart';
 import 'package:dusk_tavern/design_system/widgets/dusk_glass_surface.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
@@ -91,6 +92,22 @@ class _AdaptiveScaffoldState extends ConsumerState<AdaptiveScaffold> {
     final colors = DuskThemeColors.of(context);
     final isLight = Theme.of(context).brightness == Brightness.light;
     final currentIndex = widget.navigationShell.currentIndex;
+    final overlayStyle =
+        isLight
+            ? SystemUiOverlayStyle.dark.copyWith(
+              statusBarColor: Colors.transparent,
+              systemNavigationBarColor: Colors.transparent,
+              statusBarIconBrightness: Brightness.dark,
+              systemNavigationBarIconBrightness: Brightness.dark,
+              statusBarBrightness: Brightness.light,
+            )
+            : SystemUiOverlayStyle.light.copyWith(
+              statusBarColor: Colors.transparent,
+              systemNavigationBarColor: Colors.transparent,
+              statusBarIconBrightness: Brightness.light,
+              systemNavigationBarIconBrightness: Brightness.light,
+              statusBarBrightness: Brightness.dark,
+            );
 
     if (width < DuskBreakpoints.tablet) {
       final isKeyboardOpen = MediaQuery.viewInsetsOf(context).bottom > 0;
@@ -109,38 +126,41 @@ class _AdaptiveScaffoldState extends ConsumerState<AdaptiveScaffold> {
                     DuskBreakpoints.mobileNavClearance,
               );
 
-      return Scaffold(
-        backgroundColor: colors.surfaceCanvas,
-        body: Stack(
-          children: <Widget>[
-            Positioned.fill(
-              child: MediaQuery(
-                data: mediaQuery.copyWith(padding: adjustedPadding),
-                child: widget.navigationShell,
+      return AnnotatedRegion<SystemUiOverlayStyle>(
+        value: overlayStyle,
+        child: Scaffold(
+          backgroundColor: colors.surfaceCanvas,
+          body: Stack(
+            children: <Widget>[
+              Positioned.fill(
+                child: MediaQuery(
+                  data: mediaQuery.copyWith(padding: adjustedPadding),
+                  child: widget.navigationShell,
+                ),
               ),
-            ),
-            if (!hideNav)
-              Positioned(
-                left: DuskSpacing.space4,
-                right: DuskSpacing.space4,
-                bottom: DuskSpacing.space3,
-                child: SafeArea(
-                  top: false,
-                  child: Center(
-                    child: ConstrainedBox(
-                      constraints: const BoxConstraints(maxWidth: 420),
-                      child: _MobileFloatingNavBar(
-                        key: const Key('mobile_bottom_nav'),
-                        currentIndex: currentIndex,
-                        quality: appearance.glassQuality,
-                        isLight: isLight,
-                        onSelect: _onSelect,
+              if (!hideNav)
+                Positioned(
+                  left: DuskSpacing.space4,
+                  right: DuskSpacing.space4,
+                  bottom: DuskSpacing.space3,
+                  child: SafeArea(
+                    top: false,
+                    child: Center(
+                      child: ConstrainedBox(
+                        constraints: const BoxConstraints(maxWidth: 420),
+                        child: _MobileFloatingNavBar(
+                          key: const Key('mobile_bottom_nav'),
+                          currentIndex: currentIndex,
+                          quality: appearance.glassQuality,
+                          isLight: isLight,
+                          onSelect: _onSelect,
+                        ),
                       ),
                     ),
                   ),
                 ),
-              ),
-          ],
+            ],
+          ),
         ),
       );
     }
@@ -158,76 +178,81 @@ class _AdaptiveScaffoldState extends ConsumerState<AdaptiveScaffold> {
       colors.surfaceElevated1,
     );
 
-    return Scaffold(
-      backgroundColor: colors.surfaceCanvas,
-      body: Row(
-        children: <Widget>[
-          DecoratedBox(
-            decoration: BoxDecoration(
-              color: colors.surfaceBase,
-              border: Border(right: BorderSide(color: colors.borderSubtle)),
-            ),
-            child: SafeArea(
-              right: false,
-              child: NavigationRail(
-                key: Key(isTablet ? 'tablet_nav_rail' : 'desktop_nav_rail'),
-                backgroundColor: colors.surfaceBase,
-                selectedIndex: currentIndex,
-                onDestinationSelected: _onSelect,
-                extended: extended,
-                minWidth: minWidth,
-                minExtendedWidth: 184,
-                labelType:
-                    extended
-                        ? NavigationRailLabelType.none
-                        : NavigationRailLabelType.all,
-                indicatorColor: indicatorColor,
-                selectedIconTheme: IconThemeData(color: activeForeground),
-                unselectedIconTheme: IconThemeData(color: colors.textSecondary),
-                selectedLabelTextStyle: DuskTypography.caption(
-                  activeForeground,
-                ),
-                unselectedLabelTextStyle: DuskTypography.caption(
-                  colors.textSecondary,
-                ),
-                leading:
-                    isTablet
-                        ? Padding(
-                          padding: const EdgeInsets.only(
-                            top: DuskSpacing.space2,
-                            bottom: DuskSpacing.space2,
-                          ),
-                          child: IconButton(
-                            key: const Key('tablet_rail_toggle'),
-                            tooltip: extended ? '收起导航' : '展开导航',
-                            onPressed: () {
-                              setState(() {
-                                _tabletRailExpanded = !_tabletRailExpanded;
-                              });
-                            },
-                            icon: Icon(
-                              extended ? Icons.menu_open : Icons.menu,
-                              color: colors.textSecondary,
+    return AnnotatedRegion<SystemUiOverlayStyle>(
+      value: overlayStyle,
+      child: Scaffold(
+        backgroundColor: colors.surfaceCanvas,
+        body: Row(
+          children: <Widget>[
+            DecoratedBox(
+              decoration: BoxDecoration(
+                color: colors.surfaceBase,
+                border: Border(right: BorderSide(color: colors.borderSubtle)),
+              ),
+              child: SafeArea(
+                right: false,
+                child: NavigationRail(
+                  key: Key(isTablet ? 'tablet_nav_rail' : 'desktop_nav_rail'),
+                  backgroundColor: colors.surfaceBase,
+                  selectedIndex: currentIndex,
+                  onDestinationSelected: _onSelect,
+                  extended: extended,
+                  minWidth: minWidth,
+                  minExtendedWidth: 184,
+                  labelType:
+                      extended
+                          ? NavigationRailLabelType.none
+                          : NavigationRailLabelType.all,
+                  indicatorColor: indicatorColor,
+                  selectedIconTheme: IconThemeData(color: activeForeground),
+                  unselectedIconTheme: IconThemeData(
+                    color: colors.textSecondary,
+                  ),
+                  selectedLabelTextStyle: DuskTypography.caption(
+                    activeForeground,
+                  ),
+                  unselectedLabelTextStyle: DuskTypography.caption(
+                    colors.textSecondary,
+                  ),
+                  leading:
+                      isTablet
+                          ? Padding(
+                            padding: const EdgeInsets.only(
+                              top: DuskSpacing.space2,
+                              bottom: DuskSpacing.space2,
                             ),
-                          ),
-                        )
-                        : const SizedBox(height: DuskSpacing.space3),
-                destinations: <NavigationRailDestination>[
-                  for (final dest in _destinations)
-                    NavigationRailDestination(
-                      icon: Icon(dest.icon, key: Key(dest.keyName)),
-                      selectedIcon: Icon(
-                        dest.selectedIcon,
-                        key: Key(dest.keyName),
+                            child: IconButton(
+                              key: const Key('tablet_rail_toggle'),
+                              tooltip: extended ? '收起导航' : '展开导航',
+                              onPressed: () {
+                                setState(() {
+                                  _tabletRailExpanded = !_tabletRailExpanded;
+                                });
+                              },
+                              icon: Icon(
+                                extended ? Icons.menu_open : Icons.menu,
+                                color: colors.textSecondary,
+                              ),
+                            ),
+                          )
+                          : const SizedBox(height: DuskSpacing.space3),
+                  destinations: <NavigationRailDestination>[
+                    for (final dest in _destinations)
+                      NavigationRailDestination(
+                        icon: Icon(dest.icon, key: Key(dest.keyName)),
+                        selectedIcon: Icon(
+                          dest.selectedIcon,
+                          key: Key(dest.keyName),
+                        ),
+                        label: Text(dest.label),
                       ),
-                      label: Text(dest.label),
-                    ),
-                ],
+                  ],
+                ),
               ),
             ),
-          ),
-          Expanded(child: widget.navigationShell),
-        ],
+            Expanded(child: widget.navigationShell),
+          ],
+        ),
       ),
     );
   }

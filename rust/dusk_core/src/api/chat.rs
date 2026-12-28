@@ -27,7 +27,7 @@ use crate::engine::{
 };
 use crate::frb_generated::StreamSink;
 use crate::llm::{stream_llm, LlmRequest, LlmStreamChunk, SecretApiKey};
-use crate::storage::{ChatKind, ChatViewState};
+use crate::storage::{AuditRecordInput, ChatKind, ChatViewState};
 
 const PREVIEW_MAX_CHARS: usize = 120;
 
@@ -332,6 +332,16 @@ pub(crate) fn create_chat_in(
         runtime.storage.set_active_leaf(&chat_id, Some(msg.id))?;
     }
 
+    runtime.record_audit(AuditRecordInput {
+        category: "chat".to_owned(),
+        action: "create".to_owned(),
+        target_id: Some(chat_meta.meta.id.clone()),
+        summary: format!("新建与「{}」的对话", chat_meta.data.title),
+        changed_fields: vec!["chat".to_owned()],
+        outcome: "success".to_owned(),
+        error_code: None,
+    });
+
     Ok(chat_meta_to_dto(&chat_meta, active_leaf_msg_id))
 }
 
@@ -343,7 +353,17 @@ pub(crate) fn delete_chat_in(state: &CoreState, chat_id: &str) -> Result<(), Dus
     }
     let (hlc, now) = runtime.next_hlc_and_now()?;
     meta.mark_deleted(hlc, now)?;
-    runtime.storage.save_chat_meta(&meta)
+    runtime.storage.save_chat_meta(&meta)?;
+    runtime.record_audit(AuditRecordInput {
+        category: "chat".to_owned(),
+        action: "delete".to_owned(),
+        target_id: Some(meta.meta.id.clone()),
+        summary: format!("删除对话「{}」", meta.data.title),
+        changed_fields: vec!["deleted".to_owned()],
+        outcome: "success".to_owned(),
+        error_code: None,
+    });
+    Ok(())
 }
 
 pub(crate) fn get_chat_tree_in(state: &CoreState, chat_id: &str) -> Result<ChatTreeDto, DuskError> {
@@ -444,6 +464,17 @@ pub(crate) fn edit_message_content_in(
 
     runtime.storage.append_chat_message(chat_id, &target)?;
 
+    // Sanitized audit log: strictly metadata only — NEVER records message content.
+    runtime.record_audit(AuditRecordInput {
+        category: "chat".to_owned(),
+        action: "edit_message".to_owned(),
+        target_id: Some(chat_id.to_owned()),
+        summary: format!("编辑消息节点（候选 #{}）", swipe_index + 1),
+        changed_fields: vec!["message_content".to_owned()],
+        outcome: "success".to_owned(),
+        error_code: None,
+    });
+
     // Refresh derived `last_message_preview` if editing the currently active leaf's active swipe.
     let eff_leaf = resolve_effective_leaf(&meta, &messages, view_state.as_ref());
     let eff_swipe = resolve_effective_swipe(&target, view_state.as_ref());
@@ -521,6 +552,16 @@ pub(crate) fn delete_message_soft_in(
         .unwrap_or_default();
     runtime.storage.save_chat_meta(&meta)?;
 
+    runtime.record_audit(AuditRecordInput {
+        category: "chat".to_owned(),
+        action: "delete_message".to_owned(),
+        target_id: Some(chat_id.to_owned()),
+        summary: "删除一条对话消息".to_owned(),
+        changed_fields: vec!["deleted".to_owned()],
+        outcome: "success".to_owned(),
+        error_code: None,
+    });
+
     Ok(())
 }
 
@@ -545,7 +586,17 @@ pub(crate) fn set_active_branch_in(
 
     runtime
         .storage
-        .set_active_leaf(chat_id, Some(leaf_msg_id.to_owned()))
+        .set_active_leaf(chat_id, Some(leaf_msg_id.to_owned()))?;
+    runtime.record_audit(AuditRecordInput {
+        category: "chat".to_owned(),
+        action: "switch_branch".to_owned(),
+        target_id: Some(chat_id.to_owned()),
+        summary: "切换对话分支".to_owned(),
+        changed_fields: vec!["active_leaf_msg_id".to_owned()],
+        outcome: "success".to_owned(),
+        error_code: None,
+    });
+    Ok(())
 }
 
 pub(crate) fn set_active_swipe_in(
@@ -585,7 +636,17 @@ pub(crate) fn set_active_swipe_in(
 
     runtime
         .storage
-        .set_active_swipe(chat_id, msg_id, swipe_index)
+        .set_active_swipe(chat_id, msg_id, swipe_index)?;
+    runtime.record_audit(AuditRecordInput {
+        category: "chat".to_owned(),
+        action: "switch_swipe".to_owned(),
+        target_id: Some(chat_id.to_owned()),
+        summary: format!("切换候选回复至 #{}", swipe_index + 1),
+        changed_fields: vec!["active_swipe".to_owned()],
+        outcome: "success".to_owned(),
+        error_code: None,
+    });
+    Ok(())
 }
 
 pub(crate) fn update_author_note_in(
@@ -597,11 +658,32 @@ pub(crate) fn update_author_note_in(
     let mut meta = load_active_chat_meta(&runtime, chat_id)?;
     let view_state = runtime.storage.get_chat_view_state(chat_id)?;
 
+    let note_enabled = note.enabled;
+    let note_depth = note.depth;
     let (hlc, now) = runtime.next_hlc_and_now()?;
     meta.data.author_note = note.into();
     let hash = meta.compute_content_hash()?;
     meta.meta.bump_revision(hlc, now, hash);
     runtime.storage.save_chat_meta(&meta)?;
+
+    // Sanitized audit log: never logs the Author's Note body text.
+    runtime.record_audit(AuditRecordInput {
+        category: "chat".to_owned(),
+        action: "update_author_note".to_owned(),
+        target_id: Some(chat_id.to_owned()),
+        summary: format!(
+            "更新作者注释配置（{}，位置 {}）",
+            if note_enabled {
+                "已启用"
+            } else {
+                "已关闭"
+            },
+            note_depth
+        ),
+        changed_fields: vec!["author_note".to_owned()],
+        outcome: "success".to_owned(),
+        error_code: None,
+    });
 
     let effective_leaf = view_state
         .and_then(|vs| vs.active_leaf_msg_id)
@@ -1032,7 +1114,7 @@ where
                 &prepared.character,
                 content_buf,
                 reasoning_buf,
-                trimmed_model,
+                trimmed_model.clone(),
                 completion_tokens,
             ) {
                 *error_emitted = true;
@@ -1044,6 +1126,16 @@ where
                 ));
                 return Err(err);
             }
+            // Sanitized metadata-only audit entry (zero message/reasoning text or API key).
+            runtime.record_audit(AuditRecordInput {
+                category: "chat".to_owned(),
+                action: "send_message".to_owned(),
+                target_id: Some(req.chat_id.clone()),
+                summary: format!("完成一轮对话生成（模型：{trimmed_model}）"),
+                changed_fields: vec!["messages".to_owned()],
+                outcome: "success".to_owned(),
+                error_code: None,
+            });
             let _ = emit(ChatStreamEventDto::done(
                 job_id,
                 req.chat_id,
@@ -1066,10 +1158,31 @@ where
                     &prepared.character,
                     content_buf,
                     reasoning_buf,
-                    trimmed_model,
+                    trimmed_model.clone(),
                     completion_tokens,
                 );
             }
+            runtime.record_audit(AuditRecordInput {
+                category: "chat".to_owned(),
+                action: "send_message".to_owned(),
+                target_id: Some(req.chat_id.clone()),
+                summary: format!(
+                    "{}（模型：{trimmed_model}）",
+                    if err.code == DuskErrorCode::Cancelled {
+                        "用户中止对话生成"
+                    } else {
+                        "对话生成未完成"
+                    }
+                ),
+                changed_fields: vec!["messages".to_owned()],
+                outcome: if err.code == DuskErrorCode::Cancelled {
+                    "cancelled"
+                } else {
+                    "error"
+                }
+                .to_owned(),
+                error_code: Some(format!("{:?}", err.code)),
+            });
             *error_emitted = true;
             let _ = emit(ChatStreamEventDto::error(
                 job_id,
@@ -1309,7 +1422,7 @@ where
                     &prepared.character,
                     content_buf,
                     reasoning_buf,
-                    trimmed_model,
+                    trimmed_model.clone(),
                     completion_tokens,
                 )
                 .map(|()| 0)
@@ -1320,7 +1433,7 @@ where
                     &assistant_msg_id,
                     content_buf,
                     reasoning_buf,
-                    trimmed_model,
+                    trimmed_model.clone(),
                     completion_tokens,
                 )
             };
@@ -1337,6 +1450,18 @@ where
                     return Err(err);
                 }
             };
+            runtime.record_audit(AuditRecordInput {
+                category: "chat".to_owned(),
+                action: "regenerate_swipe".to_owned(),
+                target_id: Some(req.chat_id.clone()),
+                summary: format!(
+                    "重新生成回复完成（模型：{trimmed_model}，候选 #{}）",
+                    final_swipe_idx + 1
+                ),
+                changed_fields: vec!["swipes".to_owned()],
+                outcome: "success".to_owned(),
+                error_code: None,
+            });
             let _ = emit(ChatStreamEventDto::done(
                 job_id,
                 req.chat_id,
@@ -1359,7 +1484,7 @@ where
                         &prepared.character,
                         content_buf,
                         reasoning_buf,
-                        trimmed_model,
+                        trimmed_model.clone(),
                         completion_tokens,
                     );
                 } else {
@@ -1369,11 +1494,32 @@ where
                         &assistant_msg_id,
                         content_buf,
                         reasoning_buf,
-                        trimmed_model,
+                        trimmed_model.clone(),
                         completion_tokens,
                     );
                 }
             }
+            runtime.record_audit(AuditRecordInput {
+                category: "chat".to_owned(),
+                action: "regenerate_swipe".to_owned(),
+                target_id: Some(req.chat_id.clone()),
+                summary: format!(
+                    "{}（模型：{trimmed_model}）",
+                    if err.code == DuskErrorCode::Cancelled {
+                        "用户中止重新生成"
+                    } else {
+                        "重新生成回复失败"
+                    }
+                ),
+                changed_fields: vec!["swipes".to_owned()],
+                outcome: if err.code == DuskErrorCode::Cancelled {
+                    "cancelled"
+                } else {
+                    "error"
+                }
+                .to_owned(),
+                error_code: Some(format!("{:?}", err.code)),
+            });
             *error_emitted = true;
             let _ = emit(ChatStreamEventDto::error(
                 job_id,

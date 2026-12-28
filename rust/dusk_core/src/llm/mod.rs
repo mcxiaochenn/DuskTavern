@@ -16,7 +16,9 @@ use tokio_util::sync::CancellationToken;
 use crate::domain::common::{DuskError, DuskErrorCode};
 
 pub mod claude;
+pub mod discovery;
 pub mod gemini;
+pub mod hitokoto;
 pub mod openai;
 pub mod provider;
 pub mod stream;
@@ -25,9 +27,17 @@ pub use claude::{
     normalize_claude_messages_url, ClaudeClientConfig, ClaudeProvider, DEFAULT_ANTHROPIC_VERSION,
     SYNTHETIC_USER_TURN,
 };
+pub use discovery::{
+    list_provider_models, list_provider_models_with_config, normalize_claude_models_url,
+    normalize_gemini_generate_url, normalize_gemini_models_url, normalize_openai_models_url,
+    verify_provider_connection, verify_provider_connection_with_config, DiscoveryClientConfig,
+    ListModelsResult, ProviderModelInfo, ProviderProbeRequest, ProviderVerifyMode,
+    ProviderVerifyResult,
+};
 pub use gemini::{
     normalize_gemini_stream_url, GeminiClientConfig, GeminiProvider, SYNTHETIC_CONTINUE_TURN,
 };
+pub use hitokoto::{fetch_hitokoto, fetch_hitokoto_from_url, HitokotoQuote, DEFAULT_HITOKOTO_URL};
 pub use openai::{
     normalize_openai_chat_completions_url, OpenAiClientConfig, OpenAiCompatibleProvider,
 };

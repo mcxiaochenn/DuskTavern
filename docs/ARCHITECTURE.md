@@ -43,8 +43,10 @@ DuskTavern/
 │           ├── api/                # flutter_rust_bridge v2 暴露层（薄封装）
 │           │   ├── mod.rs
 │           │   ├── lifecycle.rs    # 核心初始化、健康检查、索引重建
-│           │   ├── entities.rs     # 角色/人设/世界书/预设 CRUD 与导入导出
+│           │   ├── entities.rs     # 角色/人设/世界书/预设 CRUD、头像写入与导入导出
 │           │   ├── chat.rs         # 会话管理、消息分支、流式生成与取消
+│           │   ├── providers.rs    # 模型列表拉取、API Key 验活与一言拉取
+│           │   ├── logs.rs         # 脱敏变更日志配置、查询、清理与导出
 │           │   ├── sync.rs         # 同步触发、进度流、冲突列表与解决
 │           │   └── types.rs        # FFI 专用的强类型 DTO 与错误映射
 │           ├── domain/             # 领域模型与 Schema 定义
@@ -73,10 +75,13 @@ DuskTavern/
 │           │   ├── openai.rs       # OpenAI Chat Completions 兼容实现
 │           │   ├── gemini.rs       # Google Gemini REST/SSE 实现
 │           │   ├── claude.rs       # Anthropic Messages API SSE 实现
+│           │   ├── discovery.rs    # 厂商模型列表自动获取与 API Key 验活
+│           │   ├── hitokoto.rs     # 关于页一言公开文案拉取（超时有界）
 │           │   └── stream.rs       # SSE 分帧解析、重试策略与取消令牌
 │           ├── storage/            # 本地存储与可重建索引
 │           │   ├── vault.rs        # vault/ 原子写入（写临时文件+rename）
 │           │   ├── blobs.rs        # blobs/ 内容寻址读写与 SHA-256 校验
+│           │   ├── audit_log.rs    # local/logs/ 脱敏变更日志与定时/定条清理
 │           │   ├── index_db.rs     # local/index.db SQLite + FTS5 索引
 │           │   └── rebuilder.rs    # 全量/增量索引重建器
 │           └── sync/               # 多端文件级增量同步引擎
@@ -97,9 +102,10 @@ DuskTavern/
 │       ├── app.dart                # MaterialApp.router、主题与全局配置
 │       ├── core/                   # 跨模块基础能力
 │       │   ├── router/             # go_router 路由表与自适应壳层
-│       │   ├── security/           # 平台安全存储（API Key / 同步凭据）
+│       │   ├── platform/           # 原生平台桥接（设备/OS 信息与外链拉起）
+│       │   ├── security/           # 平台安全存储与常用厂商端点预设
 │       │   ├── l10n/               # 国际化（zh-CN 默认 / en-US）
-│       │   └── providers/          # 核心实例、设置与全局状态 Providers
+│       │   └── providers/          # 核心实例、日志、设置与全局状态 Providers
 │       ├── design_system/          # Dusklight Glass 设计系统实现
 │       │   ├── tokens/             # 色彩、圆角、字阶、间距 Token
 │       │   ├── theme/              # Light / Dark ThemeData 与 ThemeExtension
@@ -224,8 +230,14 @@ pub struct DuskError {
 > **注**：正则管线或世界书扫描遇到单条脚本不兼容/超预算时（见 [ST_COMPAT_SPEC.md](./ST_COMPAT_SPEC.md) §5），非致命场景将其作为诊断列表条目返回，仍复用 `DuskErrorCode::RegexUnsupported` / `DuskErrorCode::RegexBudgetExceeded` 分类并在脱敏后的 `detail` 中附带脚本 ID 与超限/不支持原因，确保 FFI 错误模型与兼容规范 1:1 对齐。
 
 ### 4.4 日志与脱敏
-- Rust 使用 `tracing` 输出结构化日志，通过独立缓冲/文件落盘至 `local/logs/`（滚动保留最近若干份）。
-- 所有 HTTP 请求头（`Authorization`、`x-api-key`、`Cookie`）与同步凭据字段在日志层强制脱敏，严禁明文写入日志文件或 `DuskError.detail`。
+- Rust 在 `local/logs/` 下维护独立的**脱敏变更审计日志**（`config.json` + `audit_log.jsonl`，永不进入 `vault/`），通过 `api/logs.rs` 暴露策略读写、查询、清理与 JSONL 导出能力。
+- **默认关闭，用户自选开启**：开启后记录角色/世界书/人设/预设/会话元数据/端点元数据/外观偏好等操作变更，支持按保留天数（不限 / 1 周 / 1 个月 / 3 个月）与按条数（不限 / 50 / 100 / 1000 / 自定义正整数）自动清理。
+- **严禁敏感内容落盘**：对话正文、推理过程、作者注释正文、API Key、HTTP 鉴权头（`Authorization`、`x-api-key`、`Cookie`）及同步凭据在代码路径与脱敏过滤器双重拦截，严禁明文写入日志文件或 `DuskError.detail`。
+
+### 4.5 辅助网络探测与原生平台桥接
+- **厂商探测与一言拉取（Rust 独占网络层）**：`api/providers.rs` 提供 `list_provider_models`、`verify_provider_connection` 与 `fetch_hitokoto_quote`，遵循“Flutter 层不直连外部 HTTP”边界；`api/entities.rs` 提供 `put_blob_bytes` 供手写角色卡直接写入内容寻址头像。
+- **零第三方依赖的原生桥接**：Android 端通过 `MethodChannel("top.mcxiaochen.dusktavern/platform")` 读取设备型号、Android 版本与系统构建号（含 HyperOS/MIUI 版本探测）并拉起 `ACTION_VIEW` 外链；桌面端回退至 Dart `Platform` 与系统打开命令。
+- **自动构建号（`x.x.x+n`）**：CI 与 Release 工作流在完整历史检出（`fetch-depth: 0`）后通过 `git rev-list --count HEAD` 自动计算构建号 `n`，经 `--build-number` 与 `--dart-define=DUSK_BUILD_NUMBER=<n>` 注入各端产物与关于页展示。
 
 ---
 

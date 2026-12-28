@@ -2,6 +2,7 @@ import 'dart:typed_data';
 
 import 'package:dusk_tavern/app.dart';
 import 'package:dusk_tavern/core/providers/appearance_provider.dart';
+import 'package:dusk_tavern/core/providers/audit_log_provider.dart';
 import 'package:dusk_tavern/core/providers/chat_session_provider.dart';
 import 'package:dusk_tavern/core/providers/core_provider.dart';
 import 'package:dusk_tavern/core/providers/gallery_provider.dart';
@@ -135,6 +136,12 @@ class _RecordingGalleryRepo implements GalleryRepository {
   Future<Uint8List> getBlobBytes(String relPath) async => Uint8List(0);
 
   @override
+  Future<String> putBlobBytes({
+    required Uint8List bytes,
+    required String ext,
+  }) async => 'blobs/ab/stub.$ext';
+
+  @override
   Future<ChatMetaDto> createChat({
     required String characterId,
     String? personaId,
@@ -191,6 +198,40 @@ class _StubSettingsRepo implements SettingsRepository {
 
   @override
   Future<RebuildStatsDto> rebuildLocalIndex() => throw UnimplementedError();
+}
+
+class _StubAuditLogRepo implements AuditLogRepository {
+  @override
+  Future<AuditLogPolicyDto> getPolicy() async => const AuditLogPolicyDto(
+    enabled: false,
+    retentionDays: 30,
+    maxEntries: 1000,
+  );
+
+  @override
+  Future<AuditLogPolicyDto> updatePolicy(AuditLogPolicyDto policy) async =>
+      policy;
+
+  @override
+  Future<AuditLogPageDto> listLogs({
+    String? category,
+    int limit = 100,
+    int offset = 0,
+  }) async =>
+      const AuditLogPageDto(entries: <AuditLogEntryDto>[], totalCount: 0);
+
+  @override
+  Future<bool> appendClientLog(ClientAuditLogInputDto entry) async => false;
+
+  @override
+  Future<AuditLogPruneResultDto> pruneLogs() async =>
+      const AuditLogPruneResultDto(removedCount: 0, remainingCount: 0);
+
+  @override
+  Future<int> clearLogs() async => 0;
+
+  @override
+  Future<String> exportJsonl() async => '';
 }
 
 class _StubChatRepo implements ChatRepository {
@@ -299,6 +340,7 @@ void main() {
             galleryRepositoryProvider.overrideWithValue(galleryRepo),
             worldInfoRepositoryProvider.overrideWithValue(_StubWorldInfoRepo()),
             settingsRepositoryProvider.overrideWithValue(_StubSettingsRepo()),
+            auditLogRepositoryProvider.overrideWithValue(_StubAuditLogRepo()),
             chatRepositoryProvider.overrideWithValue(_StubChatRepo()),
             secretStorageBackendProvider.overrideWithValue(
               InMemorySecretBackend(),
@@ -540,6 +582,7 @@ void main() {
                 _StubWorldInfoRepo(),
               ),
               settingsRepositoryProvider.overrideWithValue(_StubSettingsRepo()),
+              auditLogRepositoryProvider.overrideWithValue(_StubAuditLogRepo()),
               chatRepositoryProvider.overrideWithValue(_StubChatRepo()),
               secretStorageBackendProvider.overrideWithValue(
                 InMemorySecretBackend(),
@@ -610,6 +653,7 @@ void main() {
                 _StubWorldInfoRepo(),
               ),
               settingsRepositoryProvider.overrideWithValue(_StubSettingsRepo()),
+              auditLogRepositoryProvider.overrideWithValue(_StubAuditLogRepo()),
               chatRepositoryProvider.overrideWithValue(_StubChatRepo()),
               secretStorageBackendProvider.overrideWithValue(
                 InMemorySecretBackend(),

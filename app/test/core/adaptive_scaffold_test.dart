@@ -2,7 +2,9 @@ import 'dart:async';
 import 'dart:typed_data';
 
 import 'package:dusk_tavern/app.dart';
+import 'package:dusk_tavern/core/platform/device_info_service.dart';
 import 'package:dusk_tavern/core/providers/appearance_provider.dart';
+import 'package:dusk_tavern/core/providers/audit_log_provider.dart';
 import 'package:dusk_tavern/core/providers/chat_session_provider.dart';
 import 'package:dusk_tavern/core/providers/core_provider.dart';
 import 'package:dusk_tavern/core/providers/gallery_provider.dart';
@@ -15,6 +17,7 @@ import 'package:dusk_tavern/design_system/widgets/dusk_glass_surface.dart';
 import 'package:dusk_tavern/features/settings/settings_screen.dart';
 import 'package:dusk_tavern/src/rust/api/types.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -35,7 +38,7 @@ class _MockCoreStatusNotifier extends CoreStatusNotifier {
   Future<CoreStatus> build() async {
     return const CoreStatus(
       initialized: true,
-      coreVersion: '0.1.0',
+      coreVersion: '0.1.1',
       deviceId: 'diag-device-01',
       activeJobs: 1,
     );
@@ -45,13 +48,81 @@ class _MockCoreStatusNotifier extends CoreStatusNotifier {
   Future<CoreStatus> refreshStatus() async {
     const refreshed = CoreStatus(
       initialized: true,
-      coreVersion: '0.1.0',
+      coreVersion: '0.1.1',
       deviceId: 'diag-device-01',
       activeJobs: 2,
     );
     state = const AsyncData(refreshed);
     return refreshed;
   }
+}
+
+class _StubAuditLogRepo implements AuditLogRepository {
+  @override
+  Future<AuditLogPolicyDto> getPolicy() async => const AuditLogPolicyDto(
+    enabled: false,
+    retentionDays: 30,
+    maxEntries: 1000,
+  );
+
+  @override
+  Future<AuditLogPolicyDto> updatePolicy(AuditLogPolicyDto policy) async =>
+      policy;
+
+  @override
+  Future<AuditLogPageDto> listLogs({
+    String? category,
+    int limit = 100,
+    int offset = 0,
+  }) async =>
+      const AuditLogPageDto(entries: <AuditLogEntryDto>[], totalCount: 0);
+
+  @override
+  Future<bool> appendClientLog(ClientAuditLogInputDto entry) async => false;
+
+  @override
+  Future<AuditLogPruneResultDto> pruneLogs() async =>
+      const AuditLogPruneResultDto(removedCount: 0, remainingCount: 0);
+
+  @override
+  Future<int> clearLogs() async => 0;
+
+  @override
+  Future<String> exportJsonl() async => '';
+}
+
+class _StubProbeGateway implements ProviderProbeGateway {
+  @override
+  Future<ListModelsResultDto> listModels(ProviderProbeRequestDto req) async =>
+      const ListModelsResultDto(models: <ProviderModelDto>[], latencyMs: 12);
+
+  @override
+  Future<ProviderVerifyResultDto> verifyConnection(
+    ProviderProbeRequestDto req,
+  ) async => const ProviderVerifyResultDto(
+    ok: true,
+    latencyMs: 12,
+    checkMode: ProviderVerifyModeDto.chatCompletion,
+    message: 'OK',
+  );
+
+  @override
+  Future<HitokotoQuoteDto> fetchHitokoto() async =>
+      const HitokotoQuoteDto(text: '暮色渐浓，故事正好');
+}
+
+class _StubPlatformBridge implements PlatformBridge {
+  @override
+  Future<DeviceEnvironmentInfo> getDeviceInfo() async =>
+      const DeviceEnvironmentInfo(
+        deviceModel: 'Test Device',
+        osName: 'Android 版本',
+        osVersion: '16',
+        osBuild: 'TestBuild',
+      );
+
+  @override
+  Future<bool> openExternalUrl(String url) async => true;
 }
 
 class _CountingCoreStatusNotifier extends CoreStatusNotifier {
@@ -110,6 +181,12 @@ class _StubGalleryRepo implements GalleryRepository {
 
   @override
   Future<Uint8List> getBlobBytes(String relPath) async => Uint8List(0);
+
+  @override
+  Future<String> putBlobBytes({
+    required Uint8List bytes,
+    required String ext,
+  }) async => 'blobs/ab/stub.$ext';
 
   @override
   Future<ChatMetaDto> createChat({
@@ -251,6 +328,9 @@ void main() {
           chatRepositoryProvider.overrideWithValue(_StubChatRepo()),
           worldInfoRepositoryProvider.overrideWithValue(_StubWorldInfoRepo()),
           settingsRepositoryProvider.overrideWithValue(_StubSettingsRepo()),
+          auditLogRepositoryProvider.overrideWithValue(_StubAuditLogRepo()),
+          providerProbeGatewayProvider.overrideWithValue(_StubProbeGateway()),
+          platformBridgeProvider.overrideWithValue(_StubPlatformBridge()),
           presetRepositoryProvider.overrideWithValue(_StubPresetRepo()),
           secretStorageBackendProvider.overrideWithValue(
             InMemorySecretBackend(),
@@ -392,15 +472,18 @@ void main() {
 
       await tester.tap(find.byKey(const Key('nav_dest_chat')));
       await tester.pumpAndSettle();
-      expect(find.text('本地流式角色扮演会话与分支历史'), findsOneWidget);
+      expect(find.text('继续你与角色的故事'), findsOneWidget);
 
       await tester.tap(find.byKey(const Key('nav_dest_world_info')));
       await tester.pumpAndSettle();
-      expect(find.text('管理常驻设定与关键词触发条目，动态注入 Prompt 上下文。'), findsOneWidget);
+      expect(find.text('存放世界观与背景设定，聊天提到关键词时自动生效。'), findsOneWidget);
 
       await tester.tap(find.byKey(const Key('nav_dest_settings')));
       await tester.pumpAndSettle();
-      expect(find.text('设置与核心诊断'), findsOneWidget);
+      expect(find.text('管理对话偏好、外观效果与应用选项。'), findsOneWidget);
+      expect(find.byKey(const Key('settings_nav_developer')), findsNothing);
+      expect(find.byKey(const Key('refresh_core_status')), findsNothing);
+      expect(find.byKey(const Key('heartbeat_toggle')), findsNothing);
     });
 
     testWidgets('initializes coreStatusProvider on startup without settings', (
@@ -421,6 +504,7 @@ void main() {
             chatRepositoryProvider.overrideWithValue(_StubChatRepo()),
             worldInfoRepositoryProvider.overrideWithValue(_StubWorldInfoRepo()),
             settingsRepositoryProvider.overrideWithValue(_StubSettingsRepo()),
+            auditLogRepositoryProvider.overrideWithValue(_StubAuditLogRepo()),
             secretStorageBackendProvider.overrideWithValue(
               InMemorySecretBackend(),
             ),
@@ -506,6 +590,13 @@ void main() {
         tester.widget<MaterialApp>(find.byType(MaterialApp)).themeMode,
         ThemeMode.dark,
       );
+      final darkOverlay =
+          tester
+              .widget<AnnotatedRegion<SystemUiOverlayStyle>>(
+                find.byType(AnnotatedRegion<SystemUiOverlayStyle>).first,
+              )
+              .value;
+      expect(darkOverlay.statusBarIconBrightness, Brightness.light);
 
       await tester.ensureVisible(find.byKey(const Key('theme_mode_light')));
       await tester.tap(find.byKey(const Key('theme_mode_light')));
@@ -514,6 +605,13 @@ void main() {
         tester.widget<MaterialApp>(find.byType(MaterialApp)).themeMode,
         ThemeMode.light,
       );
+      final lightOverlay =
+          tester
+              .widget<AnnotatedRegion<SystemUiOverlayStyle>>(
+                find.byType(AnnotatedRegion<SystemUiOverlayStyle>).first,
+              )
+              .value;
+      expect(lightOverlay.statusBarIconBrightness, Brightness.dark);
 
       await tester.ensureVisible(
         find.byKey(const Key('glass_quality_low_overhead')),
@@ -523,75 +621,133 @@ void main() {
       expect(find.byType(BackdropFilter), findsNothing);
     });
 
-    testWidgets('displays core status and streams heartbeat diagnostics', (
-      tester,
-    ) async {
-      final controller = StreamController<CoreHeartbeat>.broadcast();
-      addTearDown(controller.close);
-      String? cancelledJobId;
+    testWidgets(
+      'unlocks developer options from About and streams heartbeat diagnostics',
+      (tester) async {
+        SharedPreferences.setMockInitialValues(<String, Object>{});
+        final prefs = await SharedPreferences.getInstance();
+        final controller = StreamController<CoreHeartbeat>.broadcast();
+        addTearDown(controller.close);
+        String? cancelledJobId;
 
-      await pumpApp(
-        tester,
-        size: const Size(1280, 800),
-        streamFactory: ({required int intervalMs, int maxTicks = 0}) {
-          expect(intervalMs, 1000);
-          expect(maxTicks, 0);
-          return controller.stream;
-        },
-        cancelCallback: (jobId) async {
-          cancelledJobId = jobId;
-          return true;
-        },
-      );
+        await pumpApp(
+          tester,
+          size: const Size(1280, 800),
+          prefs: prefs,
+          streamFactory: ({required int intervalMs, int maxTicks = 0}) {
+            expect(intervalMs, 1000);
+            expect(maxTicks, 0);
+            return controller.stream;
+          },
+          cancelCallback: (jobId) async {
+            cancelledJobId = jobId;
+            return true;
+          },
+        );
 
-      await tester.tap(find.byKey(const Key('nav_dest_settings')));
-      await tester.pumpAndSettle();
+        await tester.tap(find.byKey(const Key('nav_dest_settings')));
+        await tester.pumpAndSettle();
 
-      final listScrollable =
-          find
-              .descendant(
-                of: find.byType(ListView),
-                matching: find.byType(Scrollable),
-              )
-              .first;
-      await tester.scrollUntilVisible(
-        find.byKey(const Key('refresh_core_status')),
-        200,
-        scrollable: listScrollable,
-      );
-      await tester.pumpAndSettle();
+        // Main Settings screen hides developer diagnostics by default.
+        expect(find.byKey(const Key('refresh_core_status')), findsNothing);
+        expect(find.byKey(const Key('heartbeat_toggle')), findsNothing);
+        expect(find.byKey(const Key('settings_nav_developer')), findsNothing);
 
-      expect(find.text('v0.1.0'), findsOneWidget);
-      expect(find.text('diag-device-01'), findsOneWidget);
-      expect(find.text('1'), findsOneWidget);
+        // Open About and tap version 7 times to unlock Developer Options.
+        final settingsScroll =
+            find
+                .descendant(
+                  of: find.byType(ListView),
+                  matching: find.byType(Scrollable),
+                )
+                .first;
+        await tester.scrollUntilVisible(
+          find.byKey(const Key('settings_nav_about')),
+          200,
+          scrollable: settingsScroll,
+        );
+        await tester.tap(find.byKey(const Key('settings_nav_about')));
+        await tester.pumpAndSettle();
 
-      await tester.tap(find.byKey(const Key('refresh_core_status')));
-      await tester.pumpAndSettle();
-      expect(find.text('2'), findsOneWidget);
+        for (var i = 0; i < 7; i++) {
+          await tester.tap(find.byKey(const Key('about_version_tap')));
+          await tester.pump();
+        }
+        await tester.pump(const Duration(seconds: 5));
+        await tester.pumpAndSettle();
 
-      await tester.scrollUntilVisible(
-        find.byKey(const Key('heartbeat_toggle')),
-        200,
-        scrollable: listScrollable,
-      );
-      await tester.ensureVisible(find.byKey(const Key('heartbeat_toggle')));
-      await tester.pumpAndSettle();
+        await tester.tap(find.byKey(const Key('about_back_button')));
+        await tester.pumpAndSettle();
 
-      await tester.tap(find.byKey(const Key('heartbeat_toggle')));
-      await tester.pump();
-      controller.add(
-        CoreHeartbeat(jobId: 'job-42', seq: BigInt.from(7), timestampMs: 12345),
-      );
-      await tester.pump();
+        final settingsScrollAfter =
+            find
+                .descendant(
+                  of: find.byType(ListView),
+                  matching: find.byType(Scrollable),
+                )
+                .first;
+        await tester.scrollUntilVisible(
+          find.byKey(const Key('settings_nav_developer')),
+          200,
+          scrollable: settingsScrollAfter,
+        );
+        await tester.ensureVisible(
+          find.byKey(const Key('settings_nav_developer')),
+        );
+        await tester.pumpAndSettle();
+        await tester.tap(find.byKey(const Key('settings_nav_developer')));
+        await tester.pumpAndSettle();
 
-      expect(find.text('job-42'), findsOneWidget);
-      expect(find.text('7'), findsOneWidget);
-      expect(find.text('12345'), findsOneWidget);
+        final listScrollable =
+            find
+                .descendant(
+                  of: find.byType(ListView),
+                  matching: find.byType(Scrollable),
+                )
+                .first;
+        await tester.scrollUntilVisible(
+          find.byKey(const Key('refresh_core_status')),
+          200,
+          scrollable: listScrollable,
+        );
+        await tester.pumpAndSettle();
 
-      await tester.tap(find.byKey(const Key('heartbeat_toggle')));
-      await tester.pumpAndSettle();
-      expect(find.text('已停止'), findsOneWidget);
-      expect(cancelledJobId, 'job-42');
-    });
+        expect(find.text('v0.1.1'), findsOneWidget);
+        expect(find.text('diag-device-01'), findsOneWidget);
+        expect(find.text('1'), findsOneWidget);
+
+        await tester.tap(find.byKey(const Key('refresh_core_status')));
+        await tester.pumpAndSettle();
+        expect(find.text('2'), findsOneWidget);
+
+        await tester.scrollUntilVisible(
+          find.byKey(const Key('heartbeat_toggle')),
+          200,
+          scrollable: listScrollable,
+        );
+        await tester.ensureVisible(find.byKey(const Key('heartbeat_toggle')));
+        await tester.pumpAndSettle();
+
+        await tester.tap(find.byKey(const Key('heartbeat_toggle')));
+        await tester.pump();
+        controller.add(
+          CoreHeartbeat(
+            jobId: 'job-42',
+            seq: BigInt.from(7),
+            timestampMs: 12345,
+          ),
+        );
+        await tester.pump();
+
+        expect(find.text('job-42'), findsOneWidget);
+        expect(find.text('7'), findsOneWidget);
+        expect(find.text('12345'), findsOneWidget);
+
+        await tester.tap(find.byKey(const Key('heartbeat_toggle')));
+        await tester.pumpAndSettle();
+        expect(find.text('已停止'), findsOneWidget);
+        expect(cancelledJobId, 'job-42');
+      },
+    );
   });
 }

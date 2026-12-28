@@ -1,3 +1,4 @@
+import 'package:dusk_tavern/core/providers/audit_log_provider.dart';
 import 'package:dusk_tavern/core/providers/chat_session_provider.dart';
 import 'package:dusk_tavern/core/providers/core_provider.dart';
 import 'package:dusk_tavern/core/providers/gallery_provider.dart';
@@ -5,6 +6,7 @@ import 'package:dusk_tavern/core/providers/preset_provider.dart';
 import 'package:dusk_tavern/core/providers/world_info_provider.dart';
 import 'package:dusk_tavern/core/security/credential_store.dart';
 import 'package:dusk_tavern/src/rust/api/entities.dart' as rust_entities;
+import 'package:dusk_tavern/src/rust/api/providers.dart' as rust_providers;
 import 'package:dusk_tavern/src/rust/api/types.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -41,6 +43,39 @@ class RustSettingsRepository implements SettingsRepository {
 /// Overridable repository provider for Persona and index diagnostics operations.
 final settingsRepositoryProvider = Provider<SettingsRepository>((ref) {
   return const RustSettingsRepository();
+});
+
+/// Overridable Rust FFI gateway for LLM discovery, API key verification,
+/// and public Hitokoto quote loading (keeps all network calls in Rust).
+abstract class ProviderProbeGateway {
+  Future<ListModelsResultDto> listModels(ProviderProbeRequestDto req);
+
+  Future<ProviderVerifyResultDto> verifyConnection(ProviderProbeRequestDto req);
+
+  Future<HitokotoQuoteDto> fetchHitokoto();
+}
+
+/// Production [ProviderProbeGateway] backed by Rust `dusk_core`.
+class RustProviderProbeGateway implements ProviderProbeGateway {
+  const RustProviderProbeGateway();
+
+  @override
+  Future<ListModelsResultDto> listModels(ProviderProbeRequestDto req) =>
+      rust_providers.listProviderModels(req: req);
+
+  @override
+  Future<ProviderVerifyResultDto> verifyConnection(
+    ProviderProbeRequestDto req,
+  ) => rust_providers.verifyProviderConnection(req: req);
+
+  @override
+  Future<HitokotoQuoteDto> fetchHitokoto() =>
+      rust_providers.fetchHitokotoQuote();
+}
+
+/// Overridable provider exposing [ProviderProbeGateway] for UI & tests.
+final providerProbeGatewayProvider = Provider<ProviderProbeGateway>((ref) {
+  return const RustProviderProbeGateway();
 });
 
 /// Hand-written Riverpod 3.x async notifier backing User Personas.
@@ -137,6 +172,7 @@ class ProviderProfilesNotifier extends AsyncNotifier<List<ProviderProfile>> {
     String? apiKey,
     bool clearApiKey = false,
   }) async {
+    final isCreate = profile.id.trim().isEmpty;
     final store = ref.read(credentialStoreProvider);
     final saved = await store.saveProfile(
       profile,
@@ -144,6 +180,22 @@ class ProviderProfilesNotifier extends AsyncNotifier<List<ProviderProfile>> {
       clearApiKey: clearApiKey,
     );
     await refresh();
+    final keyTouched =
+        clearApiKey || (apiKey != null && apiKey.trim().isNotEmpty);
+    recordClientAuditLog(
+      ref,
+      category: 'provider',
+      action: isCreate ? 'create' : 'update',
+      targetId: saved.id,
+      summary:
+          '${isCreate ? '新增' : '更新'}模型端点「${saved.name}」（模型：${saved.defaultModelId}）',
+      changedFields: <String>[
+        'name',
+        'base_url',
+        'model_id',
+        if (keyTouched) 'api_key',
+      ],
+    );
     return saved;
   }
 
@@ -152,6 +204,14 @@ class ProviderProfilesNotifier extends AsyncNotifier<List<ProviderProfile>> {
     final store = ref.read(credentialStoreProvider);
     await store.setDefaultProfile(profileId);
     await refresh();
+    recordClientAuditLog(
+      ref,
+      category: 'provider',
+      action: 'set_default',
+      targetId: profileId,
+      summary: '切换默认模型端点',
+      changedFields: const <String>['is_default'],
+    );
   }
 
   /// Deletes a provider profile and wipes its secret API key from secure storage.
@@ -159,6 +219,14 @@ class ProviderProfilesNotifier extends AsyncNotifier<List<ProviderProfile>> {
     final store = ref.read(credentialStoreProvider);
     await store.deleteProfile(profileId);
     await refresh();
+    recordClientAuditLog(
+      ref,
+      category: 'provider',
+      action: 'delete',
+      targetId: profileId,
+      summary: '删除模型端点配置',
+      changedFields: const <String>['deleted'],
+    );
   }
 
   /// Reads the API key transiently for runtime FFI injection.

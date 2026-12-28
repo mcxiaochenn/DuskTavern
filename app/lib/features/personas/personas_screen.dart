@@ -86,7 +86,7 @@ class _PersonasScreenState extends ConsumerState<PersonasScreen> {
             style: DuskTypography.title(colors.textPrimary),
           ),
           content: Text(
-            '人设将被软删除（保留同步墓碑）。',
+            '删除后该人设将从列表中移除。',
             style: DuskTypography.bodyCompact(colors.textSecondary),
           ),
           actions: <Widget>[
@@ -186,7 +186,7 @@ class _PersonasScreenState extends ConsumerState<PersonasScreen> {
                   Padding(
                     padding: const EdgeInsets.only(left: DuskSpacing.space2),
                     child: Text(
-                      '定义你在角色扮演中的称呼（{{user}}）与背景设定（{{persona}}）。',
+                      '设置你在对话里的称呼和自我介绍。',
                       style: DuskTypography.bodyCompact(colors.textSecondary),
                     ),
                   ),
@@ -424,7 +424,7 @@ class _PersonaEditorDialogState extends State<_PersonaEditorDialog> {
     String? depthError;
     if (_position == PersonaInjectionPositionDto.atDepth &&
         (depth == null || depth < 0 || depth > _kMaxU32)) {
-      depthError = '注入深度必须为 0 ~ 4294967295 的整数';
+      depthError = '插入位置必须为有效非负整数';
     }
     if (nameError != null || depthError != null) {
       setState(() {
@@ -504,7 +504,7 @@ class _PersonaEditorDialogState extends State<_PersonaEditorDialog> {
                 style: DuskTypography.bodyCompact(colors.textPrimary),
                 decoration: _inputDecoration(
                   colors,
-                  '称呼 / 名称 ({{user}})',
+                  '你的称呼',
                   errorText: _nameError,
                 ),
               ),
@@ -514,7 +514,7 @@ class _PersonaEditorDialogState extends State<_PersonaEditorDialog> {
                 controller: _descController,
                 maxLines: 4,
                 style: DuskTypography.bodyCompact(colors.textPrimary),
-                decoration: _inputDecoration(colors, '人设描述 ({{persona}})'),
+                decoration: _inputDecoration(colors, '自我介绍'),
               ),
               const SizedBox(height: DuskSpacing.space3),
               DropdownButtonFormField<PersonaInjectionPositionDto>(
@@ -550,7 +550,7 @@ class _PersonaEditorDialogState extends State<_PersonaEditorDialog> {
                   style: DuskTypography.mono(colors.textPrimary),
                   decoration: _inputDecoration(
                     colors,
-                    '注入深度 (depth)',
+                    '插入位置（距最新消息数）',
                     errorText: _depthError,
                   ),
                 ),
@@ -589,10 +589,10 @@ class _PersonaEditorDialogState extends State<_PersonaEditorDialog> {
 
 String _positionLabel(PersonaInjectionPositionDto pos) {
   return switch (pos) {
-    PersonaInjectionPositionDto.inPrompt => '在预设 Persona 块中',
-    PersonaInjectionPositionDto.atDepth => '按消息深度注入',
-    PersonaInjectionPositionDto.topOfPrompt => 'Prompt 顶部',
-    PersonaInjectionPositionDto.bottomOfPrompt => 'Prompt 底部',
+    PersonaInjectionPositionDto.inPrompt => '默认人设位置',
+    PersonaInjectionPositionDto.atDepth => '插入到对话历史中',
+    PersonaInjectionPositionDto.topOfPrompt => '放在设定最前面',
+    PersonaInjectionPositionDto.bottomOfPrompt => '放在设定最后面',
   };
 }
 

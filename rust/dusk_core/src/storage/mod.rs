@@ -19,11 +19,18 @@ use crate::domain::{
     Hlc, PersonaEntity, PresetEntity, WorldInfoEntity,
 };
 
+pub mod audit_log;
 pub mod blobs;
 pub mod index_db;
 pub mod rebuilder;
 pub mod vault;
 pub mod view_state;
+
+pub use audit_log::{
+    sanitize_audit_text, sanitize_endpoint_host, AuditLogEntry, AuditLogPage, AuditLogPolicy,
+    AuditLogPruneResult, AuditLogStore, AuditRecordInput, DEFAULT_MAX_ENTRIES,
+    DEFAULT_RETENTION_DAYS, MAX_AUDIT_ENTRIES, MAX_RETENTION_DAYS,
+};
 
 pub use index_db::{
     CharacterIndexRow, ChatIndexRow, ChatKind, ConflictIndexRow, MessageSearchHit, PersonaIndexRow,

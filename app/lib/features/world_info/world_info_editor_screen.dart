@@ -428,10 +428,7 @@ class _WorldInfoEditorScreenState extends ConsumerState<WorldInfoEditorScreen> {
                               keyboardType: TextInputType.number,
                               onChanged: (_) => setState(() => _dirty = true),
                               style: DuskTypography.mono(colors.textPrimary),
-                              decoration: _fieldDecoration(
-                                colors,
-                                '扫描深度 (scan_depth)',
-                              ),
+                              decoration: _fieldDecoration(colors, '扫描最近消息数'),
                             ),
                           ),
                           const SizedBox(width: DuskSpacing.space3),
@@ -442,10 +439,7 @@ class _WorldInfoEditorScreenState extends ConsumerState<WorldInfoEditorScreen> {
                               keyboardType: TextInputType.number,
                               onChanged: (_) => setState(() => _dirty = true),
                               style: DuskTypography.mono(colors.textPrimary),
-                              decoration: _fieldDecoration(
-                                colors,
-                                'Token 预算 (token_budget)',
-                              ),
+                              decoration: _fieldDecoration(colors, '最大字数预算'),
                             ),
                           ),
                         ],
@@ -795,7 +789,7 @@ class _WorldInfoEntryDialogState extends State<_WorldInfoEntryDialog> {
                 value: _constant,
                 onChanged: (v) => setState(() => _constant = v),
                 title: Text(
-                  '常驻条目（无需关键词始终注入）',
+                  '始终生效（无需关键词触发）',
                   style: DuskTypography.bodyCompact(colors.textPrimary),
                 ),
               ),

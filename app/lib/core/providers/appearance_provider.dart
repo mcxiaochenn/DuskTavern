@@ -1,3 +1,4 @@
+import 'package:dusk_tavern/core/providers/audit_log_provider.dart';
 import 'package:dusk_tavern/design_system/widgets/dusk_glass_surface.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -63,15 +64,45 @@ class AppearanceNotifier extends Notifier<AppearanceState> {
   }
 
   Future<void> setThemeMode(ThemeMode mode) async {
+    if (state.themeMode == mode) {
+      return;
+    }
     state = state.copyWith(themeMode: mode);
     final prefs = ref.read(sharedPreferencesProvider);
     await prefs?.setString(kAppearanceThemeModeKey, mode.name);
+    final label = switch (mode) {
+      ThemeMode.dark => '深色',
+      ThemeMode.light => '浅色',
+      ThemeMode.system => '跟随系统',
+    };
+    recordClientAuditLog(
+      ref,
+      category: 'appearance',
+      action: 'update_theme',
+      summary: '切换主题模式为「$label」',
+      changedFields: const <String>['theme_mode'],
+    );
   }
 
   Future<void> setGlassQuality(GlassQuality quality) async {
+    if (state.glassQuality == quality) {
+      return;
+    }
     state = state.copyWith(glassQuality: quality);
     final prefs = ref.read(sharedPreferencesProvider);
     await prefs?.setString(kAppearanceGlassQualityKey, quality.name);
+    final label = switch (quality) {
+      GlassQuality.full => '完整玻璃',
+      GlassQuality.balanced => '均衡模式',
+      GlassQuality.lowOverhead => '低开销',
+    };
+    recordClientAuditLog(
+      ref,
+      category: 'appearance',
+      action: 'update_glass_quality',
+      summary: '切换毛玻璃效果为「$label」',
+      changedFields: const <String>['glass_quality'],
+    );
   }
 
   static ThemeMode _parseThemeMode(String? raw) {

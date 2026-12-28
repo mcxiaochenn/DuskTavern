@@ -26,6 +26,8 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
 
       - name: Setup Rust 1.89.0
         uses: dtolnay/rust-toolchain@1.89.0
@@ -47,6 +49,8 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
 
       - name: Setup Rust 1.89.0
         uses: dtolnay/rust-toolchain@1.89.0
@@ -74,6 +78,8 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
 
       - name: Setup Flutter 3.29.3
         uses: subosito/flutter-action@v2
@@ -105,6 +111,8 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
 
       - name: Setup Flutter 3.29.3
         uses: subosito/flutter-action@v2
@@ -136,6 +144,8 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
 
       - name: Setup Rust 1.89.0
         uses: dtolnay/rust-toolchain@1.89.0
@@ -236,7 +246,13 @@ jobs:
           ANDROID_CI_KEY_PASSWORD: ${{ secrets.ANDROID_CI_KEY_PASSWORD }}
         run: |
           set -euo pipefail
-          flutter build apk --release --target-platform android-arm64
+          BUILD_NUMBER="$(git rev-list --count HEAD)"
+          GIT_SHA="$(git rev-parse --short HEAD)"
+          flutter build apk --release --target-platform android-arm64 \
+            --build-number="$BUILD_NUMBER" \
+            --dart-define="DUSK_BUILD_NUMBER=$BUILD_NUMBER" \
+            --dart-define="DUSK_GIT_SHA=$GIT_SHA" \
+            --dart-define="DUSK_BUILD_CHANNEL=canary"
           APK_SRC="build/app/outputs/flutter-apk/app-release.apk"
           test -s "$APK_SRC"
           APK_ENTRIES="$(unzip -Z1 "$APK_SRC")"
@@ -285,6 +301,8 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
 
       - name: Setup Rust 1.89.0
         uses: dtolnay/rust-toolchain@1.89.0
@@ -321,7 +339,15 @@ jobs:
       - name: Build Windows x64 release bundle
         shell: pwsh
         working-directory: app
-        run: flutter build windows --release
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $buildNumber = (git rev-list --count HEAD).Trim()
+          $gitSha = (git rev-parse --short HEAD).Trim()
+          flutter build windows --release `
+            --build-number="$buildNumber" `
+            --dart-define="DUSK_BUILD_NUMBER=$buildNumber" `
+            --dart-define="DUSK_GIT_SHA=$gitSha" `
+            --dart-define="DUSK_BUILD_CHANNEL=canary"
 
       - name: Verify native DLL and package ZIP
         shell: pwsh
@@ -360,6 +386,8 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
 
       - name: Install Linux desktop build dependencies
         run: |
@@ -407,7 +435,15 @@ jobs:
 
       - name: Build Linux x64 release bundle
         working-directory: app
-        run: flutter build linux --release
+        run: |
+          set -euo pipefail
+          BUILD_NUMBER="$(git rev-list --count HEAD)"
+          GIT_SHA="$(git rev-parse --short HEAD)"
+          flutter build linux --release \
+            --build-number="$BUILD_NUMBER" \
+            --dart-define="DUSK_BUILD_NUMBER=$BUILD_NUMBER" \
+            --dart-define="DUSK_GIT_SHA=$GIT_SHA" \
+            --dart-define="DUSK_BUILD_CHANNEL=canary"
 
       - name: Verify native library and package tar.gz
         run: |

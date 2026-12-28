@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:dusk_tavern/app.dart';
 import 'package:dusk_tavern/core/providers/appearance_provider.dart';
+import 'package:dusk_tavern/core/providers/audit_log_provider.dart';
 import 'package:dusk_tavern/core/providers/chat_session_provider.dart';
 import 'package:dusk_tavern/core/providers/core_provider.dart';
 import 'package:dusk_tavern/core/providers/gallery_provider.dart';
@@ -107,6 +108,12 @@ class _StubGalleryRepo implements GalleryRepository {
   Future<Uint8List> getBlobBytes(String relPath) async => Uint8List(0);
 
   @override
+  Future<String> putBlobBytes({
+    required Uint8List bytes,
+    required String ext,
+  }) async => 'blobs/ab/stub.$ext';
+
+  @override
   Future<ChatMetaDto> createChat({
     required String characterId,
     String? personaId,
@@ -153,6 +160,40 @@ class _StubSettingsRepo implements SettingsRepository {
     conflicts: 0,
     rebuiltAt: '2026-12-23T12:00:00.000Z',
   );
+}
+
+class _StubAuditLogRepo implements AuditLogRepository {
+  @override
+  Future<AuditLogPolicyDto> getPolicy() async => const AuditLogPolicyDto(
+    enabled: false,
+    retentionDays: 30,
+    maxEntries: 1000,
+  );
+
+  @override
+  Future<AuditLogPolicyDto> updatePolicy(AuditLogPolicyDto policy) async =>
+      policy;
+
+  @override
+  Future<AuditLogPageDto> listLogs({
+    String? category,
+    int limit = 100,
+    int offset = 0,
+  }) async =>
+      const AuditLogPageDto(entries: <AuditLogEntryDto>[], totalCount: 0);
+
+  @override
+  Future<bool> appendClientLog(ClientAuditLogInputDto entry) async => false;
+
+  @override
+  Future<AuditLogPruneResultDto> pruneLogs() async =>
+      const AuditLogPruneResultDto(removedCount: 0, remainingCount: 0);
+
+  @override
+  Future<int> clearLogs() async => 0;
+
+  @override
+  Future<String> exportJsonl() async => '';
 }
 
 class _FlakySecretBackend implements SecretStorageBackend {
@@ -493,6 +534,7 @@ void main() {
         galleryRepositoryProvider.overrideWithValue(_StubGalleryRepo()),
         worldInfoRepositoryProvider.overrideWithValue(_StubWorldInfoRepo()),
         settingsRepositoryProvider.overrideWithValue(_StubSettingsRepo()),
+        auditLogRepositoryProvider.overrideWithValue(_StubAuditLogRepo()),
         presetRepositoryProvider.overrideWithValue(_StubPresetRepo()),
         chatRepositoryProvider.overrideWithValue(chatRepo),
         secretStorageBackendProvider.overrideWithValue(secretBackend),
@@ -1168,7 +1210,7 @@ void main() {
         // Quick-jump button routes via go_router to /settings/providers.
         await tester.tap(find.byKey(const Key('composer_goto_providers')));
         await tester.pumpAndSettle();
-        expect(find.text('模型端点与 API 密钥'), findsOneWidget);
+        expect(find.text('模型与 API 配置'), findsOneWidget);
 
         // Return to chat branch (restores /chat/chat-list-1), then tap back to /chat list and soft-delete.
         await tester.tap(find.byKey(const Key('nav_dest_chat')));
@@ -1762,6 +1804,154 @@ void main() {
 
         await streamCtrl.close();
         await tester.pumpAndSettle();
+      },
+    );
+
+    testWidgets(
+      'mobile chat action icons stay compact in a single horizontal row and send button sits beside input',
+      (tester) async {
+        SharedPreferences.setMockInitialValues(<String, Object>{});
+        final prefs = await SharedPreferences.getInstance();
+        final secretBackend = InMemorySecretBackend();
+        final store = CredentialStore(
+          secretBackend: secretBackend,
+          preferences: prefs,
+        );
+        await store.saveProfile(
+          const ProviderProfile(
+            id: 'prof-geo',
+            name: 'OpenAI Geo',
+            providerKind: LlmProviderKindDto.openAiCompatible,
+            baseUrl: 'https://api.openai.com/v1',
+            defaultModelId: 'gpt-4o-mini',
+            isDefault: true,
+          ),
+          apiKey: 'sk-geo-test',
+        );
+
+        final chatRepo =
+            _FakeChatRepository()..seedChat(
+              _StoredChat(
+                meta: ChatMetaDto(
+                  id: 'chat-geo',
+                  title: 'Lyra Layout',
+                  characterId: 'char-lyra',
+                  extraWorldInfoIds: const <String>[],
+                  activeLeafMsgId: 'm2',
+                  authorNote: const AuthorNoteDto(
+                    content: '',
+                    depth: 4,
+                    role: MessageRoleDto.system,
+                    enabled: false,
+                  ),
+                  messageCount: BigInt.from(3),
+                  lastMessagePreview: 'Reply',
+                  updatedAt: '2026-12-23T12:00:00.000Z',
+                ),
+                messages: <ChatMessageDto>[
+                  ChatMessageDto(
+                    id: 'm0',
+                    rev: BigInt.one,
+                    createdAt: '2026-12-23T12:00:00.000Z',
+                    updatedAt: '2026-12-23T12:00:00.000Z',
+                    role: MessageRoleDto.assistant,
+                    speakerId: 'char-lyra',
+                    speakerName: 'Lyra',
+                    activeSwipe: 0,
+                    swipes: const <MessageSwipeDto>[
+                      MessageSwipeDto(
+                        swipeId: 'sw-0',
+                        content: 'Opening greeting.',
+                        createdAt: '2026-12-23T12:00:00.000Z',
+                      ),
+                    ],
+                  ),
+                  ChatMessageDto(
+                    id: 'm1',
+                    parentId: 'm0',
+                    rev: BigInt.one,
+                    createdAt: '2026-12-23T12:01:00.000Z',
+                    updatedAt: '2026-12-23T12:01:00.000Z',
+                    role: MessageRoleDto.user,
+                    speakerName: 'ChenDusk',
+                    activeSwipe: 0,
+                    swipes: const <MessageSwipeDto>[
+                      MessageSwipeDto(
+                        swipeId: 'sw-1',
+                        content: 'Hi!',
+                        createdAt: '2026-12-23T12:01:00.000Z',
+                      ),
+                    ],
+                  ),
+                  ChatMessageDto(
+                    id: 'm2',
+                    parentId: 'm1',
+                    rev: BigInt.one,
+                    createdAt: '2026-12-23T12:02:00.000Z',
+                    updatedAt: '2026-12-23T12:02:00.000Z',
+                    role: MessageRoleDto.assistant,
+                    speakerId: 'char-lyra',
+                    speakerName: 'Lyra',
+                    activeSwipe: 0,
+                    swipes: const <MessageSwipeDto>[
+                      MessageSwipeDto(
+                        swipeId: 'sw-2',
+                        content: 'Good evening at the lantern table.',
+                        createdAt: '2026-12-23T12:02:00.000Z',
+                      ),
+                    ],
+                  ),
+                ],
+                activeLeafMsgId: 'm2',
+              ),
+            );
+
+        await pumpChatApp(
+          tester,
+          chatRepo: chatRepo,
+          secretBackend: secretBackend,
+          prefs: prefs,
+          initialLocation: AppRoutes.chatDetail('chat-geo'),
+          size: const Size(390, 844),
+        );
+
+        // All 5 assistant action buttons must be compact 44x44 icons aligned horizontally on the same row.
+        final keys = const <Key>[
+          Key('msg_regen_m2'),
+          Key('msg_fork_m2'),
+          Key('msg_copy_m2'),
+          Key('msg_edit_m2'),
+          Key('msg_delete_m2'),
+        ];
+        final rects = <Rect>[];
+        for (final key in keys) {
+          final finder = find.byKey(key);
+          expect(finder, findsOneWidget);
+          final rect = tester.getRect(finder);
+          expect(rect.width, inInclusiveRange(44.0, 52.0));
+          expect(rect.height, inInclusiveRange(44.0, 52.0));
+          rects.add(rect);
+        }
+        for (var i = 1; i < rects.length; i++) {
+          expect(
+            rects[i].top,
+            closeTo(rects.first.top, 1.0),
+            reason:
+                'Action buttons must lie horizontally, not stack vertically',
+          );
+          expect(rects[i].left, greaterThan(rects[i - 1].left));
+        }
+
+        // Send button sits to the right of the input box as a 44x44 square.
+        final inputRect = tester.getRect(
+          find.byKey(const Key('chat_composer_input')),
+        );
+        final sendRect = tester.getRect(
+          find.byKey(const Key('chat_send_button')),
+        );
+        expect(sendRect.width, closeTo(44.0, 1.0));
+        expect(sendRect.height, closeTo(44.0, 1.0));
+        expect(sendRect.left, greaterThan(inputRect.right));
       },
     );
   });

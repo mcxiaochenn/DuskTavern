@@ -112,7 +112,7 @@ class _CharacterDetailScreenState extends ConsumerState<CharacterDetailScreen> {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: <Widget>[
                   Text(
-                    '默认写入完整 V3 `ccv3` 元数据块。开启兼容回填后会额外写入严格 V2 `chara` 块以兼容旧版客户端。',
+                    '将角色数据打包为可分享的 PNG 图片文件。',
                     style: DuskTypography.bodyCompact(colors.textSecondary),
                   ),
                   const SizedBox(height: DuskSpacing.space3),
@@ -124,11 +124,11 @@ class _CharacterDetailScreenState extends ConsumerState<CharacterDetailScreen> {
                         (value) =>
                             setDialogState(() => writeV2Backfill = value),
                     title: Text(
-                      '写入 V2 兼容块（chara 回填）',
+                      '兼容旧版角色卡格式',
                       style: DuskTypography.subtitle(colors.textPrimary),
                     ),
                     subtitle: Text(
-                      'V3 专有字段若在 V2 投影中降级将会给出提醒',
+                      '同时写入旧版兼容信息，方便在其他旧版工具中导入',
                       style: DuskTypography.caption(colors.textSecondary),
                     ),
                   ),
@@ -216,10 +216,10 @@ class _CharacterDetailScreenState extends ConsumerState<CharacterDetailScreen> {
     required bool wroteV2Backfill,
   }) {
     final colors = DuskThemeColors.of(context);
-    final dialogTitle = wroteV2Backfill ? 'V3 → V2 兼容降级警告' : '导出提示';
+    final dialogTitle = wroteV2Backfill ? '兼容性提示' : '导出提示';
     final dialogIntro =
         wroteV2Backfill
-            ? '以下字段在 V2 `chara` 兼容块中无法无损表达或已回退处理（完整内容仍保留在 `ccv3` 块中）：'
+            ? '部分高级设定在旧版格式中无法完整表达，但完整数据已保留在新版格式中：'
             : '导出过程中产生以下提示信息，请确认是否继续保存 PNG：';
     return showDialog<bool>(
       context: context,
@@ -464,7 +464,7 @@ class _CharacterDetailScreenState extends ConsumerState<CharacterDetailScreen> {
             style: DuskTypography.title(colors.textPrimary),
           ),
           content: Text(
-            '角色将被软删除（保留同步墓碑以兼容多端同步），已存在的历史对话记录不会丢失。',
+            '删除后将从角色库移除，已有的历史对话记录不会丢失。',
             style: DuskTypography.bodyCompact(colors.textSecondary),
           ),
           actions: <Widget>[
@@ -620,6 +620,20 @@ class _CharacterDetailScreenState extends ConsumerState<CharacterDetailScreen> {
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                         style: DuskTypography.title(colors.textPrimary),
+                      ),
+                    ),
+                    IconButton(
+                      key: const Key('char_edit_button'),
+                      tooltip: '编辑角色',
+                      constraints: const BoxConstraints(
+                        minWidth: DuskSpacing.minTouchTarget,
+                        minHeight: DuskSpacing.minTouchTarget,
+                      ),
+                      onPressed:
+                          () => context.go(AppRoutes.galleryEdit(detail.id)),
+                      icon: Icon(
+                        Icons.edit_outlined,
+                        color: colors.textPrimary,
                       ),
                     ),
                     IconButton(
@@ -844,7 +858,7 @@ class _CharacterDetailScreenState extends ConsumerState<CharacterDetailScreen> {
                         if (detail.assets.isNotEmpty) ...<Widget>[
                           const SizedBox(height: DuskSpacing.space3),
                           Text(
-                            '随卡资产：${detail.assets.length} 项（已去重存入 vault/blobs/）',
+                            '随卡资源：共 ${detail.assets.length} 项',
                             style: DuskTypography.caption(colors.textMuted),
                           ),
                         ],

@@ -48,7 +48,9 @@
     ├── view_state.json                     # 本机视图偏好覆盖（active_leaf_msg_id / active_swipe）
     ├── device.json                         # 本机唯一 device_id（UUIDv4）与设备别名
     ├── thumbnails/                         # 移动端压缩头像缩略图缓存
-    └── logs/                               # 脱敏后的滚动运行日志
+    └── logs/                               # [永不同步] 本机脱敏变更日志（默认关闭）
+        ├── config.json                     # 日志开关与自动清理策略（保留天数 / 最大条数）
+        └── audit_log.jsonl                 # 脱敏操作审计日志（不含聊天正文与 API Key）
 ```
 
 ### 原子写入规则
@@ -346,6 +348,11 @@ SQLite 仅保存查询投影与全文检索（FTS5）表：
 - **正常写入**：每当 `vault/` 完成原子写盘后，同步更新对应 `index.db` 行。
 - **增量同步后**：仅针对本次 Pull 变更的实体路径刷新对应索引记录。
 - **全量重建（`rebuild_index()`）**：检测到 `index.db` 丢失、校验损坏或 `index_schema_version` 升级时，清空并扫描 `vault/` 全量重建，保证永不丢失用户数据。
+
+### 4.1 本机脱敏变更日志（`local/logs/`，永不同步）
+- **`local/logs/config.json`**：存储用户可控的日志策略，默认 `{"enabled": false, "retention_days": 30, "max_entries": 1000}`；其中 `retention_days` 可选 `null`（不限）或 `1..=3650` 天（常用 7 / 30 / 90），`max_entries` 可选 `null`（不限）或 `1..=100000` 条（常用 50 / 100 / 1000 / 自定义）。
+- **`local/logs/audit_log.jsonl`**：仅在 `enabled == true` 时追加写入每条操作的脱敏摘要 JSON 行（`id`、`timestamp`、`timestamp_ms`、`category`、`action`、`target_id`、`summary`、`changed_fields`、`outcome`、`error_code`），严格禁止写入对话消息正文、推理文本、作者注释正文及任何 API Key / 认证令牌。
+- **自动清理**：在核心初始化、策略保存及追加写入达到清理阈值时，按 `retention_days` 与 `max_entries` 执行原子临时文件替换清理，绝不影响 `vault/` 数据。
 
 ---
 

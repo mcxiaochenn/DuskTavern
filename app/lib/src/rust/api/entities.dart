@@ -8,7 +8,7 @@ import '../frb_generated.dart';
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 import 'types.dart';
 
-// These functions are ignored because they are not marked as `pub`: `build_placeholder_png`, `character_to_dto`, `delete_character_in`, `delete_persona_in`, `delete_preset_in`, `delete_world_info_in`, `export_character_png_in`, `get_character_in`, `get_world_info_in`, `import_character_bytes_in`, `list_characters_in`, `list_personas_in`, `list_presets_in`, `list_world_infos_in`, `normalize_and_validate_blob_path`, `parse_extensions_json`, `persona_to_dto`, `preset_to_dto`, `rebuild_local_index_in`, `serialize_extensions_json`, `upsert_character_in`, `upsert_persona_in`, `upsert_preset_in`, `upsert_world_info_in`, `validate_sampling_params`, `world_info_to_dto`
+// These functions are ignored because they are not marked as `pub`: `build_placeholder_png`, `character_to_dto`, `delete_character_in`, `delete_persona_in`, `delete_preset_in`, `delete_world_info_in`, `diff_character_fields`, `export_character_png_in`, `get_character_in`, `get_world_info_in`, `import_character_bytes_in`, `list_characters_in`, `list_personas_in`, `list_presets_in`, `list_world_infos_in`, `normalize_and_validate_blob_path`, `parse_extensions_json`, `persona_to_dto`, `preset_to_dto`, `put_blob_bytes_in`, `rebuild_local_index_in`, `serialize_extensions_json`, `upsert_character_in`, `upsert_persona_in`, `upsert_preset_in`, `upsert_world_info_in`, `validate_sampling_params`, `world_info_to_dto`
 
 /// Lists active character summaries from `local/index.db`, with optional search query and tag filter.
 Future<List<CharacterSummaryDto>> listCharacters({
@@ -51,6 +51,12 @@ Future<void> deleteCharacter({required String id}) =>
 /// Loads and SHA-256 verifies immutable bytes from `vault/blobs/<xx>/<sha256>.<ext>`.
 Future<Uint8List> getBlobBytes({required String relPath}) =>
     RustLib.instance.api.crateApiEntitiesGetBlobBytes(relPath: relPath);
+
+/// Validates and stores an uploaded image asset (PNG/JPG/WebP/GIF, max 16 MiB) in `vault/blobs/`.
+///
+/// Returns the canonical relative blob path `"blobs/xx/<sha256>.<ext>"`.
+Future<String> putBlobBytes({required List<int> bytes, required String ext}) =>
+    RustLib.instance.api.crateApiEntitiesPutBlobBytes(bytes: bytes, ext: ext);
 
 /// Lists all active User Personas loaded from `vault/personas/`, default persona first.
 Future<List<PersonaDto>> listPersonas() =>

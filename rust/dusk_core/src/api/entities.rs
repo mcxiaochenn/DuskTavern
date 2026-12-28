@@ -26,6 +26,9 @@ use crate::formats::{
     DUSK_INTERNAL_EXT_PREFIX,
 };
 use crate::storage::blobs::validate_blob_rel_path;
+use crate::storage::AuditRecordInput;
+
+const MAX_UPLOAD_AVATAR_BYTES: usize = 16 * 1024 * 1024;
 
 /// Lists active character summaries from `local/index.db`, with optional search query and tag filter.
 pub async fn list_characters(
@@ -93,6 +96,22 @@ pub async fn delete_character(id: String) -> Result<(), DuskError> {
 pub async fn get_blob_bytes(rel_path: String) -> Result<Vec<u8>, DuskError> {
     let runtime = global_state().runtime()?;
     runtime.storage.get_blob(&rel_path)
+}
+
+/// Validates and stores an uploaded image asset (PNG/JPG/WebP/GIF, max 16 MiB) in `vault/blobs/`.
+///
+/// Returns the canonical relative blob path `"blobs/xx/<sha256>.<ext>"`.
+pub async fn put_blob_bytes(bytes: Vec<u8>, ext: String) -> Result<String, DuskError> {
+    tokio::task::spawn_blocking(move || put_blob_bytes_in(global_state(), &bytes, &ext))
+        .await
+        .map_err(|err| {
+            DuskError::new(
+                DuskErrorCode::InternalError,
+                "error.core.blocking_task_failed",
+                format!("put_blob_bytes task failed: {err}"),
+                false,
+            )
+        })?
 }
 
 /// Lists all active User Personas loaded from `vault/personas/`, default persona first.
@@ -317,6 +336,11 @@ pub(crate) fn upsert_character_in(
         extensions,
     };
 
+    let is_update = existing.is_some();
+    let changed_fields = match &existing {
+        Some(prev) => diff_character_fields(&prev.data, &data),
+        None => vec!["name".to_owned()],
+    };
     let entity = match existing {
         Some(mut prev) => {
             prev.meta.deleted = false;
@@ -342,7 +366,71 @@ pub(crate) fn upsert_character_in(
     };
 
     runtime.storage.save_character(&entity)?;
+    runtime.record_audit(AuditRecordInput {
+        category: "character".to_owned(),
+        action: if is_update { "update" } else { "create" }.to_owned(),
+        target_id: Some(entity.meta.id.clone()),
+        summary: if is_update {
+            format!(
+                "更新角色「{}」（rev={}）",
+                entity.data.name, entity.meta.rev
+            )
+        } else {
+            format!("新建角色「{}」", entity.data.name)
+        },
+        changed_fields,
+        outcome: "success".to_owned(),
+        error_code: None,
+    });
     character_to_dto(&entity)
+}
+
+pub(crate) fn put_blob_bytes_in(
+    state: &CoreState,
+    bytes: &[u8],
+    ext: &str,
+) -> Result<String, DuskError> {
+    if bytes.is_empty() {
+        return Err(DuskError::new(
+            DuskErrorCode::InvalidInput,
+            "error.blob.empty",
+            "uploaded image bytes must not be empty",
+            false,
+        ));
+    }
+    if bytes.len() > MAX_UPLOAD_AVATAR_BYTES {
+        return Err(DuskError::new(
+            DuskErrorCode::InvalidInput,
+            "error.blob.too_large",
+            "uploaded image exceeds 16 MiB limit",
+            false,
+        ));
+    }
+    let normalized_ext = ext.trim().trim_start_matches('.').to_ascii_lowercase();
+    let safe_ext = match normalized_ext.as_str() {
+        "png" | "jpg" | "jpeg" | "webp" | "gif" => normalized_ext.as_str(),
+        _ => {
+            return Err(DuskError::new(
+                DuskErrorCode::FormatUnsupported,
+                "error.blob.unsupported_image_ext",
+                "only png/jpg/jpeg/webp/gif images are supported",
+                false,
+            ));
+        }
+    };
+
+    let runtime = state.runtime()?;
+    let rel_path = runtime.storage.put_blob(bytes, safe_ext)?;
+    runtime.record_audit(AuditRecordInput {
+        category: "asset".to_owned(),
+        action: "upload_blob".to_owned(),
+        target_id: Some(rel_path.clone()),
+        summary: format!("保存本地图片资源（.{safe_ext}，{} 字节）", bytes.len()),
+        changed_fields: vec!["blob".to_owned()],
+        outcome: "success".to_owned(),
+        error_code: None,
+    });
+    Ok(rel_path)
 }
 
 pub(crate) fn import_character_bytes_in(
@@ -410,6 +498,23 @@ pub(crate) fn import_character_bytes_in(
     };
     char_entity.refresh_content_hash()?;
     runtime.storage.save_character(&char_entity)?;
+    runtime.record_audit(AuditRecordInput {
+        category: "character".to_owned(),
+        action: "import".to_owned(),
+        target_id: Some(char_entity.meta.id.clone()),
+        summary: format!(
+            "导入角色「{}」（{}）",
+            char_entity.data.name,
+            if embedded_world_info_id.is_some() {
+                "含内嵌世界书"
+            } else {
+                "独立角色卡"
+            }
+        ),
+        changed_fields: vec!["character".to_owned()],
+        outcome: "success".to_owned(),
+        error_code: None,
+    });
 
     Ok(ImportCharacterResultDto {
         character: character_to_dto(&char_entity)?,
@@ -498,6 +603,23 @@ pub(crate) fn export_character_png_in(
         },
     )?;
     extra_warnings.append(&mut result.warnings);
+    runtime.record_audit(AuditRecordInput {
+        category: "character".to_owned(),
+        action: "export".to_owned(),
+        target_id: Some(character.meta.id.clone()),
+        summary: format!(
+            "导出角色「{}」PNG（{}）",
+            character.data.name,
+            if result.wrote_v2_backfill {
+                "含旧版兼容"
+            } else {
+                "仅新版格式"
+            }
+        ),
+        changed_fields: Vec::new(),
+        outcome: "success".to_owned(),
+        error_code: None,
+    });
 
     Ok(ExportPngResultDto {
         png_bytes: result.png_bytes,
@@ -514,7 +636,17 @@ pub(crate) fn delete_character_in(state: &CoreState, id: &str) -> Result<(), Dus
     }
     let (hlc, now) = runtime.next_hlc_and_now()?;
     entity.mark_deleted(hlc, now)?;
-    runtime.storage.save_character(&entity)
+    runtime.storage.save_character(&entity)?;
+    runtime.record_audit(AuditRecordInput {
+        category: "character".to_owned(),
+        action: "delete".to_owned(),
+        target_id: Some(entity.meta.id.clone()),
+        summary: format!("删除角色「{}」", entity.data.name),
+        changed_fields: vec!["deleted".to_owned()],
+        outcome: "success".to_owned(),
+        error_code: None,
+    });
+    Ok(())
 }
 
 pub(crate) fn list_personas_in(state: &CoreState) -> Result<Vec<PersonaDto>, DuskError> {
@@ -615,6 +747,7 @@ pub(crate) fn upsert_persona_in(
         is_default: dto.is_default,
     };
 
+    let is_update = existing.is_some();
     let (hlc, now) = runtime.next_hlc_and_now()?;
     let entity = match existing {
         Some(mut prev) => {
@@ -636,6 +769,19 @@ pub(crate) fn upsert_persona_in(
     };
 
     runtime.storage.save_persona(&entity)?;
+    runtime.record_audit(AuditRecordInput {
+        category: "persona".to_owned(),
+        action: if is_update { "update" } else { "create" }.to_owned(),
+        target_id: Some(entity.meta.id.clone()),
+        summary: if is_update {
+            format!("更新人设「{}」", entity.data.name)
+        } else {
+            format!("新建人设「{}」", entity.data.name)
+        },
+        changed_fields: vec!["persona".to_owned()],
+        outcome: "success".to_owned(),
+        error_code: None,
+    });
     Ok(persona_to_dto(&entity))
 }
 
@@ -647,7 +793,17 @@ pub(crate) fn delete_persona_in(state: &CoreState, id: &str) -> Result<(), DuskE
     }
     let (hlc, now) = runtime.next_hlc_and_now()?;
     entity.mark_deleted(hlc, now)?;
-    runtime.storage.save_persona(&entity)
+    runtime.storage.save_persona(&entity)?;
+    runtime.record_audit(AuditRecordInput {
+        category: "persona".to_owned(),
+        action: "delete".to_owned(),
+        target_id: Some(entity.meta.id.clone()),
+        summary: format!("删除人设「{}」", entity.data.name),
+        changed_fields: vec!["deleted".to_owned()],
+        outcome: "success".to_owned(),
+        error_code: None,
+    });
+    Ok(())
 }
 
 pub(crate) fn list_world_infos_in(
@@ -778,6 +934,7 @@ pub(crate) fn upsert_world_info_in(
         extensions: book_extensions,
     };
 
+    let is_update = existing.is_some();
     let (hlc, now) = runtime.next_hlc_and_now()?;
     let entity = match existing {
         Some(mut prev) => {
@@ -804,6 +961,20 @@ pub(crate) fn upsert_world_info_in(
     };
 
     runtime.storage.save_world_info(&entity)?;
+    runtime.record_audit(AuditRecordInput {
+        category: "world_info".to_owned(),
+        action: if is_update { "update" } else { "create" }.to_owned(),
+        target_id: Some(entity.meta.id.clone()),
+        summary: format!(
+            "{}世界书「{}」（{} 条目）",
+            if is_update { "更新" } else { "新建" },
+            entity.data.name,
+            entity.data.entries.len()
+        ),
+        changed_fields: vec!["world_info".to_owned()],
+        outcome: "success".to_owned(),
+        error_code: None,
+    });
     world_info_to_dto(&entity)
 }
 
@@ -815,7 +986,17 @@ pub(crate) fn delete_world_info_in(state: &CoreState, id: &str) -> Result<(), Du
     }
     let (hlc, now) = runtime.next_hlc_and_now()?;
     entity.mark_deleted(hlc, now)?;
-    runtime.storage.save_world_info(&entity)
+    runtime.storage.save_world_info(&entity)?;
+    runtime.record_audit(AuditRecordInput {
+        category: "world_info".to_owned(),
+        action: "delete".to_owned(),
+        target_id: Some(entity.meta.id.clone()),
+        summary: format!("删除世界书「{}」", entity.data.name),
+        changed_fields: vec!["deleted".to_owned()],
+        outcome: "success".to_owned(),
+        error_code: None,
+    });
+    Ok(())
 }
 
 pub(crate) fn list_presets_in(state: &CoreState) -> Result<Vec<PresetDto>, DuskError> {
@@ -895,6 +1076,7 @@ pub(crate) fn upsert_preset_in(state: &CoreState, dto: PresetDto) -> Result<Pres
         extensions,
     };
 
+    let is_update = existing.is_some();
     let (hlc, now) = runtime.next_hlc_and_now()?;
     let entity = match existing {
         Some(mut prev) => {
@@ -921,6 +1103,19 @@ pub(crate) fn upsert_preset_in(state: &CoreState, dto: PresetDto) -> Result<Pres
     };
 
     runtime.storage.save_preset(&entity)?;
+    runtime.record_audit(AuditRecordInput {
+        category: "preset".to_owned(),
+        action: if is_update { "update" } else { "create" }.to_owned(),
+        target_id: Some(entity.meta.id.clone()),
+        summary: format!(
+            "{}预设「{}」",
+            if is_update { "更新" } else { "新建" },
+            entity.data.name
+        ),
+        changed_fields: vec!["preset".to_owned()],
+        outcome: "success".to_owned(),
+        error_code: None,
+    });
     preset_to_dto(&entity)
 }
 
@@ -932,13 +1127,23 @@ pub(crate) fn delete_preset_in(state: &CoreState, id: &str) -> Result<(), DuskEr
     }
     let (hlc, now) = runtime.next_hlc_and_now()?;
     entity.mark_deleted(hlc, now)?;
-    runtime.storage.save_preset(&entity)
+    runtime.storage.save_preset(&entity)?;
+    runtime.record_audit(AuditRecordInput {
+        category: "preset".to_owned(),
+        action: "delete".to_owned(),
+        target_id: Some(entity.meta.id.clone()),
+        summary: format!("删除预设「{}」", entity.data.name),
+        changed_fields: vec!["deleted".to_owned()],
+        outcome: "success".to_owned(),
+        error_code: None,
+    });
+    Ok(())
 }
 
 pub(crate) fn rebuild_local_index_in(state: &CoreState) -> Result<RebuildStatsDto, DuskError> {
     let runtime = state.runtime()?;
     let stats = runtime.storage.rebuild_index()?;
-    Ok(RebuildStatsDto {
+    let dto = RebuildStatsDto {
         characters: u32::try_from(stats.characters).unwrap_or(u32::MAX),
         personas: u32::try_from(stats.personas).unwrap_or(u32::MAX),
         world_infos: u32::try_from(stats.world_infos).unwrap_or(u32::MAX),
@@ -948,7 +1153,70 @@ pub(crate) fn rebuild_local_index_in(state: &CoreState) -> Result<RebuildStatsDt
         messages_indexed: u32::try_from(stats.messages_indexed).unwrap_or(u32::MAX),
         conflicts: u32::try_from(stats.conflicts).unwrap_or(u32::MAX),
         rebuilt_at: stats.rebuilt_at,
-    })
+    };
+    runtime.record_audit(AuditRecordInput {
+        category: "system".to_owned(),
+        action: "rebuild_index".to_owned(),
+        target_id: None,
+        summary: format!(
+            "重建本地索引（角色 {}，世界书 {}，对话 {}，消息 {}）",
+            dto.characters, dto.world_infos, dto.chats, dto.messages_indexed
+        ),
+        changed_fields: vec!["index_db".to_owned()],
+        outcome: "success".to_owned(),
+        error_code: None,
+    });
+    Ok(dto)
+}
+
+fn diff_character_fields(prev: &CharacterData, next: &CharacterData) -> Vec<String> {
+    let mut fields = Vec::new();
+    if prev.name != next.name {
+        fields.push("name".to_owned());
+    }
+    if prev.nickname != next.nickname {
+        fields.push("nickname".to_owned());
+    }
+    if prev.avatar_blob != next.avatar_blob {
+        fields.push("avatar".to_owned());
+    }
+    if prev.description != next.description {
+        fields.push("description".to_owned());
+    }
+    if prev.personality != next.personality {
+        fields.push("personality".to_owned());
+    }
+    if prev.scenario != next.scenario {
+        fields.push("scenario".to_owned());
+    }
+    if prev.first_mes != next.first_mes {
+        fields.push("first_mes".to_owned());
+    }
+    if prev.alternate_greetings != next.alternate_greetings {
+        fields.push("alternate_greetings".to_owned());
+    }
+    if prev.mes_example != next.mes_example {
+        fields.push("mes_example".to_owned());
+    }
+    if prev.system_prompt != next.system_prompt {
+        fields.push("system_prompt".to_owned());
+    }
+    if prev.post_history_instructions != next.post_history_instructions {
+        fields.push("post_history_instructions".to_owned());
+    }
+    if prev.tags != next.tags {
+        fields.push("tags".to_owned());
+    }
+    if prev.bound_world_info_ids != next.bound_world_info_ids {
+        fields.push("bound_world_info_ids".to_owned());
+    }
+    if prev.creator != next.creator
+        || prev.character_version != next.character_version
+        || prev.creator_notes != next.creator_notes
+    {
+        fields.push("metadata".to_owned());
+    }
+    fields
 }
 
 // ============================================================================

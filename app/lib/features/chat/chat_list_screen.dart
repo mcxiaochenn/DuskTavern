@@ -39,7 +39,7 @@ class ChatListScreen extends ConsumerWidget {
           ),
           title: Text('删除会话', style: DuskTypography.title(colors.textPrimary)),
           content: Text(
-            '确定要软删除会话「${chat.title}」吗？该操作将标记会话为已删除并从列表隐藏。',
+            '确定删除会话「${chat.title}」吗？删除后将从列表移除。',
             style: DuskTypography.bodyCompact(colors.textSecondary),
           ),
           actions: <Widget>[
@@ -131,7 +131,7 @@ class ChatListScreen extends ConsumerWidget {
                           ),
                           const SizedBox(height: DuskSpacing.space1),
                           Text(
-                            '本地流式角色扮演会话与分支历史',
+                            '继续你与角色的故事',
                             style: DuskTypography.bodyCompact(
                               colors.textSecondary,
                             ),
@@ -210,7 +210,7 @@ class _EmptyChatListCard extends StatelessWidget {
           Text('还没有进行中的对话', style: DuskTypography.title(colors.textPrimary)),
           const SizedBox(height: DuskSpacing.space2),
           Text(
-            '前往角色库选择已导入的角色卡，即可开启流式沉浸式角色扮演。',
+            '去角色库选一位角色，开始第一段对话吧。',
             textAlign: TextAlign.center,
             style: DuskTypography.bodyCompact(colors.textSecondary),
           ),

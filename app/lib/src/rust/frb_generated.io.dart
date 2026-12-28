@@ -6,6 +6,8 @@
 import 'api/chat.dart';
 import 'api/entities.dart';
 import 'api/lifecycle.dart';
+import 'api/logs.dart';
+import 'api/providers.dart';
 import 'api/types.dart';
 import 'dart:async';
 import 'dart:convert';
@@ -38,16 +40,36 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   String dco_decode_String(dynamic raw);
 
   @protected
+  AuditLogEntryDto dco_decode_audit_log_entry_dto(dynamic raw);
+
+  @protected
+  AuditLogPageDto dco_decode_audit_log_page_dto(dynamic raw);
+
+  @protected
+  AuditLogPolicyDto dco_decode_audit_log_policy_dto(dynamic raw);
+
+  @protected
+  AuditLogPruneResultDto dco_decode_audit_log_prune_result_dto(dynamic raw);
+
+  @protected
   AuthorNoteDto dco_decode_author_note_dto(dynamic raw);
 
   @protected
   bool dco_decode_bool(dynamic raw);
 
   @protected
+  AuditLogPolicyDto dco_decode_box_autoadd_audit_log_policy_dto(dynamic raw);
+
+  @protected
   AuthorNoteDto dco_decode_box_autoadd_author_note_dto(dynamic raw);
 
   @protected
   CharacterDetailDto dco_decode_box_autoadd_character_detail_dto(dynamic raw);
+
+  @protected
+  ClientAuditLogInputDto dco_decode_box_autoadd_client_audit_log_input_dto(
+    dynamic raw,
+  );
 
   @protected
   CoreInitConfig dco_decode_box_autoadd_core_init_config(dynamic raw);
@@ -69,6 +91,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   PresetDto dco_decode_box_autoadd_preset_dto(dynamic raw);
+
+  @protected
+  ProviderProbeRequestDto dco_decode_box_autoadd_provider_probe_request_dto(
+    dynamic raw,
+  );
 
   @protected
   RegenerateRequestDto dco_decode_box_autoadd_regenerate_request_dto(
@@ -114,6 +141,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   ChatTreeDto dco_decode_chat_tree_dto(dynamic raw);
 
   @protected
+  ClientAuditLogInputDto dco_decode_client_audit_log_input_dto(dynamic raw);
+
+  @protected
   CoreHeartbeat dco_decode_core_heartbeat(dynamic raw);
 
   @protected
@@ -135,6 +165,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   double dco_decode_f_64(dynamic raw);
 
   @protected
+  HitokotoQuoteDto dco_decode_hitokoto_quote_dto(dynamic raw);
+
+  @protected
   int dco_decode_i_32(dynamic raw);
 
   @protected
@@ -145,6 +178,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   List<String> dco_decode_list_String(dynamic raw);
+
+  @protected
+  List<AuditLogEntryDto> dco_decode_list_audit_log_entry_dto(dynamic raw);
 
   @protected
   List<CharacterAssetDto> dco_decode_list_character_asset_dto(dynamic raw);
@@ -162,6 +198,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<MessageSwipeDto> dco_decode_list_message_swipe_dto(dynamic raw);
 
   @protected
+  ListModelsResultDto dco_decode_list_models_result_dto(dynamic raw);
+
+  @protected
   List<PersonaDto> dco_decode_list_persona_dto(dynamic raw);
 
   @protected
@@ -175,6 +214,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   List<PromptOrderItemDto> dco_decode_list_prompt_order_item_dto(dynamic raw);
+
+  @protected
+  List<ProviderModelDto> dco_decode_list_provider_model_dto(dynamic raw);
 
   @protected
   List<WorldInfoEntryDto> dco_decode_list_world_info_entry_dto(dynamic raw);
@@ -225,6 +267,18 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   PromptOrderItemDto dco_decode_prompt_order_item_dto(dynamic raw);
+
+  @protected
+  ProviderModelDto dco_decode_provider_model_dto(dynamic raw);
+
+  @protected
+  ProviderProbeRequestDto dco_decode_provider_probe_request_dto(dynamic raw);
+
+  @protected
+  ProviderVerifyModeDto dco_decode_provider_verify_mode_dto(dynamic raw);
+
+  @protected
+  ProviderVerifyResultDto dco_decode_provider_verify_result_dto(dynamic raw);
 
   @protected
   RebuildStatsDto dco_decode_rebuild_stats_dto(dynamic raw);
@@ -281,10 +335,31 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   String sse_decode_String(SseDeserializer deserializer);
 
   @protected
+  AuditLogEntryDto sse_decode_audit_log_entry_dto(SseDeserializer deserializer);
+
+  @protected
+  AuditLogPageDto sse_decode_audit_log_page_dto(SseDeserializer deserializer);
+
+  @protected
+  AuditLogPolicyDto sse_decode_audit_log_policy_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  AuditLogPruneResultDto sse_decode_audit_log_prune_result_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   AuthorNoteDto sse_decode_author_note_dto(SseDeserializer deserializer);
 
   @protected
   bool sse_decode_bool(SseDeserializer deserializer);
+
+  @protected
+  AuditLogPolicyDto sse_decode_box_autoadd_audit_log_policy_dto(
+    SseDeserializer deserializer,
+  );
 
   @protected
   AuthorNoteDto sse_decode_box_autoadd_author_note_dto(
@@ -293,6 +368,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   CharacterDetailDto sse_decode_box_autoadd_character_detail_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  ClientAuditLogInputDto sse_decode_box_autoadd_client_audit_log_input_dto(
     SseDeserializer deserializer,
   );
 
@@ -320,6 +400,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   PresetDto sse_decode_box_autoadd_preset_dto(SseDeserializer deserializer);
+
+  @protected
+  ProviderProbeRequestDto sse_decode_box_autoadd_provider_probe_request_dto(
+    SseDeserializer deserializer,
+  );
 
   @protected
   RegenerateRequestDto sse_decode_box_autoadd_regenerate_request_dto(
@@ -377,6 +462,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   ChatTreeDto sse_decode_chat_tree_dto(SseDeserializer deserializer);
 
   @protected
+  ClientAuditLogInputDto sse_decode_client_audit_log_input_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   CoreHeartbeat sse_decode_core_heartbeat(SseDeserializer deserializer);
 
   @protected
@@ -400,6 +490,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   double sse_decode_f_64(SseDeserializer deserializer);
 
   @protected
+  HitokotoQuoteDto sse_decode_hitokoto_quote_dto(SseDeserializer deserializer);
+
+  @protected
   int sse_decode_i_32(SseDeserializer deserializer);
 
   @protected
@@ -412,6 +505,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   List<String> sse_decode_list_String(SseDeserializer deserializer);
+
+  @protected
+  List<AuditLogEntryDto> sse_decode_list_audit_log_entry_dto(
+    SseDeserializer deserializer,
+  );
 
   @protected
   List<CharacterAssetDto> sse_decode_list_character_asset_dto(
@@ -439,6 +537,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  ListModelsResultDto sse_decode_list_models_result_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   List<PersonaDto> sse_decode_list_persona_dto(SseDeserializer deserializer);
 
   @protected
@@ -452,6 +555,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   List<PromptOrderItemDto> sse_decode_list_prompt_order_item_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  List<ProviderModelDto> sse_decode_list_provider_model_dto(
     SseDeserializer deserializer,
   );
 
@@ -516,6 +624,24 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   PromptOrderItemDto sse_decode_prompt_order_item_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  ProviderModelDto sse_decode_provider_model_dto(SseDeserializer deserializer);
+
+  @protected
+  ProviderProbeRequestDto sse_decode_provider_probe_request_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  ProviderVerifyModeDto sse_decode_provider_verify_mode_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  ProviderVerifyResultDto sse_decode_provider_verify_result_dto(
     SseDeserializer deserializer,
   );
 
@@ -594,10 +720,40 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_String(String self, SseSerializer serializer);
 
   @protected
+  void sse_encode_audit_log_entry_dto(
+    AuditLogEntryDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_audit_log_page_dto(
+    AuditLogPageDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_audit_log_policy_dto(
+    AuditLogPolicyDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_audit_log_prune_result_dto(
+    AuditLogPruneResultDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_author_note_dto(AuthorNoteDto self, SseSerializer serializer);
 
   @protected
   void sse_encode_bool(bool self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_box_autoadd_audit_log_policy_dto(
+    AuditLogPolicyDto self,
+    SseSerializer serializer,
+  );
 
   @protected
   void sse_encode_box_autoadd_author_note_dto(
@@ -608,6 +764,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_box_autoadd_character_detail_dto(
     CharacterDetailDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_box_autoadd_client_audit_log_input_dto(
+    ClientAuditLogInputDto self,
     SseSerializer serializer,
   );
 
@@ -644,6 +806,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_box_autoadd_preset_dto(
     PresetDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_box_autoadd_provider_probe_request_dto(
+    ProviderProbeRequestDto self,
     SseSerializer serializer,
   );
 
@@ -717,6 +885,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_chat_tree_dto(ChatTreeDto self, SseSerializer serializer);
 
   @protected
+  void sse_encode_client_audit_log_input_dto(
+    ClientAuditLogInputDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_core_heartbeat(CoreHeartbeat self, SseSerializer serializer);
 
   @protected
@@ -744,6 +918,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_f_64(double self, SseSerializer serializer);
 
   @protected
+  void sse_encode_hitokoto_quote_dto(
+    HitokotoQuoteDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_i_32(int self, SseSerializer serializer);
 
   @protected
@@ -757,6 +937,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_list_String(List<String> self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_list_audit_log_entry_dto(
+    List<AuditLogEntryDto> self,
+    SseSerializer serializer,
+  );
 
   @protected
   void sse_encode_list_character_asset_dto(
@@ -789,6 +975,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_list_models_result_dto(
+    ListModelsResultDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_list_persona_dto(
     List<PersonaDto> self,
     SseSerializer serializer,
@@ -812,6 +1004,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_list_prompt_order_item_dto(
     List<PromptOrderItemDto> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_list_provider_model_dto(
+    List<ProviderModelDto> self,
     SseSerializer serializer,
   );
 
@@ -890,6 +1088,30 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_prompt_order_item_dto(
     PromptOrderItemDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_provider_model_dto(
+    ProviderModelDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_provider_probe_request_dto(
+    ProviderProbeRequestDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_provider_verify_mode_dto(
+    ProviderVerifyModeDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_provider_verify_result_dto(
+    ProviderVerifyResultDto self,
     SseSerializer serializer,
   );
 

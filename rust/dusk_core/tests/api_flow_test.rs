@@ -12,16 +12,18 @@ use std::time::Duration;
 
 use dusk_core::api::chat::{stream_regenerate_swipe_to_channel, stream_send_message_to_channel};
 use dusk_core::api::{
-    cancel_job, create_chat, delete_character, delete_chat, delete_message_soft, delete_persona,
-    delete_preset, delete_world_info, edit_message_content, export_character_png, get_blob_bytes,
-    get_character, get_chat_tree, get_core_status, get_world_info, import_character_bytes,
-    init_core, list_characters, list_chats, list_personas, list_presets, list_world_infos,
-    rebuild_local_index, set_active_branch, set_active_swipe, update_author_note, upsert_character,
-    upsert_persona, upsert_preset, upsert_world_info, AuthorNoteDto, CharacterAssetDto,
-    ChatStreamEventDto, ChatStreamEventKindDto, CoreInitConfig, LlmProviderKindDto, MessageRoleDto,
-    PersonaDto, PersonaInjectionPositionDto, PresetDto, PromptBlockKindDto, PromptOrderItemDto,
-    RegenerateRequestDto, SamplingParamsDto, SelectiveLogicDto, SendMessageRequestDto,
-    WorldInfoEntryDto, WorldInfoPositionDto,
+    append_client_audit_log, cancel_job, clear_audit_logs, create_chat, delete_character,
+    delete_chat, delete_message_soft, delete_persona, delete_preset, delete_world_info,
+    edit_message_content, export_audit_logs_jsonl, export_character_png, get_audit_log_policy,
+    get_blob_bytes, get_character, get_chat_tree, get_core_status, get_world_info,
+    import_character_bytes, init_core, list_audit_logs, list_characters, list_chats, list_personas,
+    list_presets, list_world_infos, put_blob_bytes, rebuild_local_index, set_active_branch,
+    set_active_swipe, update_audit_log_policy, update_author_note, upsert_character,
+    upsert_persona, upsert_preset, upsert_world_info, AuditLogPolicyDto, AuthorNoteDto,
+    CharacterAssetDto, ChatStreamEventDto, ChatStreamEventKindDto, ClientAuditLogInputDto,
+    CoreInitConfig, LlmProviderKindDto, MessageRoleDto, PersonaDto, PersonaInjectionPositionDto,
+    PresetDto, PromptBlockKindDto, PromptOrderItemDto, RegenerateRequestDto, SamplingParamsDto,
+    SelectiveLogicDto, SendMessageRequestDto, WorldInfoEntryDto, WorldInfoPositionDto,
 };
 use dusk_core::domain::{CharacterData, DuskErrorCode, WorldInfoData, WorldInfoEntry};
 use dusk_core::formats::{export_character_to_png, PngExportOptions};
@@ -1376,7 +1378,89 @@ async fn full_v01_ffi_business_flow_end_to_end() {
     assert_eq!(rebuild_stats.chats, 3); // 1 active + 2 soft-deleted tombstones
     assert!(rebuild_stats.messages_indexed >= 4);
 
-    let chats = list_chats(Some(char_id)).await.expect("list_chats");
+    let chats = list_chats(Some(char_id.clone())).await.expect("list_chats");
     assert_eq!(chats.len(), 1);
     assert_eq!(chats[0].id, chat_id);
+
+    // 15. Verify v0.1.1 put_blob_bytes & sanitized audit log (disabled by default, zero conversation/secret leakage).
+    assert!(
+        !get_audit_log_policy()
+            .await
+            .expect("default audit policy")
+            .enabled,
+        "audit log must default to disabled"
+    );
+    update_audit_log_policy(AuditLogPolicyDto {
+        enabled: true,
+        retention_days: Some(30),
+        max_entries: Some(50),
+    })
+    .await
+    .expect("enable audit log");
+
+    let uploaded_blob = put_blob_bytes(build_sample_png_bytes(), "png".to_owned())
+        .await
+        .expect("put_blob_bytes");
+    assert!(uploaded_blob.starts_with("blobs/"));
+    assert_eq!(
+        put_blob_bytes(vec![1, 2, 3], "exe".to_owned())
+            .await
+            .unwrap_err()
+            .code,
+        DuskErrorCode::FormatUnsupported
+    );
+
+    // Update author note and edit a message with sensitive-looking secret text; audit log must NOT record any body text.
+    const SECRET_MESSAGE_TEXT: &str = "PRIVATE_USER_DIARY_CONTENT_NEVER_LOG_THIS";
+    const SECRET_NOTE_TEXT: &str = "PRIVATE_AUTHOR_NOTE_NEVER_LOG_THIS";
+    update_author_note(
+        chat_id.clone(),
+        AuthorNoteDto {
+            content: SECRET_NOTE_TEXT.to_owned(),
+            depth: 2,
+            role: MessageRoleDto::System,
+            enabled: true,
+        },
+    )
+    .await
+    .expect("update author note under audit log");
+    edit_message_content(
+        chat_id.clone(),
+        greeting_id.clone(),
+        0,
+        SECRET_MESSAGE_TEXT.to_owned(),
+    )
+    .await
+    .expect("edit message under audit log");
+
+    append_client_audit_log(ClientAuditLogInputDto {
+        category: "provider".to_owned(),
+        action: "update".to_owned(),
+        target_id: Some("prof-1".to_owned()),
+        summary: format!("保存模型端点，禁止泄露 {TEST_API_KEY}"),
+        changed_fields: vec!["base_url".to_owned()],
+        outcome: "success".to_owned(),
+        error_code: None,
+    })
+    .await
+    .expect("append client audit log");
+
+    let audit_page = list_audit_logs(None, 50, 0).await.expect("list audit logs");
+    assert!(audit_page.total_count >= 4);
+
+    let exported_logs = export_audit_logs_jsonl().await.expect("export audit logs");
+    assert!(!exported_logs.contains(SECRET_MESSAGE_TEXT));
+    assert!(!exported_logs.contains(SECRET_NOTE_TEXT));
+    assert!(!exported_logs.contains(TEST_API_KEY));
+    assert!(exported_logs.contains("[REDACTED]"));
+
+    let cleared = clear_audit_logs().await.expect("clear audit logs");
+    assert!(cleared >= 4);
+    assert_eq!(
+        list_audit_logs(None, 50, 0)
+            .await
+            .expect("empty after clear")
+            .total_count,
+        0
+    );
 }

@@ -1,6 +1,7 @@
 import 'dart:typed_data';
 
 import 'package:dusk_tavern/app.dart';
+import 'package:dusk_tavern/core/providers/audit_log_provider.dart';
 import 'package:dusk_tavern/core/providers/chat_session_provider.dart';
 import 'package:dusk_tavern/core/providers/core_provider.dart';
 import 'package:dusk_tavern/core/providers/gallery_provider.dart';
@@ -29,11 +30,45 @@ class _MockCoreStatusNotifier extends CoreStatusNotifier {
   Future<CoreStatus> build() async {
     return const CoreStatus(
       initialized: true,
-      coreVersion: '0.1.0',
+      coreVersion: '0.1.1',
       deviceId: 'test-device',
       activeJobs: 0,
     );
   }
+}
+
+class _EmptyAuditLogRepo implements AuditLogRepository {
+  @override
+  Future<AuditLogPolicyDto> getPolicy() async => const AuditLogPolicyDto(
+    enabled: false,
+    retentionDays: 30,
+    maxEntries: 1000,
+  );
+
+  @override
+  Future<AuditLogPolicyDto> updatePolicy(AuditLogPolicyDto policy) async =>
+      policy;
+
+  @override
+  Future<AuditLogPageDto> listLogs({
+    String? category,
+    int limit = 100,
+    int offset = 0,
+  }) async =>
+      const AuditLogPageDto(entries: <AuditLogEntryDto>[], totalCount: 0);
+
+  @override
+  Future<bool> appendClientLog(ClientAuditLogInputDto entry) async => false;
+
+  @override
+  Future<AuditLogPruneResultDto> pruneLogs() async =>
+      const AuditLogPruneResultDto(removedCount: 0, remainingCount: 0);
+
+  @override
+  Future<int> clearLogs() async => 0;
+
+  @override
+  Future<String> exportJsonl() async => '';
 }
 
 class _EmptyGalleryRepo implements GalleryRepository {
@@ -68,6 +103,12 @@ class _EmptyGalleryRepo implements GalleryRepository {
 
   @override
   Future<Uint8List> getBlobBytes(String relPath) async => Uint8List(0);
+
+  @override
+  Future<String> putBlobBytes({
+    required Uint8List bytes,
+    required String ext,
+  }) async => 'blobs/ab/stub.$ext';
 
   @override
   Future<ChatMetaDto> createChat({
@@ -193,6 +234,7 @@ void main() {
           chatRepositoryProvider.overrideWithValue(_EmptyChatRepo()),
           worldInfoRepositoryProvider.overrideWithValue(_EmptyWorldInfoRepo()),
           settingsRepositoryProvider.overrideWithValue(_EmptySettingsRepo()),
+          auditLogRepositoryProvider.overrideWithValue(_EmptyAuditLogRepo()),
           presetRepositoryProvider.overrideWithValue(_EmptyPresetRepo()),
           secretStorageBackendProvider.overrideWithValue(
             InMemorySecretBackend(),
@@ -214,7 +256,7 @@ void main() {
 
     final status = await container.read(coreStatusProvider.future);
     expect(status.initialized, isTrue);
-    expect(status.coreVersion, '0.1.0');
+    expect(status.coreVersion, '0.1.1');
     expect(status.deviceId, 'test-device');
     expect(status.activeJobs, 0);
   });
