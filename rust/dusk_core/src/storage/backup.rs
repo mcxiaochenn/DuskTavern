@@ -1331,10 +1331,8 @@ pub fn delete_local_backups(local_root: &Path, paths: &[String]) -> u32 {
         let Ok(canon) = fs::canonicalize(p) else {
             continue;
         };
-        if canon.starts_with(&base) && canon.is_file() {
-            if fs::remove_file(&canon).is_ok() {
-                removed += 1;
-            }
+        if canon.starts_with(&base) && canon.is_file() && fs::remove_file(&canon).is_ok() {
+            removed += 1;
         }
     }
     removed

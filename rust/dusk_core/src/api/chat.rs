@@ -760,6 +760,7 @@ fn validate_stream_inputs(
     Ok(())
 }
 
+#[allow(clippy::too_many_arguments)]
 fn prepare_prompt_context(
     runtime: &CoreRuntime,
     meta: &ChatMeta,

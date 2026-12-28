@@ -491,15 +491,15 @@ jobs:
             cp app/linux/dusktavern.png "$STAGE_DIR/dusktavern.png"
           fi
           cat > "$STAGE_DIR/dusktavern.desktop" <<'EOF'
-[Desktop Entry]
-Type=Application
-Name=DuskTavern
-GenericName=AI Roleplay Client
-Exec=./dusk_tavern
-Icon=dusktavern
-Terminal=false
-Categories=Utility;Chat;
-EOF
+          [Desktop Entry]
+          Type=Application
+          Name=DuskTavern
+          GenericName=AI Roleplay Client
+          Exec=./dusk_tavern
+          Icon=dusktavern
+          Terminal=false
+          Categories=Utility;Chat;
+          EOF
           tar -C "$RUNNER_TEMP" -czf "$OUT_TAR" "DuskTavern-${VERSION_LABEL}-linux-x64"
           rm -rf "$STAGE_DIR"
           ls -lh "$OUT_TAR"
