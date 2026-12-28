@@ -80,11 +80,6 @@ class _DuskTavernAppState extends ConsumerState<DuskTavernApp> {
     final glassSettings = ref.watch(glassSettingsProvider);
     final typoSettings = ref.watch(typographySettingsProvider);
     final motionSettings = ref.watch(motionSettingsProvider);
-    final programAsync = ref.watch(liquidGlassProgramProvider);
-    final liquidProgram = switch (programAsync) {
-      AsyncData(:final value) => value,
-      _ => null,
-    };
     final router = ref.watch(appRouterProvider);
     final transitionsTheme = buildDuskPageTransitionsTheme(
       motionSettings.backGesture,
@@ -130,7 +125,6 @@ class _DuskTavernAppState extends ConsumerState<DuskTavernApp> {
 
         return DuskGlassScope(
           settings: glassSettings,
-          liquidProgram: liquidProgram,
           child: MaterialApp.router(
             title: 'DuskTavern',
             debugShowCheckedModeBanner: false,

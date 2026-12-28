@@ -817,7 +817,7 @@ class _WorldInfoEntryDialogState extends State<_WorldInfoEntryDialog> {
               const SizedBox(height: DuskSpacing.space3),
               DropdownButtonFormField<SelectiveLogicDto>(
                 key: const Key('wi_entry_logic_dropdown'),
-                value: _selectiveLogic,
+                initialValue: _selectiveLogic,
                 dropdownColor: colors.surfaceElevated2,
                 decoration: _fieldDecoration(colors, '次级关键词逻辑'),
                 items: <DropdownMenuItem<SelectiveLogicDto>>[
@@ -842,7 +842,7 @@ class _WorldInfoEntryDialogState extends State<_WorldInfoEntryDialog> {
                   Expanded(
                     child: DropdownButtonFormField<WorldInfoPositionDto>(
                       key: const Key('wi_entry_position_dropdown'),
-                      value: _position,
+                      initialValue: _position,
                       dropdownColor: colors.surfaceElevated2,
                       decoration: _fieldDecoration(colors, '插入位置'),
                       items: <DropdownMenuItem<WorldInfoPositionDto>>[
@@ -884,7 +884,7 @@ class _WorldInfoEntryDialogState extends State<_WorldInfoEntryDialog> {
                 children: <Widget>[
                   Expanded(
                     child: DropdownButtonFormField<MessageRoleDto>(
-                      value: _role,
+                      initialValue: _role,
                       dropdownColor: colors.surfaceElevated2,
                       decoration: _fieldDecoration(colors, '注入角色'),
                       items: const <DropdownMenuItem<MessageRoleDto>>[

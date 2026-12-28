@@ -519,7 +519,7 @@ class _PersonaEditorDialogState extends State<_PersonaEditorDialog> {
               const SizedBox(height: DuskSpacing.space3),
               DropdownButtonFormField<PersonaInjectionPositionDto>(
                 key: const Key('persona_position_dropdown'),
-                value: _position,
+                initialValue: _position,
                 dropdownColor: colors.surfaceElevated2,
                 decoration: _inputDecoration(colors, '注入位置'),
                 items: <DropdownMenuItem<PersonaInjectionPositionDto>>[

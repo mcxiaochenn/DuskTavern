@@ -927,7 +927,7 @@ class _ProviderProfileDialogState extends State<_ProviderProfileDialog> {
               const SizedBox(height: DuskSpacing.space3),
               DropdownButtonFormField<LlmProviderKindDto>(
                 key: const Key('provider_kind_dropdown'),
-                value: _kind,
+                initialValue: _kind,
                 dropdownColor: colors.surfaceElevated2,
                 decoration: _inputDecoration(colors, '接口协议'),
                 items: <DropdownMenuItem<LlmProviderKindDto>>[

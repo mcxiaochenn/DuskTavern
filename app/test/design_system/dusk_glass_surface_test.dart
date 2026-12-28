@@ -1,6 +1,7 @@
 import 'dart:math' as math;
 import 'dart:ui';
 
+import 'package:dusk_tavern/core/providers/appearance/glass_settings_provider.dart';
 import 'package:dusk_tavern/design_system/theme/dusk_theme.dart';
 import 'package:dusk_tavern/design_system/tokens/dusk_radius.dart';
 import 'package:dusk_tavern/design_system/tokens/dusk_spacing.dart';
@@ -9,6 +10,7 @@ import 'package:dusk_tavern/design_system/widgets/dusk_pill_button.dart';
 import 'package:dusk_tavern/design_system/widgets/squircle_card.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:liquid_glass_renderer/liquid_glass_renderer.dart';
 
 double _linearize(double c) {
   return c <= 0.04045
@@ -283,8 +285,84 @@ void main() {
       );
 
       expect(find.byType(BackdropFilter), findsNothing);
+      expect(find.byType(LiquidGlass), findsNothing);
       expect(find.text('pill'), findsOneWidget);
     });
+
+    test('liquidGlassSettingsFor maps sliders within optical safe bounds', () {
+      final airy = DuskGlassSurface.liquidGlassSettingsFor(
+        tintColor: const Color(0xFFFFFFFF),
+        opacity: 1.0,
+        blurNorm: 0.5,
+        refraction: 0.65,
+        isLight: true,
+      );
+      expect(airy.glassColor.a, closeTo(0.10, 1e-4));
+      expect(airy.blur, closeTo(4.5, 1e-4));
+      expect(airy.thickness, greaterThan(15.0));
+      expect(airy.refractiveIndex, greaterThan(1.2));
+      expect(airy.chromaticAberration, lessThanOrEqualTo(0.04));
+
+      final dense = DuskGlassSurface.liquidGlassSettingsFor(
+        tintColor: const Color(0xFF000000),
+        opacity: 0.0,
+        blurNorm: 0.0,
+        refraction: 0.0,
+        isLight: false,
+      );
+      expect(dense.glassColor.a, closeTo(0.36, 1e-4));
+      expect(dense.blur, closeTo(0.0, 1e-4));
+      expect(dense.refractiveIndex, closeTo(1.0, 1e-4));
+      expect(dense.chromaticAberration, closeTo(0.0, 1e-4));
+    });
+
+    testWidgets(
+      'liquid style uses LiquidGlass in full/balanced and skips it in lowOverhead',
+      (tester) async {
+        await tester.pumpWidget(
+          _wrap(
+            child: const DuskGlassSurface(
+              tier: GlassTier.standard,
+              quality: GlassQuality.full,
+              styleOverride: GlassStyle.liquid,
+              isPill: true,
+              child: Text('liquid-full'),
+            ),
+          ),
+        );
+        expect(find.byType(LiquidGlass), findsOneWidget);
+        expect(find.text('liquid-full'), findsOneWidget);
+
+        await tester.pumpWidget(
+          _wrap(
+            child: const DuskGlassSurface(
+              tier: GlassTier.standard,
+              quality: GlassQuality.balanced,
+              styleOverride: GlassStyle.liquid,
+              isPill: true,
+              child: Text('liquid-balanced'),
+            ),
+          ),
+        );
+        expect(find.byType(LiquidGlass), findsOneWidget);
+        expect(find.byType(FakeGlass), findsOneWidget);
+
+        await tester.pumpWidget(
+          _wrap(
+            child: const DuskGlassSurface(
+              tier: GlassTier.standard,
+              quality: GlassQuality.lowOverhead,
+              styleOverride: GlassStyle.liquid,
+              isPill: true,
+              child: Text('liquid-low'),
+            ),
+          ),
+        );
+        expect(find.byType(LiquidGlass), findsNothing);
+        expect(find.byType(FakeGlass), findsNothing);
+        expect(find.byType(BackdropFilter), findsNothing);
+      },
+    );
   });
 
   group('WCAG 2.1 AA contrast verification', () {

@@ -843,7 +843,7 @@ class _PresetEditorDialogState extends State<_PresetEditorDialog> {
             const SizedBox(height: DuskSpacing.space2),
             DropdownButtonFormField<ReasoningModeDto>(
               key: const Key('preset_reasoning_mode_dropdown'),
-              value: _reasoningMode,
+              initialValue: _reasoningMode,
               decoration: const InputDecoration(labelText: '思考模式'),
               items: const <DropdownMenuItem<ReasoningModeDto>>[
                 DropdownMenuItem(
@@ -866,7 +866,7 @@ class _PresetEditorDialogState extends State<_PresetEditorDialog> {
             const SizedBox(height: DuskSpacing.space3),
             DropdownButtonFormField<ReasoningEffortDto?>(
               key: const Key('preset_reasoning_effort_dropdown'),
-              value: _reasoningEffort,
+              initialValue: _reasoningEffort,
               decoration: const InputDecoration(labelText: '思考强度'),
               items: const <DropdownMenuItem<ReasoningEffortDto?>>[
                 DropdownMenuItem(value: null, child: Text('默认')),
@@ -906,7 +906,7 @@ class _PresetEditorDialogState extends State<_PresetEditorDialog> {
             const SizedBox(height: DuskSpacing.space3),
             DropdownButtonFormField<ReasoningDialectDto>(
               key: const Key('preset_reasoning_dialect_dropdown'),
-              value: _reasoningDialect,
+              initialValue: _reasoningDialect,
               decoration: const InputDecoration(labelText: '协议方言'),
               items: const <DropdownMenuItem<ReasoningDialectDto>>[
                 DropdownMenuItem(

@@ -491,21 +491,35 @@ void main() {
     expect(find.text('发现新版本 0.2.1+100'), findsOneWidget);
   });
 
-  test('DuskGlassSurface.liquidFillAlphaFor stays clearer than frosted', () {
-    for (final q in <GlassQuality>[GlassQuality.full, GlassQuality.balanced]) {
-      final frostedMid = DuskGlassSurface.fillAlphaFor(0.5, q);
-      final liquidMid = DuskGlassSurface.liquidFillAlphaFor(0.5, q);
-      expect(liquidMid, lessThan(frostedMid));
-      expect(
-        DuskGlassSurface.liquidFillAlphaFor(1.0, q),
-        lessThan(DuskGlassSurface.liquidFillAlphaFor(0.0, q)),
+  test(
+    'DuskGlassSurface.liquidGlassSettingsFor stays clearer than frosted',
+    () {
+      final frostedMid = DuskGlassSurface.fillAlphaFor(0.5, GlassQuality.full);
+      final liquidMid = DuskGlassSurface.liquidGlassSettingsFor(
+        tintColor: const Color(0xFFFFFFFF),
+        opacity: 0.5,
+        blurNorm: 0.5,
+        refraction: 0.65,
+        isLight: true,
       );
-    }
-    expect(
-      DuskGlassSurface.liquidFillAlphaFor(0.5, GlassQuality.lowOverhead),
-      equals(DuskGlassSurface.fillAlphaFor(0.5, GlassQuality.lowOverhead)),
-    );
-  });
+      final liquidAiry = DuskGlassSurface.liquidGlassSettingsFor(
+        tintColor: const Color(0xFFFFFFFF),
+        opacity: 1.0,
+        blurNorm: 0.5,
+        refraction: 0.65,
+        isLight: true,
+      );
+      final liquidDense = DuskGlassSurface.liquidGlassSettingsFor(
+        tintColor: const Color(0xFFFFFFFF),
+        opacity: 0.0,
+        blurNorm: 0.5,
+        refraction: 0.65,
+        isLight: true,
+      );
+      expect(liquidMid.glassColor.a, lessThan(frostedMid));
+      expect(liquidAiry.glassColor.a, lessThan(liquidDense.glassColor.a));
+    },
+  );
 
   testWidgets('GlassSettingsScreen shows backend status and liquid preview', (
     tester,

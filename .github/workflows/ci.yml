@@ -84,7 +84,7 @@ jobs:
       - name: Setup Flutter 3.29.3
         uses: subosito/flutter-action@v2
         with:
-          flutter-version: '3.29.3'
+          flutter-version: '3.47.1'
           cache: true
 
       - name: Setup Node.js 20
@@ -117,7 +117,7 @@ jobs:
       - name: Setup Flutter 3.29.3
         uses: subosito/flutter-action@v2
         with:
-          flutter-version: '3.29.3'
+          flutter-version: '3.47.1'
           cache: true
 
       - name: Restore Dart dependencies (locked)
@@ -171,7 +171,7 @@ jobs:
       - name: Setup Flutter 3.29.3
         uses: subosito/flutter-action@v2
         with:
-          flutter-version: '3.29.3'
+          flutter-version: '3.47.1'
           cache: true
 
       - name: Setup Gradle cache
@@ -317,7 +317,7 @@ jobs:
       - name: Setup Flutter 3.29.3
         uses: subosito/flutter-action@v2
         with:
-          flutter-version: '3.29.3'
+          flutter-version: '3.47.1'
           cache: true
 
       - name: Build Rust dusk_core for x86_64-pc-windows-msvc
@@ -416,7 +416,7 @@ jobs:
       - name: Setup Flutter 3.29.3
         uses: subosito/flutter-action@v2
         with:
-          flutter-version: '3.29.3'
+          flutter-version: '3.47.1'
           cache: true
 
       - name: Build Rust dusk_core for x86_64-unknown-linux-gnu

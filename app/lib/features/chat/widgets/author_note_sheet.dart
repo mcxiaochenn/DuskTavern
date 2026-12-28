@@ -228,7 +228,7 @@ class _AuthorNoteSheetState extends State<AuthorNoteSheet> {
                         Expanded(
                           child: DropdownButtonFormField<MessageRoleDto>(
                             key: const Key('author_note_role_dropdown'),
-                            value: _role,
+                            initialValue: _role,
                             decoration: InputDecoration(
                               labelText: '注入角色',
                               labelStyle: DuskTypography.caption(
