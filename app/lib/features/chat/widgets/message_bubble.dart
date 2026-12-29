@@ -1,7 +1,9 @@
+import 'package:dusk_tavern/core/providers/appearance/motion_settings_provider.dart';
 import 'package:dusk_tavern/core/providers/appearance/typography_settings_provider.dart';
 import 'package:dusk_tavern/core/providers/chat_session_provider.dart';
 import 'package:dusk_tavern/design_system/theme/dusk_palette.dart';
 import 'package:dusk_tavern/design_system/theme/dusk_theme.dart';
+import 'package:dusk_tavern/design_system/tokens/dusk_motion.dart';
 import 'package:dusk_tavern/design_system/tokens/dusk_radius.dart';
 import 'package:dusk_tavern/design_system/tokens/dusk_spacing.dart';
 import 'package:dusk_tavern/design_system/tokens/dusk_typography.dart';
@@ -73,6 +75,9 @@ class MessageBubble extends ConsumerStatefulWidget {
     this.actionsDisabled = false,
     this.canRegenerate = false,
     this.regenerateTooltip = '重新生成',
+    this.isLatestAssistant = false,
+    this.isActionsExpanded = false,
+    this.onToggleActions,
     this.tokenCount,
     this.onSwitchSwipe,
     this.onSwitchBranch,
@@ -97,6 +102,9 @@ class MessageBubble extends ConsumerStatefulWidget {
   final bool actionsDisabled;
   final bool canRegenerate;
   final String regenerateTooltip;
+  final bool isLatestAssistant;
+  final bool isActionsExpanded;
+  final VoidCallback? onToggleActions;
   final int? tokenCount;
   final ValueChanged<int>? onSwitchSwipe;
   final ValueChanged<String>? onSwitchBranch;
@@ -118,6 +126,9 @@ class _MessageBubbleState extends ConsumerState<MessageBubble> {
     final colors = DuskThemeColors.of(context);
     final isLight = Theme.of(context).brightness == Brightness.light;
     final typo = ref.watch(typographySettingsProvider);
+    final motion = ref.watch(motionSettingsProvider);
+    final disableAnimations =
+        MediaQuery.maybeOf(context)?.disableAnimations ?? false;
     final isUser = widget.role == MessageRoleDto.user;
     final isSystem = widget.role == MessageRoleDto.system;
     final isFlat = typo.layout == ChatLayoutStyle.flat;
@@ -136,13 +147,15 @@ class _MessageBubbleState extends ConsumerState<MessageBubble> {
             ? Colors.transparent
             : widget.isStreaming
             ? colors.brandPrimary
+            : widget.isActionsExpanded
+            ? colors.brandSecondary
             : isUser
             ? colors.borderStrong
             : colors.borderSubtle;
 
     final trimmedReasoning = widget.reasoning?.trim() ?? '';
     final hasReasoning = trimmedReasoning.isNotEmpty;
-    final showActions =
+    final hasAnyAction =
         !widget.isStreaming &&
         (widget.swipeCount > 1 ||
             widget.siblingBranches.length > 1 ||
@@ -151,6 +164,26 @@ class _MessageBubbleState extends ConsumerState<MessageBubble> {
             widget.onCopy != null ||
             widget.onEdit != null ||
             widget.onDelete != null);
+
+    final MessageActionBarMode? actionBarMode;
+    if (!hasAnyAction) {
+      actionBarMode = null;
+    } else if (widget.isActionsExpanded) {
+      actionBarMode = MessageActionBarMode.expanded;
+    } else if (widget.isLatestAssistant) {
+      actionBarMode = MessageActionBarMode.compact;
+    } else if (widget.swipeCount > 1 || widget.siblingBranches.length > 1) {
+      actionBarMode = MessageActionBarMode.minimal;
+    } else {
+      actionBarMode = null;
+    }
+
+    final animDuration =
+        disableAnimations || motion.level == MotionLevel.off
+            ? Duration.zero
+            : motion.level == MotionLevel.reduced
+            ? DuskMotion.reducedFade
+            : DuskMotion.short;
 
     final speechColor =
         typo.speechColor != null
@@ -226,25 +259,34 @@ class _MessageBubbleState extends ConsumerState<MessageBubble> {
             imageBuilder:
                 (uri, title, alt) => MarkdownSafeImagePlaceholder(alt: alt),
           ),
-        if (showActions) ...<Widget>[
-          const SizedBox(height: DuskSpacing.space2),
-          SwipeBranchBar(
-            msgId: widget.msgId,
-            activeSwipe: widget.activeSwipe,
-            swipeCount: widget.swipeCount,
-            siblingBranches: widget.siblingBranches,
-            canRegenerate: widget.canRegenerate,
-            regenerateTooltip: widget.regenerateTooltip,
-            disabled: widget.actionsDisabled,
-            onSwitchSwipe: widget.onSwitchSwipe,
-            onSwitchBranch: widget.onSwitchBranch,
-            onRegenerate: widget.onRegenerate,
-            onForkFromHere: widget.onForkFromHere,
-            onCopy: widget.onCopy,
-            onEdit: widget.onEdit,
-            onDelete: widget.onDelete,
-          ),
-        ],
+        AnimatedSize(
+          duration: animDuration,
+          curve: Curves.easeOutCubic,
+          alignment: Alignment.topLeft,
+          child:
+              actionBarMode == null
+                  ? const SizedBox.shrink()
+                  : Padding(
+                    padding: const EdgeInsets.only(top: DuskSpacing.space1),
+                    child: SwipeBranchBar(
+                      msgId: widget.msgId,
+                      activeSwipe: widget.activeSwipe,
+                      swipeCount: widget.swipeCount,
+                      siblingBranches: widget.siblingBranches,
+                      canRegenerate: widget.canRegenerate,
+                      regenerateTooltip: widget.regenerateTooltip,
+                      disabled: widget.actionsDisabled,
+                      mode: actionBarMode,
+                      onSwitchSwipe: widget.onSwitchSwipe,
+                      onSwitchBranch: widget.onSwitchBranch,
+                      onRegenerate: widget.onRegenerate,
+                      onForkFromHere: widget.onForkFromHere,
+                      onCopy: widget.onCopy,
+                      onEdit: widget.onEdit,
+                      onDelete: widget.onDelete,
+                    ),
+                  ),
+        ),
       ],
     );
 
@@ -254,6 +296,34 @@ class _MessageBubbleState extends ConsumerState<MessageBubble> {
             : isUser
             ? (typo.maxReadingWidthDp * 0.82).clamp(480.0, 760.0)
             : typo.maxReadingWidthDp;
+
+    final canToggleActions = hasAnyAction && widget.onToggleActions != null;
+    final bubbleWidget =
+        isFlat
+            ? Container(
+              key: Key('chat_bubble_${widget.msgId}'),
+              padding: const EdgeInsets.symmetric(
+                horizontal: DuskSpacing.space2,
+                vertical: DuskSpacing.space3,
+              ),
+              decoration: BoxDecoration(
+                border: Border(bottom: BorderSide(color: colors.borderSubtle)),
+              ),
+              child: contentBody,
+            )
+            : SquircleCard(
+              key: Key('chat_bubble_${widget.msgId}'),
+              borderRadius: DuskRadius.md,
+              color: bubbleColor,
+              borderColor: borderColor,
+              padding: EdgeInsets.fromLTRB(
+                DuskSpacing.space4,
+                DuskSpacing.space3,
+                DuskSpacing.space4,
+                actionBarMode == null ? DuskSpacing.space3 : DuskSpacing.space1,
+              ),
+              child: contentBody,
+            );
 
     return Align(
       alignment:
@@ -267,33 +337,14 @@ class _MessageBubbleState extends ConsumerState<MessageBubble> {
       child: ConstrainedBox(
         constraints: BoxConstraints(maxWidth: maxW),
         child:
-            isFlat
-                ? Container(
-                  key: Key('chat_bubble_${widget.msgId}'),
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: DuskSpacing.space2,
-                    vertical: DuskSpacing.space3,
-                  ),
-                  decoration: BoxDecoration(
-                    border: Border(
-                      bottom: BorderSide(color: colors.borderSubtle),
-                    ),
-                  ),
-                  child: contentBody,
+            canToggleActions
+                ? GestureDetector(
+                  behavior: HitTestBehavior.translucent,
+                  onTap: widget.onToggleActions,
+                  onLongPress: widget.onToggleActions,
+                  child: bubbleWidget,
                 )
-                : SquircleCard(
-                  key: Key('chat_bubble_${widget.msgId}'),
-                  borderRadius: DuskRadius.md,
-                  color: bubbleColor,
-                  borderColor: borderColor,
-                  padding: const EdgeInsets.fromLTRB(
-                    DuskSpacing.space4,
-                    DuskSpacing.space3,
-                    DuskSpacing.space4,
-                    DuskSpacing.space3,
-                  ),
-                  child: contentBody,
-                ),
+                : bubbleWidget,
       ),
     );
   }

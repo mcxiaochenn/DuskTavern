@@ -175,7 +175,7 @@ final wallpaperDownloadStateProvider =
 class BackgroundSettings {
   static const double defaultOverlayOpacity = 0.35;
   static const double defaultBlurSigma = 0.0;
-  static const double defaultCardOpacity = 0.88;
+  static const double defaultCardOpacity = 0.78;
 
   const BackgroundSettings({
     this.source = BackgroundSource.none,

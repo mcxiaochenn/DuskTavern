@@ -4,6 +4,7 @@ import 'package:dusk_tavern/design_system/theme/dusk_ui_style.dart';
 import 'package:dusk_tavern/design_system/tokens/dusk_radius.dart';
 import 'package:dusk_tavern/design_system/tokens/dusk_spacing.dart';
 import 'package:dusk_tavern/design_system/tokens/dusk_typography.dart';
+import 'package:dusk_tavern/design_system/widgets/dusk_floating_top_bar.dart';
 import 'package:dusk_tavern/design_system/widgets/dusk_glass_surface.dart';
 import 'package:dusk_tavern/design_system/widgets/dusk_option_pill.dart';
 import 'package:dusk_tavern/design_system/widgets/squircle_card.dart';
@@ -32,36 +33,28 @@ class GlassSettingsScreen extends ConsumerWidget {
     final bottomPadding =
         MediaQuery.paddingOf(context).bottom + DuskSpacing.space6;
 
-    return Scaffold(
-      backgroundColor:
-          uiStyle.hasBackgroundImage
-              ? Colors.transparent
-              : colors.surfaceCanvas,
-      appBar: AppBar(
-        leading: IconButton(
-          tooltip: '返回',
-          onPressed: () => context.pop(),
-          icon: const Icon(Icons.arrow_back_rounded),
+    return DuskSubPageScaffold(
+      title: '玻璃材质',
+      onBack: () => context.pop(),
+      actions: <Widget>[
+        TextButton.icon(
+          key: const Key('glass_reset_button'),
+          onPressed: () async {
+            await notifier.resetToDefaults();
+            if (!context.mounted) return;
+            ScaffoldMessenger.of(context).showSnackBar(
+              const SnackBar(content: Text('已重置为默认玻璃参数（通透度 80%）')),
+            );
+          },
+          icon: const Icon(Icons.restart_alt_rounded, size: 18),
+          label: const Text('重置'),
         ),
-        title: const Text('玻璃材质'),
-        actions: <Widget>[
-          TextButton.icon(
-            key: const Key('glass_reset_button'),
-            onPressed: () async {
-              await notifier.resetToDefaults();
-              if (!context.mounted) return;
-              ScaffoldMessenger.of(context).showSnackBar(
-                const SnackBar(content: Text('已重置为默认玻璃参数（通透度 80%）')),
-              );
-            },
-            icon: const Icon(Icons.restart_alt_rounded, size: 18),
-            label: const Text('重置'),
-          ),
-          const SizedBox(width: DuskSpacing.space2),
-        ],
-      ),
+      ],
       body: Column(
         children: <Widget>[
+          SizedBox(
+            height: DuskFloatingTopBar.contentTopPadding(context, extra: 0),
+          ),
           // Pinned outside the scrollable list so overscroll physics never
           // warp the Impeller shader sampling matrix of the live glass preview.
           Padding(

@@ -373,7 +373,10 @@ void main() {
         await tester.tap(find.byKey(const Key('settings_nav_presets')));
         await tester.pumpAndSettle();
         expect(find.byKey(const Key('presets_empty_card')), findsOneWidget);
-        expect(find.byType(BackdropFilter), findsNothing);
+        expect(
+          find.byType(BackdropFilter).evaluate().length,
+          lessThanOrEqualTo(1),
+        );
 
         // Open creation dialog and test invalid budget validation.
         await tester.tap(find.byKey(const Key('presets_empty_add_button')));

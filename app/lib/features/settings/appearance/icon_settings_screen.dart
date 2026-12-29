@@ -1,10 +1,10 @@
 import 'package:dusk_tavern/core/platform/device_info_service.dart';
 import 'package:dusk_tavern/design_system/theme/dusk_theme.dart';
-import 'package:dusk_tavern/design_system/theme/dusk_ui_style.dart';
 import 'package:dusk_tavern/design_system/tokens/dusk_radius.dart';
 import 'package:dusk_tavern/design_system/tokens/dusk_spacing.dart';
 import 'package:dusk_tavern/design_system/tokens/dusk_typography.dart';
 import 'package:dusk_tavern/design_system/widgets/dusk_logo.dart';
+import 'package:dusk_tavern/design_system/widgets/dusk_floating_top_bar.dart';
 import 'package:dusk_tavern/design_system/widgets/squircle_card.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -61,22 +61,18 @@ class _IconSettingsScreenState extends ConsumerState<IconSettingsScreen> {
   @override
   Widget build(BuildContext context) {
     final colors = DuskThemeColors.of(context);
-    final uiStyle = DuskUiStyleTheme.of(context);
-    return Scaffold(
-      backgroundColor:
-          uiStyle.hasBackgroundImage
-              ? Colors.transparent
-              : colors.surfaceCanvas,
-      appBar: AppBar(
-        leading: IconButton(
-          tooltip: '返回',
-          onPressed: () => context.pop(),
-          icon: const Icon(Icons.arrow_back_rounded),
-        ),
-        title: const Text('应用图标'),
-      ),
+    final bottomPadding =
+        MediaQuery.paddingOf(context).bottom + DuskSpacing.space6;
+    return DuskSubPageScaffold(
+      title: '应用图标',
+      onBack: () => context.pop(),
       body: ListView(
-        padding: const EdgeInsets.all(DuskSpacing.pagePaddingHorizontal),
+        padding: EdgeInsets.fromLTRB(
+          DuskSpacing.pagePaddingHorizontal,
+          DuskFloatingTopBar.contentTopPadding(context),
+          DuskSpacing.pagePaddingHorizontal,
+          bottomPadding,
+        ),
         children: <Widget>[
           Center(
             child: ConstrainedBox(

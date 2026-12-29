@@ -13,6 +13,8 @@ import 'package:dusk_tavern/core/providers/world_info_provider.dart';
 import 'package:dusk_tavern/core/router/adaptive_scaffold.dart';
 import 'package:dusk_tavern/core/security/credential_store.dart';
 import 'package:dusk_tavern/design_system/widgets/dusk_glass_surface.dart';
+import 'package:dusk_tavern/design_system/widgets/dusk_nav_tile.dart';
+import 'package:dusk_tavern/design_system/widgets/squircle_card.dart';
 import 'package:dusk_tavern/features/settings/settings_screen.dart';
 import 'package:dusk_tavern/src/rust/api/types.dart';
 import 'package:flutter/material.dart';
@@ -840,6 +842,65 @@ void main() {
         await tester.pumpAndSettle();
         expect(find.text('已停止'), findsOneWidget);
         expect(cancelledJobId, 'job-42');
+      },
+    );
+
+    testWidgets(
+      'mobile sub-pages hide floating bottom nav and Settings avoids nested card-in-card tiles',
+      (tester) async {
+        SharedPreferences.setMockInitialValues(<String, Object>{});
+        final prefs = await SharedPreferences.getInstance();
+
+        await pumpApp(tester, size: const Size(390, 844), prefs: prefs);
+
+        // Top-level Gallery shows floating mobile bottom nav.
+        expect(find.byKey(const Key('mobile_bottom_nav')), findsOneWidget);
+
+        // Switch to Settings root: bottom nav visible, DuskNavTile has no inner SquircleCard.
+        await tester.tap(find.byKey(const Key('nav_dest_settings')));
+        await tester.pumpAndSettle();
+        expect(find.byKey(const Key('mobile_bottom_nav')), findsOneWidget);
+        expect(
+          find.descendant(
+            of: find.byType(DuskNavTile),
+            matching: find.byType(SquircleCard),
+          ),
+          findsNothing,
+        );
+
+        // Entering Appearance sub-page hides mobile bottom nav.
+        await tester.tap(find.byKey(const Key('settings_nav_appearance')));
+        await tester.pumpAndSettle();
+        expect(find.byKey(const Key('mobile_bottom_nav')), findsNothing);
+
+        // Returning to Settings root restores mobile bottom nav.
+        await tester.tap(find.byKey(const Key('appearance_back_button')));
+        await tester.pumpAndSettle();
+        expect(find.byKey(const Key('mobile_bottom_nav')), findsOneWidget);
+
+        // Entering About sub-page hides mobile bottom nav.
+        final settingsScroll =
+            find
+                .descendant(
+                  of: find.byType(ListView),
+                  matching: find.byType(Scrollable),
+                )
+                .first;
+        await tester.scrollUntilVisible(
+          find.byKey(const Key('settings_nav_about')),
+          200,
+          scrollable: settingsScroll,
+        );
+        // Drag slightly further so the bottom-most tile clears the floating bottom nav bar.
+        await tester.drag(settingsScroll, const Offset(0, -180));
+        await tester.pumpAndSettle();
+        await tester.tap(find.byKey(const Key('settings_nav_about')));
+        await tester.pumpAndSettle();
+        expect(find.byKey(const Key('mobile_bottom_nav')), findsNothing);
+
+        await tester.tap(find.byKey(const Key('about_back_button')));
+        await tester.pumpAndSettle();
+        expect(find.byKey(const Key('mobile_bottom_nav')), findsOneWidget);
       },
     );
   });

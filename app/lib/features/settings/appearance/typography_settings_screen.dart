@@ -3,11 +3,11 @@ import 'package:dusk_tavern/core/providers/font_loader_provider.dart';
 import 'package:dusk_tavern/core/utils/user_error_formatter.dart';
 import 'package:dusk_tavern/design_system/theme/dusk_palette.dart';
 import 'package:dusk_tavern/design_system/theme/dusk_theme.dart';
-import 'package:dusk_tavern/design_system/theme/dusk_ui_style.dart';
 import 'package:dusk_tavern/design_system/tokens/dusk_radius.dart';
 import 'package:dusk_tavern/design_system/tokens/dusk_spacing.dart';
 import 'package:dusk_tavern/design_system/tokens/dusk_typography.dart';
 import 'package:dusk_tavern/design_system/widgets/dusk_color_picker.dart';
+import 'package:dusk_tavern/design_system/widgets/dusk_floating_top_bar.dart';
 import 'package:dusk_tavern/design_system/widgets/dusk_option_pill.dart';
 import 'package:dusk_tavern/design_system/widgets/dusk_pill_button.dart';
 import 'package:dusk_tavern/design_system/widgets/squircle_card.dart';
@@ -146,7 +146,6 @@ class _TypographySettingsScreenState
   @override
   Widget build(BuildContext context) {
     final colors = DuskThemeColors.of(context);
-    final uiStyle = DuskUiStyleTheme.of(context);
     final typo = ref.watch(typographySettingsProvider);
     final notifier = ref.read(typographySettingsProvider.notifier);
     final sysFontsAsync = ref.watch(systemFontsProvider);
@@ -179,26 +178,16 @@ class _TypographySettingsScreenState
       color: narrationColor,
     );
 
-    return Scaffold(
-      backgroundColor:
-          uiStyle.hasBackgroundImage
-              ? Colors.transparent
-              : colors.surfaceCanvas,
-      appBar: AppBar(
-        leading: IconButton(
-          tooltip: '返回',
-          onPressed: () => context.pop(),
-          icon: const Icon(Icons.arrow_back_rounded),
-        ),
-        title: const Text('文字与排版'),
-        actions: <Widget>[
-          TextButton(onPressed: notifier.reset, child: const Text('全部重置')),
-        ],
-      ),
+    return DuskSubPageScaffold(
+      title: '文字与排版',
+      onBack: () => context.pop(),
+      actions: <Widget>[
+        TextButton(onPressed: notifier.reset, child: const Text('全部重置')),
+      ],
       body: ListView(
         padding: EdgeInsets.fromLTRB(
           DuskSpacing.pagePaddingHorizontal,
-          DuskSpacing.space3,
+          DuskFloatingTopBar.contentTopPadding(context),
           DuskSpacing.pagePaddingHorizontal,
           bottomPadding,
         ),

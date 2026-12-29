@@ -10,6 +10,7 @@ import 'package:dusk_tavern/design_system/theme/dusk_theme.dart';
 import 'package:dusk_tavern/design_system/tokens/dusk_radius.dart';
 import 'package:dusk_tavern/design_system/tokens/dusk_spacing.dart';
 import 'package:dusk_tavern/design_system/tokens/dusk_typography.dart';
+import 'package:dusk_tavern/design_system/widgets/dusk_floating_top_bar.dart';
 import 'package:dusk_tavern/design_system/widgets/dusk_option_pill.dart';
 import 'package:dusk_tavern/design_system/widgets/dusk_pill_button.dart';
 import 'package:dusk_tavern/design_system/widgets/squircle_card.dart';
@@ -303,25 +304,19 @@ class _UpdateScreenState extends ConsumerState<UpdateScreen> {
             ? '切换至全球（GitHub）重试'
             : '切换至中国大陆（加速）重试';
 
-    return Scaffold(
-      appBar: AppBar(
-        leading: IconButton(
-          tooltip: '返回',
-          onPressed: () {
-            if (context.canPop()) {
-              context.pop();
-            } else {
-              context.go(AppRoutes.settings);
-            }
-          },
-          icon: const Icon(Icons.arrow_back_rounded),
-        ),
-        title: const Text('应用更新'),
-      ),
+    return DuskSubPageScaffold(
+      title: '应用更新',
+      onBack: () {
+        if (context.canPop()) {
+          context.pop();
+        } else {
+          context.go(AppRoutes.settings);
+        }
+      },
       body: ListView(
         padding: EdgeInsets.fromLTRB(
           DuskSpacing.pagePaddingHorizontal,
-          DuskSpacing.space3,
+          DuskFloatingTopBar.contentTopPadding(context),
           DuskSpacing.pagePaddingHorizontal,
           bottomPadding,
         ),

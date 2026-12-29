@@ -6,6 +6,7 @@ import 'package:dusk_tavern/design_system/tokens/dusk_radius.dart';
 import 'package:dusk_tavern/design_system/tokens/dusk_spacing.dart';
 import 'package:dusk_tavern/design_system/tokens/dusk_typography.dart';
 import 'package:dusk_tavern/design_system/widgets/dusk_color_picker.dart';
+import 'package:dusk_tavern/design_system/widgets/dusk_floating_top_bar.dart';
 import 'package:dusk_tavern/design_system/widgets/dusk_option_pill.dart';
 import 'package:dusk_tavern/design_system/widgets/squircle_card.dart';
 import 'package:flutter/material.dart';
@@ -20,29 +21,18 @@ class ThemeSettingsScreen extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final colors = DuskThemeColors.of(context);
-    final uiStyle = DuskUiStyleTheme.of(context);
     final settings = ref.watch(themeSettingsProvider);
     final notifier = ref.read(themeSettingsProvider.notifier);
     final bottomPadding =
         MediaQuery.paddingOf(context).bottom + DuskSpacing.space6;
 
-    return Scaffold(
-      backgroundColor:
-          uiStyle.hasBackgroundImage
-              ? Colors.transparent
-              : colors.surfaceCanvas,
-      appBar: AppBar(
-        leading: IconButton(
-          tooltip: '返回',
-          onPressed: () => context.pop(),
-          icon: const Icon(Icons.arrow_back_rounded),
-        ),
-        title: const Text('主题与配色'),
-      ),
+    return DuskSubPageScaffold(
+      title: '主题与配色',
+      onBack: () => context.pop(),
       body: ListView(
         padding: EdgeInsets.fromLTRB(
           DuskSpacing.pagePaddingHorizontal,
-          DuskSpacing.space3,
+          DuskFloatingTopBar.contentTopPadding(context),
           DuskSpacing.pagePaddingHorizontal,
           bottomPadding,
         ),

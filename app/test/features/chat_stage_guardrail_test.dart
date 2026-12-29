@@ -1080,8 +1080,10 @@ void main() {
         expect(chatRepo.regenRequests.single.targetMsgId, 'm3b');
         expect(find.text('Regenerated Beta Reply'), findsOneWidget);
 
-        // 4. Edit message m3b.
-        await tester.ensureVisible(find.byKey(const Key('msg_edit_m3b')));
+        // 4. Edit message m3b via overflow menu (compact mode keeps edit tucked in `⋯`).
+        await tester.ensureVisible(find.byKey(const Key('msg_more_m3b')));
+        await tester.pumpAndSettle();
+        await tester.tap(find.byKey(const Key('msg_more_m3b')));
         await tester.pumpAndSettle();
         await tester.tap(find.byKey(const Key('msg_edit_m3b')));
         await tester.pumpAndSettle();
@@ -1093,13 +1095,15 @@ void main() {
         await tester.pumpAndSettle();
         expect(find.text('Edited Beta Reply'), findsOneWidget);
 
-        // 5. Fork a new branch from m1 and verify parentMsgId is forwarded.
+        // 5. Fork a new branch from m1 via overflow menu and verify parentMsgId is forwarded.
         final treeListView = tester.widget<ListView>(
           find.byKey(const Key('chat_message_list')),
         );
         treeListView.controller!.jumpTo(0);
         await tester.pumpAndSettle();
-        await tester.ensureVisible(find.byKey(const Key('msg_fork_m1')));
+        await tester.ensureVisible(find.byKey(const Key('msg_more_m1')));
+        await tester.pumpAndSettle();
+        await tester.tap(find.byKey(const Key('msg_more_m1')));
         await tester.pumpAndSettle();
         await tester.tap(find.byKey(const Key('msg_fork_m1')));
         await tester.pumpAndSettle();
@@ -1114,12 +1118,14 @@ void main() {
         expect(chatRepo.sendRequests.last.parentMsgId, 'm1');
         expect(find.byKey(const Key('pending_branch_banner')), findsNothing);
 
-        // 6. Soft-delete m3b and verify it disappears.
+        // 6. Soft-delete m3b via overflow menu and verify it disappears.
         treeListView.controller!.jumpTo(
           treeListView.controller!.position.maxScrollExtent,
         );
         await tester.pumpAndSettle();
-        await tester.ensureVisible(find.byKey(const Key('msg_delete_m3b')));
+        await tester.ensureVisible(find.byKey(const Key('msg_more_m3b')));
+        await tester.pumpAndSettle();
+        await tester.tap(find.byKey(const Key('msg_more_m3b')));
         await tester.pumpAndSettle();
         await tester.tap(find.byKey(const Key('msg_delete_m3b')));
         await tester.pumpAndSettle();
@@ -1228,12 +1234,16 @@ void main() {
           findsOneWidget,
         );
 
-        // Quick-jump button routes via go_router to /settings/providers.
+        // Quick-jump button routes via go_router to /settings/providers (sub-page hides mobile bottom nav).
         await tester.tap(find.byKey(const Key('composer_goto_providers')));
         await tester.pumpAndSettle();
         expect(find.text('模型与 API 配置'), findsOneWidget);
+        expect(find.byKey(const Key('mobile_bottom_nav')), findsNothing);
 
-        // Return to chat branch (restores /chat/chat-list-1), then tap back to /chat list and soft-delete.
+        // Back to top-level /settings restores mobile bottom nav, then return to chat branch.
+        await tester.tap(find.byKey(const Key('providers_back_button')));
+        await tester.pumpAndSettle();
+        expect(find.byKey(const Key('mobile_bottom_nav')), findsOneWidget);
         await tester.tap(find.byKey(const Key('nav_dest_chat')));
         await tester.pumpAndSettle();
         await tester.tap(find.byKey(const Key('chat_back_button')));
@@ -1744,9 +1754,12 @@ void main() {
         expect(listView.controller!.offset, greaterThan(0));
         expect(find.byKey(const Key('chat_bubble_msg-100')), findsOneWidget);
 
-        // Tapping Copy on the latest message copies its text to the clipboard
-        // and satisfies >= 44dp minimum touch target guardrail.
+        // User leaf bubble hides action chrome by default; tapping reveals Copy with >= 44dp target.
         final copyFinder = find.byKey(const Key('msg_copy_msg-100'));
+        if (copyFinder.evaluate().isEmpty) {
+          await tester.tap(find.byKey(const Key('chat_bubble_msg-100')));
+          await tester.pumpAndSettle();
+        }
         await tester.ensureVisible(copyFinder);
         await tester.pumpAndSettle();
         final copySize = tester.getSize(copyFinder);
@@ -1927,9 +1940,24 @@ void main() {
                     activeSwipe: 0,
                     swipes: const <MessageSwipeDto>[
                       MessageSwipeDto(
-                        swipeId: 'sw-2',
+                        swipeId: 'sw-2a',
                         content: 'Good evening at the lantern table.',
                         createdAt: '2026-12-23T12:02:00.000Z',
+                      ),
+                      MessageSwipeDto(
+                        swipeId: 'sw-2b',
+                        content: 'Alternate reply two.',
+                        createdAt: '2026-12-23T12:02:01.000Z',
+                      ),
+                      MessageSwipeDto(
+                        swipeId: 'sw-2c',
+                        content: 'Alternate reply three.',
+                        createdAt: '2026-12-23T12:02:02.000Z',
+                      ),
+                      MessageSwipeDto(
+                        swipeId: 'sw-2d',
+                        content: 'Alternate reply four.',
+                        createdAt: '2026-12-23T12:02:03.000Z',
                       ),
                     ],
                   ),
@@ -1947,13 +1975,20 @@ void main() {
           size: const Size(390, 844),
         );
 
-        // All 5 assistant action buttons must be compact 44x44 icons aligned horizontally on the same row.
+        // Short user message m1 keeps its bubble airy (action bar hidden until tapped).
+        expect(find.byKey(const Key('msg_copy_m1')), findsNothing);
+        expect(find.byKey(const Key('msg_delete_m1')), findsNothing);
+
+        // Latest assistant message m2 stays on a single horizontal row even with < 1 / 4 > pager,
+        // and tucks destructive delete inside the `⋯` overflow menu.
+        expect(find.byKey(const Key('msg_delete_m2')), findsNothing);
+        final pagerRect = tester.getRect(
+          find.byKey(const Key('swipe_counter_m2')),
+        );
         final keys = const <Key>[
           Key('msg_regen_m2'),
-          Key('msg_fork_m2'),
           Key('msg_copy_m2'),
-          Key('msg_edit_m2'),
-          Key('msg_delete_m2'),
+          Key('msg_more_m2'),
         ];
         final rects = <Rect>[];
         for (final key in keys) {
@@ -1964,6 +1999,11 @@ void main() {
           expect(rect.height, inInclusiveRange(44.0, 52.0));
           rects.add(rect);
         }
+        expect(
+          pagerRect.center.dy,
+          closeTo(rects.first.center.dy, 2.0),
+          reason: 'Pager pill and action icons must stay on the same row',
+        );
         for (var i = 1; i < rects.length; i++) {
           expect(
             rects[i].top,
@@ -1973,6 +2013,14 @@ void main() {
           );
           expect(rects[i].left, greaterThan(rects[i - 1].left));
         }
+
+        // Tapping short user bubble m1 expands single-row inline actions with delete tucked in `⋯`.
+        await tester.tap(find.byKey(const Key('chat_bubble_m1')));
+        await tester.pumpAndSettle();
+        expect(find.byKey(const Key('msg_copy_m1')), findsOneWidget);
+        expect(find.byKey(const Key('msg_edit_m1')), findsOneWidget);
+        expect(find.byKey(const Key('msg_more_m1')), findsOneWidget);
+        expect(find.byKey(const Key('msg_delete_m1')), findsNothing);
 
         // Send button sits to the right of the input box as a 44x44 square.
         final inputRect = tester.getRect(

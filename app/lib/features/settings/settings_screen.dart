@@ -9,11 +9,11 @@ import 'package:dusk_tavern/core/providers/settings_providers.dart';
 import 'package:dusk_tavern/core/providers/update_provider.dart';
 import 'package:dusk_tavern/core/router/app_router.dart';
 import 'package:dusk_tavern/design_system/theme/dusk_theme.dart';
-import 'package:dusk_tavern/design_system/tokens/dusk_radius.dart';
+import 'package:dusk_tavern/design_system/theme/dusk_ui_style.dart';
 import 'package:dusk_tavern/design_system/tokens/dusk_spacing.dart';
 import 'package:dusk_tavern/design_system/tokens/dusk_typography.dart';
+import 'package:dusk_tavern/design_system/widgets/dusk_grouped_card.dart';
 import 'package:dusk_tavern/design_system/widgets/dusk_nav_tile.dart';
-import 'package:dusk_tavern/design_system/widgets/squircle_card.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
@@ -33,6 +33,7 @@ class SettingsScreen extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final developerMode = ref.watch(developerModeProvider);
     final colors = DuskThemeColors.of(context);
+    final hasBg = DuskUiStyleTheme.of(context).hasBackgroundImage;
     final bottomPadding =
         MediaQuery.paddingOf(context).bottom + DuskSpacing.space6;
 
@@ -58,27 +59,22 @@ class SettingsScreen extends ConsumerWidget {
                   const SizedBox(height: DuskSpacing.space1),
                   Text(
                     '管理对话偏好、外观效果、数据备份与应用更新。',
-                    style: DuskTypography.bodyCompact(colors.textSecondary),
+                    style: DuskTypography.bodyCompact(
+                      hasBg
+                          ? colors.textPrimary.withValues(alpha: 0.78)
+                          : colors.textSecondary,
+                    ),
                   ),
                   const SizedBox(height: DuskSpacing.space5),
-                  _buildConfigurationHubCard(
-                    context: context,
-                    ref: ref,
-                    colors: colors,
-                  ),
-                  const SizedBox(height: DuskSpacing.space4),
-                  _buildAppearanceHubCard(
-                    context: context,
-                    ref: ref,
-                    colors: colors,
-                  ),
-                  const SizedBox(height: DuskSpacing.space4),
-                  _buildDataCard(context: context, colors: colors),
-                  const SizedBox(height: DuskSpacing.space4),
+                  _buildConfigurationHubCard(context: context, ref: ref),
+                  const SizedBox(height: DuskSpacing.space5),
+                  _buildAppearanceHubCard(context: context, ref: ref),
+                  const SizedBox(height: DuskSpacing.space5),
+                  _buildDataCard(context: context),
+                  const SizedBox(height: DuskSpacing.space5),
                   _buildMoreCard(
                     context: context,
                     ref: ref,
-                    colors: colors,
                     developerMode: developerMode,
                   ),
                 ],
@@ -93,7 +89,6 @@ class SettingsScreen extends ConsumerWidget {
   Widget _buildConfigurationHubCard({
     required BuildContext context,
     required WidgetRef ref,
-    required DuskThemeColors colors,
   }) {
     final personasCount = switch (ref.watch(personaListProvider)) {
       AsyncData(:final value) => '${value.length} 个人设',
@@ -111,75 +106,37 @@ class SettingsScreen extends ConsumerWidget {
       _ => '调节回复风格、思考开关与上下文',
     };
 
-    final personasTile = DuskNavTile(
-      key: const Key('settings_nav_personas'),
-      icon: Icons.person_outline_rounded,
-      title: '用户人设管理',
-      subtitle: personasCount,
-      onTap: () => context.go(AppRoutes.settingsPersonas),
-    );
-    final providersTile = DuskNavTile(
-      key: const Key('settings_nav_providers'),
-      icon: Icons.key_outlined,
-      title: '模型与 API 配置',
-      subtitle: providersCount,
-      onTap: () => context.go(AppRoutes.settingsProviders),
-    );
-    final presetsTile = DuskNavTile(
-      key: const Key('settings_nav_presets'),
-      icon: Icons.tune_rounded,
-      title: '采样、思考与提示词预设',
-      subtitle: presetsSubtitle,
-      onTap: () => context.go(AppRoutes.settingsPresets),
-    );
-
-    return SquircleCard(
-      borderRadius: DuskRadius.lg,
-      padding: const EdgeInsets.all(DuskSpacing.space5),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: <Widget>[
-          Text('对话与模型', style: DuskTypography.title(colors.textPrimary)),
-          const SizedBox(height: DuskSpacing.space3),
-          LayoutBuilder(
-            builder: (context, constraints) {
-              if (constraints.maxWidth >= 520) {
-                return Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: <Widget>[
-                    Row(
-                      children: <Widget>[
-                        Expanded(child: personasTile),
-                        const SizedBox(width: DuskSpacing.space3),
-                        Expanded(child: providersTile),
-                      ],
-                    ),
-                    const SizedBox(height: DuskSpacing.space3),
-                    presetsTile,
-                  ],
-                );
-              }
-              return Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: <Widget>[
-                  personasTile,
-                  const SizedBox(height: DuskSpacing.space2),
-                  providersTile,
-                  const SizedBox(height: DuskSpacing.space2),
-                  presetsTile,
-                ],
-              );
-            },
-          ),
-        ],
-      ),
+    return DuskGroupedCard(
+      title: '对话与模型',
+      children: <Widget>[
+        DuskNavTile(
+          key: const Key('settings_nav_personas'),
+          icon: Icons.person_outline_rounded,
+          title: '用户人设管理',
+          subtitle: personasCount,
+          onTap: () => context.go(AppRoutes.settingsPersonas),
+        ),
+        DuskNavTile(
+          key: const Key('settings_nav_providers'),
+          icon: Icons.key_outlined,
+          title: '模型与 API 配置',
+          subtitle: providersCount,
+          onTap: () => context.go(AppRoutes.settingsProviders),
+        ),
+        DuskNavTile(
+          key: const Key('settings_nav_presets'),
+          icon: Icons.tune_rounded,
+          title: '采样、思考与提示词预设',
+          subtitle: presetsSubtitle,
+          onTap: () => context.go(AppRoutes.settingsPresets),
+        ),
+      ],
     );
   }
 
   Widget _buildAppearanceHubCard({
     required BuildContext context,
     required WidgetRef ref,
-    required DuskThemeColors colors,
   }) {
     final theme = ref.watch(themeSettingsProvider);
     final glass = ref.watch(glassSettingsProvider);
@@ -192,70 +149,52 @@ class SettingsScreen extends ConsumerWidget {
     final glassLabel = glass.style == GlassStyle.liquid ? '液态玻璃' : '毛玻璃';
     final fontLabel = typo.fontId == null ? '系统字体' : '自定义字体';
 
-    return SquircleCard(
-      borderRadius: DuskRadius.lg,
-      padding: const EdgeInsets.all(DuskSpacing.space5),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: <Widget>[
-          Text('外观与交互', style: DuskTypography.title(colors.textPrimary)),
-          const SizedBox(height: DuskSpacing.space3),
-          DuskNavTile(
-            key: const Key('settings_nav_appearance'),
-            icon: Icons.palette_outlined,
-            title: '主题、玻璃、排版与手势',
-            subtitle: '$modeLabel · $glassLabel · $fontLabel',
-            onTap: () => context.go(AppRoutes.settingsAppearance),
-          ),
-        ],
-      ),
+    return DuskGroupedCard(
+      title: '外观与交互',
+      children: <Widget>[
+        DuskNavTile(
+          key: const Key('settings_nav_appearance'),
+          icon: Icons.palette_outlined,
+          title: '主题、玻璃、排版与手势',
+          subtitle: '$modeLabel · $glassLabel · $fontLabel',
+          onTap: () => context.go(AppRoutes.settingsAppearance),
+        ),
+      ],
     );
   }
 
-  Widget _buildDataCard({
-    required BuildContext context,
-    required DuskThemeColors colors,
-  }) {
-    return SquircleCard(
-      borderRadius: DuskRadius.lg,
-      padding: const EdgeInsets.all(DuskSpacing.space5),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: <Widget>[
-          Text('数据与用量', style: DuskTypography.title(colors.textPrimary)),
-          const SizedBox(height: DuskSpacing.space3),
-          DuskNavTile(
-            key: const Key('settings_nav_usage'),
-            icon: Icons.bar_chart_rounded,
-            title: '用量统计与消费估算',
-            subtitle: 'Token 汇总、趋势图表与模型定价规则',
-            onTap: () => context.go(AppRoutes.settingsUsage),
-          ),
-          const SizedBox(height: DuskSpacing.space2),
-          DuskNavTile(
-            key: const Key('settings_nav_backup'),
-            icon: Icons.archive_outlined,
-            title: '备份与恢复',
-            subtitle: '导出与恢复本地数据备份',
-            onTap: () => context.go(AppRoutes.settingsBackup),
-          ),
-          const SizedBox(height: DuskSpacing.space2),
-          DuskNavTile(
-            key: const Key('settings_nav_storage'),
-            icon: Icons.storage_rounded,
-            title: '存储空间管理',
-            subtitle: '查看空间占用、清理缓存与无用附件',
-            onTap: () => context.go(AppRoutes.settingsStorage),
-          ),
-        ],
-      ),
+  Widget _buildDataCard({required BuildContext context}) {
+    return DuskGroupedCard(
+      title: '数据与用量',
+      children: <Widget>[
+        DuskNavTile(
+          key: const Key('settings_nav_usage'),
+          icon: Icons.bar_chart_rounded,
+          title: '用量统计与消费估算',
+          subtitle: 'Token 汇总、趋势图表与模型定价规则',
+          onTap: () => context.go(AppRoutes.settingsUsage),
+        ),
+        DuskNavTile(
+          key: const Key('settings_nav_backup'),
+          icon: Icons.archive_outlined,
+          title: '备份与恢复',
+          subtitle: '导出与恢复本地数据备份',
+          onTap: () => context.go(AppRoutes.settingsBackup),
+        ),
+        DuskNavTile(
+          key: const Key('settings_nav_storage'),
+          icon: Icons.storage_rounded,
+          title: '存储空间管理',
+          subtitle: '查看空间占用、清理缓存与无用附件',
+          onTap: () => context.go(AppRoutes.settingsStorage),
+        ),
+      ],
     );
   }
 
   Widget _buildMoreCard({
     required BuildContext context,
     required WidgetRef ref,
-    required DuskThemeColors colors,
     required bool developerMode,
   }) {
     final logSubtitle = switch (ref.watch(auditLogPolicyProvider)) {
@@ -264,50 +203,40 @@ class SettingsScreen extends ConsumerWidget {
     };
     final hasUpdate = ref.watch(hasAvailableUpdateProvider);
 
-    return SquircleCard(
-      borderRadius: DuskRadius.lg,
-      padding: const EdgeInsets.all(DuskSpacing.space5),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: <Widget>[
-          Text('更多', style: DuskTypography.title(colors.textPrimary)),
-          const SizedBox(height: DuskSpacing.space3),
+    return DuskGroupedCard(
+      title: '更多',
+      children: <Widget>[
+        DuskNavTile(
+          key: const Key('settings_nav_update'),
+          icon: Icons.system_update_rounded,
+          title: '软件更新',
+          subtitle: hasUpdate ? '发现新版本，点击查看详情' : '检查新版本与更新通道设置',
+          showBadge: hasUpdate,
+          onTap: () => context.go(AppRoutes.settingsUpdate),
+        ),
+        DuskNavTile(
+          key: const Key('settings_nav_logs'),
+          icon: Icons.receipt_long_outlined,
+          title: '变更日志',
+          subtitle: logSubtitle,
+          onTap: () => context.go(AppRoutes.settingsLogs),
+        ),
+        DuskNavTile(
+          key: const Key('settings_nav_about'),
+          icon: Icons.info_outline_rounded,
+          title: '关于暮光酒馆',
+          subtitle: '版本 v$kAppVersion · 开源与设备信息',
+          onTap: () => context.go(AppRoutes.settingsAbout),
+        ),
+        if (developerMode)
           DuskNavTile(
-            key: const Key('settings_nav_update'),
-            icon: Icons.system_update_rounded,
-            title: '软件更新',
-            subtitle: hasUpdate ? '发现新版本，点击查看详情' : '检查新版本与更新通道设置',
-            showBadge: hasUpdate,
-            onTap: () => context.go(AppRoutes.settingsUpdate),
+            key: const Key('settings_nav_developer'),
+            icon: Icons.developer_mode_rounded,
+            title: '开发者选项',
+            subtitle: '核心状态、心跳流诊断与液态玻璃参数',
+            onTap: () => context.go(AppRoutes.settingsDeveloper),
           ),
-          const SizedBox(height: DuskSpacing.space2),
-          DuskNavTile(
-            key: const Key('settings_nav_logs'),
-            icon: Icons.receipt_long_outlined,
-            title: '变更日志',
-            subtitle: logSubtitle,
-            onTap: () => context.go(AppRoutes.settingsLogs),
-          ),
-          const SizedBox(height: DuskSpacing.space2),
-          DuskNavTile(
-            key: const Key('settings_nav_about'),
-            icon: Icons.info_outline_rounded,
-            title: '关于暮光酒馆',
-            subtitle: '版本 v$kAppVersion · 开源与设备信息',
-            onTap: () => context.go(AppRoutes.settingsAbout),
-          ),
-          if (developerMode) ...<Widget>[
-            const SizedBox(height: DuskSpacing.space2),
-            DuskNavTile(
-              key: const Key('settings_nav_developer'),
-              icon: Icons.developer_mode_rounded,
-              title: '开发者选项',
-              subtitle: '核心状态、心跳流诊断与液态玻璃参数',
-              onTap: () => context.go(AppRoutes.settingsDeveloper),
-            ),
-          ],
-        ],
-      ),
+      ],
     );
   }
 }

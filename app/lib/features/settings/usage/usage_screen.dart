@@ -5,6 +5,7 @@ import 'package:dusk_tavern/design_system/theme/dusk_theme.dart';
 import 'package:dusk_tavern/design_system/tokens/dusk_radius.dart';
 import 'package:dusk_tavern/design_system/tokens/dusk_spacing.dart';
 import 'package:dusk_tavern/design_system/tokens/dusk_typography.dart';
+import 'package:dusk_tavern/design_system/widgets/dusk_floating_top_bar.dart';
 import 'package:dusk_tavern/design_system/widgets/dusk_option_pill.dart';
 import 'package:dusk_tavern/design_system/widgets/dusk_pill_button.dart';
 import 'package:dusk_tavern/design_system/widgets/squircle_card.dart';
@@ -109,36 +110,31 @@ class UsageScreen extends ConsumerWidget {
     final bottomPadding =
         MediaQuery.paddingOf(context).bottom + DuskSpacing.space6;
 
-    return Scaffold(
-      appBar: AppBar(
-        leading: IconButton(
-          tooltip: '返回设置',
-          onPressed: () => context.go(AppRoutes.settings),
-          icon: const Icon(Icons.arrow_back_rounded),
+    return DuskSubPageScaffold(
+      title: '用量统计',
+      backTooltip: '返回设置',
+      onBack: () => context.go(AppRoutes.settings),
+      actions: <Widget>[
+        IconButton(
+          tooltip: '计费规则',
+          onPressed: () => context.push(AppRoutes.usagePricing),
+          icon: const Icon(Icons.price_change_outlined),
         ),
-        title: const Text('用量统计'),
-        actions: <Widget>[
-          IconButton(
-            tooltip: '计费规则',
-            onPressed: () => context.push(AppRoutes.usagePricing),
-            icon: const Icon(Icons.price_change_outlined),
-          ),
-          IconButton(
-            tooltip: '导出 CSV',
-            onPressed: () => _exportCsv(context, ref),
-            icon: const Icon(Icons.download_outlined),
-          ),
-          IconButton(
-            tooltip: '清空统计',
-            onPressed: () => _confirmClear(context, ref),
-            icon: const Icon(Icons.delete_outline_rounded),
-          ),
-        ],
-      ),
+        IconButton(
+          tooltip: '导出 CSV',
+          onPressed: () => _exportCsv(context, ref),
+          icon: const Icon(Icons.download_outlined),
+        ),
+        IconButton(
+          tooltip: '清空统计',
+          onPressed: () => _confirmClear(context, ref),
+          icon: const Icon(Icons.delete_outline_rounded),
+        ),
+      ],
       body: ListView(
         padding: EdgeInsets.fromLTRB(
           DuskSpacing.pagePaddingHorizontal,
-          DuskSpacing.space3,
+          DuskFloatingTopBar.contentTopPadding(context),
           DuskSpacing.pagePaddingHorizontal,
           bottomPadding,
         ),

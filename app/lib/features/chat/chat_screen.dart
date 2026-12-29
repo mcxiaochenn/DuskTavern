@@ -53,6 +53,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
   final FocusNode _composerFocusNode = FocusNode();
   final ScrollController _scrollController = ScrollController();
   bool _hasPerformedInitialScroll = false;
+  String? _expandedActionMsgId;
 
   @override
   void initState() {
@@ -175,6 +176,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
           text,
           onAccepted: () {
             if (mounted) {
+              setState(() => _expandedActionMsgId = null);
               _composerController.clear();
               _scrollToBottomIfNearEnd(force: true);
             }
@@ -404,6 +406,9 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
       await ref
           .read(chatSessionProvider(widget.chatId).notifier)
           .deleteMessage(msg.id);
+      if (mounted && _expandedActionMsgId == msg.id) {
+        setState(() => _expandedActionMsgId = null);
+      }
     } catch (error) {
       logSilentWidgetError(
         ref,
@@ -812,6 +817,12 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
                                 !isRootGreeting;
                             final canRetryTrailingUser =
                                 msg.role == MessageRoleDto.user && isActiveLeaf;
+                            final isLatestAssistant =
+                                isActiveLeaf &&
+                                !session.isStreaming &&
+                                (msg.role == MessageRoleDto.assistant ||
+                                    (canRetryTrailingUser &&
+                                        session.lastError != null));
                             final displayContent =
                                 isStreamingInPlace
                                     ? session.streamingContent
@@ -846,6 +857,17 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
                                     canRegenAssistant || canRetryTrailingUser,
                                 regenerateTooltip:
                                     canRetryTrailingUser ? '重试生成回复' : '重新生成',
+                                isLatestAssistant: isLatestAssistant,
+                                isActionsExpanded:
+                                    _expandedActionMsgId == msg.id,
+                                onToggleActions: () {
+                                  setState(() {
+                                    _expandedActionMsgId =
+                                        _expandedActionMsgId == msg.id
+                                            ? null
+                                            : msg.id;
+                                  });
+                                },
                                 onSwitchSwipe:
                                     msg.swipes.length > 1
                                         ? (nextIdx) => notifier.switchSwipe(

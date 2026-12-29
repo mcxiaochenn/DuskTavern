@@ -4,6 +4,7 @@ import 'package:dusk_tavern/design_system/theme/dusk_theme.dart';
 import 'package:dusk_tavern/design_system/tokens/dusk_radius.dart';
 import 'package:dusk_tavern/design_system/tokens/dusk_spacing.dart';
 import 'package:dusk_tavern/design_system/tokens/dusk_typography.dart';
+import 'package:dusk_tavern/design_system/widgets/dusk_floating_top_bar.dart';
 import 'package:dusk_tavern/design_system/widgets/dusk_pill_button.dart';
 import 'package:dusk_tavern/design_system/widgets/squircle_card.dart';
 import 'package:dusk_tavern/src/rust/api/types.dart';
@@ -125,24 +126,25 @@ class _PricingRulesScreenState extends ConsumerState<PricingRulesScreen> {
   Widget build(BuildContext context) {
     final colors = DuskThemeColors.of(context);
     final catalogAsync = ref.watch(modelCatalogProvider);
-    return Scaffold(
-      appBar: AppBar(
-        leading: IconButton(
-          tooltip: '返回',
-          onPressed: () => context.pop(),
-          icon: const Icon(Icons.arrow_back_rounded),
+    final bottomPadding =
+        MediaQuery.paddingOf(context).bottom + DuskSpacing.space6;
+    return DuskSubPageScaffold(
+      title: '模型计费方案',
+      onBack: () => context.pop(),
+      actions: <Widget>[
+        IconButton(
+          tooltip: '新增规则',
+          onPressed: _showAddRuleDialog,
+          icon: const Icon(Icons.add_rounded),
         ),
-        title: const Text('模型计费方案'),
-        actions: <Widget>[
-          IconButton(
-            tooltip: '新增规则',
-            onPressed: _showAddRuleDialog,
-            icon: const Icon(Icons.add_rounded),
-          ),
-        ],
-      ),
+      ],
       body: ListView(
-        padding: const EdgeInsets.all(DuskSpacing.pagePaddingHorizontal),
+        padding: EdgeInsets.fromLTRB(
+          DuskSpacing.pagePaddingHorizontal,
+          DuskFloatingTopBar.contentTopPadding(context),
+          DuskSpacing.pagePaddingHorizontal,
+          bottomPadding,
+        ),
         children: <Widget>[
           Center(
             child: ConstrainedBox(

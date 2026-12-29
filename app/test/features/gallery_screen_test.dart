@@ -13,6 +13,7 @@ import 'package:dusk_tavern/core/providers/settings_providers.dart';
 import 'package:dusk_tavern/core/providers/world_info_provider.dart';
 import 'package:dusk_tavern/core/security/credential_store.dart';
 import 'package:dusk_tavern/design_system/tokens/dusk_spacing.dart';
+import 'package:dusk_tavern/features/gallery/character_detail_screen.dart';
 import 'package:dusk_tavern/src/rust/api/types.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -1403,6 +1404,113 @@ void main() {
         );
         expect(c4.read(galleryFilterProvider).viewMode, GalleryViewMode.grid);
         c4.dispose();
+      },
+    );
+
+    test(
+      'formatCharacterVersionLabel prevents duplicate v prefix like vv1.0',
+      () {
+        expect(formatCharacterVersionLabel(''), '');
+        expect(formatCharacterVersionLabel('   '), '');
+        expect(formatCharacterVersionLabel('1.0'), 'v1.0');
+        expect(formatCharacterVersionLabel('v1.0'), 'v1.0');
+        expect(formatCharacterVersionLabel('V2.3'), 'v2.3');
+      },
+    );
+
+    testWidgets(
+      'CharacterDetailScreen normalizes v1.0, hides mobile bottom nav, and previews alternate greetings with macro badges',
+      (tester) async {
+        SharedPreferences.setMockInitialValues(<String, Object>{});
+        final prefs = await SharedPreferences.getInstance();
+        final galleryRepo = _FakeGalleryRepository();
+        galleryRepo.seed(
+          CharacterDetailDto(
+            id: 'char-neko',
+            rev: BigInt.one,
+            updatedAt: '2026-12-29T10:00:00.000Z',
+            name: '猫猫',
+            nickname: null,
+            avatarBlob: null,
+            description: '{{char}} 是一只猫娘。',
+            personality: '粘人',
+            scenario: '客厅沙发',
+            firstMes: '*{{user}}推开门，看见{{char}}在打盹。*',
+            mesExample: '',
+            systemPrompt: '',
+            postHistoryInstructions: '',
+            alternateGreetings: const <String>['第二条候选开场白，欢迎{{user}}回家！'],
+            groupOnlyGreetings: const <String>[],
+            creator: 'ChenDusk',
+            characterVersion: 'v1.0',
+            creatorNotes: '',
+            tags: const <String>['猫娘'],
+            sourceSpec: 'chara_card_v3',
+            boundWorldInfoIds: const <String>[],
+            assets: const <CharacterAssetDto>[],
+            extensionsJson: '{}',
+          ),
+        );
+
+        await tester.binding.setSurfaceSize(const Size(390, 844));
+        addTearDown(() => tester.binding.setSurfaceSize(null));
+
+        await tester.pumpWidget(
+          ProviderScope(
+            overrides: [
+              sharedPreferencesProvider.overrideWithValue(prefs),
+              coreStatusProvider.overrideWith(_FakeCoreStatusNotifier.new),
+              galleryRepositoryProvider.overrideWithValue(galleryRepo),
+              characterFileTransferProvider.overrideWithValue(
+                _FakeFileTransfer(),
+              ),
+              worldInfoRepositoryProvider.overrideWithValue(
+                _FakeWorldInfoRepository(),
+              ),
+              settingsRepositoryProvider.overrideWithValue(
+                _FakeSettingsRepository(),
+              ),
+              presetRepositoryProvider.overrideWithValue(
+                _FakePresetRepository(),
+              ),
+              chatRepositoryProvider.overrideWithValue(_FakeChatRepository()),
+              auditLogRepositoryProvider.overrideWithValue(
+                _StubAuditLogRepository(),
+              ),
+              providerProbeGatewayProvider.overrideWithValue(
+                _StubProbeGateway(),
+              ),
+              platformBridgeProvider.overrideWithValue(_StubPlatformBridge()),
+              secretStorageBackendProvider.overrideWithValue(
+                InMemorySecretBackend(),
+              ),
+            ],
+            child: const DuskTavernApp(),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        // Open detail page from Gallery.
+        await tester.tap(find.text('猫猫').first);
+        await tester.pumpAndSettle();
+
+        // Sub-page hides floating mobile bottom nav.
+        expect(find.byKey(const Key('mobile_bottom_nav')), findsNothing);
+
+        // Version badge shows single `v1.0` instead of `vv1.0`.
+        expect(find.text('v1.0'), findsOneWidget);
+        expect(find.text('vv1.0'), findsNothing);
+
+        // Greeting pager previews 1 / 2 and switches cleanly to 2 / 2.
+        expect(find.byKey(const Key('char_greeting_counter')), findsOneWidget);
+        expect(find.text('1 / 2'), findsOneWidget);
+        expect(find.text('{{user}}'), findsWidgets);
+
+        await tester.ensureVisible(find.byKey(const Key('char_greeting_next')));
+        await tester.tap(find.byKey(const Key('char_greeting_next')));
+        await tester.pumpAndSettle();
+        expect(find.text('2 / 2'), findsOneWidget);
+        expect(find.textContaining('第二条候选开场白'), findsOneWidget);
       },
     );
   });

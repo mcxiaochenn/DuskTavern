@@ -120,6 +120,23 @@ class _DuskBackgroundCanvasState extends ConsumerState<DuskBackgroundCanvas> {
                 ColoredBox(
                   color: overlayBase.withValues(alpha: bg.overlayOpacity),
                 ),
+              // Subtle top-edge gradient scrim protecting status bar, page headers,
+              // subtitles, and hero metadata from losing contrast on busy wallpapers.
+              DecoratedBox(
+                key: const Key('wallpaper_top_scrim'),
+                decoration: BoxDecoration(
+                  gradient: LinearGradient(
+                    begin: Alignment.topCenter,
+                    end: Alignment.bottomCenter,
+                    stops: const <double>[0.0, 0.14, 0.30],
+                    colors: <Color>[
+                      overlayBase.withValues(alpha: isLight ? 0.56 : 0.50),
+                      overlayBase.withValues(alpha: isLight ? 0.24 : 0.20),
+                      overlayBase.withValues(alpha: 0.0),
+                    ],
+                  ),
+                ),
+              ),
             ],
           ),
         ),

@@ -85,15 +85,12 @@ GoRouter createAppRouter({String initialLocation = AppRoutes.gallery}) {
       StatefulShellRoute.indexedStack(
         builder: (context, state, navigationShell) {
           final segments = state.uri.pathSegments;
-          final isImmersiveChat =
-              segments.length >= 2 &&
-              segments.first == 'chat' &&
-              segments[1].isNotEmpty;
+          final isSubPage = segments.length >= 2;
           return AdaptiveScaffold(
             navigationShell: navigationShell,
             branchNavigatorKeys: branchNavigatorKeys,
             currentUriPath: state.uri.path,
-            hideMobileBottomNav: isImmersiveChat,
+            hideMobileBottomNav: isSubPage,
           );
         },
         branches: <StatefulShellBranch>[

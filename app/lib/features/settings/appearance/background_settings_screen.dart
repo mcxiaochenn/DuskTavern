@@ -2,10 +2,10 @@ import 'dart:io';
 
 import 'package:dusk_tavern/core/providers/appearance/background_settings_provider.dart';
 import 'package:dusk_tavern/design_system/theme/dusk_theme.dart';
-import 'package:dusk_tavern/design_system/theme/dusk_ui_style.dart';
 import 'package:dusk_tavern/design_system/tokens/dusk_radius.dart';
 import 'package:dusk_tavern/design_system/tokens/dusk_spacing.dart';
 import 'package:dusk_tavern/design_system/tokens/dusk_typography.dart';
+import 'package:dusk_tavern/design_system/widgets/dusk_floating_top_bar.dart';
 import 'package:dusk_tavern/design_system/widgets/dusk_option_pill.dart';
 import 'package:dusk_tavern/design_system/widgets/dusk_pill_button.dart';
 import 'package:dusk_tavern/design_system/widgets/squircle_card.dart';
@@ -162,30 +162,19 @@ class _BackgroundSettingsScreenState
   @override
   Widget build(BuildContext context) {
     final colors = DuskThemeColors.of(context);
-    final uiStyle = DuskUiStyleTheme.of(context);
     final bg = ref.watch(backgroundSettingsProvider);
     final downloadState = ref.watch(wallpaperDownloadStateProvider);
     final notifier = ref.read(backgroundSettingsProvider.notifier);
     final bottomPadding =
         MediaQuery.paddingOf(context).bottom + DuskSpacing.space6;
 
-    return Scaffold(
-      backgroundColor:
-          uiStyle.hasBackgroundImage
-              ? Colors.transparent
-              : colors.surfaceCanvas,
-      appBar: AppBar(
-        leading: IconButton(
-          tooltip: '返回',
-          onPressed: () => context.pop(),
-          icon: const Icon(Icons.arrow_back_rounded),
-        ),
-        title: const Text('背景与壁纸'),
-      ),
+    return DuskSubPageScaffold(
+      title: '背景与壁纸',
+      onBack: () => context.pop(),
       body: ListView(
         padding: EdgeInsets.fromLTRB(
           DuskSpacing.pagePaddingHorizontal,
-          DuskSpacing.space3,
+          DuskFloatingTopBar.contentTopPadding(context),
           DuskSpacing.pagePaddingHorizontal,
           bottomPadding,
         ),
