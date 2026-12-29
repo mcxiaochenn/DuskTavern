@@ -302,7 +302,7 @@ class SettingsScreen extends ConsumerWidget {
               key: const Key('settings_nav_developer'),
               icon: Icons.developer_mode_rounded,
               title: '开发者选项',
-              subtitle: '核心状态、心跳流诊断与玻璃实验室',
+              subtitle: '核心状态、心跳流诊断与液态玻璃参数',
               onTap: () => context.go(AppRoutes.settingsDeveloper),
             ),
           ],

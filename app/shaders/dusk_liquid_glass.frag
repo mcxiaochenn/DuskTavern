@@ -112,11 +112,13 @@ void main() {
   vec3 normal3d = normalize(vec3(grad2d * cosSlope, sinSlope));
 
   // Physical Snell refraction pointing inward along the curved bezel.
+  // Keep optical depth calibrated to thin iOS-style liquid glass so static
+  // surfaces stay crisp at the center while bending cleanly along the bezel.
   vec3 incident = vec3(0.0, 0.0, -1.0);
   float eta = 1.0 / max(uRefractiveIndex, 1.0);
   vec3 refractedRay = refract(incident, normal3d, eta);
-  float baseHeight = thickness * 5.2;
-  float rayLen = (height + baseHeight) / max(0.20, abs(refractedRay.z));
+  float baseHeight = thickness * 2.8;
+  float rayLen = (height + baseHeight) / max(0.24, abs(refractedRay.z));
   vec2 displacement = refractedRay.xy * rayLen * vis;
 
   // RGB chromatic dispersion along the refraction displacement vector.
@@ -142,39 +144,41 @@ void main() {
   float effSat = mix(1.0, uSaturation, vis);
   vec3 glassRgb = clamp(mix(vec3(luma), tinted, effSat), 0.0, 1.0);
 
-  // Polished bevel rim highlight centered ~1.1dp inside the antialiased edge:
-  // fades smoothly to 0 right at innerDist == 0 so curved arcs NEVER spark
-  // 1px staircase white dots.
-  float rimPeakPx = 1.15 * dpr;
-  float rimSigmaPx = 1.85 * dpr;
+  // Polished iOS-calibrated bevel rim highlight centered ~1.05dp inside the
+  // antialiased edge: fades smoothly to 0 right at innerDist == 0 so curved
+  // arcs NEVER spark 1px staircase white dots.
+  float rimPeakPx = 1.05 * dpr;
+  float rimSigmaPx = 1.35 * dpr;
   float rimDist = innerDist - rimPeakPx;
   float rimGauss = exp(-(rimDist * rimDist) / (2.0 * rimSigmaPx * rimSigmaPx));
-  float rimOuterGuard = smoothstep(0.0, 1.1 * dpr, innerDist);
+  float rimOuterGuard = smoothstep(0.0, 1.15 * dpr, innerDist);
   float rimBand = rimGauss * rimOuterGuard;
 
   // Top-left studio key light + soft bottom-right opposing bounce.
   vec2 lightDir = normalize(vec2(-0.62, -0.78));
   float keyDot = max(0.0, dot(grad2d, lightDir));
   float oppDot = max(0.0, dot(grad2d, -lightDir));
-  float dirSpec = (pow(keyDot, 2.2) + pow(oppDot, 2.6) * 0.70) * uLightIntensity;
-  float ambRim = uAmbientStrength * 0.55;
+  float dirSpec = (pow(keyDot, 2.3) + pow(oppDot, 2.6) * 0.72) * uLightIntensity;
+  float ambRim = uAmbientStrength * 0.58;
 
-  // Subtle internal curved-bevel sheen.
+  // Subtle internal curved-bevel sheen + gentle top skylight reflection.
   float bevelT = 1.0 - clamp(innerDist / max(thickness * 0.9, 1.0), 0.0, 1.0);
-  float bevelSheen = pow(bevelT, 3.0) * (uIsLight > 0.5 ? 0.14 : 0.09);
+  float bevelSheen = pow(bevelT, 3.0) * (uIsLight > 0.5 ? 0.14 : 0.085);
+  float topGlow = clamp(-localP.y / max(halfSize.y, 1.0), 0.0, 1.0);
+  float topSheen = pow(topGlow, 2.4) * (uIsLight > 0.5 ? 0.07 : 0.045) * rimOuterGuard;
 
   // Strictly clamped highlight blend (never extrapolates past 1.0).
-  float rimStrength = clamp((dirSpec + ambRim) * rimBand + bevelSheen, 0.0, 0.78) * vis;
+  float rimStrength = clamp((dirSpec + ambRim) * rimBand + bevelSheen + topSheen, 0.0, 0.78) * vis;
   vec3 rimColor = mix(
     vec3(1.0),
     clamp(refractRgb * 1.25 + vec3(0.25), 0.0, 1.0),
-    0.32
+    0.28
   );
   glassRgb = mix(glassRgb, rimColor, rimStrength);
 
   // Subtle dark inner depth line on light surfaces for crisp separation.
   float outerKiss = smoothstep(1.6 * dpr, 0.0, innerDist) * rimOuterGuard;
-  float edgeHairline = uIsLight > 0.5 ? 0.06 : 0.03;
+  float edgeHairline = uIsLight > 0.5 ? 0.08 : 0.03;
   glassRgb = mix(glassRgb, vec3(0.0), outerKiss * edgeHairline * vis);
 
   fragColor = vec4(mix(bgSample.rgb, glassRgb, mask), bgSample.a);

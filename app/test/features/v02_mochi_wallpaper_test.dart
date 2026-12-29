@@ -113,7 +113,7 @@ void main() {
   });
 
   test(
-    'glass defaults are 100% opacity, 12.0px blur, 80% refraction and Reset restores them',
+    'glass defaults are iOS-calibrated (80% translucency, 55% refraction) and Reset restores them',
     () async {
       final prefs = await SharedPreferences.getInstance();
       final container = ProviderContainer(
@@ -122,36 +122,76 @@ void main() {
       addTearDown(container.dispose);
 
       final initial = container.read(glassSettingsProvider);
-      expect(initial.opacity, 1.0);
+      expect(initial.opacity, closeTo(0.80, 1e-6));
+      expect(initial.blurStrength, closeTo(0.20, 1e-6));
+      expect(
+        DuskGlassSurface.liquidBlurSigmaFor(initial.opacity),
+        closeTo(3.6, 0.01),
+      );
       expect(
         DuskGlassSurface.blurSigmaFor(
           GlassTier.standard,
           GlassQuality.full,
           blurStrength: initial.blurStrength,
         ),
-        closeTo(12.0, 0.01),
+        closeTo(10.4, 0.01),
       );
-      expect(initial.refraction, 0.8);
+      expect(initial.refraction, closeTo(0.55, 1e-6));
 
       final notifier = container.read(glassSettingsProvider.notifier);
       await notifier.setOpacity(0.2);
-      await notifier.setBlurStrength(0.9);
+      expect(
+        container.read(glassSettingsProvider).blurStrength,
+        closeTo(0.80, 1e-6),
+      );
       await notifier.setRefraction(0.1);
       await notifier.setQuality(GlassQuality.balanced);
 
       await notifier.resetToDefaults();
       final reset = container.read(glassSettingsProvider);
       expect(reset.quality, GlassQuality.full);
-      expect(reset.opacity, 1.0);
-      expect(reset.refraction, 0.8);
-      expect(
-        DuskGlassSurface.blurSigmaFor(
-          GlassTier.standard,
-          GlassQuality.full,
-          blurStrength: reset.blurStrength,
-        ),
-        closeTo(12.0, 0.01),
+      expect(reset.opacity, closeTo(0.80, 1e-6));
+      expect(reset.refraction, closeTo(0.55, 1e-6));
+      expect(reset.blurStrength, closeTo(0.20, 1e-6));
+    },
+  );
+
+  test(
+    'legacy v1 glass defaults auto-migrate to v2 while preserving custom user choices',
+    () async {
+      SharedPreferences.setMockInitialValues(<String, Object>{
+        kAppearanceGlassOpacityKey: 1.0,
+        kAppearanceGlassBlurStrengthKey: 1.0 / 3.0,
+        kAppearanceGlassRefractionKey: 0.80,
+      });
+      final legacyPrefs = await SharedPreferences.getInstance();
+      final legacyContainer = ProviderContainer(
+        overrides: [sharedPreferencesProvider.overrideWithValue(legacyPrefs)],
       );
+      addTearDown(legacyContainer.dispose);
+
+      final migrated = legacyContainer.read(glassSettingsProvider);
+      expect(migrated.opacity, closeTo(GlassSettings.defaultOpacity, 1e-6));
+      expect(
+        migrated.refraction,
+        closeTo(GlassSettings.defaultRefraction, 1e-6),
+      );
+
+      // Custom v1 values must not be overwritten.
+      SharedPreferences.setMockInitialValues(<String, Object>{
+        kAppearanceGlassOpacityKey: 0.45,
+        kAppearanceGlassBlurStrengthKey: 0.50,
+        kAppearanceGlassRefractionKey: 0.35,
+      });
+      final customPrefs = await SharedPreferences.getInstance();
+      final customContainer = ProviderContainer(
+        overrides: [sharedPreferencesProvider.overrideWithValue(customPrefs)],
+      );
+      addTearDown(customContainer.dispose);
+
+      final preserved = customContainer.read(glassSettingsProvider);
+      expect(preserved.opacity, closeTo(0.45, 1e-6));
+      expect(preserved.refraction, closeTo(0.35, 1e-6));
     },
   );
 

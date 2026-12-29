@@ -1,14 +1,15 @@
 import 'dart:async';
 
+import 'package:dusk_tavern/core/providers/appearance/glass_settings_provider.dart';
 import 'package:dusk_tavern/core/providers/core_provider.dart';
 import 'package:dusk_tavern/core/providers/developer_mode_provider.dart';
 import 'package:dusk_tavern/core/providers/settings_providers.dart';
 import 'package:dusk_tavern/core/router/app_router.dart';
 import 'package:dusk_tavern/design_system/theme/dusk_theme.dart';
+import 'package:dusk_tavern/design_system/theme/dusk_ui_style.dart';
 import 'package:dusk_tavern/design_system/tokens/dusk_radius.dart';
 import 'package:dusk_tavern/design_system/tokens/dusk_spacing.dart';
 import 'package:dusk_tavern/design_system/tokens/dusk_typography.dart';
-import 'package:dusk_tavern/core/providers/appearance/glass_settings_provider.dart';
 import 'package:dusk_tavern/design_system/widgets/dusk_glass_surface.dart';
 import 'package:dusk_tavern/design_system/widgets/dusk_option_pill.dart';
 import 'package:dusk_tavern/design_system/widgets/dusk_pill_button.dart';
@@ -242,16 +243,35 @@ class _DeveloperOptionsScreenState
   @override
   Widget build(BuildContext context) {
     final colors = DuskThemeColors.of(context);
+    final uiStyle = DuskUiStyleTheme.of(context);
     final coreStatus = ref.watch(coreStatusProvider);
     final bottomPadding =
         MediaQuery.paddingOf(context).bottom + DuskSpacing.space6;
 
-    return SafeArea(
-      bottom: false,
-      child: ListView(
+    return Scaffold(
+      backgroundColor:
+          uiStyle.hasBackgroundImage
+              ? Colors.transparent
+              : colors.surfaceCanvas,
+      appBar: AppBar(
+        leading: IconButton(
+          key: const Key('developer_back_button'),
+          tooltip: '返回设置',
+          onPressed: () {
+            if (context.canPop()) {
+              context.pop();
+            } else {
+              context.go(AppRoutes.settings);
+            }
+          },
+          icon: const Icon(Icons.arrow_back_rounded),
+        ),
+        title: const Text('开发者选项'),
+      ),
+      body: ListView(
         padding: EdgeInsets.fromLTRB(
           DuskSpacing.pagePaddingHorizontal,
-          DuskSpacing.space4,
+          DuskSpacing.space2,
           DuskSpacing.pagePaddingHorizontal,
           bottomPadding,
         ),
@@ -264,31 +284,6 @@ class _DeveloperOptionsScreenState
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: <Widget>[
-                  Row(
-                    children: <Widget>[
-                      IconButton(
-                        key: const Key('developer_back_button'),
-                        tooltip: '返回设置',
-                        constraints: const BoxConstraints(
-                          minWidth: DuskSpacing.minTouchTarget,
-                          minHeight: DuskSpacing.minTouchTarget,
-                        ),
-                        onPressed: () => context.go(AppRoutes.settings),
-                        icon: Icon(
-                          Icons.arrow_back_rounded,
-                          color: colors.textPrimary,
-                        ),
-                      ),
-                      const SizedBox(width: DuskSpacing.space2),
-                      Expanded(
-                        child: Text(
-                          '开发者选项',
-                          style: DuskTypography.title(colors.textPrimary),
-                        ),
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: DuskSpacing.space3),
                   SquircleCard(
                     borderRadius: DuskRadius.lg,
                     padding: const EdgeInsets.symmetric(
@@ -543,14 +538,15 @@ class _GlassLabCard extends ConsumerStatefulWidget {
 }
 
 class _GlassLabCardState extends ConsumerState<_GlassLabCard> {
-  GlassStyle _style = GlassStyle.liquid;
-  double _refraction = 0.75;
-  double _blurStrength = 0.35;
-  double _opacity = 0.65;
+  GlassStyle? _previewStyleOverride;
 
   @override
   Widget build(BuildContext context) {
     final colors = DuskThemeColors.of(context);
+    final isLight = Theme.of(context).brightness == Brightness.light;
+    final glass = ref.watch(glassSettingsProvider);
+    final notifier = ref.read(glassSettingsProvider.notifier);
+    final previewStyle = _previewStyleOverride ?? GlassStyle.liquid;
     final backendAsync = ref.watch(liquidGlassBackendProvider);
     final backend = switch (backendAsync) {
       AsyncData(:final value) => value,
@@ -567,16 +563,49 @@ class _GlassLabCardState extends ConsumerState<_GlassLabCard> {
             ? '支持 shader 但未加载'
             : '非 Impeller（FakeLiquid）';
 
+    final liquidSettings = DuskGlassSurface.liquidGlassSettingsFor(
+      tintColor: colors.glassFill,
+      opacity: glass.opacity,
+      refraction: glass.refraction,
+      isLight: isLight,
+      quality: glass.quality,
+    );
+    final lensSettings = DuskGlassSurface.liquidLensSettingsFor(
+      refraction: glass.refraction,
+      isLight: isLight,
+    );
+
     return SquircleCard(
       borderRadius: DuskRadius.lg,
       padding: const EdgeInsets.all(DuskSpacing.space5),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: <Widget>[
-          Text('玻璃实验室（调试）', style: DuskTypography.title(colors.textPrimary)),
-          const SizedBox(height: DuskSpacing.space2),
+          Row(
+            children: <Widget>[
+              Expanded(
+                child: Text(
+                  '液态玻璃光学参数（全局生效）',
+                  style: DuskTypography.title(colors.textPrimary),
+                ),
+              ),
+              TextButton.icon(
+                key: const Key('developer_glass_refraction_reset'),
+                onPressed: () async {
+                  await notifier.resetRefractionToDefault();
+                  if (!context.mounted) return;
+                  ScaffoldMessenger.of(context).showSnackBar(
+                    const SnackBar(content: Text('已恢复默认折射强度（55%）')),
+                  );
+                },
+                icon: const Icon(Icons.restart_alt_rounded, size: 16),
+                label: const Text('恢复默认'),
+              ),
+            ],
+          ),
+          const SizedBox(height: DuskSpacing.space1),
           Text(
-            '在高对比网格与文字上强制以「完整玻璃」预览实时折射、模糊与通透度。',
+            '调节全局液态玻璃边缘倒角折射与色散强度，保存后实时作用于底栏与全部液态玻璃表面。',
             style: DuskTypography.bodyCompact(colors.textSecondary),
           ),
           const SizedBox(height: DuskSpacing.space2),
@@ -589,14 +618,20 @@ class _GlassLabCardState extends ConsumerState<_GlassLabCard> {
             spacing: DuskSpacing.space2,
             children: <Widget>[
               DuskOptionPill(
-                label: '液态玻璃',
-                selected: _style == GlassStyle.liquid,
-                onTap: () => setState(() => _style = GlassStyle.liquid),
+                label: '液态玻璃预览',
+                selected: previewStyle == GlassStyle.liquid,
+                onTap:
+                    () => setState(
+                      () => _previewStyleOverride = GlassStyle.liquid,
+                    ),
               ),
               DuskOptionPill(
-                label: '毛玻璃',
-                selected: _style == GlassStyle.frosted,
-                onTap: () => setState(() => _style = GlassStyle.frosted),
+                label: '毛玻璃对比',
+                selected: previewStyle == GlassStyle.frosted,
+                onTap:
+                    () => setState(
+                      () => _previewStyleOverride = GlassStyle.frosted,
+                    ),
               ),
             ],
           ),
@@ -630,16 +665,15 @@ class _GlassLabCardState extends ConsumerState<_GlassLabCard> {
                       width: 236,
                       height: 70,
                       child: DuskGlassSurface(
-                        tier: GlassTier.heavy,
+                        tier: GlassTier.standard,
                         quality: GlassQuality.full,
-                        styleOverride: _style,
-                        refractionOverride: _refraction,
-                        blurStrengthOverride: _blurStrength,
-                        opacityOverride: _opacity,
+                        styleOverride: previewStyle,
+                        refractionOverride: glass.refraction,
+                        opacityOverride: glass.opacity,
                         isPill: true,
                         child: Center(
                           child: Text(
-                            _style == GlassStyle.liquid
+                            previewStyle == GlassStyle.liquid
                                 ? 'Liquid Glass'
                                 : 'Frosted Glass',
                             style: DuskTypography.subtitle(colors.textPrimary),
@@ -652,30 +686,50 @@ class _GlassLabCardState extends ConsumerState<_GlassLabCard> {
               ),
             ),
           ),
-          const SizedBox(height: DuskSpacing.space3),
-          Text(
-            '折射强度：${(_refraction * 100).round()}%',
-            style: DuskTypography.caption(colors.textSecondary),
+          const SizedBox(height: DuskSpacing.space4),
+          Row(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            children: <Widget>[
+              Text(
+                '全局折射强度',
+                style: DuskTypography.subtitle(colors.textPrimary),
+              ),
+              Text(
+                '${(glass.refraction * 100).round()}%',
+                key: const Key('developer_glass_refraction_label'),
+                style: DuskTypography.mono(colors.textSecondary),
+              ),
+            ],
           ),
           Slider(
-            value: _refraction,
-            onChanged: (v) => setState(() => _refraction = v),
+            key: const Key('developer_glass_refraction_slider'),
+            value: glass.refraction,
+            onChanged: notifier.setRefraction,
           ),
-          Text(
-            '模糊强度：${(_blurStrength * 100).round()}%',
-            style: DuskTypography.caption(colors.textSecondary),
+          const SizedBox(height: DuskSpacing.space2),
+          _DiagnosticRow(
+            label: '全局通透度（外观设置）',
+            value: '${(glass.opacity * 100).round()}%',
           ),
-          Slider(
-            value: _blurStrength,
-            onChanged: (v) => setState(() => _blurStrength = v),
+          _DiagnosticRow(
+            label: '静置倒角厚度',
+            value: '${liquidSettings.thickness.toStringAsFixed(1)} dp',
           ),
-          Text(
-            '通透度：${(_opacity * 100).round()}%',
-            style: DuskTypography.caption(colors.textSecondary),
+          _DiagnosticRow(
+            label: '静置折射率 (IOR)',
+            value: liquidSettings.refractiveIndex.toStringAsFixed(2),
           ),
-          Slider(
-            value: _opacity,
-            onChanged: (v) => setState(() => _opacity = v),
+          _DiagnosticRow(
+            label: '色散强度',
+            value: liquidSettings.chromaticAberration.toStringAsFixed(3),
+          ),
+          _DiagnosticRow(
+            label: '实时模糊半径',
+            value: '${liquidSettings.blur.toStringAsFixed(1)} px',
+          ),
+          _DiagnosticRow(
+            label: '按压水滴 IOR（零模糊）',
+            value: lensSettings.refractiveIndex.toStringAsFixed(2),
           ),
         ],
       ),

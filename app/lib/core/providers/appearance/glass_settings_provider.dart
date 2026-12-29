@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:ui';
 
 import 'package:dusk_tavern/core/providers/appearance_provider.dart';
@@ -11,50 +12,58 @@ const String kAppearanceGlassStyleKey = 'appearance.glass_style';
 const String kAppearanceGlassOpacityKey = 'appearance.glass_opacity';
 const String kAppearanceGlassBlurStrengthKey = 'appearance.glass_blur_strength';
 const String kAppearanceGlassRefractionKey = 'appearance.glass_refraction';
+const String kAppearanceGlassConfigVersionKey =
+    'appearance.glass_config_version';
+
+/// Current glass configuration schema version for one-shot preference migration.
+const int kCurrentGlassConfigVersion = 2;
 
 /// Glass material style (`frosted` standard blur vs `liquid` specular/refractive).
 enum GlassStyle { frosted, liquid }
 
 @immutable
 class GlassSettings {
-  /// Default blur slider corresponding to exactly `12.0 px` in `GlassQuality.full`
-  /// (`lerpDouble(8, 20, 1/3) == 12.0`).
-  static const double defaultOpacity = 1.0;
-  static const double defaultBlurStrength = 1.0 / 3.0;
-  static const double defaultRefraction = 0.8;
+  /// Default iOS-calibrated translucency (`80%` clear: liquid blur `3.6 px`,
+  /// frosted full blur `10.4 px`).
+  static const double defaultOpacity = 0.80;
+
+  /// Derived blur intensity for [defaultOpacity] (`1.0 - opacity = 0.20`).
+  static const double defaultBlurStrength = 1.0 - defaultOpacity;
+
+  /// Default iOS-calibrated liquid refraction strength (`55%`, developer-tunable).
+  static const double defaultRefraction = 0.55;
 
   const GlassSettings({
     this.style = GlassStyle.frosted,
     this.quality = GlassQuality.full,
     this.opacity = defaultOpacity,
-    this.blurStrength = defaultBlurStrength,
     this.refraction = defaultRefraction,
   });
 
   final GlassStyle style;
   final GlassQuality quality;
 
-  /// Translucency slider (`0.0` = mostly opaque `0.95`, `1.0` = airy `100%`).
+  /// Unified translucency slider (`0.0` = frosted/heavy blur, `1.0` = clear/light blur).
   final double opacity;
 
-  /// Interpolates blur radius inside the allowed band for [quality].
-  final double blurStrength;
+  /// Derived normalized blur intensity (`1.0 - opacity`), linked directly to
+  /// [opacity] so clear glass uses lighter blur and dense frosted glass blurs more.
+  double get blurStrength => (1.0 - opacity).clamp(0.0, 1.0);
 
-  /// Refraction & chromatic aberration strength (used by `GlassStyle.liquid`).
+  /// Refraction & chromatic aberration strength (used by `GlassStyle.liquid`,
+  /// exposed under Developer Options).
   final double refraction;
 
   GlassSettings copyWith({
     GlassStyle? style,
     GlassQuality? quality,
     double? opacity,
-    double? blurStrength,
     double? refraction,
   }) {
     return GlassSettings(
       style: style ?? this.style,
       quality: quality ?? this.quality,
       opacity: (opacity ?? this.opacity).clamp(0.0, 1.0),
-      blurStrength: (blurStrength ?? this.blurStrength).clamp(0.0, 1.0),
       refraction: (refraction ?? this.refraction).clamp(0.0, 1.0),
     );
   }
@@ -67,43 +76,89 @@ class GlassSettings {
             style == other.style &&
             quality == other.quality &&
             opacity == other.opacity &&
-            blurStrength == other.blurStrength &&
             refraction == other.refraction;
   }
 
   @override
-  int get hashCode =>
-      Object.hash(style, quality, opacity, blurStrength, refraction);
+  int get hashCode => Object.hash(style, quality, opacity, refraction);
 }
 
 class GlassSettingsNotifier extends Notifier<GlassSettings> {
+  static const double _legacyDefaultOpacity = 1.0;
+  static const double _legacyDefaultBlurStrength = 1.0 / 3.0;
+  static const double _legacyDefaultRefraction = 0.80;
+
   @override
   GlassSettings build() {
     final prefs = ref.watch(sharedPreferencesProvider);
     if (prefs == null) {
       return const GlassSettings();
     }
+
+    final storedVersion = prefs.getInt(kAppearanceGlassConfigVersionKey) ?? 1;
+    final storedOpacity = prefs.getDouble(kAppearanceGlassOpacityKey);
+    final storedBlur = prefs.getDouble(kAppearanceGlassBlurStrengthKey);
+    final storedRefraction = prefs.getDouble(kAppearanceGlassRefractionKey);
+
+    var resolvedOpacity = (storedOpacity ?? GlassSettings.defaultOpacity).clamp(
+      0.0,
+      1.0,
+    );
+    var resolvedRefraction =
+        (storedRefraction ?? GlassSettings.defaultRefraction).clamp(0.0, 1.0);
+
+    final hasLegacyKeys =
+        storedOpacity != null || storedBlur != null || storedRefraction != null;
+
+    if (storedVersion < kCurrentGlassConfigVersion && hasLegacyKeys) {
+      final isLegacyDefaultOpacity =
+          storedOpacity != null &&
+          (storedOpacity - _legacyDefaultOpacity).abs() < 0.005 &&
+          (storedBlur == null ||
+              (storedBlur - _legacyDefaultBlurStrength).abs() < 0.02);
+      if (isLegacyDefaultOpacity) {
+        resolvedOpacity = GlassSettings.defaultOpacity;
+        unawaited(prefs.setDouble(kAppearanceGlassOpacityKey, resolvedOpacity));
+      }
+
+      final isLegacyDefaultRefraction =
+          storedRefraction != null &&
+          (storedRefraction - _legacyDefaultRefraction).abs() < 0.005;
+      if (isLegacyDefaultRefraction) {
+        resolvedRefraction = GlassSettings.defaultRefraction;
+        unawaited(
+          prefs.setDouble(kAppearanceGlassRefractionKey, resolvedRefraction),
+        );
+      }
+
+      if (storedBlur != null) {
+        unawaited(prefs.remove(kAppearanceGlassBlurStrengthKey));
+      }
+      unawaited(
+        prefs.setInt(
+          kAppearanceGlassConfigVersionKey,
+          kCurrentGlassConfigVersion,
+        ),
+      );
+    }
+
     return GlassSettings(
       style: _parseStyle(prefs.getString(kAppearanceGlassStyleKey)),
       quality: _parseQuality(prefs.getString(kAppearanceGlassQualityKey)),
-      opacity: (prefs.getDouble(kAppearanceGlassOpacityKey) ??
-              GlassSettings.defaultOpacity)
-          .clamp(0.0, 1.0),
-      blurStrength: (prefs.getDouble(kAppearanceGlassBlurStrengthKey) ??
-              GlassSettings.defaultBlurStrength)
-          .clamp(0.0, 1.0),
-      refraction: (prefs.getDouble(kAppearanceGlassRefractionKey) ??
-              GlassSettings.defaultRefraction)
-          .clamp(0.0, 1.0),
+      opacity: resolvedOpacity,
+      refraction: resolvedRefraction,
     );
   }
 
   Future<void> setStyle(GlassStyle style) async {
     if (state.style == style) return;
     state = state.copyWith(style: style);
-    await ref
-        .read(sharedPreferencesProvider)
-        ?.setString(kAppearanceGlassStyleKey, style.name);
+    final prefs = ref.read(sharedPreferencesProvider);
+    await prefs?.setString(kAppearanceGlassStyleKey, style.name);
+    await prefs?.setInt(
+      kAppearanceGlassConfigVersionKey,
+      kCurrentGlassConfigVersion,
+    );
     recordClientAuditLog(
       ref,
       category: 'appearance',
@@ -116,58 +171,66 @@ class GlassSettingsNotifier extends Notifier<GlassSettings> {
   Future<void> setQuality(GlassQuality quality) async {
     if (state.quality == quality) return;
     state = state.copyWith(quality: quality);
-    await ref
-        .read(sharedPreferencesProvider)
-        ?.setString(kAppearanceGlassQualityKey, quality.name);
+    final prefs = ref.read(sharedPreferencesProvider);
+    await prefs?.setString(kAppearanceGlassQualityKey, quality.name);
+    await prefs?.setInt(
+      kAppearanceGlassConfigVersionKey,
+      kCurrentGlassConfigVersion,
+    );
   }
 
   Future<void> setOpacity(double value) async {
     final clamped = value.clamp(0.0, 1.0);
     state = state.copyWith(opacity: clamped);
-    await ref
-        .read(sharedPreferencesProvider)
-        ?.setDouble(kAppearanceGlassOpacityKey, clamped);
-  }
-
-  Future<void> setBlurStrength(double value) async {
-    final clamped = value.clamp(0.0, 1.0);
-    state = state.copyWith(blurStrength: clamped);
-    await ref
-        .read(sharedPreferencesProvider)
-        ?.setDouble(kAppearanceGlassBlurStrengthKey, clamped);
+    final prefs = ref.read(sharedPreferencesProvider);
+    await prefs?.setDouble(kAppearanceGlassOpacityKey, clamped);
+    await prefs?.setInt(
+      kAppearanceGlassConfigVersionKey,
+      kCurrentGlassConfigVersion,
+    );
   }
 
   Future<void> setRefraction(double value) async {
     final clamped = value.clamp(0.0, 1.0);
     state = state.copyWith(refraction: clamped);
-    await ref
-        .read(sharedPreferencesProvider)
-        ?.setDouble(kAppearanceGlassRefractionKey, clamped);
+    final prefs = ref.read(sharedPreferencesProvider);
+    await prefs?.setDouble(kAppearanceGlassRefractionKey, clamped);
+    await prefs?.setInt(
+      kAppearanceGlassConfigVersionKey,
+      kCurrentGlassConfigVersion,
+    );
   }
 
-  /// Resets opacity, blur strength, refraction, and quality to canonical defaults.
+  /// Resets developer-tunable liquid glass refraction to the canonical iOS default.
+  Future<void> resetRefractionToDefault() async {
+    await setRefraction(GlassSettings.defaultRefraction);
+  }
+
+  /// Resets translucency, refraction, and quality to canonical iOS defaults.
   Future<void> resetToDefaults() async {
     final next = state.copyWith(
       quality: GlassQuality.full,
       opacity: GlassSettings.defaultOpacity,
-      blurStrength: GlassSettings.defaultBlurStrength,
       refraction: GlassSettings.defaultRefraction,
     );
     state = next;
     final prefs = ref.read(sharedPreferencesProvider);
     await prefs?.setString(kAppearanceGlassQualityKey, next.quality.name);
     await prefs?.setDouble(kAppearanceGlassOpacityKey, next.opacity);
-    await prefs?.setDouble(kAppearanceGlassBlurStrengthKey, next.blurStrength);
+    await prefs?.remove(kAppearanceGlassBlurStrengthKey);
     await prefs?.setDouble(kAppearanceGlassRefractionKey, next.refraction);
+    await prefs?.setInt(
+      kAppearanceGlassConfigVersionKey,
+      kCurrentGlassConfigVersion,
+    );
     recordClientAuditLog(
       ref,
       category: 'appearance',
       action: 'reset_glass_settings',
-      summary: '一键重置玻璃材质参数为默认（通透度 100% / 模糊 12.0px / 折射 80%）',
+      summary: '一键重置玻璃材质参数为默认（通透度 80% / 默认折射 55%）',
       changedFields: const <String>[
         'glass_quality',
         'glass_opacity',
-        'glass_blur_strength',
         'glass_refraction',
       ],
     );

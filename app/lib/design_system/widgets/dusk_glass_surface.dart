@@ -117,47 +117,66 @@ class DuskGlassSurface extends StatelessWidget {
     };
   }
 
-  /// Maps translucency slider (`0.0` opaque → `1.0` airy) to fill alpha for frosted glass.
+  /// Maps translucency slider (`0.0` frosted/dense → `1.0` clear/airy) to fill alpha for frosted glass.
   static double fillAlphaFor(double opacitySlider, GlassQuality quality) {
     final t = opacitySlider.clamp(0.0, 1.0);
     if (quality == GlassQuality.lowOverhead) {
-      return lerpDouble(0.96, 0.90, t)!;
+      return lerpDouble(0.96, 0.88, t)!;
     }
-    return lerpDouble(0.95, 0.35, t)!;
+    return lerpDouble(0.92, 0.34, t)!;
   }
 
-  /// Builds the [DuskLiquidGlassSettings] for [DuskLiquidGlassBox] from
-  /// DuskTavern's tunable sliders and theme brightness.
+  /// Returns the effective Gaussian blur sigma (`px`) for liquid glass given
+  /// the unified translucency slider (`0.0` = frosted `12.0 px` → `1.0` = clear `1.5 px`).
+  static double liquidBlurSigmaFor(
+    double opacity, {
+    GlassQuality quality = GlassQuality.full,
+    double? blurNorm,
+  }) {
+    if (quality == GlassQuality.lowOverhead) {
+      return 0.0;
+    }
+    final opacityT = opacity.clamp(0.0, 1.0);
+    final effectiveBlurT = (blurNorm ?? (1.0 - opacityT)).clamp(0.0, 1.0);
+    final fullBlur = lerpDouble(1.5, 12.0, effectiveBlurT)!;
+    return quality == GlassQuality.balanced ? fullBlur * 0.75 : fullBlur;
+  }
+
+  /// Builds iOS-calibrated [DuskLiquidGlassSettings] for [DuskLiquidGlassBox].
+  ///
+  /// When [blurNorm] is omitted, blur automatically tracks `1.0 - opacity` so
+  /// higher translucency yields clearer glass and lower translucency increases
+  /// frosted diffusion.
   static DuskLiquidGlassSettings liquidGlassSettingsFor({
     required Color tintColor,
     required double opacity,
-    required double blurNorm,
+    double? blurNorm,
     required double refraction,
     required bool isLight,
+    GlassQuality quality = GlassQuality.full,
   }) {
     final opacityT = opacity.clamp(0.0, 1.0);
-    final blurT = blurNorm.clamp(0.0, 1.0);
     final refrT = refraction.clamp(0.0, 1.0);
 
     final glassAlpha =
-        lerpDouble(isLight ? 0.38 : 0.34, isLight ? 0.08 : 0.07, opacityT)!;
+        lerpDouble(isLight ? 0.54 : 0.48, isLight ? 0.08 : 0.06, opacityT)!;
 
     return DuskLiquidGlassSettings(
       glassColor: tintColor.withValues(alpha: glassAlpha),
-      thickness: lerpDouble(8.0, 26.0, refrT)!,
-      blur: lerpDouble(0.0, 8.5, blurT)!,
-      refractiveIndex: lerpDouble(1.0, 1.42, refrT)!,
-      chromaticAberration: lerpDouble(0.0, 0.14, refrT)!,
-      lightIntensity: isLight ? 0.62 : 0.58,
-      ambientStrength: isLight ? 0.18 : 0.14,
-      saturation: 1.28,
+      thickness: lerpDouble(6.0, 18.0, refrT)!,
+      blur: liquidBlurSigmaFor(opacityT, quality: quality, blurNorm: blurNorm),
+      refractiveIndex: lerpDouble(1.0, 1.36, refrT)!,
+      chromaticAberration: lerpDouble(0.0, 0.08, refrT)!,
+      lightIntensity: isLight ? 0.72 : 0.64,
+      ambientStrength: isLight ? 0.20 : 0.15,
+      saturation: 1.22,
       isLight: isLight,
     );
   }
 
-  /// Builds high-clarity convex lens [DuskLiquidGlassSettings] for the
-  /// interactive tab-bar scrubbing magnifier, smoothly interpolating optical
-  /// thickness, refraction, and dispersion with [visibility] (`pressProgress`).
+  /// Builds zero-blur convex lens [DuskLiquidGlassSettings] for the interactive
+  /// tab-bar scrubbing magnifier, interpolating optical thickness, refraction,
+  /// and dispersion with [visibility] (`pressProgress`).
   static DuskLiquidGlassSettings liquidLensSettingsFor({
     required double refraction,
     required bool isLight,
@@ -165,23 +184,23 @@ class DuskGlassSurface extends StatelessWidget {
   }) {
     final refrT = refraction.clamp(0.0, 1.0);
     final visT = visibility.clamp(0.0, 1.0);
-    final maxThickness = lerpDouble(14.0, 28.0, refrT)!;
-    final maxRefractiveIndex = lerpDouble(1.20, 1.48, refrT)!;
-    final maxDispersion = lerpDouble(0.14, 0.38, refrT)!;
+    final maxThickness = lerpDouble(12.0, 24.0, refrT)!;
+    final maxRefractiveIndex = lerpDouble(1.18, 1.44, refrT)!;
+    final maxDispersion = lerpDouble(0.08, 0.28, refrT)!;
 
     return DuskLiquidGlassSettings(
       visibility: visT,
       glassColor:
           isLight
-              ? Colors.white.withValues(alpha: 0.14 * visT)
-              : Colors.white.withValues(alpha: 0.06 * visT),
+              ? Colors.white.withValues(alpha: 0.12 * visT)
+              : Colors.white.withValues(alpha: 0.05 * visT),
       thickness: lerpDouble(0.0, maxThickness, visT)!,
-      blur: lerpDouble(0.0, 0.55, visT)!,
+      blur: 0.0,
       refractiveIndex: lerpDouble(1.0, maxRefractiveIndex, visT)!,
       chromaticAberration: lerpDouble(0.0, maxDispersion, visT)!,
-      lightIntensity: (isLight ? 0.84 : 0.92) * visT,
-      ambientStrength: (isLight ? 0.24 : 0.22) * visT,
-      saturation: lerpDouble(1.0, 1.35, visT)!,
+      lightIntensity: (isLight ? 0.86 : 0.92) * visT,
+      ambientStrength: (isLight ? 0.22 : 0.20) * visT,
+      saturation: lerpDouble(1.0, 1.28, visT)!,
       isLight: isLight,
     );
   }
@@ -224,7 +243,9 @@ class DuskGlassSurface extends StatelessWidget {
     final effectiveOpacity = opacityOverride ?? scopeSettings.opacity;
     final effectiveBlurStrength =
         blurStrengthOverride ??
-        (scope != null ? scopeSettings.blurStrength : null);
+        (opacityOverride != null
+            ? (1.0 - opacityOverride!).clamp(0.0, 1.0)
+            : (scope != null ? scopeSettings.blurStrength : null));
     final effectiveRefraction = refractionOverride ?? scopeSettings.refraction;
 
     final sigma = blurSigmaFor(
@@ -295,9 +316,9 @@ class DuskGlassSurface extends StatelessWidget {
       final resolvedBlurNorm =
           effectiveBlurStrength ??
           switch (tier) {
-            GlassTier.subtle => 0.25,
-            GlassTier.standard => 0.5,
-            GlassTier.heavy => 0.8,
+            GlassTier.subtle => 0.15,
+            GlassTier.standard => 0.20,
+            GlassTier.heavy => 0.45,
             GlassTier.none => 0.0,
           };
       final tintColor =
@@ -309,6 +330,7 @@ class DuskGlassSurface extends StatelessWidget {
         blurNorm: resolvedBlurNorm,
         refraction: effectiveRefraction,
         isLight: isLight,
+        quality: effectiveQuality,
       );
 
       shadowShape = liquidShadowShape;

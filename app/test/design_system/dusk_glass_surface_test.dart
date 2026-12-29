@@ -289,58 +289,80 @@ void main() {
       expect(find.text('pill'), findsOneWidget);
     });
 
-    test('liquidGlassSettingsFor maps sliders within optical safe bounds', () {
-      final airy = DuskGlassSurface.liquidGlassSettingsFor(
-        tintColor: const Color(0xFFFFFFFF),
-        opacity: 1.0,
-        blurNorm: 0.5,
-        refraction: 0.65,
-        isLight: true,
-      );
-      expect(airy.glassColor.a, closeTo(0.08, 1e-4));
-      expect(airy.blur, closeTo(4.25, 1e-4));
-      expect(airy.thickness, greaterThan(15.0));
-      expect(airy.refractiveIndex, greaterThan(1.2));
-      expect(airy.chromaticAberration, lessThanOrEqualTo(0.14));
+    test(
+      'liquidGlassSettingsFor maps unified translucency & iOS optical bounds',
+      () {
+        final clear = DuskGlassSurface.liquidGlassSettingsFor(
+          tintColor: const Color(0xFFFFFFFF),
+          opacity: 1.0,
+          refraction: 0.55,
+          isLight: true,
+        );
+        expect(clear.glassColor.a, closeTo(0.08, 1e-4));
+        expect(clear.blur, closeTo(1.5, 1e-4));
+        expect(clear.thickness, closeTo(12.6, 1e-4));
+        expect(clear.refractiveIndex, closeTo(1.198, 1e-3));
+        expect(clear.chromaticAberration, closeTo(0.044, 1e-3));
 
-      final dense = DuskGlassSurface.liquidGlassSettingsFor(
-        tintColor: const Color(0xFF000000),
-        opacity: 0.0,
-        blurNorm: 0.0,
-        refraction: 0.0,
-        isLight: false,
-      );
-      expect(dense.glassColor.a, closeTo(0.34, 1e-4));
-      expect(dense.blur, closeTo(0.0, 1e-4));
-      expect(dense.refractiveIndex, closeTo(1.0, 1e-4));
+        final defaultIos = DuskGlassSurface.liquidGlassSettingsFor(
+          tintColor: const Color(0xFFFFFFFF),
+          opacity: GlassSettings.defaultOpacity,
+          refraction: GlassSettings.defaultRefraction,
+          isLight: true,
+        );
+        expect(defaultIos.blur, closeTo(3.6, 1e-4));
+        expect(defaultIos.glassColor.a, greaterThan(clear.glassColor.a));
 
-      final lens = DuskGlassSurface.liquidLensSettingsFor(
-        refraction: 0.8,
-        isLight: false,
-      );
-      expect(lens.refractiveIndex, greaterThan(1.4));
-      expect(lens.chromaticAberration, greaterThan(0.25));
-      expect(lens.lightIntensity, greaterThanOrEqualTo(0.8));
+        final dense = DuskGlassSurface.liquidGlassSettingsFor(
+          tintColor: const Color(0xFF000000),
+          opacity: 0.0,
+          refraction: 0.0,
+          isLight: false,
+        );
+        expect(dense.glassColor.a, closeTo(0.48, 1e-4));
+        expect(dense.blur, closeTo(12.0, 1e-4));
+        expect(dense.refractiveIndex, closeTo(1.0, 1e-4));
+        expect(dense.chromaticAberration, closeTo(0.0, 1e-4));
 
-      final lensHalf = DuskGlassSurface.liquidLensSettingsFor(
-        refraction: 0.8,
-        isLight: false,
-        visibility: 0.5,
-      );
-      expect(lensHalf.thickness, closeTo(lens.thickness * 0.5, 1e-4));
-      expect(lensHalf.refractiveIndex, greaterThan(1.0));
-      expect(lensHalf.refractiveIndex, lessThan(lens.refractiveIndex));
+        final balancedLiquid = DuskGlassSurface.liquidGlassSettingsFor(
+          tintColor: const Color(0xFF000000),
+          opacity: 0.0,
+          refraction: 0.55,
+          isLight: false,
+          quality: GlassQuality.balanced,
+        );
+        expect(balancedLiquid.blur, closeTo(9.0, 1e-4));
 
-      final lensZero = DuskGlassSurface.liquidLensSettingsFor(
-        refraction: 0.8,
-        isLight: false,
-        visibility: 0.0,
-      );
-      expect(lensZero.thickness, closeTo(0.0, 1e-4));
-      expect(lensZero.refractiveIndex, closeTo(1.0, 1e-4));
-      expect(lensZero.chromaticAberration, closeTo(0.0, 1e-4));
-      expect(dense.chromaticAberration, closeTo(0.0, 1e-4));
-    });
+        final lens = DuskGlassSurface.liquidLensSettingsFor(
+          refraction: GlassSettings.defaultRefraction,
+          isLight: false,
+        );
+        expect(lens.blur, closeTo(0.0, 1e-6));
+        expect(lens.refractiveIndex, greaterThan(1.3));
+        expect(lens.chromaticAberration, greaterThan(0.15));
+        expect(lens.lightIntensity, greaterThanOrEqualTo(0.85));
+
+        final lensHalf = DuskGlassSurface.liquidLensSettingsFor(
+          refraction: GlassSettings.defaultRefraction,
+          isLight: false,
+          visibility: 0.5,
+        );
+        expect(lensHalf.blur, closeTo(0.0, 1e-6));
+        expect(lensHalf.thickness, closeTo(lens.thickness * 0.5, 1e-4));
+        expect(lensHalf.refractiveIndex, greaterThan(1.0));
+        expect(lensHalf.refractiveIndex, lessThan(lens.refractiveIndex));
+
+        final lensZero = DuskGlassSurface.liquidLensSettingsFor(
+          refraction: GlassSettings.defaultRefraction,
+          isLight: false,
+          visibility: 0.0,
+        );
+        expect(lensZero.blur, closeTo(0.0, 1e-6));
+        expect(lensZero.thickness, closeTo(0.0, 1e-4));
+        expect(lensZero.refractiveIndex, closeTo(1.0, 1e-4));
+        expect(lensZero.chromaticAberration, closeTo(0.0, 1e-4));
+      },
+    );
 
     testWidgets(
       'liquid style uses DuskLiquidGlassBox in full/balanced and skips it in lowOverhead',

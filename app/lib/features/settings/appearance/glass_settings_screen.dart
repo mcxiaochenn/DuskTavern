@@ -19,6 +19,7 @@ class GlassSettingsScreen extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final colors = DuskThemeColors.of(context);
+    final isLight = Theme.of(context).brightness == Brightness.light;
     final uiStyle = DuskUiStyleTheme.of(context);
     final glass = ref.watch(glassSettingsProvider);
     final notifier = ref.read(glassSettingsProvider.notifier);
@@ -36,6 +37,23 @@ class GlassSettingsScreen extends ConsumerWidget {
       effectiveQuality: effectiveQuality,
       backend: backend,
     );
+    final effectiveBlurPx =
+        effectiveQuality == GlassQuality.lowOverhead
+            ? 0.0
+            : glass.style == GlassStyle.liquid
+            ? DuskGlassSurface.liquidBlurSigmaFor(
+              glass.opacity,
+              quality: effectiveQuality,
+            )
+            : DuskGlassSurface.blurSigmaFor(
+              GlassTier.standard,
+              effectiveQuality,
+              blurStrength: glass.blurStrength,
+            );
+    final translucencyLabel =
+        effectiveQuality == GlassQuality.lowOverhead
+            ? '${(glass.opacity * 100).round()}% · 已关闭模糊'
+            : '${(glass.opacity * 100).round()}% · 模糊 ${effectiveBlurPx.toStringAsFixed(1)} px';
     final bottomPadding =
         MediaQuery.paddingOf(context).bottom + DuskSpacing.space6;
 
@@ -58,9 +76,7 @@ class GlassSettingsScreen extends ConsumerWidget {
               await notifier.resetToDefaults();
               if (!context.mounted) return;
               ScaffoldMessenger.of(context).showSnackBar(
-                const SnackBar(
-                  content: Text('已重置为默认参数（通透度 100% / 模糊 12.0 px / 折射 80%）'),
-                ),
+                const SnackBar(content: Text('已重置为默认玻璃参数（通透度 80%）')),
               );
             },
             icon: const Icon(Icons.restart_alt_rounded, size: 18),
@@ -96,11 +112,33 @@ class GlassSettingsScreen extends ConsumerWidget {
                         gradient: LinearGradient(
                           begin: Alignment.topLeft,
                           end: Alignment.bottomRight,
-                          colors: <Color>[
-                            colors.brandPrimaryDeep,
-                            colors.semanticInfo,
-                            colors.brandPrimary,
-                          ],
+                          colors:
+                              isLight
+                                  ? <Color>[
+                                    Color.alphaBlend(
+                                      colors.brandPrimary.withValues(
+                                        alpha: 0.24,
+                                      ),
+                                      colors.surfaceBase,
+                                    ),
+                                    Color.alphaBlend(
+                                      colors.semanticInfo.withValues(
+                                        alpha: 0.28,
+                                      ),
+                                      colors.surfaceElevated1,
+                                    ),
+                                    Color.alphaBlend(
+                                      colors.brandPrimary.withValues(
+                                        alpha: 0.34,
+                                      ),
+                                      colors.surfaceElevated2,
+                                    ),
+                                  ]
+                                  : <Color>[
+                                    colors.brandPrimaryDeep,
+                                    colors.semanticInfo,
+                                    colors.brandPrimary,
+                                  ],
                         ),
                       ),
                       child: Stack(
@@ -108,9 +146,10 @@ class GlassSettingsScreen extends ConsumerWidget {
                         children: <Widget>[
                           CustomPaint(
                             painter: _PreviewGridPainter(
-                              lineColor: colors.textOnPrimary.withValues(
-                                alpha: 0.24,
-                              ),
+                              lineColor: (isLight
+                                      ? colors.brandPrimaryDeep
+                                      : colors.textOnPrimary)
+                                  .withValues(alpha: isLight ? 0.16 : 0.24),
                             ),
                           ),
                           Positioned(
@@ -121,7 +160,7 @@ class GlassSettingsScreen extends ConsumerWidget {
                               height: 78,
                               decoration: BoxDecoration(
                                 color: colors.semanticWarning.withValues(
-                                  alpha: 0.85,
+                                  alpha: isLight ? 0.58 : 0.85,
                                 ),
                                 shape: BoxShape.circle,
                               ),
@@ -135,7 +174,7 @@ class GlassSettingsScreen extends ConsumerWidget {
                               height: 88,
                               decoration: BoxDecoration(
                                 color: colors.semanticDanger.withValues(
-                                  alpha: 0.80,
+                                  alpha: isLight ? 0.52 : 0.80,
                                 ),
                                 shape: BoxShape.circle,
                               ),
@@ -149,9 +188,12 @@ class GlassSettingsScreen extends ConsumerWidget {
                                   'DUSK • LIQUID • GLASS',
                                   maxLines: 1,
                                   style: DuskTypography.display(
-                                    colors.textOnPrimary.withValues(
-                                      alpha: 0.72,
-                                    ),
+                                    (isLight
+                                            ? colors.brandPrimaryDeep
+                                            : colors.textOnPrimary)
+                                        .withValues(
+                                          alpha: isLight ? 0.42 : 0.72,
+                                        ),
                                   ).copyWith(
                                     fontSize: 28,
                                     letterSpacing: 3.0,
@@ -308,34 +350,19 @@ class GlassSettingsScreen extends ConsumerWidget {
                           ],
                           const SizedBox(height: DuskSpacing.space5),
                           _SliderRow(
+                            sliderKey: const Key('glass_opacity_slider'),
                             label: '通透度',
-                            valueLabel: '${(glass.opacity * 100).round()}%',
+                            valueLabel: translucencyLabel,
                             value: glass.opacity,
+                            leadingHint: '磨砂（强模糊）',
+                            trailingHint: '清透（低模糊）',
                             onChanged: notifier.setOpacity,
                           ),
-                          _SliderRow(
-                            label: '模糊强度',
-                            valueLabel:
-                                effectiveQuality == GlassQuality.lowOverhead
-                                    ? '已关闭'
-                                    : '${DuskGlassSurface.blurSigmaFor(GlassTier.standard, effectiveQuality, blurStrength: glass.blurStrength).toStringAsFixed(1)} px',
-                            value: glass.blurStrength,
-                            onChanged:
-                                effectiveQuality == GlassQuality.lowOverhead
-                                    ? null
-                                    : notifier.setBlurStrength,
+                          const SizedBox(height: DuskSpacing.space2),
+                          Text(
+                            '向右越清透、模糊越轻；向左越厚重磨砂、文字对比度更高。折射强度可在「开发者选项」中微调。',
+                            style: DuskTypography.caption(colors.textSecondary),
                           ),
-                          if (glass.style == GlassStyle.liquid)
-                            _SliderRow(
-                              label: '折射强度',
-                              valueLabel:
-                                  '${(glass.refraction * 100).round()}%',
-                              value: glass.refraction,
-                              onChanged:
-                                  effectiveQuality == GlassQuality.lowOverhead
-                                      ? null
-                                      : notifier.setRefraction,
-                            ),
                         ],
                       ),
                     ),
@@ -404,15 +431,21 @@ String _describeBackendStatus({
 
 class _SliderRow extends StatelessWidget {
   const _SliderRow({
+    this.sliderKey,
     required this.label,
     required this.valueLabel,
     required this.value,
+    this.leadingHint,
+    this.trailingHint,
     required this.onChanged,
   });
 
+  final Key? sliderKey;
   final String label;
   final String valueLabel;
   final double value;
+  final String? leadingHint;
+  final String? trailingHint;
   final ValueChanged<double>? onChanged;
 
   @override
@@ -428,7 +461,30 @@ class _SliderRow extends StatelessWidget {
             Text(valueLabel, style: DuskTypography.mono(colors.textSecondary)),
           ],
         ),
-        Slider(value: value, min: 0, max: 1, onChanged: onChanged),
+        Slider(
+          key: sliderKey,
+          value: value,
+          min: 0,
+          max: 1,
+          onChanged: onChanged,
+        ),
+        if (leadingHint != null || trailingHint != null)
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: DuskSpacing.space1),
+            child: Row(
+              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+              children: <Widget>[
+                Text(
+                  leadingHint ?? '',
+                  style: DuskTypography.caption(colors.textMuted),
+                ),
+                Text(
+                  trailingHint ?? '',
+                  style: DuskTypography.caption(colors.textMuted),
+                ),
+              ],
+            ),
+          ),
       ],
     );
   }

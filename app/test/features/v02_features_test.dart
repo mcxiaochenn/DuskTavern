@@ -1,4 +1,5 @@
 import 'package:dusk_tavern/core/platform/device_info_service.dart';
+import 'package:dusk_tavern/core/providers/appearance/glass_settings_provider.dart';
 import 'package:dusk_tavern/core/providers/backup_storage_provider.dart';
 import 'package:dusk_tavern/core/providers/core_provider.dart';
 import 'package:dusk_tavern/core/providers/gallery_provider.dart';
@@ -10,6 +11,7 @@ import 'package:dusk_tavern/design_system/widgets/dusk_glass_surface.dart';
 import 'package:dusk_tavern/features/chat/widgets/message_bubble.dart';
 import 'package:dusk_tavern/features/settings/appearance/glass_settings_screen.dart';
 import 'package:dusk_tavern/features/settings/backup/backup_screen.dart';
+import 'package:dusk_tavern/features/settings/developer_options_screen.dart';
 import 'package:dusk_tavern/features/settings/storage/storage_screen.dart';
 import 'package:dusk_tavern/features/settings/update/update_screen.dart';
 import 'package:dusk_tavern/features/settings/usage/usage_screen.dart';
@@ -496,53 +498,119 @@ void main() {
   });
 
   test(
-    'DuskGlassSurface.liquidGlassSettingsFor stays clearer than frosted',
+    'DuskGlassSurface.liquidGlassSettingsFor links translucency to blur and stays clearer than frosted',
     () {
       final frostedMid = DuskGlassSurface.fillAlphaFor(0.5, GlassQuality.full);
       final liquidMid = DuskGlassSurface.liquidGlassSettingsFor(
         tintColor: const Color(0xFFFFFFFF),
         opacity: 0.5,
-        blurNorm: 0.5,
-        refraction: 0.65,
+        refraction: 0.55,
         isLight: true,
       );
-      final liquidAiry = DuskGlassSurface.liquidGlassSettingsFor(
+      final liquidClear = DuskGlassSurface.liquidGlassSettingsFor(
         tintColor: const Color(0xFFFFFFFF),
         opacity: 1.0,
-        blurNorm: 0.5,
-        refraction: 0.65,
+        refraction: 0.55,
         isLight: true,
       );
-      final liquidDense = DuskGlassSurface.liquidGlassSettingsFor(
+      final liquidFrosted = DuskGlassSurface.liquidGlassSettingsFor(
         tintColor: const Color(0xFFFFFFFF),
         opacity: 0.0,
-        blurNorm: 0.5,
-        refraction: 0.65,
+        refraction: 0.55,
         isLight: true,
       );
       expect(liquidMid.glassColor.a, lessThan(frostedMid));
-      expect(liquidAiry.glassColor.a, lessThan(liquidDense.glassColor.a));
+      expect(liquidClear.glassColor.a, lessThan(liquidFrosted.glassColor.a));
+      expect(liquidClear.blur, lessThan(liquidFrosted.blur));
     },
   );
 
-  testWidgets('GlassSettingsScreen shows backend status and liquid preview', (
-    tester,
-  ) async {
-    await tester.pumpWidget(
-      ProviderScope(
-        child: MaterialApp(
-          theme: DuskTheme.dark(),
-          home: const GlassSettingsScreen(),
+  testWidgets(
+    'GlassSettingsScreen exposes unified translucency slider without refraction/blur split',
+    (tester) async {
+      await tester.pumpWidget(
+        ProviderScope(
+          child: MaterialApp(
+            theme: DuskTheme.dark(),
+            home: const GlassSettingsScreen(),
+          ),
         ),
-      ),
-    );
-    await tester.pumpAndSettle();
-    expect(find.byKey(const Key('glass_preview_surface')), findsOneWidget);
-    expect(find.byKey(const Key('glass_backend_status_label')), findsOneWidget);
+      );
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('glass_preview_surface')), findsOneWidget);
+      expect(
+        find.byKey(const Key('glass_backend_status_label')),
+        findsOneWidget,
+      );
+      expect(find.byType(Slider), findsOneWidget);
+      expect(find.byKey(const Key('glass_opacity_slider')), findsOneWidget);
+      expect(find.text('模糊强度'), findsNothing);
+      expect(find.text('折射强度'), findsNothing);
 
-    await tester.tap(find.byKey(const Key('glass_style_liquid')));
-    await tester.pumpAndSettle();
-    expect(find.text('液态玻璃实时预览'), findsOneWidget);
-    expect(find.textContaining('当前渲染：'), findsOneWidget);
-  });
+      await tester.tap(find.byKey(const Key('glass_style_liquid')));
+      await tester.pumpAndSettle();
+      expect(find.text('液态玻璃实时预览'), findsOneWidget);
+      expect(find.textContaining('当前渲染：'), findsOneWidget);
+      expect(find.byType(Slider), findsOneWidget);
+    },
+  );
+
+  testWidgets(
+    'DeveloperOptionsScreen edits global glass refraction and resets to iOS default',
+    (tester) async {
+      final container = ProviderContainer(
+        overrides: [coreStatusProvider.overrideWith(_ReadyCore.new)],
+      );
+      addTearDown(container.dispose);
+
+      await tester.pumpWidget(
+        UncontrolledProviderScope(
+          container: container,
+          child: MaterialApp(
+            theme: DuskTheme.dark(),
+            home: const DeveloperOptionsScreen(),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      final sliderFinder = find.byKey(
+        const Key('developer_glass_refraction_slider'),
+      );
+      await tester.scrollUntilVisible(
+        sliderFinder,
+        250,
+        scrollable: find.byType(Scrollable).first,
+      );
+      await tester.pumpAndSettle();
+
+      expect(sliderFinder, findsOneWidget);
+      expect(
+        container.read(glassSettingsProvider).refraction,
+        closeTo(GlassSettings.defaultRefraction, 1e-6),
+      );
+
+      final slider = tester.widget<Slider>(sliderFinder);
+      slider.onChanged?.call(0.90);
+      await tester.pumpAndSettle();
+      expect(
+        container.read(glassSettingsProvider).refraction,
+        closeTo(0.9, 1e-6),
+      );
+      expect(find.text('90%'), findsOneWidget);
+
+      final resetFinder = find.byKey(
+        const Key('developer_glass_refraction_reset'),
+      );
+      await tester.drag(find.byType(ListView), const Offset(0, 180));
+      await tester.pumpAndSettle();
+      await tester.tap(resetFinder);
+      await tester.pumpAndSettle();
+      expect(
+        container.read(glassSettingsProvider).refraction,
+        closeTo(GlassSettings.defaultRefraction, 1e-6),
+      );
+      expect(find.text('55%'), findsOneWidget);
+    },
+  );
 }
