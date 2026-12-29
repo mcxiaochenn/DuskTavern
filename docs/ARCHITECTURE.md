@@ -277,7 +277,7 @@ pub struct DuskError {
 ### 6.2 自动化发布工作流（`.github/workflows/release.yml`）
 当推送语义化版本标签（`v*.*.*`）或手动触发 `workflow_dispatch` 时，与 `ci.yml` 保持一致的前置许可门禁 + 并行质量检查与三端交叉编译策略，并跨工作流复用相同的 `dusk_core` 动态库与工具链缓存；`publish-release` 强制要求全部 4 项质量/许可门禁与 3 端构建均通过后方生成校验和并发布 GitHub Release：
 - **Android（优先目标）**：使用 `cargo-ndk` 与 Runner 预装对齐的 NDK `27.3.13750724` 编译 `aarch64-linux-android`（后续可增补 `armv7` / `x86_64`），开启 Gradle Build Cache 与并行编译，打包 `DuskTavern-<ver>-android-arm64.apk`（及可选 `.aab`）。
-- **Windows x64**：在 `windows-2022` Runner 上为 CI 路径配置 Defender 排除以消除解压与编译扫描瓶颈，编译 Rust `x86_64-pc-windows-msvc` + Flutter Windows，打包便携压缩包 `DuskTavern-<ver>-windows-x64.zip`。
+- **Windows x64**：在 `windows-2022` Runner 编译 Rust `x86_64-pc-windows-msvc`（未改 Rust 时直接命中预编译 `dusk_core.dll` 缓存）+ Flutter Windows，打包便携压缩包 `DuskTavern-<ver>-windows-x64.zip`。
 - **Linux x64**：在 `ubuntu-latest` Runner 编译 Rust `x86_64-unknown-linux-gnu` + Flutter Linux，打包 `DuskTavern-<ver>-linux-x64.tar.gz`（及后续 AppImage）。
 - **校验和**：自动生成 `SHA256SUMS.txt` 与 `update-manifest.json` 附于 Release 页面。
 - **缓存空间治理（`.github/workflows/cache-cleanup.yml`）**：在 PR 关闭或合并时自动清理该 PR 专属 Actions 缓存，防止累积触及 10 GiB 仓库缓存上限导致主干缓存被驱逐。

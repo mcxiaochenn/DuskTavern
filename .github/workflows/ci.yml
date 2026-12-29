@@ -215,7 +215,7 @@ jobs:
           tool: cargo-ndk@3.5.4
 
       - name: Setup Java 17
-        uses: actions/setup-java@v4
+        uses: actions/setup-java@v5
         with:
           distribution: 'temurin'
           java-version: '17'
@@ -228,6 +228,8 @@ jobs:
 
       - name: Setup Gradle cache
         uses: gradle/actions/setup-gradle@v4
+        with:
+          cache-read-only: false
 
       - name: Ensure Android NDK ${{ env.NDK_VERSION }}
         run: |
@@ -358,26 +360,6 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
-
-      - name: Exclude CI build and cache paths from Windows Defender
-        shell: pwsh
-        run: |
-          $paths = @(
-            $env:GITHUB_WORKSPACE,
-            $env:RUNNER_TEMP,
-            "C:\hostedtoolcache",
-            "$env:USERPROFILE\.cargo",
-            "$env:LOCALAPPDATA\Pub\Cache"
-          )
-          foreach ($p in $paths) {
-            if (-not [string]::IsNullOrWhiteSpace($p)) {
-              try {
-                Add-MpPreference -ExclusionPath $p -ErrorAction Stop
-              } catch {
-                Write-Warning "Skipping Defender exclusion for $p : $_"
-              }
-            }
-          }
 
       - name: Restore prebuilt dusk_core for x86_64-pc-windows-msvc
         id: dusk-core-cache
