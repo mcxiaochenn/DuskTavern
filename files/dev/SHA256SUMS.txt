@@ -1,0 +1,3 @@
+5f45e380d5c838d46b600e1d5f8a5de7508906bc86029e4493f85dbae5b8ab85  DuskTavern-ci-android-arm64.apk
+24528626c2dbb96f31ea5b55171435bb68bce746fd35aa7859fd5d9cab105ffa  DuskTavern-ci-linux-x64.tar.gz
+c4e4db683110f6bbae5039c401c2316a88751c6f7127bcd292f829d255853b36  DuskTavern-ci-windows-x64.zip

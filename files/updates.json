@@ -1,6 +1,6 @@
 {
   "schema": 2,
-  "updated_at": "2026-12-29T06:18:31Z",
+  "updated_at": "2026-12-29T06:18:56Z",
   "channels": {
     "stable": {
       "schema": 1,
@@ -36,6 +36,43 @@
           "size": 20068033,
           "sha256": "3564e9b77b706a20800a390093bcdcb52ad9148d8c395b4bff76dc1041ba7b43",
           "download_url": "files/stable/DuskTavern-v0.2.1-windows-x64.zip"
+        }
+      ]
+    },
+    "dev": {
+      "schema": 1,
+      "channel": "dev",
+      "version": "0.2.1",
+      "build": 77,
+      "git_sha": "3b730d9",
+      "tag": "dev-latest",
+      "published_at": "2026-12-29T06:18:56Z",
+      "notes": "Rolling preview build from main (3b730d9, build #77).",
+      "html_url": "https://github.com/mcxiaochenn/DuskTavern/releases/tag/dev-latest",
+      "assets": [
+        {
+          "platform": "android",
+          "arch": "arm64",
+          "name": "DuskTavern-ci-android-arm64.apk",
+          "size": 35986835,
+          "sha256": "5f45e380d5c838d46b600e1d5f8a5de7508906bc86029e4493f85dbae5b8ab85",
+          "download_url": "files/dev/DuskTavern-ci-android-arm64.apk"
+        },
+        {
+          "platform": "linux",
+          "arch": "x64",
+          "name": "DuskTavern-ci-linux-x64.tar.gz",
+          "size": 18490423,
+          "sha256": "24528626c2dbb96f31ea5b55171435bb68bce746fd35aa7859fd5d9cab105ffa",
+          "download_url": "files/dev/DuskTavern-ci-linux-x64.tar.gz"
+        },
+        {
+          "platform": "windows",
+          "arch": "x64",
+          "name": "DuskTavern-ci-windows-x64.zip",
+          "size": 20068020,
+          "sha256": "c4e4db683110f6bbae5039c401c2316a88751c6f7127bcd292f829d255853b36",
+          "download_url": "files/dev/DuskTavern-ci-windows-x64.zip"
         }
       ]
     }
