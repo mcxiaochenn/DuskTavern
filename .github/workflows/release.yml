@@ -810,33 +810,44 @@ jobs:
           VERSION="${TAG_NAME#v}"
 
           REMOTE_URL="https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git"
-          rm -rf pages-work
-          if git ls-remote --exit-code --heads "$REMOTE_URL" pages >/dev/null 2>&1; then
-            git clone --depth 1 --branch pages --single-branch "$REMOTE_URL" pages-work
-          else
-            mkdir -p pages-work
-            git -C pages-work init -b pages
-            git -C pages-work remote add origin "$REMOTE_URL"
-          fi
+          for attempt in 1 2 3; do
+            rm -rf pages-work
+            if git ls-remote --exit-code --heads "$REMOTE_URL" pages >/dev/null 2>&1; then
+              git clone --depth 1 --branch pages --single-branch "$REMOTE_URL" pages-work
+            else
+              mkdir -p pages-work
+              git -C pages-work init -b pages
+              git -C pages-work remote add origin "$REMOTE_URL"
+            fi
 
-          node repo-src/scripts/publish_pages.mjs \
-            --pages-dir pages-work \
-            --website-dist repo-src/website/dist \
-            --site-domain "${DUSK_SITE_DOMAIN}" \
-            --channel "$PAGES_CHANNEL" \
-            --assets-dir release-assets \
-            --version "$VERSION" \
-            --build "$BUILD_NUMBER" \
-            --git-sha "$GIT_SHA" \
-            --tag "$TAG_NAME" \
-            --notes "DuskTavern ${TAG_NAME}" \
-            --html-url "https://github.com/${GITHUB_REPOSITORY}/releases/tag/${TAG_NAME}"
+            node repo-src/scripts/publish_pages.mjs \
+              --pages-dir pages-work \
+              --website-dist repo-src/website/dist \
+              --site-domain "${DUSK_SITE_DOMAIN}" \
+              --channel "$PAGES_CHANNEL" \
+              --assets-dir release-assets \
+              --version "$VERSION" \
+              --build "$BUILD_NUMBER" \
+              --git-sha "$GIT_SHA" \
+              --tag "$TAG_NAME" \
+              --notes "DuskTavern ${TAG_NAME}" \
+              --html-url "https://github.com/${GITHUB_REPOSITORY}/releases/tag/${TAG_NAME}"
 
-          cd pages-work
-          git add -A
-          if ! git diff --cached --quiet; then
-            git commit -m "chore(pages): publish website & ${PAGES_CHANNEL} ${TAG_NAME} (#${BUILD_NUMBER})"
-            git push -u origin pages
-          else
-            echo "No changes to publish on pages branch."
-          fi
+            (
+              cd pages-work
+              git add -A
+              if git diff --cached --quiet; then
+                echo "No changes to publish on pages branch."
+                exit 0
+              fi
+              git commit -m "chore(pages): publish website & ${PAGES_CHANNEL} ${TAG_NAME} (#${BUILD_NUMBER})"
+              git push -u origin pages
+            ) && break
+
+            if [ "$attempt" -eq 3 ]; then
+              echo "::error::Failed to push pages branch after 3 attempts."
+              exit 1
+            fi
+            echo "Push to pages conflicted (attempt ${attempt}); retrying with fresh clone..."
+            sleep 3
+          done

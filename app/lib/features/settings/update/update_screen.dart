@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:dusk_tavern/core/platform/device_info_service.dart';
@@ -38,11 +39,35 @@ class UpdateScreen extends ConsumerStatefulWidget {
 }
 
 class _UpdateScreenState extends ConsumerState<UpdateScreen> {
+  StreamSubscription<UpdateDownloadProgressDto>? _downloadSub;
   bool _downloading = false;
   int _received = 0;
   int _total = 0;
   String? _downloadedPath;
   String? _downloadError;
+
+  @override
+  void dispose() {
+    final sub = _downloadSub;
+    _downloadSub = null;
+    if (sub != null) {
+      unawaited(sub.cancel());
+    }
+    super.dispose();
+  }
+
+  Future<void> _cancelActiveDownload() async {
+    final sub = _downloadSub;
+    _downloadSub = null;
+    if (sub != null) {
+      await sub.cancel();
+    }
+    if (mounted && _downloading) {
+      setState(() {
+        _downloading = false;
+      });
+    }
+  }
 
   Future<void> _selectChannel(UpdateChannelDto channel) async {
     final current = ref.read(updateSettingsProvider).channel;
@@ -50,25 +75,25 @@ class _UpdateScreenState extends ConsumerState<UpdateScreen> {
     if (channel == UpdateChannelDto.dev) {
       final confirmed = await showDialog<bool>(
         context: context,
-        builder:
-            (ctx) => AlertDialog(
-              title: const Text('切换到预览版通道？'),
-              content: const Text('预览版包含抢先体验的新功能，可能不够稳定。确认切换吗？'),
-              actions: <Widget>[
-                TextButton(
-                  onPressed: () => Navigator.of(ctx).pop(false),
-                  child: const Text('取消'),
-                ),
-                DuskPillButton(
-                  key: const Key('update_dev_confirm_button'),
-                  label: '切换',
-                  onPressed: () => Navigator.of(ctx).pop(true),
-                ),
-              ],
+        builder: (ctx) => AlertDialog(
+          title: const Text('切换到预览版通道？'),
+          content: const Text('预览版包含抢先体验的新功能，可能不够稳定。确认切换吗？'),
+          actions: <Widget>[
+            TextButton(
+              onPressed: () => Navigator.of(ctx).pop(false),
+              child: const Text('取消'),
             ),
+            DuskPillButton(
+              key: const Key('update_dev_confirm_button'),
+              label: '切换',
+              onPressed: () => Navigator.of(ctx).pop(true),
+            ),
+          ],
+        ),
       );
       if (confirmed != true || !mounted) return;
     }
+    await _cancelActiveDownload();
     await ref.read(updateSettingsProvider.notifier).setChannel(channel);
     if (!mounted) return;
     setState(() {
@@ -80,6 +105,7 @@ class _UpdateScreenState extends ConsumerState<UpdateScreen> {
   Future<void> _selectSource(UpdateSourceKindDto sourceKind) async {
     final current = ref.read(updateSettingsProvider).sourceKind;
     if (current == sourceKind) return;
+    await _cancelActiveDownload();
     await ref.read(updateSettingsProvider.notifier).setSourceKind(sourceKind);
     if (!mounted) return;
     setState(() {
@@ -90,10 +116,9 @@ class _UpdateScreenState extends ConsumerState<UpdateScreen> {
 
   Future<void> _switchRouteAndRetry() async {
     final current = ref.read(updateSettingsProvider).sourceKind;
-    final next =
-        current == UpdateSourceKindDto.edgeOne
-            ? UpdateSourceKindDto.github
-            : UpdateSourceKindDto.edgeOne;
+    final next = current == UpdateSourceKindDto.edgeOne
+        ? UpdateSourceKindDto.github
+        : UpdateSourceKindDto.edgeOne;
     await _selectSource(next);
     if (!mounted) return;
     await _checkNow();
@@ -128,10 +153,9 @@ class _UpdateScreenState extends ConsumerState<UpdateScreen> {
   Future<void> _downloadAndInstall(UpdateAssetDto asset) async {
     if (_downloading) return;
     final settings = ref.read(updateSettingsProvider);
-    final allowedMirror =
-        settings.sourceKind == UpdateSourceKindDto.edgeOne
-            ? settings.effectiveMirrorBaseUrl
-            : null;
+    final allowedMirror = settings.sourceKind == UpdateSourceKindDto.edgeOne
+        ? settings.effectiveMirrorBaseUrl
+        : null;
     setState(() {
       _downloading = true;
       _received = 0;
@@ -140,11 +164,14 @@ class _UpdateScreenState extends ConsumerState<UpdateScreen> {
       _downloadError = null;
     });
 
-    try {
-      await for (final evt in ref
-          .read(updateRepositoryProvider)
-          .streamDownload(asset, allowedMirrorBase: allowedMirror)) {
-        if (!mounted) break;
+    final completer = Completer<void>();
+    final stream = ref
+        .read(updateRepositoryProvider)
+        .streamDownload(asset, allowedMirrorBase: allowedMirror);
+
+    _downloadSub = stream.listen(
+      (evt) {
+        if (!mounted) return;
         if (evt.error != null) {
           logSilentWidgetError(
             ref,
@@ -160,6 +187,9 @@ class _UpdateScreenState extends ConsumerState<UpdateScreen> {
             );
             _downloading = false;
           });
+          unawaited(_downloadSub?.cancel());
+          _downloadSub = null;
+          if (!completer.isCompleted) completer.complete();
           return;
         }
         setState(() {
@@ -167,31 +197,49 @@ class _UpdateScreenState extends ConsumerState<UpdateScreen> {
           _total = evt.totalBytes.toInt();
         });
         if (evt.done && evt.filePath != null) {
+          final path = evt.filePath!;
           setState(() {
-            _downloadedPath = evt.filePath;
+            _downloadedPath = path;
             _downloading = false;
           });
-          await _triggerAndroidInstall(evt.filePath!);
-          return;
+          _downloadSub = null;
+          if (!completer.isCompleted) completer.complete();
+          unawaited(_triggerAndroidInstall(path));
         }
-      }
-    } catch (err) {
-      logSilentWidgetError(
-        ref,
-        category: 'system',
-        action: 'download_update',
-        error: err,
-        contextSummary: '下载更新失败',
-      );
-      if (!mounted) return;
-      setState(() {
-        _downloadError = formatUserFriendlyError(
-          err,
-          fallback: '下载更新失败，请检查网络或切换线路后重试。',
+      },
+      onError: (Object err) {
+        logSilentWidgetError(
+          ref,
+          category: 'system',
+          action: 'download_update',
+          error: err,
+          contextSummary: '下载更新失败',
         );
-        _downloading = false;
-      });
-    }
+        if (mounted) {
+          setState(() {
+            _downloadError = formatUserFriendlyError(
+              err,
+              fallback: '下载更新失败，请检查网络或切换线路后重试。',
+            );
+            _downloading = false;
+          });
+        }
+        _downloadSub = null;
+        if (!completer.isCompleted) completer.complete();
+      },
+      onDone: () {
+        _downloadSub = null;
+        if (mounted && _downloading) {
+          setState(() {
+            _downloading = false;
+          });
+        }
+        if (!completer.isCompleted) completer.complete();
+      },
+      cancelOnError: true,
+    );
+
+    await completer.future;
   }
 
   Future<void> _triggerAndroidInstall(String path) async {
@@ -201,21 +249,20 @@ class _UpdateScreenState extends ConsumerState<UpdateScreen> {
       if (!mounted) return;
       final open = await showDialog<bool>(
         context: context,
-        builder:
-            (ctx) => AlertDialog(
-              title: const Text('需要安装应用权限'),
-              content: const Text('更新包已下载并校验通过，请先允许暮光酒馆安装应用更新。'),
-              actions: <Widget>[
-                TextButton(
-                  onPressed: () => Navigator.of(ctx).pop(false),
-                  child: const Text('稍后'),
-                ),
-                DuskPillButton(
-                  label: '前往设置',
-                  onPressed: () => Navigator.of(ctx).pop(true),
-                ),
-              ],
+        builder: (ctx) => AlertDialog(
+          title: const Text('需要安装应用权限'),
+          content: const Text('更新包已下载并校验通过，请先允许暮光酒馆安装应用更新。'),
+          actions: <Widget>[
+            TextButton(
+              onPressed: () => Navigator.of(ctx).pop(false),
+              child: const Text('稍后'),
             ),
+            DuskPillButton(
+              label: '前往设置',
+              onPressed: () => Navigator.of(ctx).pop(true),
+            ),
+          ],
+        ),
       );
       if (open == true) {
         await bridge.openInstallPermissionSettings();
@@ -224,18 +271,16 @@ class _UpdateScreenState extends ConsumerState<UpdateScreen> {
     }
     final ok = await bridge.installApk(path);
     if (!ok && mounted) {
-      ScaffoldMessenger.of(
-        context,
-      ).showSnackBar(const SnackBar(content: Text('拉起系统安装器失败')));
+      ScaffoldMessenger.of(context)
+          .showSnackBar(const SnackBar(content: Text('拉起系统安装器失败')));
     }
   }
 
   Future<void> _openReleasePage(String url) async {
     final ok = await ref.read(platformBridgeProvider).openExternalUrl(url);
     if (!ok && mounted) {
-      ScaffoldMessenger.of(
-        context,
-      ).showSnackBar(SnackBar(content: Text('无法打开链接：$url')));
+      ScaffoldMessenger.of(context)
+          .showSnackBar(SnackBar(content: Text('无法打开链接：$url')));
     }
   }
 
@@ -249,8 +294,8 @@ class _UpdateScreenState extends ConsumerState<UpdateScreen> {
         MediaQuery.paddingOf(context).bottom + DuskSpacing.space6;
     final alternateRouteLabel =
         settings.sourceKind == UpdateSourceKindDto.edgeOne
-            ? '切换至全球（GitHub）重试'
-            : '切换至中国大陆（加速）重试';
+        ? '切换至全球（GitHub）重试'
+        : '切换至中国大陆（加速）重试';
 
     return Scaffold(
       appBar: AppBar(
@@ -313,8 +358,8 @@ class _UpdateScreenState extends ConsumerState<UpdateScreen> {
                               label: '稳定版',
                               selected:
                                   settings.channel == UpdateChannelDto.stable,
-                              onTap:
-                                  () => _selectChannel(UpdateChannelDto.stable),
+                              onTap: () =>
+                                  _selectChannel(UpdateChannelDto.stable),
                             ),
                             DuskOptionPill(
                               key: const Key('update_channel_dev'),
@@ -341,10 +386,8 @@ class _UpdateScreenState extends ConsumerState<UpdateScreen> {
                               selected:
                                   settings.sourceKind ==
                                   UpdateSourceKindDto.edgeOne,
-                              onTap:
-                                  () => _selectSource(
-                                    UpdateSourceKindDto.edgeOne,
-                                  ),
+                              onTap: () =>
+                                  _selectSource(UpdateSourceKindDto.edgeOne),
                             ),
                             DuskOptionPill(
                               key: const Key('update_source_github'),
@@ -352,9 +395,8 @@ class _UpdateScreenState extends ConsumerState<UpdateScreen> {
                               selected:
                                   settings.sourceKind ==
                                   UpdateSourceKindDto.github,
-                              onTap:
-                                  () =>
-                                      _selectSource(UpdateSourceKindDto.github),
+                              onTap: () =>
+                                  _selectSource(UpdateSourceKindDto.github),
                             ),
                           ],
                         ),
@@ -379,10 +421,9 @@ class _UpdateScreenState extends ConsumerState<UpdateScreen> {
                             style: DuskTypography.caption(colors.textSecondary),
                           ),
                           value: settings.autoCheck,
-                          onChanged:
-                              (v) => ref
-                                  .read(updateSettingsProvider.notifier)
-                                  .setAutoCheck(v),
+                          onChanged: (v) => ref
+                              .read(updateSettingsProvider.notifier)
+                              .setAutoCheck(v),
                         ),
                         const SizedBox(height: DuskSpacing.space2),
                         DuskPillButton(
@@ -428,10 +469,9 @@ class _UpdateScreenState extends ConsumerState<UpdateScreen> {
                       }
 
                       final asset = result.selectedAsset;
-                      final ratio =
-                          _total > 0
-                              ? (_received / _total).clamp(0.0, 1.0)
-                              : null;
+                      final ratio = _total > 0
+                          ? (_received / _total).clamp(0.0, 1.0)
+                          : null;
 
                       return SquircleCard(
                         borderRadius: DuskRadius.lg,
@@ -485,25 +525,23 @@ class _UpdateScreenState extends ConsumerState<UpdateScreen> {
                             if (isAndroid && asset != null) ...<Widget>[
                               DuskPillButton(
                                 key: const Key('update_download_button'),
-                                label:
-                                    _downloadedPath != null
-                                        ? '立即安装更新'
-                                        : '下载并安装 (${_formatBytes(asset.size.toInt())})',
+                                label: _downloadedPath != null
+                                    ? '立即安装更新'
+                                    : '下载并安装 (${_formatBytes(asset.size.toInt())})',
                                 icon: Icons.download_rounded,
                                 isLoading: _downloading,
                                 expanded: true,
-                                onPressed:
-                                    _downloading
-                                        ? null
-                                        : () {
-                                          if (_downloadedPath != null) {
-                                            _triggerAndroidInstall(
-                                              _downloadedPath!,
-                                            );
-                                          } else {
-                                            _downloadAndInstall(asset);
-                                          }
-                                        },
+                                onPressed: _downloading
+                                    ? null
+                                    : () {
+                                        if (_downloadedPath != null) {
+                                          _triggerAndroidInstall(
+                                            _downloadedPath!,
+                                          );
+                                        } else {
+                                          _downloadAndInstall(asset);
+                                        }
+                                      },
                               ),
                               const SizedBox(height: DuskSpacing.space2),
                             ],
@@ -511,19 +549,17 @@ class _UpdateScreenState extends ConsumerState<UpdateScreen> {
                               key: const Key('update_open_release_button'),
                               label: '前往下载页',
                               icon: Icons.open_in_new_rounded,
-                              variant:
-                                  isAndroid && asset != null
-                                      ? DuskPillButtonVariant.secondary
-                                      : DuskPillButtonVariant.primary,
+                              variant: isAndroid && asset != null
+                                  ? DuskPillButtonVariant.secondary
+                                  : DuskPillButtonVariant.primary,
                               expanded: true,
                               onPressed: () => _openReleasePage(latest.htmlUrl),
                             ),
                             const SizedBox(height: DuskSpacing.space2),
                             TextButton(
-                              onPressed:
-                                  () => ref
-                                      .read(updateSettingsProvider.notifier)
-                                      .ignoreTag(latest.tag),
+                              onPressed: () => ref
+                                  .read(updateSettingsProvider.notifier)
+                                  .ignoreTag(latest.tag),
                               child: const Text('忽略此版本'),
                             ),
                           ],
@@ -531,34 +567,33 @@ class _UpdateScreenState extends ConsumerState<UpdateScreen> {
                       );
                     },
                     loading: () => const SizedBox.shrink(),
-                    error:
-                        (err, _) => SquircleCard(
-                          borderRadius: DuskRadius.lg,
-                          padding: const EdgeInsets.all(DuskSpacing.space4),
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.stretch,
-                            children: <Widget>[
-                              Text(
-                                formatUserFriendlyError(
-                                  err,
-                                  fallback: '检查更新失败，请检查网络连接或切换线路后重试。',
-                                ),
-                                style: DuskTypography.bodyCompact(
-                                  colors.semanticDanger,
-                                ),
-                              ),
-                              const SizedBox(height: DuskSpacing.space3),
-                              DuskPillButton(
-                                key: const Key('update_switch_route_retry'),
-                                label: alternateRouteLabel,
-                                icon: Icons.swap_horiz_rounded,
-                                variant: DuskPillButtonVariant.secondary,
-                                expanded: true,
-                                onPressed: _switchRouteAndRetry,
-                              ),
-                            ],
+                    error: (err, _) => SquircleCard(
+                      borderRadius: DuskRadius.lg,
+                      padding: const EdgeInsets.all(DuskSpacing.space4),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: <Widget>[
+                          Text(
+                            formatUserFriendlyError(
+                              err,
+                              fallback: '检查更新失败，请检查网络连接或切换线路后重试。',
+                            ),
+                            style: DuskTypography.bodyCompact(
+                              colors.semanticDanger,
+                            ),
                           ),
-                        ),
+                          const SizedBox(height: DuskSpacing.space3),
+                          DuskPillButton(
+                            key: const Key('update_switch_route_retry'),
+                            label: alternateRouteLabel,
+                            icon: Icons.swap_horiz_rounded,
+                            variant: DuskPillButtonVariant.secondary,
+                            expanded: true,
+                            onPressed: _switchRouteAndRetry,
+                          ),
+                        ],
+                      ),
+                    ),
                   ),
                 ],
               ),

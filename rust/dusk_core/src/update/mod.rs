@@ -103,6 +103,9 @@ mod tests {
         assert!(normalize_mirror_base_url("https://example.org/dusk", true).is_ok());
         assert!(normalize_mirror_base_url("http://dusktavern.mcxiaochen.top", true).is_err());
         assert!(normalize_mirror_base_url("https://127.0.0.1", true).is_err());
+        assert!(normalize_mirror_base_url("https://[::1]", true).is_err());
+        assert!(normalize_mirror_base_url("https://[::ffff:127.0.0.1]", true).is_err());
+        assert!(normalize_mirror_base_url("https://[::ffff:10.0.0.1]", true).is_err());
         assert!(normalize_mirror_base_url("https://localhost", true).is_err());
         assert!(normalize_mirror_base_url("https://user:pass@example.org", true).is_err());
         assert!(normalize_mirror_base_url("https://example.org:8443", true).is_err());
