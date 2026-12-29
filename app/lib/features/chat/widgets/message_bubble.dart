@@ -3,6 +3,7 @@ import 'package:dusk_tavern/core/providers/appearance/typography_settings_provid
 import 'package:dusk_tavern/core/providers/chat_session_provider.dart';
 import 'package:dusk_tavern/design_system/theme/dusk_palette.dart';
 import 'package:dusk_tavern/design_system/theme/dusk_theme.dart';
+import 'package:dusk_tavern/design_system/theme/dusk_ui_style.dart';
 import 'package:dusk_tavern/design_system/tokens/dusk_motion.dart';
 import 'package:dusk_tavern/design_system/tokens/dusk_radius.dart';
 import 'package:dusk_tavern/design_system/tokens/dusk_spacing.dart';
@@ -52,12 +53,31 @@ class _DialogueQuoteBuilder extends MarkdownElementBuilder {
   }
 }
 
-/// Zero-blur chat message bubble rendered inside the scrollable message stream.
+/// Formats an ISO-8601 message timestamp into `YYYY-MM-DD HH:mm:ss` in local
+/// time. Returns `null` when [raw] is empty or unparseable.
+String? formatChatMessageTimestamp(String? raw) {
+  if (raw == null || raw.trim().isEmpty) {
+    return null;
+  }
+  final parsed = DateTime.tryParse(raw.trim());
+  if (parsed == null) {
+    return null;
+  }
+  final local = parsed.toLocal();
+  String two(int n) => n.toString().padLeft(2, '0');
+  return '${local.year}-${two(local.month)}-${two(local.day)} '
+      '${two(local.hour)}:${two(local.minute)}:${two(local.second)}';
+}
+
+/// Zero-blur four-part chat message unit rendered inside the scrollable
+/// message stream:
+/// 1. External header (circular avatar + speaker name + timestamp)
+/// 2. Standalone collapsible deep-thinking card (above the text bubble)
+/// 3. Pure text bubble ([SquircleCard], zero header/action clutter)
+/// 4. External airy action footer (icons + right-aligned token count)
 ///
 /// Strictly enforces AGENTS.md §4.2 & DESIGN_SYSTEM.md §5.2: NEVER wraps
-/// individual message items in `BackdropFilter`. Uses lightweight
-/// [SquircleCard] surfaces, `flutter_markdown_plus` for streaming Markdown,
-/// typography customization, and a collapsible reasoning panel.
+/// individual message items in `BackdropFilter`.
 class MessageBubble extends ConsumerStatefulWidget {
   const MessageBubble({
     super.key,
@@ -65,6 +85,7 @@ class MessageBubble extends ConsumerStatefulWidget {
     required this.role,
     required this.speakerName,
     required this.content,
+    this.createdAt,
     this.reasoning,
     this.model,
     this.avatarBlob,
@@ -92,6 +113,7 @@ class MessageBubble extends ConsumerStatefulWidget {
   final MessageRoleDto role;
   final String speakerName;
   final String content;
+  final String? createdAt;
   final String? reasoning;
   final String? model;
   final String? avatarBlob;
@@ -124,6 +146,7 @@ class _MessageBubbleState extends ConsumerState<MessageBubble> {
   @override
   Widget build(BuildContext context) {
     final colors = DuskThemeColors.of(context);
+    final hasBg = DuskUiStyleTheme.of(context).hasBackgroundImage;
     final isLight = Theme.of(context).brightness == Brightness.light;
     final typo = ref.watch(typographySettingsProvider);
     final motion = ref.watch(motionSettingsProvider);
@@ -137,7 +160,15 @@ class _MessageBubbleState extends ConsumerState<MessageBubble> {
         isFlat
             ? colors.surfaceCanvas
             : isUser
-            ? Color.alphaBlend(colors.brandTintSubtle, colors.surfaceElevated2)
+            ? (isLight
+                ? Color.alphaBlend(
+                  colors.brandTintSubtle.withValues(alpha: 0.45),
+                  colors.surfaceElevated1,
+                )
+                : Color.alphaBlend(
+                  colors.brandTintSubtle,
+                  colors.surfaceElevated2,
+                ))
             : isSystem
             ? colors.surfaceElevated2
             : colors.surfaceElevated1;
@@ -147,8 +178,10 @@ class _MessageBubbleState extends ConsumerState<MessageBubble> {
             ? Colors.transparent
             : widget.isStreaming
             ? colors.brandPrimary
-            : widget.isActionsExpanded
-            ? colors.brandSecondary
+            : hasBg
+            ? (isLight
+                ? Colors.white.withValues(alpha: 0.78)
+                : colors.glassTopHighlight)
             : isUser
             ? colors.borderStrong
             : colors.borderSubtle;
@@ -165,19 +198,6 @@ class _MessageBubbleState extends ConsumerState<MessageBubble> {
             widget.onEdit != null ||
             widget.onDelete != null);
 
-    final MessageActionBarMode? actionBarMode;
-    if (!hasAnyAction) {
-      actionBarMode = null;
-    } else if (widget.isActionsExpanded) {
-      actionBarMode = MessageActionBarMode.expanded;
-    } else if (widget.isLatestAssistant) {
-      actionBarMode = MessageActionBarMode.compact;
-    } else if (widget.swipeCount > 1 || widget.siblingBranches.length > 1) {
-      actionBarMode = MessageActionBarMode.minimal;
-    } else {
-      actionBarMode = null;
-    }
-
     final animDuration =
         disableAnimations || motion.level == MotionLevel.off
             ? Duration.zero
@@ -190,162 +210,163 @@ class _MessageBubbleState extends ConsumerState<MessageBubble> {
             ? DuskPalette.ensureContrast(typo.speechColor!, bubbleColor)
             : null;
 
-    final contentBody = Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      mainAxisSize: MainAxisSize.min,
-      children: <Widget>[
-        _BubbleHeader(
-          role: widget.role,
-          speakerName: widget.speakerName,
-          avatarBlob: typo.showAvatars ? widget.avatarBlob : null,
-          showAvatar: typo.showAvatars,
-          model: widget.model,
-          tokenCount: typo.showTokenBadges ? widget.tokenCount : null,
-          isStreaming: widget.isStreaming,
-        ),
-        if (hasReasoning) ...<Widget>[
-          const SizedBox(height: DuskSpacing.space2),
-          _ReasoningPanel(
-            msgId: widget.msgId,
-            reasoning: trimmedReasoning,
-            expanded: _reasoningExpanded,
-            isStreaming: widget.isStreaming,
-            thoughtColor:
-                typo.thoughtColor != null
-                    ? DuskPalette.ensureContrast(
-                      typo.thoughtColor!,
-                      colors.surfaceBase,
-                    )
-                    : null,
-            onToggle: () {
-              setState(() => _reasoningExpanded = !_reasoningExpanded);
-            },
-          ),
-        ],
-        const SizedBox(height: DuskSpacing.space2),
-        if (widget.content.trim().isEmpty && widget.isStreaming)
-          Text(
-            hasReasoning ? '思考中，等待正文输出…' : '正在生成回复…',
-            key: Key('streaming_placeholder_${widget.msgId}'),
-            style: DuskTypography.bodyCompact(colors.textMuted),
-          )
-        else
-          MarkdownBody(
-            data: widget.content,
-            selectable: false,
-            softLineBreak: true,
-            inlineSyntaxes:
-                speechColor != null
-                    ? <md.InlineSyntax>[DialogueQuoteSyntax()]
-                    : null,
-            builders:
-                speechColor != null
-                    ? <String, MarkdownElementBuilder>{
-                      'dq': _DialogueQuoteBuilder(
-                        _baseBodyStyle(
-                          colors,
-                          bubbleColor,
-                          typo,
-                        ).copyWith(color: speechColor),
-                      ),
-                    }
-                    : const <String, MarkdownElementBuilder>{},
-            styleSheet: _buildMarkdownStyleSheet(
-              colors,
-              bubbleColor: bubbleColor,
-              typo: typo,
-              isLight: isLight,
-            ),
-            imageBuilder:
-                (uri, title, alt) => MarkdownSafeImagePlaceholder(alt: alt),
-          ),
-        AnimatedSize(
-          duration: animDuration,
-          curve: Curves.easeOutCubic,
-          alignment: Alignment.topLeft,
-          child:
-              actionBarMode == null
-                  ? const SizedBox.shrink()
-                  : Padding(
-                    padding: const EdgeInsets.only(top: DuskSpacing.space1),
-                    child: SwipeBranchBar(
-                      msgId: widget.msgId,
-                      activeSwipe: widget.activeSwipe,
-                      swipeCount: widget.swipeCount,
-                      siblingBranches: widget.siblingBranches,
-                      canRegenerate: widget.canRegenerate,
-                      regenerateTooltip: widget.regenerateTooltip,
-                      disabled: widget.actionsDisabled,
-                      mode: actionBarMode,
-                      onSwitchSwipe: widget.onSwitchSwipe,
-                      onSwitchBranch: widget.onSwitchBranch,
-                      onRegenerate: widget.onRegenerate,
-                      onForkFromHere: widget.onForkFromHere,
-                      onCopy: widget.onCopy,
-                      onEdit: widget.onEdit,
-                      onDelete: widget.onDelete,
-                    ),
-                  ),
-        ),
-      ],
-    );
+    final formattedTime = formatChatMessageTimestamp(widget.createdAt);
 
-    final maxW =
-        isFlat
-            ? typo.maxReadingWidthDp
-            : isUser
-            ? (typo.maxReadingWidthDp * 0.82).clamp(480.0, 760.0)
-            : typo.maxReadingWidthDp;
+    final pureBody =
+        widget.content.trim().isEmpty && widget.isStreaming
+            ? Text(
+              hasReasoning ? '思考中，等待正文输出…' : '正在生成回复…',
+              key: Key('streaming_placeholder_${widget.msgId}'),
+              style: DuskTypography.bodyCompact(colors.textMuted),
+            )
+            : MarkdownBody(
+              data: widget.content,
+              selectable: false,
+              softLineBreak: true,
+              inlineSyntaxes:
+                  speechColor != null
+                      ? <md.InlineSyntax>[DialogueQuoteSyntax()]
+                      : null,
+              builders:
+                  speechColor != null
+                      ? <String, MarkdownElementBuilder>{
+                        'dq': _DialogueQuoteBuilder(
+                          _baseBodyStyle(
+                            colors,
+                            bubbleColor,
+                            typo,
+                          ).copyWith(color: speechColor),
+                        ),
+                      }
+                      : const <String, MarkdownElementBuilder>{},
+              styleSheet: _buildMarkdownStyleSheet(
+                colors,
+                bubbleColor: bubbleColor,
+                typo: typo,
+                isLight: isLight,
+              ),
+              imageBuilder:
+                  (uri, title, alt) => MarkdownSafeImagePlaceholder(alt: alt),
+            );
 
-    final canToggleActions = hasAnyAction && widget.onToggleActions != null;
-    final bubbleWidget =
+    final maxUserW = (typo.maxReadingWidthDp * 0.84).clamp(280.0, 560.0);
+
+    final Widget textBubble =
         isFlat
             ? Container(
               key: Key('chat_bubble_${widget.msgId}'),
               padding: const EdgeInsets.symmetric(
                 horizontal: DuskSpacing.space2,
-                vertical: DuskSpacing.space3,
+                vertical: DuskSpacing.space2,
               ),
-              decoration: BoxDecoration(
-                border: Border(bottom: BorderSide(color: colors.borderSubtle)),
-              ),
-              child: contentBody,
+              child: pureBody,
             )
             : SquircleCard(
               key: Key('chat_bubble_${widget.msgId}'),
               borderRadius: DuskRadius.md,
               color: bubbleColor,
               borderColor: borderColor,
-              padding: EdgeInsets.fromLTRB(
-                DuskSpacing.space4,
-                DuskSpacing.space3,
-                DuskSpacing.space4,
-                actionBarMode == null ? DuskSpacing.space3 : DuskSpacing.space1,
+              padding: const EdgeInsets.symmetric(
+                horizontal: DuskSpacing.space4,
+                vertical: DuskSpacing.space3,
               ),
-              child: contentBody,
+              child: pureBody,
             );
 
-    return Align(
-      alignment:
+    final Widget constrainedBubble =
+        isFlat
+            ? textBubble
+            : isUser
+            ? ConstrainedBox(
+              constraints: BoxConstraints(maxWidth: maxUserW),
+              child: textBubble,
+            )
+            : textBubble;
+
+    final Widget column = Column(
+      crossAxisAlignment:
           isFlat
-              ? Alignment.center
+              ? CrossAxisAlignment.stretch
               : isUser
-              ? Alignment.centerRight
+              ? CrossAxisAlignment.end
               : isSystem
-              ? Alignment.center
-              : Alignment.centerLeft,
-      child: ConstrainedBox(
-        constraints: BoxConstraints(maxWidth: maxW),
-        child:
-            canToggleActions
-                ? GestureDetector(
-                  behavior: HitTestBehavior.translucent,
-                  onTap: widget.onToggleActions,
-                  onLongPress: widget.onToggleActions,
-                  child: bubbleWidget,
-                )
-                : bubbleWidget,
-      ),
+              ? CrossAxisAlignment.center
+              : CrossAxisAlignment.stretch,
+      mainAxisSize: MainAxisSize.min,
+      children: <Widget>[
+        _ExternalMessageHeader(
+          key: Key('chat_header_${widget.msgId}'),
+          role: widget.role,
+          speakerName: widget.speakerName,
+          avatarBlob: typo.showAvatars ? widget.avatarBlob : null,
+          showAvatar: typo.showAvatars,
+          timestamp: formattedTime,
+          isStreaming: widget.isStreaming,
+        ),
+        const SizedBox(height: DuskSpacing.space2),
+        if (hasReasoning) ...<Widget>[
+          _StandaloneReasoningCard(
+            msgId: widget.msgId,
+            reasoning: trimmedReasoning,
+            expanded: _reasoningExpanded,
+            isStreaming: widget.isStreaming,
+            animDuration: animDuration,
+            thoughtColor:
+                typo.thoughtColor != null
+                    ? DuskPalette.ensureContrast(
+                      typo.thoughtColor!,
+                      colors.surfaceElevated1,
+                    )
+                    : null,
+            onToggle: () {
+              setState(() => _reasoningExpanded = !_reasoningExpanded);
+            },
+          ),
+          const SizedBox(height: DuskSpacing.space2),
+        ],
+        constrainedBubble,
+        if (hasAnyAction) ...<Widget>[
+          const SizedBox(height: 2),
+          SwipeBranchBar(
+            key: Key('chat_actions_${widget.msgId}'),
+            msgId: widget.msgId,
+            activeSwipe: widget.activeSwipe,
+            swipeCount: widget.swipeCount,
+            siblingBranches: widget.siblingBranches,
+            canRegenerate: widget.canRegenerate,
+            regenerateTooltip: widget.regenerateTooltip,
+            disabled: widget.actionsDisabled,
+            isUser: isUser,
+            tokenCount: typo.showTokenBadges ? widget.tokenCount : null,
+            mode:
+                widget.isActionsExpanded
+                    ? MessageActionBarMode.expanded
+                    : MessageActionBarMode.compact,
+            onSwitchSwipe: widget.onSwitchSwipe,
+            onSwitchBranch: widget.onSwitchBranch,
+            onRegenerate: widget.onRegenerate,
+            onForkFromHere: widget.onForkFromHere,
+            onCopy: widget.onCopy,
+            onEdit: widget.onEdit,
+            onDelete: widget.onDelete,
+          ),
+        ],
+      ],
+    );
+
+    if (isFlat) {
+      return Container(
+        decoration: BoxDecoration(
+          border: Border(bottom: BorderSide(color: colors.borderSubtle)),
+        ),
+        padding: const EdgeInsets.symmetric(vertical: DuskSpacing.space2),
+        child: column,
+      );
+    }
+
+    return ConstrainedBox(
+      constraints: BoxConstraints(maxWidth: typo.maxReadingWidthDp),
+      child: column,
     );
   }
 
@@ -378,6 +399,10 @@ class _MessageBubbleState extends ConsumerState<MessageBubble> {
             ? DuskPalette.ensureContrast(typo.actionColor!, bubbleColor)
             : colors.textSecondary;
     final codeBlockBg = colors.surfaceCanvas;
+    final inlineCodeBg =
+        isLight
+            ? colors.surfaceElevated2.withValues(alpha: 0.85)
+            : colors.surfaceCanvas.withValues(alpha: 0.72);
     final codeForeground =
         isLight ? colors.brandPrimaryDeep : colors.brandSecondary;
     final blockquoteBg = Color.alphaBlend(
@@ -393,9 +418,10 @@ class _MessageBubbleState extends ConsumerState<MessageBubble> {
       h3: DuskTypography.subtitle(colors.textPrimary),
       strong: bodyStyle.copyWith(fontWeight: FontWeight.w600),
       em: bodyStyle.copyWith(fontStyle: FontStyle.italic, color: actionFg),
-      code: DuskTypography.mono(
-        codeForeground,
-      ).copyWith(backgroundColor: Colors.transparent),
+      code: DuskTypography.mono(codeForeground).copyWith(
+        fontSize: (typo.chatFontSize - 1.5).clamp(11.0, 18.0),
+        backgroundColor: inlineCodeBg,
+      ),
       codeblockDecoration: ShapeDecoration(
         color: codeBlockBg,
         shape: DuskRadius.squircle(
@@ -478,14 +504,14 @@ class MarkdownSafeImagePlaceholder extends StatelessWidget {
   }
 }
 
-class _BubbleHeader extends StatelessWidget {
-  const _BubbleHeader({
+class _ExternalMessageHeader extends StatelessWidget {
+  const _ExternalMessageHeader({
+    super.key,
     required this.role,
     required this.speakerName,
     required this.avatarBlob,
     required this.showAvatar,
-    required this.model,
-    required this.tokenCount,
+    required this.timestamp,
     required this.isStreaming,
   });
 
@@ -493,86 +519,150 @@ class _BubbleHeader extends StatelessWidget {
   final String speakerName;
   final String? avatarBlob;
   final bool showAvatar;
-  final String? model;
-  final int? tokenCount;
+  final String? timestamp;
   final bool isStreaming;
 
   @override
   Widget build(BuildContext context) {
     final colors = DuskThemeColors.of(context);
-    final isAssistant = role == MessageRoleDto.assistant;
+    final hasBg = DuskUiStyleTheme.of(context).hasBackgroundImage;
+    final isLight = Theme.of(context).brightness == Brightness.light;
+    final isUser = role == MessageRoleDto.user;
+    final isSystem = role == MessageRoleDto.system;
 
-    return Row(
-      mainAxisSize: MainAxisSize.min,
-      children: <Widget>[
-        if (isAssistant && showAvatar) ...<Widget>[
-          ClipPath(
-            clipper: DuskRadius.clipper(DuskRadius.squircle(DuskRadius.sm)),
-            child: SizedBox(
-              width: 24,
-              height: 24,
-              child: CharacterAvatarView(
-                name: speakerName,
-                avatarBlob: avatarBlob,
+    final displayName =
+        speakerName.trim().isEmpty
+            ? (isUser ? '你' : (isSystem ? '系统' : '角色'))
+            : speakerName.trim();
+
+    final textShadows =
+        hasBg
+            ? <Shadow>[
+              Shadow(
+                color: (isLight ? Colors.white : Colors.black).withValues(
+                  alpha: isLight ? 0.65 : 0.55,
+                ),
+                blurRadius: 6,
               ),
-            ),
-          ),
-          const SizedBox(width: DuskSpacing.space2),
+            ]
+            : null;
+
+    final nameStyle = DuskTypography.bodyCompact(
+      colors.textPrimary.withValues(alpha: hasBg ? 0.92 : 0.88),
+    ).copyWith(
+      fontSize: 13.5,
+      fontWeight: FontWeight.w600,
+      height: 1.2,
+      shadows: textShadows,
+    );
+
+    final timeStyle = DuskTypography.caption(
+      hasBg
+          ? colors.textPrimary.withValues(alpha: isLight ? 0.62 : 0.72)
+          : colors.textMuted,
+    ).copyWith(fontSize: 11.5, height: 1.25, shadows: textShadows);
+
+    if (isSystem) {
+      return Row(
+        mainAxisSize: MainAxisSize.min,
+        children: <Widget>[
+          Text(displayName, style: nameStyle),
+          if (timestamp != null) ...<Widget>[
+            const SizedBox(width: DuskSpacing.space2),
+            Text(timestamp!, style: timeStyle),
+          ],
         ],
-        Flexible(
-          child: Text(
-            speakerName.trim().isEmpty
-                ? (role == MessageRoleDto.user ? '你' : '角色')
-                : speakerName,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: DuskTypography.caption(
-              isAssistant ? colors.brandPrimary : colors.textSecondary,
-            ),
+      );
+    }
+
+    final avatar =
+        showAvatar
+            ? ClipOval(
+              child: SizedBox(
+                width: 34,
+                height: 34,
+                child: CharacterAvatarView(
+                  name: displayName,
+                  avatarBlob: avatarBlob,
+                ),
+              ),
+            )
+            : null;
+
+    final metaColumn = Flexible(
+      child: Column(
+        crossAxisAlignment:
+            isUser ? CrossAxisAlignment.end : CrossAxisAlignment.start,
+        mainAxisSize: MainAxisSize.min,
+        children: <Widget>[
+          Row(
+            mainAxisSize: MainAxisSize.min,
+            children: <Widget>[
+              Flexible(
+                child: Text(
+                  displayName,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: nameStyle,
+                ),
+              ),
+              if (isStreaming) ...<Widget>[
+                const SizedBox(width: DuskSpacing.space2),
+                SizedBox(
+                  width: 11,
+                  height: 11,
+                  child: CircularProgressIndicator(
+                    strokeWidth: 1.6,
+                    color: colors.brandPrimary,
+                  ),
+                ),
+              ],
+            ],
           ),
-        ),
-        if (model != null && model!.trim().isNotEmpty) ...<Widget>[
-          const SizedBox(width: DuskSpacing.space2),
-          Flexible(
-            child: Text(
-              model!.trim(),
+          if (timestamp != null) ...<Widget>[
+            const SizedBox(height: 2),
+            Text(
+              timestamp!,
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
-              style: DuskTypography.mono(
-                colors.textMuted,
-              ).copyWith(fontSize: 11),
+              style: timeStyle,
             ),
-          ),
+          ],
         ],
-        if (tokenCount != null && tokenCount! > 0) ...<Widget>[
-          const SizedBox(width: DuskSpacing.space2),
-          Text(
-            '↓$tokenCount',
-            style: DuskTypography.mono(colors.textMuted).copyWith(fontSize: 11),
-          ),
-        ],
-        if (isStreaming) ...<Widget>[
-          const SizedBox(width: DuskSpacing.space2),
-          SizedBox(
-            width: 10,
-            height: 10,
-            child: CircularProgressIndicator(
-              strokeWidth: 1.6,
-              color: colors.brandPrimary,
-            ),
-          ),
-        ],
-      ],
+      ),
+    );
+
+    return Row(
+      mainAxisAlignment:
+          isUser ? MainAxisAlignment.end : MainAxisAlignment.start,
+      crossAxisAlignment: CrossAxisAlignment.center,
+      children:
+          isUser
+              ? <Widget>[
+                metaColumn,
+                if (avatar != null) ...<Widget>[
+                  const SizedBox(width: DuskSpacing.space2 + 2),
+                  avatar,
+                ],
+              ]
+              : <Widget>[
+                if (avatar != null) ...<Widget>[
+                  avatar,
+                  const SizedBox(width: DuskSpacing.space2 + 2),
+                ],
+                metaColumn,
+              ],
     );
   }
 }
 
-class _ReasoningPanel extends StatelessWidget {
-  const _ReasoningPanel({
+class _StandaloneReasoningCard extends StatelessWidget {
+  const _StandaloneReasoningCard({
     required this.msgId,
     required this.reasoning,
     required this.expanded,
     required this.isStreaming,
+    required this.animDuration,
     this.thoughtColor,
     required this.onToggle,
   });
@@ -581,6 +671,7 @@ class _ReasoningPanel extends StatelessWidget {
   final String reasoning;
   final bool expanded;
   final bool isStreaming;
+  final Duration animDuration;
   final Color? thoughtColor;
   final VoidCallback onToggle;
 
@@ -589,61 +680,88 @@ class _ReasoningPanel extends StatelessWidget {
     final colors = DuskThemeColors.of(context);
     final fg = thoughtColor ?? colors.textSecondary;
 
-    return DecoratedBox(
-      decoration: ShapeDecoration(
-        color: colors.surfaceBase,
-        shape: DuskRadius.squircle(
-          DuskRadius.sm,
-          side: BorderSide(color: colors.borderSubtle),
-        ),
-      ),
+    return SquircleCard(
+      key: Key('reasoning_card_$msgId'),
+      borderRadius: DuskRadius.md,
+      color: colors.surfaceElevated1,
+      padding: EdgeInsets.zero,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
+        mainAxisSize: MainAxisSize.min,
         children: <Widget>[
-          InkWell(
-            key: Key('reasoning_toggle_$msgId'),
-            borderRadius: BorderRadius.circular(DuskRadius.sm),
-            onTap: onToggle,
-            child: Padding(
-              padding: const EdgeInsets.symmetric(
-                horizontal: DuskSpacing.space3,
-                vertical: DuskSpacing.space2,
-              ),
-              child: Row(
-                children: <Widget>[
-                  Icon(
-                    Icons.psychology_outlined,
-                    size: 16,
-                    color: colors.textMuted,
-                  ),
-                  const SizedBox(width: DuskSpacing.space1),
-                  Text(
-                    isStreaming ? '思考中…' : '思考过程',
-                    style: DuskTypography.caption(colors.textSecondary),
-                  ),
-                  const Spacer(),
-                  Icon(
-                    expanded
-                        ? Icons.expand_less_rounded
-                        : Icons.expand_more_rounded,
-                    size: 16,
-                    color: colors.textMuted,
-                  ),
-                ],
+          Material(
+            type: MaterialType.transparency,
+            child: InkWell(
+              key: Key('reasoning_toggle_$msgId'),
+              onTap: onToggle,
+              child: Padding(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: DuskSpacing.space4,
+                  vertical: DuskSpacing.space3,
+                ),
+                child: Row(
+                  children: <Widget>[
+                    Icon(
+                      Icons.lightbulb_outline_rounded,
+                      size: 18,
+                      color:
+                          isStreaming
+                              ? colors.brandPrimary
+                              : colors.textSecondary,
+                    ),
+                    const SizedBox(width: DuskSpacing.space2),
+                    Text(
+                      isStreaming ? '深度思考中…' : '深度思考',
+                      style: DuskTypography.bodyCompact(
+                        colors.textPrimary.withValues(alpha: 0.85),
+                      ).copyWith(fontWeight: FontWeight.w500),
+                    ),
+                    const Spacer(),
+                    Icon(
+                      expanded
+                          ? Icons.keyboard_arrow_up_rounded
+                          : Icons.keyboard_arrow_down_rounded,
+                      size: 20,
+                      color: colors.textMuted,
+                    ),
+                  ],
+                ),
               ),
             ),
           ),
-          if (expanded) ...<Widget>[
-            Divider(height: 1, color: colors.borderSubtle),
-            Padding(
-              padding: const EdgeInsets.all(DuskSpacing.space3),
-              child: Text(
-                reasoning,
-                key: Key('reasoning_body_$msgId'),
-                style: DuskTypography.bodyCompact(fg),
-              ),
-            ),
-          ],
+          AnimatedSize(
+            duration: animDuration,
+            curve: Curves.easeOutCubic,
+            alignment: Alignment.topCenter,
+            child:
+                expanded
+                    ? Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      mainAxisSize: MainAxisSize.min,
+                      children: <Widget>[
+                        Divider(
+                          height: 1,
+                          indent: DuskSpacing.space4,
+                          endIndent: DuskSpacing.space4,
+                          color: colors.borderSubtle,
+                        ),
+                        Padding(
+                          padding: const EdgeInsets.fromLTRB(
+                            DuskSpacing.space4,
+                            DuskSpacing.space3,
+                            DuskSpacing.space4,
+                            DuskSpacing.space3,
+                          ),
+                          child: Text(
+                            reasoning,
+                            key: Key('reasoning_body_$msgId'),
+                            style: DuskTypography.bodyCompact(fg),
+                          ),
+                        ),
+                      ],
+                    )
+                    : const SizedBox.shrink(),
+          ),
         ],
       ),
     );
