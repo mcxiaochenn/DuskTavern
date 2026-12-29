@@ -2460,7 +2460,34 @@ pub(crate) fn update_group_chat_meta_in(
     meta.data.persona_id = req.persona_id;
     meta.data.preset_id = req.preset_id;
     meta.data.extra_world_info_ids = req.extra_world_info_ids;
-    meta.data.members = req.members.into_iter().map(Into::into).collect();
+    let mut seen_members = HashSet::new();
+    let mut validated_members = Vec::with_capacity(req.members.len());
+    for dto in req.members {
+        let cid = dto.character_id.trim().to_owned();
+        if cid.is_empty() || !seen_members.insert(cid.clone()) {
+            return Err(DuskError::new(
+                DuskErrorCode::InvalidInput,
+                "error.group.invalid_member",
+                "group member character IDs must be non-empty and distinct",
+                false,
+            ));
+        }
+        if dto.enabled {
+            let _ = load_active_character(runtime.as_ref(), &cid)?;
+        }
+        let mut member: GroupMember = dto.into();
+        member.character_id = cid;
+        validated_members.push(member);
+    }
+    if validated_members.is_empty() {
+        return Err(DuskError::new(
+            DuskErrorCode::InvalidInput,
+            "error.group.empty_members",
+            "group chat must contain at least one member",
+            false,
+        ));
+    }
+    meta.data.members = validated_members;
     meta.data.activation_strategy = req.activation_strategy.into();
     meta.data.allow_self_response = req.allow_self_response;
     meta.data.generation_mode = req.generation_mode.into();
@@ -2743,6 +2770,10 @@ where
             ));
         }
 
+        let include_reasoning = preset
+            .context
+            .as_ref()
+            .is_some_and(|c| c.include_reasoning_in_history);
         let prompt_out = build_group_swap_prompt(&GroupSwapPromptInput {
             preset: preset.clone(),
             group_title: meta.data.title.clone(),
@@ -2758,7 +2789,7 @@ where
             now,
             utc_offset_seconds,
             rng_seed: None,
-            include_reasoning: false,
+            include_reasoning,
         })?;
 
         let provider = req.provider.into();
@@ -2840,7 +2871,8 @@ where
 
     let started_at = std::time::Instant::now();
     let assistant_msg_id = new_uuid_v7();
-    let _ = emit(
+    let mut sink_disconnected = false;
+    if !emit(
         ChatStreamEventDto::started(
             job_id.clone(),
             group_id.clone(),
@@ -2852,11 +2884,21 @@ where
             u32::try_from(trimmed_history_count).unwrap_or(u32::MAX),
         )
         .with_speaker(Some(speaker_id.clone()), Some(speaker_name.clone())),
-    );
+    ) {
+        sink_disconnected = true;
+        cancel_token.cancel();
+    }
 
     let (tx, mut rx) = mpsc::channel::<LlmStreamChunk>(64);
-    let stream_fut = stream_llm(llm_req, cancel_token.clone(), tx);
-    tokio::pin!(stream_fut);
+    let cancel_for_llm = cancel_token.clone();
+    let llm_handle = if sink_disconnected {
+        drop(tx);
+        None
+    } else {
+        Some(tokio::spawn(async move {
+            stream_llm(llm_req, cancel_for_llm, tx).await
+        }))
+    };
 
     let mut content_buf = String::new();
     let mut reasoning_buf = String::new();
@@ -2864,135 +2906,94 @@ where
     let mut completion_tokens: Option<u32> = None;
     let mut cached_prompt_tokens: Option<u32> = None;
     let mut reasoning_tokens: Option<u32> = None;
-    let mut stream_err: Option<DuskError> = None;
 
-    loop {
-        tokio::select! {
-            res = &mut stream_fut => {
-                while let Ok(chunk) = rx.try_recv() {
-                    match chunk {
-                        LlmStreamChunk::ReasoningDelta(d) => {
-                            reasoning_buf.push_str(&d);
-                            let _ = emit(
-                                ChatStreamEventDto::reasoning_delta(
-                                    job_id.clone(),
-                                    group_id.clone(),
-                                    assistant_msg_id.clone(),
-                                    0,
-                                    d,
-                                )
-                                .with_speaker(Some(speaker_id.clone()), Some(speaker_name.clone())),
-                            );
-                        }
-                        LlmStreamChunk::ContentDelta(d) => {
-                            content_buf.push_str(&d);
-                            let _ = emit(
-                                ChatStreamEventDto::content_delta(
-                                    job_id.clone(),
-                                    group_id.clone(),
-                                    assistant_msg_id.clone(),
-                                    0,
-                                    d,
-                                )
-                                .with_speaker(Some(speaker_id.clone()), Some(speaker_name.clone())),
-                            );
-                        }
-                        LlmStreamChunk::Usage {
-                            prompt_tokens: in_tok,
-                            completion_tokens: out_tok,
-                            cached_prompt_tokens: cached_tok,
-                            reasoning_tokens: reason_tok,
-                        } => {
-                            prompt_tokens = Some(in_tok);
-                            completion_tokens = Some(out_tok);
-                            cached_prompt_tokens = cached_tok;
-                            reasoning_tokens = reason_tok;
-                            let _ = emit(
-                                ChatStreamEventDto::usage(
-                                    job_id.clone(),
-                                    group_id.clone(),
-                                    assistant_msg_id.clone(),
-                                    0,
-                                    in_tok,
-                                    out_tok,
-                                    cached_tok,
-                                    reason_tok,
-                                )
-                                .with_speaker(Some(speaker_id.clone()), Some(speaker_name.clone())),
-                            );
-                        }
-                        LlmStreamChunk::Done => {}
-                    }
-                }
-                if let Err(err) = res {
-                    stream_err = Some(err);
-                }
-                break;
+    while let Some(chunk) = rx.recv().await {
+        let keep_going = match chunk {
+            LlmStreamChunk::ReasoningDelta(d) => {
+                reasoning_buf.push_str(&d);
+                emit(
+                    ChatStreamEventDto::reasoning_delta(
+                        job_id.clone(),
+                        group_id.clone(),
+                        assistant_msg_id.clone(),
+                        0,
+                        d,
+                    )
+                    .with_speaker(Some(speaker_id.clone()), Some(speaker_name.clone())),
+                )
             }
-            maybe_chunk = rx.recv() => {
-                let Some(chunk) = maybe_chunk else { continue; };
-                match chunk {
-                    LlmStreamChunk::ReasoningDelta(d) => {
-                        reasoning_buf.push_str(&d);
-                        let _ = emit(
-                            ChatStreamEventDto::reasoning_delta(
-                                job_id.clone(),
-                                group_id.clone(),
-                                assistant_msg_id.clone(),
-                                0,
-                                d,
-                            )
-                            .with_speaker(Some(speaker_id.clone()), Some(speaker_name.clone())),
-                        );
-                    }
-                    LlmStreamChunk::ContentDelta(d) => {
-                        content_buf.push_str(&d);
-                        let _ = emit(
-                            ChatStreamEventDto::content_delta(
-                                job_id.clone(),
-                                group_id.clone(),
-                                assistant_msg_id.clone(),
-                                0,
-                                d,
-                            )
-                            .with_speaker(Some(speaker_id.clone()), Some(speaker_name.clone())),
-                        );
-                    }
-                    LlmStreamChunk::Usage {
-                        prompt_tokens: in_tok,
-                        completion_tokens: out_tok,
-                        cached_prompt_tokens: cached_tok,
-                        reasoning_tokens: reason_tok,
-                    } => {
-                        prompt_tokens = Some(in_tok);
-                        completion_tokens = Some(out_tok);
-                        cached_prompt_tokens = cached_tok;
-                        reasoning_tokens = reason_tok;
-                        let _ = emit(
-                            ChatStreamEventDto::usage(
-                                job_id.clone(),
-                                group_id.clone(),
-                                assistant_msg_id.clone(),
-                                0,
-                                in_tok,
-                                out_tok,
-                                cached_tok,
-                                reason_tok,
-                            )
-                            .with_speaker(Some(speaker_id.clone()), Some(speaker_name.clone())),
-                        );
-                    }
-                    LlmStreamChunk::Done => {}
-                }
+            LlmStreamChunk::ContentDelta(d) => {
+                content_buf.push_str(&d);
+                emit(
+                    ChatStreamEventDto::content_delta(
+                        job_id.clone(),
+                        group_id.clone(),
+                        assistant_msg_id.clone(),
+                        0,
+                        d,
+                    )
+                    .with_speaker(Some(speaker_id.clone()), Some(speaker_name.clone())),
+                )
             }
+            LlmStreamChunk::Usage {
+                prompt_tokens: in_tok,
+                completion_tokens: out_tok,
+                cached_prompt_tokens: cached_tok,
+                reasoning_tokens: reason_tok,
+            } => {
+                prompt_tokens = Some(in_tok);
+                completion_tokens = Some(out_tok);
+                cached_prompt_tokens = cached_tok;
+                reasoning_tokens = reason_tok;
+                emit(
+                    ChatStreamEventDto::usage(
+                        job_id.clone(),
+                        group_id.clone(),
+                        assistant_msg_id.clone(),
+                        0,
+                        in_tok,
+                        out_tok,
+                        cached_tok,
+                        reason_tok,
+                    )
+                    .with_speaker(Some(speaker_id.clone()), Some(speaker_name.clone())),
+                )
+            }
+            LlmStreamChunk::Done => true,
+        };
+        if !keep_going {
+            sink_disconnected = true;
+            cancel_token.cancel();
+            break;
         }
     }
 
-    if let Some(err) = stream_err {
-        let _ = emit(
-            ChatStreamEventDto::error(job_id, group_id, Some(assistant_msg_id), err.clone())
-                .with_speaker(Some(speaker_id), Some(speaker_name)),
-        );
+    let llm_res = match llm_handle {
+        Some(handle) => match handle.await {
+            Ok(res) => res,
+            Err(join_err) => Err(DuskError::new(
+                DuskErrorCode::InternalError,
+                "error.llm.task_join_failed",
+                format!("group LLM streaming task failed unexpectedly: {join_err}"),
+                false,
+            )),
+        },
+        None => Err(crate::llm::cancelled_error()),
+    };
+
+    let final_res = if sink_disconnected && llm_res.is_ok() {
+        Err(crate::llm::cancelled_error())
+    } else {
+        llm_res
+    };
+
+    if let Err(err) = final_res {
+        if !sink_disconnected {
+            let _ = emit(
+                ChatStreamEventDto::error(job_id, group_id, Some(assistant_msg_id), err.clone())
+                    .with_speaker(Some(speaker_id), Some(speaker_name)),
+            );
+        }
         return Err(err);
     }
 
@@ -3063,6 +3064,16 @@ where
             .ok()
             .filter(|b| b.alert_level != "none")
             .map(|b| b.alert_level);
+
+    runtime.record_audit(AuditRecordInput {
+        category: "group_chat".to_owned(),
+        action: "generate_turn".to_owned(),
+        target_id: Some(group_id.clone()),
+        summary: format!("群聊成员「{speaker_name}」完成回复"),
+        changed_fields: Vec::new(),
+        outcome: "success".to_owned(),
+        error_code: None,
+    });
 
     let mut done_ev = ChatStreamEventDto::done(job_id, group_id, None, assistant_msg_id, 0)
         .with_speaker(Some(speaker_id), Some(speaker_name));
@@ -3194,6 +3205,10 @@ pub(crate) fn preview_chat_prompt_in(
             wi_ids.extend(meta.data.extra_world_info_ids.clone());
             let world_infos = load_world_infos_for_ids(runtime.as_ref(), &wi_ids);
 
+            let include_reasoning = preset
+                .context
+                .as_ref()
+                .is_some_and(|c| c.include_reasoning_in_history);
             let out = build_group_swap_prompt(&GroupSwapPromptInput {
                 preset: preset.clone(),
                 group_title: meta.data.title,
@@ -3209,7 +3224,7 @@ pub(crate) fn preview_chat_prompt_in(
                 now,
                 utc_offset_seconds,
                 rng_seed: Some(0),
-                include_reasoning: false,
+                include_reasoning,
             })?;
             (
                 out,
@@ -3241,7 +3256,14 @@ pub(crate) fn preview_chat_prompt_in(
                 view_state.as_ref(),
                 eff_leaf,
             );
-            let mut history = PromptHistoryMessage::from_chat_messages(&branch_msgs);
+            let include_reasoning = preset
+                .context
+                .as_ref()
+                .is_some_and(|c| c.include_reasoning_in_history);
+            let mut history = PromptHistoryMessage::from_chat_messages_with_options(
+                &branch_msgs,
+                include_reasoning,
+            );
             if let Some(pending) = req
                 .pending_user_input
                 .as_deref()

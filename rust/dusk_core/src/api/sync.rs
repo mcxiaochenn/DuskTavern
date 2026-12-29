@@ -329,20 +329,52 @@ where
 
     let (tx, mut rx) = mpsc::channel::<SyncProgressEvent>(64);
     let forward_job_id = job_id.clone();
-    let sync_fut = run_sync(&runtime.storage, backend, options, cancel_token, Some(tx));
+    let cancel_for_sync = cancel_token.clone();
+    let sync_fut = run_sync(
+        &runtime.storage,
+        backend,
+        options,
+        cancel_for_sync,
+        Some(tx),
+    );
     tokio::pin!(sync_fut);
 
+    let mut rx_closed = false;
+    let mut terminal_emitted = false;
     let result = loop {
         tokio::select! {
             res = &mut sync_fut => {
                 while let Ok(ev) = rx.try_recv() {
-                    let _ = emit(map_progress_event(&forward_job_id, ev));
+                    if matches!(
+                        ev,
+                        SyncProgressEvent::Finished(_)
+                            | SyncProgressEvent::Cancelled
+                            | SyncProgressEvent::Error(_)
+                    ) {
+                        terminal_emitted = true;
+                    }
+                    if !emit(map_progress_event(&forward_job_id, ev)) {
+                        cancel_token.cancel();
+                    }
                 }
                 break res;
             }
-            maybe_ev = rx.recv() => {
-                if let Some(ev) = maybe_ev {
-                    let _ = emit(map_progress_event(&forward_job_id, ev));
+            maybe_ev = rx.recv(), if !rx_closed => {
+                match maybe_ev {
+                    Some(ev) => {
+                        if matches!(
+                            ev,
+                            SyncProgressEvent::Finished(_)
+                                | SyncProgressEvent::Cancelled
+                                | SyncProgressEvent::Error(_)
+                        ) {
+                            terminal_emitted = true;
+                        }
+                        if !emit(map_progress_event(&forward_job_id, ev)) {
+                            cancel_token.cancel();
+                        }
+                    }
+                    None => rx_closed = true,
                 }
             }
         }
@@ -378,16 +410,18 @@ where
                 outcome: "cancelled".to_owned(),
                 error_code: Some("Cancelled".to_owned()),
             });
-            let _ = emit(SyncProgressEventDto {
-                kind: SyncProgressKindDto::Cancelled,
-                job_id,
-                done: 0,
-                total: 0,
-                path: None,
-                conflict_file: None,
-                summary: None,
-                error: Some(err.clone()),
-            });
+            if !terminal_emitted {
+                let _ = emit(SyncProgressEventDto {
+                    kind: SyncProgressKindDto::Cancelled,
+                    job_id,
+                    done: 0,
+                    total: 0,
+                    path: None,
+                    conflict_file: None,
+                    summary: None,
+                    error: Some(err.clone()),
+                });
+            }
             Err(err.clone())
         }
         Err(err) => {
@@ -400,7 +434,9 @@ where
                 outcome: "error".to_owned(),
                 error_code: Some(format!("{:?}", err.code)),
             });
-            let _ = emit(make_error_event(job_id, err.clone()));
+            if !terminal_emitted {
+                let _ = emit(make_error_event(job_id, err.clone()));
+            }
             Err(err.clone())
         }
     }
@@ -683,15 +719,9 @@ fn format_pretty_if_json(raw: &str) -> String {
     }
 }
 
-pub(crate) fn get_conflict_detail_in(
-    state: &CoreState,
-    file_name: &str,
-) -> Result<ConflictDetailDto, DuskError> {
-    validate_conflict_file_name(file_name)?;
-    let runtime = state.runtime()?;
-    let vault_root = runtime.storage.vault_root();
+fn read_regular_conflict_bytes(vault_root: &Path, file_name: &str) -> Result<Vec<u8>, DuskError> {
     let conflict_path = vault_root.join(DIR_CONFLICTS).join(file_name);
-    let incoming_raw = fs::read_to_string(&conflict_path).map_err(|err| {
+    let meta = fs::symlink_metadata(&conflict_path).map_err(|err| {
         if err.kind() == std::io::ErrorKind::NotFound {
             DuskError::new(
                 DuskErrorCode::NotFound,
@@ -703,10 +733,44 @@ pub(crate) fn get_conflict_detail_in(
             DuskError::new(
                 DuskErrorCode::IoFailure,
                 "error.sync.read_conflict_failed",
-                format!("failed to read conflict archive '{file_name}': {err}"),
+                format!("failed to inspect conflict archive '{file_name}': {err}"),
                 false,
             )
         }
+    })?;
+    if meta.file_type().is_symlink() || !meta.file_type().is_file() {
+        return Err(DuskError::new(
+            DuskErrorCode::InvalidInput,
+            "error.sync.invalid_conflict_file",
+            format!("conflict archive '{file_name}' must be a regular file"),
+            false,
+        ));
+    }
+    fs::read(&conflict_path).map_err(|err| {
+        DuskError::new(
+            DuskErrorCode::IoFailure,
+            "error.sync.read_conflict_failed",
+            format!("failed to read conflict archive '{file_name}': {err}"),
+            false,
+        )
+    })
+}
+
+pub(crate) fn get_conflict_detail_in(
+    state: &CoreState,
+    file_name: &str,
+) -> Result<ConflictDetailDto, DuskError> {
+    validate_conflict_file_name(file_name)?;
+    let runtime = state.runtime()?;
+    let vault_root = runtime.storage.vault_root();
+    let incoming_bytes = read_regular_conflict_bytes(vault_root, file_name)?;
+    let incoming_raw = String::from_utf8(incoming_bytes).map_err(|err| {
+        DuskError::new(
+            DuskErrorCode::FormatCorrupted,
+            "error.sync.corrupted_conflict_payload",
+            format!("conflict archive '{file_name}' is not valid UTF-8: {err}"),
+            false,
+        )
     })?;
 
     let (entity_type, entity_id) = parse_conflict_filename(file_name);
@@ -748,24 +812,7 @@ pub(crate) fn resolve_conflict_in(
     validate_conflict_file_name(file_name)?;
     let runtime = state.runtime()?;
     let vault_root = runtime.storage.vault_root();
-    let conflict_path = vault_root.join(DIR_CONFLICTS).join(file_name);
-    let incoming_bytes = fs::read(&conflict_path).map_err(|err| {
-        if err.kind() == std::io::ErrorKind::NotFound {
-            DuskError::new(
-                DuskErrorCode::NotFound,
-                "error.sync.conflict_not_found",
-                format!("conflict archive '{file_name}' not found"),
-                false,
-            )
-        } else {
-            DuskError::new(
-                DuskErrorCode::IoFailure,
-                "error.sync.read_conflict_failed",
-                format!("failed to read conflict archive '{file_name}': {err}"),
-                false,
-            )
-        }
-    })?;
+    let incoming_bytes = read_regular_conflict_bytes(vault_root, file_name)?;
 
     let (entity_type, entity_id) = parse_conflict_filename(file_name);
     let (hlc, now) = runtime.next_hlc_and_now()?;

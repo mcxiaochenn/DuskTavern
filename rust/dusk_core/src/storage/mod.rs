@@ -778,9 +778,36 @@ impl StorageEngine {
 
     /// Removes a resolved conflict archive from `vault/conflicts/` and deletes its `idx_conflicts` row.
     pub fn delete_conflict_file_and_index(&self, file_name: &str) -> Result<(), DuskError> {
+        let trimmed = file_name.trim();
+        if trimmed.is_empty()
+            || trimmed != file_name
+            || trimmed.starts_with('.')
+            || trimmed.contains('/')
+            || trimmed.contains('\\')
+            || trimmed.contains('\0')
+            || trimmed.contains("..")
+            || !(trimmed.ends_with(".json") || trimmed.ends_with(".jsonl"))
+        {
+            return Err(DuskError::new(
+                DuskErrorCode::InvalidInput,
+                "error.storage.invalid_conflict_file",
+                format!("invalid conflict archive filename '{file_name}'"),
+                false,
+            ));
+        }
         let _write = self.write_vault()?;
         let conn = self.lock_index()?;
         let path = self.vault_root.join(vault::DIR_CONFLICTS).join(file_name);
+        if let Ok(meta) = std::fs::symlink_metadata(&path) {
+            if meta.file_type().is_symlink() {
+                return Err(DuskError::new(
+                    DuskErrorCode::InvalidInput,
+                    "error.storage.invalid_conflict_file",
+                    format!("conflict archive '{file_name}' must not be a symlink"),
+                    false,
+                ));
+            }
+        }
         match std::fs::remove_file(&path) {
             Ok(()) => {}
             Err(err) if err.kind() == std::io::ErrorKind::NotFound => {}

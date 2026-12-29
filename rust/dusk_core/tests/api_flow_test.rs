@@ -1587,10 +1587,33 @@ async fn full_v01_ffi_business_flow_end_to_end() {
     .expect("apply_display_regex_batch");
     assert_eq!(batch.items[0].text, "Reply [REDACTED:moon]");
 
-    // Export character as `.charx` and re-import round-trip.
-    let member_a = upsert_character(get_character(char_id.clone()).await.expect("get member_a"))
-        .await
-        .expect("save member_a");
+    // Export character as `.charx` (also verifying character-level regex_scripts round-trip) and re-import.
+    let rx_prompt = test_regex_script(
+        RegexScriptDto {
+            display_only: false,
+            prompt_only: true,
+            ..v03_script.clone()
+        },
+        "Send <secret>tok</secret>".to_owned(),
+        RegexPlacementDto::AiOutput,
+        0,
+    )
+    .await
+    .expect("test_regex_script prompt_only");
+    assert!(rx_prompt.matched);
+    assert_eq!(rx_prompt.output_text, "Send [REDACTED:tok]");
+
+    let mut member_a = get_character(char_id.clone()).await.expect("get member_a");
+    member_a.regex_scripts = vec![v03_script.clone()];
+    let member_a = upsert_character(member_a).await.expect("save member_a");
+    assert_eq!(
+        get_character(member_a.id.clone())
+            .await
+            .expect("reload member_a")
+            .regex_scripts
+            .len(),
+        1
+    );
     let charx_export = export_character_charx(member_a.id.clone())
         .await
         .expect("export_character_charx");
@@ -1651,6 +1674,47 @@ async fn full_v01_ffi_business_flow_end_to_end() {
         .iter()
         .any(|d| d.code == "FormatUnsupported" && d.source_id == "group_generation_mode"));
 
+    // Single-chat prompt preview must be strictly side-effect-free on local/view_state.json.
+    let local_dir_ref = temp.path().join("local");
+    let view_state_before = fs::read_to_string(local_dir_ref.join("view_state.json")).ok();
+    let single_preview = preview_chat_prompt(PromptPreviewRequestDto {
+        chat_id: chat_id.clone(),
+        is_group: false,
+        pending_user_input: Some("Side-effect check".to_owned()),
+        speaker_character_id: None,
+        utc_offset_seconds: Some(0),
+        reasoning_override: None,
+    })
+    .await
+    .expect("preview_chat_prompt (single)");
+    assert!(single_preview.token_breakdown.total_prompt > 0);
+    assert_eq!(
+        fs::read_to_string(local_dir_ref.join("view_state.json")).ok(),
+        view_state_before
+    );
+
+    // update_group_chat_meta rejects duplicate/empty member lists.
+    let dup_group_err = update_group_chat_meta(UpdateGroupChatMetaRequestDto {
+        group_id: group_meta.id.clone(),
+        title: "Invalid Dup".to_owned(),
+        persona_id: None,
+        preset_id: None,
+        extra_world_info_ids: Vec::new(),
+        members: vec![group_meta.members[0].clone(), group_meta.members[0].clone()],
+        activation_strategy: GroupActivationStrategyDto::Manual,
+        allow_self_response: false,
+        generation_mode: GroupGenerationModeDto::Swap,
+        author_note: AuthorNoteDto {
+            content: String::new(),
+            depth: 4,
+            role: MessageRoleDto::System,
+            enabled: false,
+        },
+    })
+    .await
+    .expect_err("duplicate member must fail");
+    assert_eq!(dup_group_err.code, DuskErrorCode::InvalidInput);
+
     let mut upd_members = group_meta.members.clone();
     upd_members[1].muted = true;
     let upd_meta = update_group_chat_meta(UpdateGroupChatMetaRequestDto {
@@ -1707,6 +1771,64 @@ async fn full_v01_ffi_business_flow_end_to_end() {
         .await
         .expect("resolve_conflict duplicate");
     assert!(list_conflicts().await.expect("conflicts empty").is_empty());
+
+    // KeepCurrent & chatmsg refusal (must keep conflict archive intact).
+    let keep_fname = format!(
+        "character_{}.conflict.devc.20261229T000000001Z.json",
+        member_a.id
+    );
+    fs::write(
+        vault_dir.join("conflicts").join(&keep_fname),
+        serde_json::to_vec(&incoming_val).expect("serialize keep"),
+    )
+    .expect("write keep conflict");
+    let chatmsg_fname = format!("chatmsg_{}.conflict.devc.20261229T000000002Z.json", chat_id);
+    fs::write(vault_dir.join("conflicts").join(&chatmsg_fname), b"{}")
+        .expect("write chatmsg conflict");
+    rebuild_local_index()
+        .await
+        .expect("rebuild extra conflicts");
+    resolve_conflict(keep_fname, ConflictResolutionDto::KeepCurrent)
+        .await
+        .expect("resolve keep current");
+    let refused = resolve_conflict(chatmsg_fname.clone(), ConflictResolutionDto::AcceptIncoming)
+        .await
+        .expect_err("chatmsg AcceptIncoming must be refused");
+    assert_eq!(refused.code, DuskErrorCode::FormatUnsupported);
+    assert!(vault_dir.join("conflicts").join(&chatmsg_fname).is_file());
+    resolve_conflict(chatmsg_fname, ConflictResolutionDto::KeepCurrent)
+        .await
+        .expect("cleanup chatmsg conflict");
+
+    // DuplicateAsNew on persona clears is_default.
+    let persona_id = p2.id.clone();
+    let persona_path = vault_dir
+        .join("personas")
+        .join(format!("{persona_id}.json"));
+    let mut inc_persona: Value =
+        serde_json::from_slice(&fs::read(&persona_path).expect("read persona"))
+            .expect("parse persona");
+    inc_persona["data"]["name"] = json!("Default Conflict Copy");
+    inc_persona["data"]["is_default"] = json!(true);
+    let p_dup_fname = format!("persona_{persona_id}.conflict.devd.20261229T000000003Z.json");
+    fs::write(
+        vault_dir.join("conflicts").join(&p_dup_fname),
+        serde_json::to_vec(&inc_persona).expect("serialize persona conflict"),
+    )
+    .expect("write persona conflict");
+    rebuild_local_index()
+        .await
+        .expect("rebuild persona conflict");
+    resolve_conflict(p_dup_fname, ConflictResolutionDto::DuplicateAsNew)
+        .await
+        .expect("duplicate persona conflict");
+    let dup_persona = list_personas()
+        .await
+        .expect("list personas")
+        .into_iter()
+        .find(|p| p.name == "Default Conflict Copy (冲突副本)")
+        .expect("duplicated persona present");
+    assert!(!dup_persona.is_default);
 
     // Local sync devices list works cleanly without remote endpoint.
     let _devices = list_sync_devices(None, None)
