@@ -150,7 +150,7 @@ export function useUpdatesIndex() {
     async function load() {
       try {
         setLoading(true);
-        const resp = await fetch(`./files/updates.json?t=${Math.floor(Date.now() / 60000)}`, {
+        const resp = await fetch('./files/updates.json', {
           signal: controller.signal,
           cache: 'no-cache',
         });
