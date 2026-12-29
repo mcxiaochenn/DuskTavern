@@ -3998,6 +3998,14 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  List<UpdateAssetPartDto> dco_decode_list_update_asset_part_dto(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return (raw as List<dynamic>)
+        .map(dco_decode_update_asset_part_dto)
+        .toList();
+  }
+
+  @protected
   List<UsageBucketDto> dco_decode_list_usage_bucket_dto(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     return (raw as List<dynamic>).map(dco_decode_usage_bucket_dto).toList();
@@ -4577,8 +4585,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   UpdateAssetDto dco_decode_update_asset_dto(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 6)
-      throw Exception('unexpected arr length: expect 6 but see ${arr.length}');
+    if (arr.length != 7)
+      throw Exception('unexpected arr length: expect 7 but see ${arr.length}');
     return UpdateAssetDto(
       platform: dco_decode_String(arr[0]),
       arch: dco_decode_String(arr[1]),
@@ -4586,6 +4594,22 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       size: dco_decode_u_64(arr[3]),
       sha256: dco_decode_String(arr[4]),
       downloadUrl: dco_decode_String(arr[5]),
+      parts: dco_decode_list_update_asset_part_dto(arr[6]),
+    );
+  }
+
+  @protected
+  UpdateAssetPartDto dco_decode_update_asset_part_dto(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    final arr = raw as List<dynamic>;
+    if (arr.length != 5)
+      throw Exception('unexpected arr length: expect 5 but see ${arr.length}');
+    return UpdateAssetPartDto(
+      index: dco_decode_u_32(arr[0]),
+      name: dco_decode_String(arr[1]),
+      size: dco_decode_u_64(arr[2]),
+      sha256: dco_decode_String(arr[3]),
+      downloadUrl: dco_decode_String(arr[4]),
     );
   }
 
@@ -6109,6 +6133,20 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  List<UpdateAssetPartDto> sse_decode_list_update_asset_part_dto(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    var len_ = sse_decode_i_32(deserializer);
+    var ans_ = <UpdateAssetPartDto>[];
+    for (var idx_ = 0; idx_ < len_; ++idx_) {
+      ans_.add(sse_decode_update_asset_part_dto(deserializer));
+    }
+    return ans_;
+  }
+
+  @protected
   List<UsageBucketDto> sse_decode_list_usage_bucket_dto(
     SseDeserializer deserializer,
   ) {
@@ -6933,9 +6971,30 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var var_size = sse_decode_u_64(deserializer);
     var var_sha256 = sse_decode_String(deserializer);
     var var_downloadUrl = sse_decode_String(deserializer);
+    var var_parts = sse_decode_list_update_asset_part_dto(deserializer);
     return UpdateAssetDto(
       platform: var_platform,
       arch: var_arch,
+      name: var_name,
+      size: var_size,
+      sha256: var_sha256,
+      downloadUrl: var_downloadUrl,
+      parts: var_parts,
+    );
+  }
+
+  @protected
+  UpdateAssetPartDto sse_decode_update_asset_part_dto(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var var_index = sse_decode_u_32(deserializer);
+    var var_name = sse_decode_String(deserializer);
+    var var_size = sse_decode_u_64(deserializer);
+    var var_sha256 = sse_decode_String(deserializer);
+    var var_downloadUrl = sse_decode_String(deserializer);
+    return UpdateAssetPartDto(
+      index: var_index,
       name: var_name,
       size: var_size,
       sha256: var_sha256,
@@ -8383,6 +8442,18 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  void sse_encode_list_update_asset_part_dto(
+    List<UpdateAssetPartDto> self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_i_32(self.length, serializer);
+    for (final item in self) {
+      sse_encode_update_asset_part_dto(item, serializer);
+    }
+  }
+
+  @protected
   void sse_encode_list_usage_bucket_dto(
     List<UsageBucketDto> self,
     SseSerializer serializer,
@@ -9053,6 +9124,20 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     // Codec=Sse (Serialization based), see doc to use other codecs
     sse_encode_String(self.platform, serializer);
     sse_encode_String(self.arch, serializer);
+    sse_encode_String(self.name, serializer);
+    sse_encode_u_64(self.size, serializer);
+    sse_encode_String(self.sha256, serializer);
+    sse_encode_String(self.downloadUrl, serializer);
+    sse_encode_list_update_asset_part_dto(self.parts, serializer);
+  }
+
+  @protected
+  void sse_encode_update_asset_part_dto(
+    UpdateAssetPartDto self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_u_32(self.index, serializer);
     sse_encode_String(self.name, serializer);
     sse_encode_u_64(self.size, serializer);
     sse_encode_String(self.sha256, serializer);

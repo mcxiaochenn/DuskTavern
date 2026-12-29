@@ -358,6 +358,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<UpdateAssetDto> dco_decode_list_update_asset_dto(dynamic raw);
 
   @protected
+  List<UpdateAssetPartDto> dco_decode_list_update_asset_part_dto(dynamic raw);
+
+  @protected
   List<UsageBucketDto> dco_decode_list_usage_bucket_dto(dynamic raw);
 
   @protected
@@ -540,6 +543,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   UpdateAssetDto dco_decode_update_asset_dto(dynamic raw);
+
+  @protected
+  UpdateAssetPartDto dco_decode_update_asset_part_dto(dynamic raw);
 
   @protected
   UpdateChannelDto dco_decode_update_channel_dto(dynamic raw);
@@ -1011,6 +1017,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  List<UpdateAssetPartDto> sse_decode_list_update_asset_part_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   List<UsageBucketDto> sse_decode_list_usage_bucket_dto(
     SseDeserializer deserializer,
   );
@@ -1249,6 +1260,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   UpdateAssetDto sse_decode_update_asset_dto(SseDeserializer deserializer);
+
+  @protected
+  UpdateAssetPartDto sse_decode_update_asset_part_dto(
+    SseDeserializer deserializer,
+  );
 
   @protected
   UpdateChannelDto sse_decode_update_channel_dto(SseDeserializer deserializer);
@@ -1858,6 +1874,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_list_update_asset_part_dto(
+    List<UpdateAssetPartDto> self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_list_usage_bucket_dto(
     List<UsageBucketDto> self,
     SseSerializer serializer,
@@ -2157,6 +2179,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_update_asset_dto(
     UpdateAssetDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_update_asset_part_dto(
+    UpdateAssetPartDto self,
     SseSerializer serializer,
   );
 

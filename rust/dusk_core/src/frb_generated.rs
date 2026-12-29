@@ -4305,6 +4305,20 @@ impl SseDecode for Vec<crate::api::types::UpdateAssetDto> {
     }
 }
 
+impl SseDecode for Vec<crate::api::types::UpdateAssetPartDto> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut len_ = <i32>::sse_decode(deserializer);
+        let mut ans_ = vec![];
+        for idx_ in 0..len_ {
+            ans_.push(<crate::api::types::UpdateAssetPartDto>::sse_decode(
+                deserializer,
+            ));
+        }
+        return ans_;
+    }
+}
+
 impl SseDecode for Vec<crate::api::types::UsageBucketDto> {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
@@ -5172,9 +5186,29 @@ impl SseDecode for crate::api::types::UpdateAssetDto {
         let mut var_size = <u64>::sse_decode(deserializer);
         let mut var_sha256 = <String>::sse_decode(deserializer);
         let mut var_downloadUrl = <String>::sse_decode(deserializer);
+        let mut var_parts = <Vec<crate::api::types::UpdateAssetPartDto>>::sse_decode(deserializer);
         return crate::api::types::UpdateAssetDto {
             platform: var_platform,
             arch: var_arch,
+            name: var_name,
+            size: var_size,
+            sha256: var_sha256,
+            download_url: var_downloadUrl,
+            parts: var_parts,
+        };
+    }
+}
+
+impl SseDecode for crate::api::types::UpdateAssetPartDto {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut var_index = <u32>::sse_decode(deserializer);
+        let mut var_name = <String>::sse_decode(deserializer);
+        let mut var_size = <u64>::sse_decode(deserializer);
+        let mut var_sha256 = <String>::sse_decode(deserializer);
+        let mut var_downloadUrl = <String>::sse_decode(deserializer);
+        return crate::api::types::UpdateAssetPartDto {
+            index: var_index,
             name: var_name,
             size: var_size,
             sha256: var_sha256,
@@ -7466,6 +7500,7 @@ impl flutter_rust_bridge::IntoDart for crate::api::types::UpdateAssetDto {
             self.size.into_into_dart().into_dart(),
             self.sha256.into_into_dart().into_dart(),
             self.download_url.into_into_dart().into_dart(),
+            self.parts.into_into_dart().into_dart(),
         ]
         .into_dart()
     }
@@ -7478,6 +7513,30 @@ impl flutter_rust_bridge::IntoIntoDart<crate::api::types::UpdateAssetDto>
     for crate::api::types::UpdateAssetDto
 {
     fn into_into_dart(self) -> crate::api::types::UpdateAssetDto {
+        self
+    }
+}
+// Codec=Dco (DartCObject based), see doc to use other codecs
+impl flutter_rust_bridge::IntoDart for crate::api::types::UpdateAssetPartDto {
+    fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
+        [
+            self.index.into_into_dart().into_dart(),
+            self.name.into_into_dart().into_dart(),
+            self.size.into_into_dart().into_dart(),
+            self.sha256.into_into_dart().into_dart(),
+            self.download_url.into_into_dart().into_dart(),
+        ]
+        .into_dart()
+    }
+}
+impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive
+    for crate::api::types::UpdateAssetPartDto
+{
+}
+impl flutter_rust_bridge::IntoIntoDart<crate::api::types::UpdateAssetPartDto>
+    for crate::api::types::UpdateAssetPartDto
+{
+    fn into_into_dart(self) -> crate::api::types::UpdateAssetPartDto {
         self
     }
 }
@@ -8690,6 +8749,16 @@ impl SseEncode for Vec<crate::api::types::UpdateAssetDto> {
     }
 }
 
+impl SseEncode for Vec<crate::api::types::UpdateAssetPartDto> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <i32>::sse_encode(self.len() as _, serializer);
+        for item in self {
+            <crate::api::types::UpdateAssetPartDto>::sse_encode(item, serializer);
+        }
+    }
+}
+
 impl SseEncode for Vec<crate::api::types::UsageBucketDto> {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
@@ -9366,6 +9435,18 @@ impl SseEncode for crate::api::types::UpdateAssetDto {
     fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
         <String>::sse_encode(self.platform, serializer);
         <String>::sse_encode(self.arch, serializer);
+        <String>::sse_encode(self.name, serializer);
+        <u64>::sse_encode(self.size, serializer);
+        <String>::sse_encode(self.sha256, serializer);
+        <String>::sse_encode(self.download_url, serializer);
+        <Vec<crate::api::types::UpdateAssetPartDto>>::sse_encode(self.parts, serializer);
+    }
+}
+
+impl SseEncode for crate::api::types::UpdateAssetPartDto {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <u32>::sse_encode(self.index, serializer);
         <String>::sse_encode(self.name, serializer);
         <u64>::sse_encode(self.size, serializer);
         <String>::sse_encode(self.sha256, serializer);
