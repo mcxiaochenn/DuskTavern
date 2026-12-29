@@ -5,6 +5,7 @@
 
 use crate::domain::common::DuskErrorCode;
 
+pub mod group_sched;
 pub mod macro_engine;
 pub mod model_catalog;
 pub mod prompt_build;
@@ -37,12 +38,15 @@ impl EngineDiagnostic {
     }
 }
 
+pub use group_sched::{
+    schedule_next_speaker, GroupScheduleInput, GroupScheduleOutcome, GroupScheduleReason,
+};
 pub use macro_engine::{
     expand_macros, expand_macros_with_rng, MacroContext, MAX_ROLL_DICE_COUNT, MAX_ROLL_DICE_SIDES,
 };
 pub use prompt_build::{
-    build_prompt, AssembledMessage, PromptAssemblyInput, PromptAssemblyOutput,
-    PromptHistoryMessage, PromptRole,
+    build_group_swap_prompt, build_prompt, AssembledMessage, GroupSwapPromptInput,
+    PromptAssemblyInput, PromptAssemblyOutput, PromptHistoryMessage, PromptRole,
 };
 pub use regex_pipe::{
     apply_regex_scripts, collect_ordered_scripts, compile_and_match_regex, RegexApplyResult,

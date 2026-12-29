@@ -9,7 +9,7 @@ use std::path::Path;
 
 use serde::{Deserialize, Serialize};
 
-use crate::domain::{ChatMeta, DuskError, DuskErrorCode};
+use crate::domain::{ChatMeta, DuskError, DuskErrorCode, GroupChatMeta};
 use crate::storage::blobs::validate_blob_rel_path;
 use crate::storage::vault::{DIR_BLOBS, DIR_CONFLICTS};
 use crate::storage::StorageEngine;
@@ -274,6 +274,51 @@ pub fn get_storage_report(storage: &StorageEngine) -> Result<StorageReport, Dusk
                     .map(|m| m.data.character_id.clone())
                     .unwrap_or_default(),
                 chat_id,
+                size_bytes,
+            });
+        }
+    }
+    let group_chats_root = vault.join("group_chats");
+    if let Ok(rd) = fs::read_dir(&group_chats_root) {
+        for entry in rd.flatten() {
+            let p = entry.path();
+            if !p.is_dir() {
+                continue;
+            }
+            let group_id = entry.file_name().to_string_lossy().into_owned();
+            let (size_bytes, _) = dir_stats(&p);
+            let meta = fs::read_to_string(p.join("meta.json"))
+                .ok()
+                .and_then(|s| serde_json::from_str::<GroupChatMeta>(&s).ok());
+            let primary_char_id = meta
+                .as_ref()
+                .and_then(|m| {
+                    m.data
+                        .members
+                        .iter()
+                        .filter(|mem| mem.enabled)
+                        .min_by(|a, b| {
+                            a.order
+                                .cmp(&b.order)
+                                .then_with(|| a.character_id.cmp(&b.character_id))
+                        })
+                        .or_else(|| {
+                            m.data.members.iter().min_by(|a, b| {
+                                a.order
+                                    .cmp(&b.order)
+                                    .then_with(|| a.character_id.cmp(&b.character_id))
+                            })
+                        })
+                        .map(|mem| mem.character_id.clone())
+                })
+                .unwrap_or_default();
+            largest_chats.push(LargestChatItem {
+                title: meta
+                    .as_ref()
+                    .map(|m| m.data.title.clone())
+                    .unwrap_or_else(|| group_id.clone()),
+                character_id: primary_char_id,
+                chat_id: group_id,
                 size_bytes,
             });
         }

@@ -3,13 +3,15 @@
 //! Aligned with `docs/ST_COMPAT_SPEC.md` §6.1, `docs/DATA_AND_SYNC_SPEC.md` §3.4,
 //! and `docs/plans/v0.1-mvp-plan.md` Task V1-4.
 
+use std::collections::BTreeMap;
+
 use jiff::tz::Offset;
 use jiff::Timestamp;
 use rand::rngs::StdRng;
 use rand::SeedableRng;
 
 use crate::domain::character::{CharacterData, RegexPlacement};
-use crate::domain::chat::{AuthorNote, ChatMessage};
+use crate::domain::chat::{AuthorNote, ChatMessage, GroupGenerationMode, GroupMember};
 use crate::domain::common::{DuskError, DuskErrorCode};
 use crate::domain::persona::{PersonaData, PersonaInjectionPosition};
 use crate::domain::preset::{PresetData, PromptBlockKind};
@@ -182,12 +184,257 @@ struct DepthInjection {
     message: AssembledMessage,
 }
 
+/// Pure, IO-free input for [`build_group_swap_prompt`].
+#[derive(Debug, Clone)]
+pub struct GroupSwapPromptInput {
+    pub preset: PresetData,
+    pub group_title: String,
+    pub generation_mode: GroupGenerationMode,
+    pub members: Vec<GroupMember>,
+    /// All group member character payloads keyed by `character_id`.
+    pub member_characters: BTreeMap<String, CharacterData>,
+    /// Active speaker's `character_id` (must exist in `member_characters`).
+    pub active_character_id: String,
+    pub persona: Option<PersonaData>,
+    /// Combined world info books (active character's bound books + group `extra_world_info_ids`).
+    pub world_infos: Vec<WorldInfoData>,
+    pub author_note: Option<AuthorNote>,
+    /// Active branch conversation turns ordered oldest-to-newest.
+    pub history: Vec<ChatMessage>,
+    pub world_info_config: WorldInfoScanConfig,
+    /// Reference UTC timestamp used for `{{time}}`, `{{date}}`, and `{{weekday}}`.
+    pub now: Timestamp,
+    /// Local timezone offset in seconds (e.g., `+28800` for UTC+08:00).
+    pub utc_offset_seconds: i32,
+    /// Optional deterministic RNG seed for `{{random::...}}` and `{{roll:...}}`.
+    pub rng_seed: Option<u64>,
+    /// Optionally prepend stored reasoning text for active speaker assistant turns.
+    pub include_reasoning: bool,
+}
+
+/// Assembles a single-perspective (`Swap`) group chat prompt anchored to `active_character_id`.
+///
+/// - Sets `{{char}}` and character-scoped settings/regex to the active member.
+/// - Injects a concise roster system block summarizing the other enabled group members.
+/// - Maps only the active member's own assistant turns to `PromptRole::Assistant`; every other
+///   member's assistant turn is mapped to `PromptRole::User` prefixed with `[<speaker_name>]: `.
+/// - Gracefully falls back from `GroupGenerationMode::Join` to `Swap` with a non-fatal
+///   `FormatUnsupported` diagnostic in v0.3.
+pub fn build_group_swap_prompt(
+    input: &GroupSwapPromptInput,
+) -> Result<PromptAssemblyOutput, DuskError> {
+    let active_character = input
+        .member_characters
+        .get(&input.active_character_id)
+        .ok_or_else(|| {
+            DuskError::new(
+                DuskErrorCode::NotFound,
+                "error.engine.group_member_not_found",
+                format!(
+                    "active group speaker '{}' not found in member_characters",
+                    input.active_character_id
+                ),
+                false,
+            )
+        })?;
+
+    let mut extra_diagnostics = Vec::new();
+    if input.generation_mode == GroupGenerationMode::Join {
+        extra_diagnostics.push(EngineDiagnostic::new(
+            DuskErrorCode::FormatUnsupported,
+            "group_generation_mode",
+            "join mode falls back to swap in v0.3",
+        ));
+    }
+
+    let roster_block = build_group_roster_block(
+        &input.group_title,
+        &input.active_character_id,
+        active_character,
+        &input.members,
+        &input.member_characters,
+    );
+
+    let mapped_history = map_group_history_for_swap(
+        &input.history,
+        &input.active_character_id,
+        &input.member_characters,
+        input.include_reasoning,
+    );
+
+    let single_input = PromptAssemblyInput {
+        preset: input.preset.clone(),
+        character: active_character.clone(),
+        persona: input.persona.clone(),
+        world_infos: input.world_infos.clone(),
+        author_note: input.author_note.clone(),
+        history: mapped_history,
+        world_info_config: input.world_info_config.clone(),
+        now: input.now,
+        utc_offset_seconds: input.utc_offset_seconds,
+        rng_seed: input.rng_seed,
+    };
+
+    build_prompt_internal(&single_input, roster_block.as_deref(), extra_diagnostics)
+}
+
+const ROSTER_SUMMARY_MAX_CHARS: usize = 240;
+
+fn build_group_roster_block(
+    group_title: &str,
+    active_character_id: &str,
+    active_character: &CharacterData,
+    members: &[GroupMember],
+    member_characters: &BTreeMap<String, CharacterData>,
+) -> Option<String> {
+    let mut others: Vec<&GroupMember> = members
+        .iter()
+        .filter(|m| m.enabled && m.character_id != active_character_id)
+        .collect();
+    others.sort_by(|a, b| {
+        a.order
+            .cmp(&b.order)
+            .then_with(|| a.character_id.cmp(&b.character_id))
+    });
+    let mut seen = std::collections::HashSet::new();
+    others.retain(|m| seen.insert(m.character_id.as_str()));
+
+    let mut lines = Vec::new();
+    for member in others {
+        let Some(ch) = member_characters.get(&member.character_id) else {
+            continue;
+        };
+        let display_name = match ch.nickname.as_deref().map(str::trim) {
+            Some(nick) if !nick.is_empty() && nick != ch.name.trim() => {
+                format!("{}（昵称：{}）", ch.name.trim(), nick)
+            }
+            _ => ch.name.trim().to_owned(),
+        };
+        let summary_source = first_non_empty_paragraph(&ch.description)
+            .or_else(|| first_non_empty_paragraph(&ch.personality))
+            .unwrap_or("");
+        if summary_source.is_empty() {
+            lines.push(format!("- {display_name}"));
+        } else {
+            let truncated = truncate_summary(summary_source, ROSTER_SUMMARY_MAX_CHARS);
+            lines.push(format!("- {display_name}：{truncated}"));
+        }
+    }
+
+    if lines.is_empty() {
+        return None;
+    }
+
+    let trimmed_title = group_title.trim();
+    let header = if trimmed_title.is_empty() {
+        format!(
+            "[在场群成员名册]\n你当前扮演的角色是：{}。\n其余在场角色：",
+            active_character.name.trim()
+        )
+    } else {
+        format!(
+            "[在场群成员名册]\n当前群聊：{trimmed_title}。你当前扮演的角色是：{}。\n其余在场角色：",
+            active_character.name.trim()
+        )
+    };
+    Some(format!("{header}\n{}", lines.join("\n")))
+}
+
+fn first_non_empty_paragraph(text: &str) -> Option<&str> {
+    text.split("\n\n")
+        .flat_map(|block| block.lines())
+        .map(str::trim)
+        .find(|line| !line.is_empty())
+}
+
+fn truncate_summary(text: &str, max_chars: usize) -> String {
+    let collapsed: String = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    let mut chars = collapsed.chars();
+    let prefix: String = chars.by_ref().take(max_chars).collect();
+    if chars.next().is_some() {
+        format!("{prefix}...")
+    } else {
+        prefix
+    }
+}
+
+fn map_group_history_for_swap(
+    history: &[ChatMessage],
+    active_character_id: &str,
+    member_characters: &BTreeMap<String, CharacterData>,
+    include_reasoning: bool,
+) -> Vec<PromptHistoryMessage> {
+    history
+        .iter()
+        .filter(|msg| !msg.deleted)
+        .filter_map(|msg| {
+            let swipe = msg.active_swipe_ref()?;
+            let raw_content = if include_reasoning {
+                if let Some(reasoning) = swipe
+                    .reasoning
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                {
+                    format!("<think>\n{reasoning}\n</think>\n{}", swipe.content)
+                } else {
+                    swipe.content.clone()
+                }
+            } else {
+                swipe.content.clone()
+            };
+
+            let (role, content) = if msg.role == MessageRole::System {
+                (PromptRole::System, raw_content)
+            } else if msg.role == MessageRole::Assistant
+                && msg.speaker_id.as_deref() == Some(active_character_id)
+            {
+                (PromptRole::Assistant, raw_content)
+            } else if msg.role == MessageRole::User {
+                (PromptRole::User, raw_content)
+            } else {
+                let speaker_label = if !msg.speaker_name.trim().is_empty() {
+                    msg.speaker_name.trim()
+                } else if let Some(ch) = msg
+                    .speaker_id
+                    .as_deref()
+                    .and_then(|id| member_characters.get(id))
+                    .filter(|ch| !ch.name.trim().is_empty())
+                {
+                    ch.name.trim()
+                } else {
+                    "成员"
+                };
+                (
+                    PromptRole::User,
+                    format!("[{speaker_label}]: {raw_content}"),
+                )
+            };
+
+            Some(PromptHistoryMessage {
+                id: msg.id.clone(),
+                role,
+                speaker_name: msg.speaker_name.clone(),
+                content,
+            })
+        })
+        .collect()
+}
+
 /// Assembles an ordered LLM prompt from preset blocks, character/persona fields,
 /// triggered World Info entries, Author's Note, and budget-trimmed conversation history.
 ///
 /// Chat history turns are passed through verbatim (no macro expansion) to prevent user-typed
 /// text such as `{{description}}` from expanding privileged template fields.
 pub fn build_prompt(input: &PromptAssemblyInput) -> Result<PromptAssemblyOutput, DuskError> {
+    build_prompt_internal(input, None, Vec::new())
+}
+
+fn build_prompt_internal(
+    input: &PromptAssemblyInput,
+    extra_char_roster_block: Option<&str>,
+    extra_diagnostics: Vec<EngineDiagnostic>,
+) -> Result<PromptAssemblyOutput, DuskError> {
     if input.preset.max_context_tokens == 0 {
         return Err(DuskError::new(
             DuskErrorCode::InvalidInput,
@@ -495,6 +742,7 @@ pub fn build_prompt(input: &PromptAssemblyInput) -> Result<PromptAssemblyOutput,
 
     let mut slots: Vec<PromptSlot> = Vec::new();
     let mut char_system_emitted = false;
+    let mut roster_emitted = extra_char_roster_block.is_none();
     let mut wi_before_emitted = false;
     let mut wi_after_emitted = false;
     let mut wi_an_emitted = !has_explicit_an_marker;
@@ -580,12 +828,26 @@ pub fn build_prompt(input: &PromptAssemblyInput) -> Result<PromptAssemblyOutput,
                     }
                 }
                 "char_description" => {
+                    let mut desc_msgs = Vec::new();
                     if let Some(content) = &expanded_description {
-                        slots.push(PromptSlot::Messages(vec![AssembledMessage {
+                        desc_msgs.push(AssembledMessage {
                             role: PromptRole::System,
                             content: content.clone(),
                             source_tag: "char_description".to_owned(),
-                        }]));
+                        });
+                    }
+                    if !roster_emitted {
+                        if let Some(roster) = extra_char_roster_block {
+                            desc_msgs.push(AssembledMessage {
+                                role: PromptRole::System,
+                                content: roster.to_owned(),
+                                source_tag: "group_roster".to_owned(),
+                            });
+                            roster_emitted = true;
+                        }
+                    }
+                    if !desc_msgs.is_empty() {
+                        slots.push(PromptSlot::Messages(desc_msgs));
                     }
                 }
                 "char_personality" => {
@@ -650,6 +912,16 @@ pub fn build_prompt(input: &PromptAssemblyInput) -> Result<PromptAssemblyOutput,
                     }
                 }
                 "chat_history" => {
+                    if !roster_emitted {
+                        if let Some(roster) = extra_char_roster_block {
+                            slots.push(PromptSlot::Messages(vec![AssembledMessage {
+                                role: PromptRole::System,
+                                content: roster.to_owned(),
+                                source_tag: "group_roster".to_owned(),
+                            }]));
+                            roster_emitted = true;
+                        }
+                    }
                     slots.push(PromptSlot::ChatHistoryPlaceholder);
                 }
                 "post_history" => {
@@ -665,6 +937,16 @@ pub fn build_prompt(input: &PromptAssemblyInput) -> Result<PromptAssemblyOutput,
                     // Unknown custom marker: ignore gracefully without dropping known blocks.
                 }
             },
+        }
+    }
+
+    if !roster_emitted {
+        if let Some(roster) = extra_char_roster_block {
+            slots.push(PromptSlot::Messages(vec![AssembledMessage {
+                role: PromptRole::System,
+                content: roster.to_owned(),
+                source_tag: "group_roster".to_owned(),
+            }]));
         }
     }
 
@@ -695,7 +977,8 @@ pub fn build_prompt(input: &PromptAssemblyInput) -> Result<PromptAssemblyOutput,
 
     // 6. Trim conversation history from newest to oldest within remaining budget
     //    and optional `context.max_history_messages` cap.
-    let mut diagnostics = wi_eval.diagnostics;
+    let mut diagnostics = extra_diagnostics;
+    diagnostics.extend(wi_eval.diagnostics);
     diagnostics.extend(wi_regex_diagnostics);
     let history_budget = available_prompt_budget.saturating_sub(fixed_tokens);
     let (kept_history, trimmed_history_count) = if has_chat_history_marker {
