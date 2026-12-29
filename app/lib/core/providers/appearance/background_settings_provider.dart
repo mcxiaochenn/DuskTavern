@@ -877,10 +877,10 @@ class BackgroundSettingsNotifier extends Notifier<BackgroundSettings> {
     final portrait = preferPortrait ?? defaultPreferPortraitWallpaper;
     final rawUrl = state.resolveApiUrl(preferPortrait: portrait);
     final uri = Uri.tryParse(rawUrl);
-    if (uri == null || (uri.scheme != 'https' && uri.scheme != 'http')) {
+    if (uri == null || uri.scheme.toLowerCase() != 'https') {
       return const WallpaperFetchResult(
         outcome: WallpaperFetchOutcome.invalidEndpoint,
-        message: '请输入有效的壁纸链接（以 http:// 或 https:// 开头）',
+        message: '请输入有效的 HTTPS 壁纸链接（以 https:// 开头）',
       );
     }
 

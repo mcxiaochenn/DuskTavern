@@ -87,6 +87,19 @@ class _NetworkMockBridge implements PlatformBridge {
   Future<NetworkTransportType> getNetworkTransport() async => transport;
 }
 
+Future<void> _waitUntil(
+  bool Function() predicate, {
+  Duration timeout = const Duration(seconds: 3),
+}) async {
+  final deadline = DateTime.now().add(timeout);
+  while (!predicate()) {
+    if (DateTime.now().isAfter(deadline)) {
+      break;
+    }
+    await Future<void>.delayed(const Duration(milliseconds: 10));
+  }
+}
+
 void main() {
   setUp(() {
     SharedPreferences.setMockInitialValues(<String, Object>{});
@@ -426,8 +439,14 @@ void main() {
       final notifier1 = container1.read(backgroundSettingsProvider.notifier);
       final firstRes = await notifier1.fetchApiWallpaper(preferPortrait: true);
       expect(firstRes.outcome, WallpaperFetchOutcome.fetched);
-      // Allow background prefetch of the 2nd wallpaper to settle.
-      await Future<void>.delayed(const Duration(milliseconds: 40));
+      // Allow background prefetch of the 2nd wallpaper (incl. fsync) to settle.
+      await _waitUntil(
+        () =>
+            container1
+                .read(backgroundSettingsProvider)
+                .prefetchedApiImagePath !=
+            null,
+      );
 
       final afterFirst = container1.read(backgroundSettingsProvider);
       expect(afterFirst.cachedApiImagePath, isNotNull);
@@ -456,7 +475,11 @@ void main() {
       await container2
           .read(backgroundSettingsProvider.notifier)
           .onAppColdStart(preferPortrait: true);
-      await Future<void>.delayed(const Duration(milliseconds: 40));
+      await _waitUntil(() {
+        final next =
+            container2.read(backgroundSettingsProvider).prefetchedApiImagePath;
+        return next != null && next != prefetchedPath;
+      });
 
       final afterColdStart = container2.read(backgroundSettingsProvider);
       // Promoted the prefetched wallpaper to active, then prefetched #3.
@@ -510,7 +533,10 @@ void main() {
       final coldStartFuture = container
           .read(backgroundSettingsProvider.notifier)
           .onAppColdStart(preferPortrait: true);
-      await Future<void>.delayed(const Duration(milliseconds: 20));
+      await _waitUntil(() {
+        final s = container.read(wallpaperDownloadStateProvider);
+        return s.isDownloading && (s.progress ?? 0) >= 0.25;
+      });
 
       // While downloading, previous wallpaper stays active and progress is shown.
       expect(
@@ -523,7 +549,11 @@ void main() {
 
       gate.complete();
       await coldStartFuture;
-      await Future<void>.delayed(const Duration(milliseconds: 40));
+      await _waitUntil(
+        () =>
+            container.read(backgroundSettingsProvider).prefetchedApiImagePath !=
+            null,
+      );
 
       // After completion, wallpaper swaps to the new file and overlay hides.
       expect(
