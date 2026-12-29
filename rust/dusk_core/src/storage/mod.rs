@@ -101,6 +101,12 @@ impl StorageEngine {
         vault::load_vault_meta(&self.vault_root)
     }
 
+    /// Validates and atomically persists `vault/meta/vault.json`.
+    pub fn save_vault_meta(&self, meta: &VaultMeta) -> Result<(), DuskError> {
+        let _write = self.write_vault()?;
+        vault::save_vault_meta(&self.vault_root, meta)
+    }
+
     pub(crate) fn read_vault(&self) -> Result<RwLockReadGuard<'_, ()>, DuskError> {
         self.vault_rw.read().map_err(|_| {
             DuskError::new(
@@ -866,6 +872,209 @@ impl StorageEngine {
         let _read = self.read_vault()?;
         let mut conn = self.lock_index()?;
         rebuilder::rebuild_index_from_vault(&self.vault_root, &mut conn)
+    }
+
+    /// Incrementally refreshes `local/index.db` for only the supplied vault-relative paths
+    /// (with or without leading `"vault/"`), keeping exact parity with [`Self::rebuild_index`].
+    pub fn refresh_index_for_paths(&self, rel_paths: &[String]) -> Result<(), DuskError> {
+        if rel_paths.is_empty() {
+            return Ok(());
+        }
+
+        let _read = self.read_vault()?;
+        let mut conn = self.lock_index()?;
+        let now_str = crate::domain::rfc3339_ms::format_rfc3339_ms(crate::domain::Timestamp::now());
+
+        let mut characters = std::collections::BTreeSet::new();
+        let mut personas = std::collections::BTreeSet::new();
+        let mut world_infos = std::collections::BTreeSet::new();
+        let mut presets = std::collections::BTreeSet::new();
+        let mut chats = std::collections::BTreeSet::new();
+        let mut group_chats = std::collections::BTreeSet::new();
+        let mut conflicts = std::collections::BTreeSet::new();
+
+        for raw in rel_paths {
+            let trimmed = raw.trim().trim_matches('/');
+            let vault_rel = trimmed.strip_prefix("vault/").unwrap_or(trimmed);
+            let parts: Vec<&str> = vault_rel.split('/').collect();
+            match parts.as_slice() {
+                ["characters", file] => {
+                    if let Some(id) = file.strip_suffix(".json") {
+                        if vault::validate_safe_id(id, "character_id").is_ok() {
+                            characters.insert(id.to_owned());
+                        }
+                    }
+                }
+                ["personas", file] => {
+                    if let Some(id) = file.strip_suffix(".json") {
+                        if vault::validate_safe_id(id, "persona_id").is_ok() {
+                            personas.insert(id.to_owned());
+                        }
+                    }
+                }
+                ["world_info", file] => {
+                    if let Some(id) = file.strip_suffix(".json") {
+                        if vault::validate_safe_id(id, "world_info_id").is_ok() {
+                            world_infos.insert(id.to_owned());
+                        }
+                    }
+                }
+                ["presets", file] => {
+                    if let Some(id) = file.strip_suffix(".json") {
+                        if vault::validate_safe_id(id, "preset_id").is_ok() {
+                            presets.insert(id.to_owned());
+                        }
+                    }
+                }
+                ["chats", chat_id, _] => {
+                    if vault::validate_safe_id(chat_id, "chat_id").is_ok() {
+                        chats.insert((*chat_id).to_owned());
+                    }
+                }
+                ["group_chats", group_id, _] => {
+                    if vault::validate_safe_id(group_id, "group_id").is_ok() {
+                        group_chats.insert((*group_id).to_owned());
+                    }
+                }
+                ["conflicts", file_name] => {
+                    if !file_name.is_empty() && !file_name.starts_with('.') {
+                        conflicts.insert((*file_name).to_owned());
+                    }
+                }
+                _ => {}
+            }
+        }
+
+        let tx = begin_immediate(&mut conn, "refresh_index_for_paths")?;
+
+        for id in characters {
+            let path = self
+                .vault_root
+                .join(vault::DIR_CHARACTERS)
+                .join(format!("{id}.json"));
+            if path.is_file() {
+                let entity = vault::load_character(&self.vault_root, &id)?;
+                index_db::upsert_character(&tx, &entity)?;
+            } else {
+                index_db::delete_character(&tx, &id)?;
+            }
+        }
+
+        for id in personas {
+            let path = self
+                .vault_root
+                .join(vault::DIR_PERSONAS)
+                .join(format!("{id}.json"));
+            if path.is_file() {
+                let entity = vault::load_persona(&self.vault_root, &id)?;
+                index_db::upsert_persona(&tx, &entity)?;
+            } else {
+                index_db::delete_persona(&tx, &id)?;
+            }
+        }
+
+        for id in world_infos {
+            let path = self
+                .vault_root
+                .join(vault::DIR_WORLD_INFO)
+                .join(format!("{id}.json"));
+            if path.is_file() {
+                let entity = vault::load_world_info(&self.vault_root, &id)?;
+                index_db::upsert_world_info(&tx, &entity)?;
+            } else {
+                index_db::delete_world_info(&tx, &id)?;
+            }
+        }
+
+        for id in presets {
+            let path = self
+                .vault_root
+                .join(vault::DIR_PRESETS)
+                .join(format!("{id}.json"));
+            if path.is_file() {
+                let entity = vault::load_preset(&self.vault_root, &id)?;
+                index_db::upsert_preset(&tx, &entity)?;
+            } else {
+                index_db::delete_preset(&tx, &id)?;
+            }
+        }
+
+        for chat_id in chats {
+            let dir = self.vault_root.join(vault::DIR_CHATS).join(&chat_id);
+            let meta_path = dir.join(vault::FILE_CHAT_META);
+            let messages = if dir.is_dir() {
+                vault::load_chat_messages(&self.vault_root, &chat_id)?
+            } else {
+                Vec::new()
+            };
+            let active_msg_count =
+                u64::try_from(messages.iter().filter(|m| !m.deleted).count()).unwrap_or(u64::MAX);
+            let chat_deleted = if meta_path.is_file() {
+                let mut meta = vault::load_chat_meta(&self.vault_root, &chat_id)?;
+                let deleted = meta.meta.deleted;
+                meta.meta.hlc = vault::compute_effective_chat_hlc(Some(&meta.meta.hlc), &messages);
+                index_db::upsert_chat_meta(&tx, &meta, active_msg_count)?;
+                deleted
+            } else {
+                index_db::delete_chat_meta(&tx, &chat_id)?;
+                false
+            };
+            index_db::delete_fts_messages_for_chat(&tx, &chat_id)?;
+            for msg in &messages {
+                index_db::insert_fts_message_unchecked(&tx, &chat_id, msg, !chat_deleted)?;
+            }
+        }
+
+        for group_id in group_chats {
+            let dir = self.vault_root.join(vault::DIR_GROUP_CHATS).join(&group_id);
+            let meta_path = dir.join(vault::FILE_CHAT_META);
+            let messages = if dir.is_dir() {
+                vault::load_group_chat_messages(&self.vault_root, &group_id)?
+            } else {
+                Vec::new()
+            };
+            let active_msg_count =
+                u64::try_from(messages.iter().filter(|m| !m.deleted).count()).unwrap_or(u64::MAX);
+            let group_deleted = if meta_path.is_file() {
+                let mut meta = vault::load_group_chat_meta(&self.vault_root, &group_id)?;
+                let deleted = meta.meta.deleted;
+                meta.meta.hlc = vault::compute_effective_chat_hlc(Some(&meta.meta.hlc), &messages);
+                index_db::upsert_group_chat_meta(&tx, &meta, active_msg_count)?;
+                deleted
+            } else {
+                index_db::delete_chat_meta(&tx, &group_id)?;
+                false
+            };
+            index_db::delete_fts_messages_for_chat(&tx, &group_id)?;
+            for msg in &messages {
+                index_db::insert_fts_message_unchecked(&tx, &group_id, msg, !group_deleted)?;
+            }
+        }
+
+        for file_name in conflicts {
+            let path = self.vault_root.join(vault::DIR_CONFLICTS).join(&file_name);
+            let is_valid_ext = file_name.ends_with(".json") || file_name.ends_with(".jsonl");
+            let is_regular = std::fs::symlink_metadata(&path)
+                .map(|m| m.file_type().is_file() && !m.file_type().is_symlink())
+                .unwrap_or(false);
+            if is_valid_ext && is_regular {
+                let (entity_type, entity_id) = vault::parse_conflict_filename(&file_name);
+                index_db::upsert_conflict(
+                    &tx,
+                    &index_db::ConflictIndexRow {
+                        rel_path: format!("{}/{file_name}", vault::DIR_CONFLICTS),
+                        file_name,
+                        entity_type,
+                        entity_id,
+                        detected_at: now_str.clone(),
+                    },
+                )?;
+            } else {
+                index_db::delete_conflict(&tx, &file_name)?;
+            }
+        }
+
+        commit_tx(tx, "refresh_index_for_paths")
     }
 }
 

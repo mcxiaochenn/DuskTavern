@@ -822,6 +822,51 @@ pub fn upsert_conflict(conn: &Connection, row: &ConflictIndexRow) -> Result<(), 
     Ok(())
 }
 
+/// Removes a character projection row from `idx_characters`.
+pub fn delete_character(conn: &Connection, id: &str) -> Result<(), DuskError> {
+    conn.execute("DELETE FROM idx_characters WHERE id = ?1", params![id])
+        .map_err(|err| map_sqlite_err(err, "delete idx_characters"))?;
+    Ok(())
+}
+
+/// Removes a persona projection row from `idx_personas`.
+pub fn delete_persona(conn: &Connection, id: &str) -> Result<(), DuskError> {
+    conn.execute("DELETE FROM idx_personas WHERE id = ?1", params![id])
+        .map_err(|err| map_sqlite_err(err, "delete idx_personas"))?;
+    Ok(())
+}
+
+/// Removes a world info projection row from `idx_world_info`.
+pub fn delete_world_info(conn: &Connection, id: &str) -> Result<(), DuskError> {
+    conn.execute("DELETE FROM idx_world_info WHERE id = ?1", params![id])
+        .map_err(|err| map_sqlite_err(err, "delete idx_world_info"))?;
+    Ok(())
+}
+
+/// Removes a preset projection row from `idx_presets`.
+pub fn delete_preset(conn: &Connection, id: &str) -> Result<(), DuskError> {
+    conn.execute("DELETE FROM idx_presets WHERE id = ?1", params![id])
+        .map_err(|err| map_sqlite_err(err, "delete idx_presets"))?;
+    Ok(())
+}
+
+/// Removes a chat or group chat projection row from `idx_chats`.
+pub fn delete_chat_meta(conn: &Connection, id: &str) -> Result<(), DuskError> {
+    conn.execute("DELETE FROM idx_chats WHERE id = ?1", params![id])
+        .map_err(|err| map_sqlite_err(err, "delete idx_chats"))?;
+    Ok(())
+}
+
+/// Removes a conflict archive row from `idx_conflicts`.
+pub fn delete_conflict(conn: &Connection, file_name: &str) -> Result<(), DuskError> {
+    conn.execute(
+        "DELETE FROM idx_conflicts WHERE file_name = ?1",
+        params![file_name],
+    )
+    .map_err(|err| map_sqlite_err(err, "delete idx_conflicts"))?;
+    Ok(())
+}
+
 /// Lists character index rows ordered by `updated_hlc DESC, id ASC`.
 pub fn list_characters(
     conn: &Connection,

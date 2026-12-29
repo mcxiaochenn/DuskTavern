@@ -4,7 +4,7 @@
 //! - Pure Rust codecs depending only on `domain/` (no filesystem or network IO).
 //! - PNG `tEXt` (with bounded `iTXt` fallback) precedence `ccv3 > chara`.
 //! - Dual-chunk PNG export with strict V2 projection backfill and structured downgrade warnings.
-//! - `.charx` ZIP import with strict path-traversal, symlink, and streaming Zip Bomb guards.
+//! - `.charx` ZIP import/export with strict path-traversal, symlink, and streaming Zip Bomb guards.
 //! - Lossless round-trip preservation of unknown `extensions` and V3 metadata fields.
 
 pub mod card_v2;
@@ -12,6 +12,7 @@ pub mod card_v3;
 pub mod charx;
 pub mod lorebook;
 pub mod png_chunk;
+pub mod preset_compat;
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
@@ -20,11 +21,15 @@ use sha2::{Digest, Sha256};
 use crate::domain::{CharacterAsset, CharacterData, DuskError, DuskErrorCode, WorldInfoData};
 
 pub use charx::{
-    import_charx_bytes, import_charx_bytes_with_limits, CharxImportLimits,
-    DEFAULT_MAX_CHARX_ARCHIVE_BYTES, DEFAULT_MAX_CHARX_CARD_JSON_BYTES, DEFAULT_MAX_CHARX_ENTRIES,
+    export_character_to_charx, import_charx_bytes, import_charx_bytes_with_limits,
+    CharxExportResult, CharxImportLimits, DEFAULT_MAX_CHARX_ARCHIVE_BYTES,
+    DEFAULT_MAX_CHARX_CARD_JSON_BYTES, DEFAULT_MAX_CHARX_ENTRIES,
     DEFAULT_MAX_CHARX_SINGLE_FILE_BYTES, DEFAULT_MAX_CHARX_TOTAL_BYTES,
 };
 pub use lorebook::{export_lorebook_to_json, import_lorebook_from_json_str};
+pub use preset_compat::{
+    export_external_preset_json, import_external_preset_json, ImportedPresetBundle,
+};
 
 /// Maximum accepted raw PNG input size (64 MiB) to guard against memory exhaustion.
 pub const MAX_PNG_INPUT_BYTES: usize = 64 * 1024 * 1024;

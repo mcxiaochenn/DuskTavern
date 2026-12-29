@@ -1,4 +1,4 @@
-//! Clean-room `.charx` (ZIP + `card.json` + `assets/`) character card importer.
+//! Clean-room `.charx` (ZIP + `card.json` + `assets/`) character card importer and exporter.
 //!
 //! Aligned with Character Card V3 CharX container specification and `docs/ST_COMPAT_SPEC.md` §2.2:
 //! - Enforces a raw archive size ceiling (`128 MiB`) before opening the ZIP container.
@@ -9,15 +9,20 @@
 //!   and total archive (`128 MiB`) limits across `card.json`, referenced assets, and unreferenced
 //!   entries (using a zero-heap-allocation 8 KiB stack buffer for unreferenced entries).
 //! - Extracts binary assets into deterministic `ImportedBlob` entries matching `vault/blobs/` paths.
+//! - Exports Character Card V3 `card.json` + sanitized, deduplicated `assets/<type>/<name>.<ext>`
+//!   entries (with embedded lorebook and lossless unknown `extensions`) back into `.charx` archives
+//!   that pass [`import_charx_bytes`] validation.
 
 use std::collections::{BTreeMap, HashMap, HashSet};
-use std::io::{Cursor, Read};
+use std::io::{Cursor, Read, Write};
 use std::path::{Component, Path};
 
-use zip::ZipArchive;
+use serde_json::{Map, Value};
+use zip::write::SimpleFileOptions;
+use zip::{CompressionMethod, ZipArchive, ZipWriter};
 
-use crate::domain::{CharacterAsset, DuskError, DuskErrorCode};
-use crate::formats::card_v3::parse_card_json_value_internal;
+use crate::domain::{CharacterAsset, CharacterData, DuskError, DuskErrorCode, WorldInfoData};
+use crate::formats::card_v3::{build_v3_card_value, parse_card_json_value_internal};
 use crate::formats::{
     compute_canonical_blob_path, normalize_asset_ext, sniff_media_ext, ImportedBlob,
     ImportedCharacterBundle,
@@ -565,4 +570,389 @@ pub fn import_charx_bytes_with_limits(
     }
 
     Ok(bundle)
+}
+
+/// Result of exporting a character card to a `.charx` ZIP container.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CharxExportResult {
+    /// Complete `.charx` ZIP archive bytes (guaranteed to pass [`import_charx_bytes`]).
+    pub bytes: Vec<u8>,
+    /// Non-blocking informational warnings (e.g., external `http(s)://` URLs not bundled).
+    pub warnings: Vec<String>,
+    /// Number of embedded asset entries written under `assets/` inside the archive.
+    pub asset_count: usize,
+}
+
+const MAX_CHARX_SEGMENT_LEN: usize = 64;
+
+fn is_windows_reserved_name(segment: &str) -> bool {
+    let upper = segment.to_ascii_uppercase();
+    matches!(
+        upper.as_str(),
+        "CON"
+            | "PRN"
+            | "AUX"
+            | "NUL"
+            | "COM1"
+            | "COM2"
+            | "COM3"
+            | "COM4"
+            | "COM5"
+            | "COM6"
+            | "COM7"
+            | "COM8"
+            | "COM9"
+            | "LPT1"
+            | "LPT2"
+            | "LPT3"
+            | "LPT4"
+            | "LPT5"
+            | "LPT6"
+            | "LPT7"
+            | "LPT8"
+            | "LPT9"
+    )
+}
+
+/// Sanitizes an asset `type` or `name` segment for `.charx` ZIP paths:
+/// - Keeps only ASCII alphanumeric characters, `-`, and `_`.
+/// - Trims leading/trailing `_` and caps length at [`MAX_CHARX_SEGMENT_LEN`].
+/// - Falls back to `fallback` (e.g. `"asset"`) when empty or sanitized to nothing.
+/// - Neutralizes Windows reserved device names (`CON`, `PRN`, `AUX`, `NUL`, `COM1–9`, `LPT1–9`).
+fn sanitize_charx_segment(raw: &str, fallback: &str) -> String {
+    let mut cleaned: String = raw
+        .chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || c == '-' || c == '_' {
+                c
+            } else {
+                '_'
+            }
+        })
+        .collect();
+    if cleaned.len() > MAX_CHARX_SEGMENT_LEN {
+        cleaned.truncate(MAX_CHARX_SEGMENT_LEN);
+    }
+    let trimmed = cleaned.trim_matches('_');
+    if trimmed.is_empty() {
+        return fallback.to_string();
+    }
+    if is_windows_reserved_name(trimmed) {
+        format!("{trimmed}_asset")
+    } else {
+        trimmed.to_string()
+    }
+}
+
+fn compression_for_ext(ext: &str) -> CompressionMethod {
+    match ext {
+        "png" | "jpg" | "jpeg" | "webp" | "gif" | "avif" | "mp3" | "ogg" | "mp4" | "webm" => {
+            CompressionMethod::Stored
+        }
+        _ => CompressionMethod::Deflated,
+    }
+}
+
+fn build_unique_asset_zip_path(
+    asset_type: &str,
+    name: &str,
+    ext: &str,
+    used_lower: &mut HashSet<String>,
+) -> String {
+    let safe_type = sanitize_charx_segment(asset_type, "asset");
+    let safe_name = sanitize_charx_segment(name, "asset");
+    let base = format!("assets/{safe_type}/{safe_name}");
+    let mut candidate = format!("{base}.{ext}");
+    let mut suffix = 2usize;
+    while used_lower.contains(&candidate.to_ascii_lowercase()) {
+        candidate = format!("{base}_{suffix}.{ext}");
+        suffix = suffix.saturating_add(1);
+    }
+    used_lower.insert(candidate.to_ascii_lowercase());
+    candidate
+}
+
+/// Exports a [`CharacterData`] (with optional embedded [`WorldInfoData`] and binary blobs loaded
+/// via `blob_loader`) into a standard Character Card V3 `.charx` ZIP container.
+///
+/// Guarantees:
+/// - If `character.avatar_blob` is set and `character.assets` has no `icon/main`, synthesizes a
+///   primary icon asset entry automatically.
+/// - Sanitizes every `assets/<type>/<name>.<ext>` segment (blocking `/`, `\`, `..`, control chars,
+///   and Windows reserved names) and deduplicates colliding paths deterministically with `_2`, `_3`
+///   suffixes (case-insensitive).
+/// - Rewrites `card.json`'s `data.assets[*].uri` to `embeded://assets/...` matching the exact
+///   ZIP entry paths, preserves any external `http(s)://` asset references, embeds `embedded_wi`
+///   into `data.character_book`, and preserves all unknown `data.extensions`.
+/// - Propagates `blob_loader` errors cleanly (never panics or silently drops missing assets).
+/// - Uses deterministic ZIP timestamps and enforces the same entry/size ceilings as
+///   [`import_charx_bytes`].
+pub fn export_character_to_charx<F>(
+    character: &CharacterData,
+    embedded_wi: Option<&WorldInfoData>,
+    mut blob_loader: F,
+) -> Result<CharxExportResult, DuskError>
+where
+    F: FnMut(&str) -> Result<Vec<u8>, DuskError>,
+{
+    // 1. Collect normalized asset declarations (inserting fallback `icon/main` when needed).
+    let mut assets: Vec<CharacterAsset> = character.assets.clone();
+    let has_main_icon = assets
+        .iter()
+        .any(|a| a.asset_type == "icon" && a.name == "main");
+    if !has_main_icon {
+        if let Some(avatar_blob) = character
+            .avatar_blob
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        {
+            let ext = extension_from_path(avatar_blob).unwrap_or_default();
+            assets.insert(
+                0,
+                CharacterAsset {
+                    asset_type: "icon".to_string(),
+                    name: "main".to_string(),
+                    blob_path: avatar_blob.to_string(),
+                    ext,
+                },
+            );
+        }
+    }
+
+    if assets.len().saturating_add(1) > DEFAULT_MAX_CHARX_ENTRIES {
+        return Err(DuskError::new(
+            DuskErrorCode::InvalidInput,
+            "error.formats.charx_too_many_entries",
+            format!(
+                ".charx export has {} entries (including card.json), exceeding limit of {}",
+                assets.len().saturating_add(1),
+                DEFAULT_MAX_CHARX_ENTRIES
+            ),
+            false,
+        ));
+    }
+
+    // 2. Build base V3 card.json via the canonical V3 serializer (embeds lorebook, restores
+    //    V3 metadata, strips internal staging keys, and keeps unknown `data.extensions`).
+    let mut card_val = build_v3_card_value(character, embedded_wi)?;
+    let external_assets: Vec<Value> = card_val
+        .get("data")
+        .and_then(|d| d.get("assets"))
+        .and_then(Value::as_array)
+        .map(|items| {
+            items
+                .iter()
+                .filter(|item| {
+                    item.get("uri")
+                        .and_then(Value::as_str)
+                        .is_some_and(|u| u.starts_with("http://") || u.starts_with("https://"))
+                })
+                .cloned()
+                .collect()
+        })
+        .unwrap_or_default();
+
+    // 3. Load referenced blobs once per unique `blob_path`, assign sanitized unique ZIP paths,
+    //    and construct matching `embeded://` asset descriptors.
+    let mut warnings = Vec::new();
+    let mut blob_cache: HashMap<String, Vec<u8>> = HashMap::new();
+    let mut used_zip_paths_lower: HashSet<String> = HashSet::new();
+    let mut zip_entries: Vec<(String, String, Vec<u8>)> = Vec::with_capacity(assets.len());
+    let mut v3_assets: Vec<Value> = Vec::with_capacity(assets.len() + external_assets.len());
+    let mut total_uncompressed: u64 = 0;
+
+    for asset in &assets {
+        let blob_path = asset.blob_path.trim();
+        if blob_path.is_empty() {
+            return Err(DuskError::new(
+                DuskErrorCode::NotFound,
+                "error.formats.charx_missing_asset_blob",
+                format!(
+                    "asset '{}' ({}) has an empty blob_path",
+                    asset.name, asset.asset_type
+                ),
+                false,
+            ));
+        }
+
+        let bytes = if let Some(cached) = blob_cache.get(blob_path) {
+            cached.clone()
+        } else {
+            let loaded = blob_loader(blob_path)?;
+            if (loaded.len() as u64) > DEFAULT_MAX_CHARX_SINGLE_FILE_BYTES {
+                return Err(DuskError::new(
+                    DuskErrorCode::FormatCorrupted,
+                    "error.formats.charx_size_limit_exceeded",
+                    format!(
+                        ".charx export asset '{blob_path}' ({} bytes) exceeds single-file limit of {} bytes",
+                        loaded.len(),
+                        DEFAULT_MAX_CHARX_SINGLE_FILE_BYTES
+                    ),
+                    false,
+                ));
+            }
+            blob_cache.insert(blob_path.to_string(), loaded.clone());
+            loaded
+        };
+
+        total_uncompressed = total_uncompressed.saturating_add(bytes.len() as u64);
+        if total_uncompressed > DEFAULT_MAX_CHARX_TOTAL_BYTES {
+            return Err(DuskError::new(
+                DuskErrorCode::FormatCorrupted,
+                "error.formats.charx_size_limit_exceeded",
+                format!(
+                    ".charx export exceeded total uncompressed limit of {DEFAULT_MAX_CHARX_TOTAL_BYTES} bytes"
+                ),
+                false,
+            ));
+        }
+
+        let safe_ext = normalize_asset_ext(&asset.ext)
+            .or_else(|| extension_from_path(blob_path))
+            .or_else(|| sniff_media_ext(&bytes).map(str::to_string))
+            .unwrap_or_else(|| "bin".to_string());
+        let zip_path = build_unique_asset_zip_path(
+            &asset.asset_type,
+            &asset.name,
+            &safe_ext,
+            &mut used_zip_paths_lower,
+        );
+        let uri = format!("embeded://{zip_path}");
+
+        let mut entry = Map::new();
+        entry.insert("type".to_string(), Value::String(asset.asset_type.clone()));
+        entry.insert("uri".to_string(), Value::String(uri));
+        entry.insert("name".to_string(), Value::String(asset.name.clone()));
+        entry.insert("ext".to_string(), Value::String(safe_ext.clone()));
+        v3_assets.push(Value::Object(entry));
+
+        zip_entries.push((zip_path, safe_ext, bytes));
+    }
+
+    for ext_asset in external_assets {
+        if let Some(uri) = ext_asset.get("uri").and_then(Value::as_str) {
+            warnings.push(format!(
+                "External asset URL '{uri}' was kept as a reference and not bundled into the .charx archive."
+            ));
+        }
+        v3_assets.push(ext_asset);
+    }
+
+    if let Some(data_obj) = card_val.get_mut("data").and_then(Value::as_object_mut) {
+        if v3_assets.is_empty() {
+            data_obj.remove("assets");
+        } else {
+            data_obj.insert("assets".to_string(), Value::Array(v3_assets));
+        }
+    }
+
+    let card_json_bytes = serde_json::to_vec(&card_val).map_err(|err| {
+        DuskError::new(
+            DuskErrorCode::InternalError,
+            "error.formats.json_serialize_failed",
+            format!("failed to serialize .charx card.json: {err}"),
+            false,
+        )
+    })?;
+    if (card_json_bytes.len() as u64) > DEFAULT_MAX_CHARX_CARD_JSON_BYTES {
+        return Err(DuskError::new(
+            DuskErrorCode::FormatCorrupted,
+            "error.formats.charx_size_limit_exceeded",
+            format!(
+                ".charx export card.json ({} bytes) exceeds limit of {} bytes",
+                card_json_bytes.len(),
+                DEFAULT_MAX_CHARX_CARD_JSON_BYTES
+            ),
+            false,
+        ));
+    }
+    total_uncompressed = total_uncompressed.saturating_add(card_json_bytes.len() as u64);
+    if total_uncompressed > DEFAULT_MAX_CHARX_TOTAL_BYTES {
+        return Err(DuskError::new(
+            DuskErrorCode::FormatCorrupted,
+            "error.formats.charx_size_limit_exceeded",
+            format!(
+                ".charx export exceeded total uncompressed limit of {DEFAULT_MAX_CHARX_TOTAL_BYTES} bytes"
+            ),
+            false,
+        ));
+    }
+
+    // 4. Write deterministic ZIP archive (`card.json` + all `assets/...`).
+    let asset_count = zip_entries.len();
+    let mut cursor = Cursor::new(Vec::new());
+    {
+        let mut writer = ZipWriter::new(&mut cursor);
+        let card_opts = SimpleFileOptions::default()
+            .compression_method(CompressionMethod::Deflated)
+            .last_modified_time(zip::DateTime::default());
+        writer.start_file("card.json", card_opts).map_err(|err| {
+            DuskError::new(
+                DuskErrorCode::InternalError,
+                "error.formats.charx_write_failed",
+                format!("failed to write card.json entry to .charx archive: {err}"),
+                false,
+            )
+        })?;
+        writer.write_all(&card_json_bytes).map_err(|err| {
+            DuskError::new(
+                DuskErrorCode::InternalError,
+                "error.formats.charx_write_failed",
+                format!("failed to write card.json bytes to .charx archive: {err}"),
+                false,
+            )
+        })?;
+
+        for (zip_path, ext, bytes) in zip_entries {
+            let opts = SimpleFileOptions::default()
+                .compression_method(compression_for_ext(&ext))
+                .last_modified_time(zip::DateTime::default());
+            writer.start_file(&zip_path, opts).map_err(|err| {
+                DuskError::new(
+                    DuskErrorCode::InternalError,
+                    "error.formats.charx_write_failed",
+                    format!("failed to write asset '{zip_path}' to .charx archive: {err}"),
+                    false,
+                )
+            })?;
+            writer.write_all(&bytes).map_err(|err| {
+                DuskError::new(
+                    DuskErrorCode::InternalError,
+                    "error.formats.charx_write_failed",
+                    format!("failed to write asset bytes '{zip_path}' to .charx archive: {err}"),
+                    false,
+                )
+            })?;
+        }
+
+        writer.finish().map_err(|err| {
+            DuskError::new(
+                DuskErrorCode::InternalError,
+                "error.formats.charx_write_failed",
+                format!("failed to finalize .charx ZIP archive: {err}"),
+                false,
+            )
+        })?;
+    }
+
+    let archive_bytes = cursor.into_inner();
+    if (archive_bytes.len() as u64) > DEFAULT_MAX_CHARX_ARCHIVE_BYTES {
+        return Err(DuskError::new(
+            DuskErrorCode::FormatCorrupted,
+            "error.formats.charx_archive_too_large",
+            format!(
+                ".charx exported archive ({} bytes) exceeds limit of {} bytes",
+                archive_bytes.len(),
+                DEFAULT_MAX_CHARX_ARCHIVE_BYTES
+            ),
+            false,
+        ));
+    }
+
+    Ok(CharxExportResult {
+        bytes: archive_bytes,
+        warnings,
+        asset_count,
+    })
 }
