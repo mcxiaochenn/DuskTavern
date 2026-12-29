@@ -1,0 +1,23 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 108 108" width="108" height="108">
+  <defs>
+    <linearGradient id="fgMoon" x1="0.2" y1="0" x2="0.8" y2="1">
+      <stop offset="0%" stop-color="#8DF3DA"/>
+      <stop offset="55%" stop-color="#13C097"/>
+      <stop offset="100%" stop-color="#0A8567"/>
+    </linearGradient>
+    <linearGradient id="fgCup" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#EAFBF6"/>
+      <stop offset="65%" stop-color="#5AD6BC"/>
+      <stop offset="100%" stop-color="#0E9474"/>
+    </linearGradient>
+  </defs>
+  <!-- Content kept within Android adaptive icon 66dp safe zone (center 54,54 radius 33) -->
+  <g transform="translate(54 54) scale(0.32) translate(-128 -128)">
+    <path d="M164 62 C122 52 78 76 68 118 C58 160 84 202 126 210 C158 216 188 200 202 174 C180 184 154 182 132 168 C98 146 88 102 110 68 C122 50 143 54 164 62 Z" fill="url(#fgMoon)"/>
+    <path d="M108 98 L168 98 L160 132 C156 148 146 156 138 156 C130 156 120 148 116 132 Z" fill="url(#fgCup)"/>
+    <rect x="133" y="154" width="10" height="28" rx="4" fill="#5AD6BC"/>
+    <path d="M114 186 C114 181 124 178 138 178 C152 178 162 181 162 186 C162 189 156 191 138 191 C120 191 114 189 114 186 Z" fill="#13C097"/>
+    <path d="M138 66 L142 80 L156 84 L142 88 L138 102 L134 88 L120 84 L134 80 Z" fill="#EAFBF6"/>
+    <circle cx="176" cy="86" r="4" fill="#8DF3DA"/>
+  </g>
+</svg>

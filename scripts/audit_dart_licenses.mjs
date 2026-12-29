@@ -88,6 +88,9 @@ const KNOWN_COPYRIGHT_ENTITIES = new Set([
   'flutter team',
   // Verified MIT author handle for flutter_rust_bridge 2.11.1 (reviewed in PR #4).
   'fzyzcjy',
+  // Verified Apache-2.0 author in url_launcher_web 2.4.1 bundled platform_detect.
+  'workiva inc',
+  'workiva inc.',
   '<owner>',
   '<copyright holder>',
   '<copyright holders>',
@@ -451,6 +454,13 @@ const HEADING_PATTERNS = {
     /^(?:unicode license v3(?: copyright and permission notice)?|unicode, inc\. license agreement - data files and software)$/,
 };
 
+// Positive closed-set allowlist for reviewed multi-section LICENSE package headers.
+const REVIEWED_SECTION_LABELS = new Set([
+  // Verified multi-section LICENSE in url_launcher_web 2.4.1 (BSD-3-Clause + Apache-2.0).
+  'url_launcher_web',
+  'platform_detect',
+]);
+
 /**
  * Strips ONLY an exact whole-line standard heading and strictly validated
  * leading copyright notice lines. Returns { body, owners }.
@@ -460,10 +470,16 @@ function stripExactHeadingAndCopyright(rawBlock, exactHeadingRe) {
   const owners = new Set();
   let i = 0;
   let headingConsumed = false;
+  let sectionLabelConsumed = false;
 
   while (i < lines.length) {
     const cleaned = lines[i].trim().replace(/^[#*\s]+|[#*\s]+$/g, '');
     if (!cleaned) {
+      i += 1;
+      continue;
+    }
+    if (!sectionLabelConsumed && REVIEWED_SECTION_LABELS.has(cleaned.toLowerCase())) {
+      sectionLabelConsumed = true;
       i += 1;
       continue;
     }

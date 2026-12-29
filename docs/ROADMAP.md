@@ -11,9 +11,10 @@
 | **Round 1** | 治理与规范奠基 | 初始化仓库、MIT 净室红线、架构/视觉/存储同步/ST 兼容文档定稿 | ✅ 已完成 |
 | **Round 2** | 工程脚手架与 CI 基线 | Flutter + Rust FRB v2 空壳跑通、Dusklight 主题体系、CI 门禁与多端冒烟构建 | ✅ 已完成 |
 | **v0.1** | 单人本地畅玩 MVP | Android 优先可用：角色卡 V2/V3 与 `.charx` 导入、世界书基础、宏、三厂商 SSE、本地文件库+索引 | ✅ 已完成 |
-| **v0.1.1** | 易用性、诊断隔离与体验打磨 | API Key 验活/预设/自动拉模型、手写与编辑角色卡、脱敏变更日志、隐藏开发者选项、关于页（一言+设备信息）、移动端聊天布局与安全键盘修复 | 🧪 待真机验收与发版 |
-| **v0.2** | 多端同步、基础群聊与深度兼容 | WebDAV / S3 双向增量同步 + 冲突中心、基础双角色/群聊调度、CharX 导出、递归世界书、正则管线、Prompt 编排 | 📅 规划中 |
-| **v0.3** | 高阶群聊、E2EE 与全平台打磨 | 群聊高阶模式、可选客户端 E2EE、变量宏、多语言、高刷性能基准与 macOS/iOS CI 扩展 | 📅 规划中 |
+| **v0.1.1** | 易用性、诊断隔离与体验打磨 | API Key 验活/预设/自动拉模型、手写与编辑角色卡、脱敏变更日志、隐藏开发者选项、关于页（一言+设备信息）、移动端聊天布局与安全键盘修复 | ✅ 已完成 |
+| **v0.2** | 体验升级版 | 双通道自动更新与 CDN 预留规范、外观二级菜单与动态取色、液态/毛玻璃、SVG 深浅双图标、模型目录与思考/上下文、用量统计、排版字体与分色、备份与存储管理、动效与侧滑返回 | ✅ 已合入主线（待真机签发 Tag） |
+| **v0.3** | 多端同步、基础群聊与深度兼容 | WebDAV / S3 双向增量同步 + 冲突中心、基础双角色/群聊调度、CharX 导出、递归世界书、正则管线、Prompt 编排 | 📅 规划中 |
+| **v0.4** | 高阶群聊、E2EE 与全平台打磨 | 群聊高阶模式、可选客户端 E2EE、变量宏、多语言、高刷性能基准与 macOS/iOS CI 扩展 | 📅 规划中 |
 
 ---
 
@@ -80,7 +81,27 @@
 
 ---
 
-## Milestone v0.2：多端增量同步、基础群聊与深度 ST 兼容
+## Milestone v0.2：体验升级版
+
+### 核心功能
+- **双通道自动更新与 CDN 预留规范**：`stable`（SemVer）与 `dev`（滚动 `dev-latest` 预发布 Release）双通道检查；Android 应用内流式下载 + SHA256 校验 + 调起系统安装器；桌面端提示并跳转 Release 页；`docs/UPDATE_SPEC.md` 预留零信任三方 CDN 镜像规范（暂不实现）。
+- **外观二级菜单、动态取色与可调玻璃**：拆分 `/settings/appearance`（主题 / 玻璃 / 排版 / 动效 / 图标）；基于 HCT 保持 Dusklight 明度阶梯的壁纸/系统动态取色与自定义种子色；支持毛玻璃与仿 iOS 液态玻璃（Impeller GLSL 真折射 + Skia FakeLiquid 优雅降级）、通透度/模糊/折射滑块与开发者「玻璃实验室」。
+- **排版、字体导入与动作/言语分色**：跨平台扫描系统字体与导入 TTF/OTF（`local/fonts/`）；支持字号、UI 缩放、行距、段距、字距、气泡/扁平布局、宽度、头像与 Token 徽标；`*动作*` 与引号言语独立配色并自动保障 WCAG 对比度。
+- **动效优化与侧滑返回手势**：统一动效 Token 与等级，支持可调触发宽度的侧滑返回与 Android 14+ 预测性返回；Tab 淡入过渡、子页共享轴、角色库交错入场、头像 Hero、新消息入场与按压回弹。
+- **品牌 SVG 双图标、关于页勘误与角色页菜单**：原创 SVG 深浅双图标、Android 13 单色主题图标与 `activity-alias` 手动切换；关于页作者灰字勘误为 `@mcxiaochenn` 并同步 GitHub 头像（7 天本地缓存）；角色库顶栏合并为「新增」弹出菜单。
+- **模型目录、思考/上下文配置与用量统计**：按正则 + `host_hint` + 优先级内置主流模型档案；`PresetData` 增量支持 `reasoning`/`context`（7 种思考方言适配，旧预设 `content_hash` 不变）；按月分片 `local/usage/ledger-YYYY-MM.jsonl` 用量账本、缓存/思考 token 计价、月度预算提醒、图表统计与单会话用量弹窗。
+- **备份导入导出与存储占用管理**：`.dtbak` 备份包（安全防护、合并冲突留档 `vault/conflicts/`、覆盖前快照回滚、定时自动备份、单会话导出 Markdown/JSONL）与存储分布/孤立资源 dry-run 清理/索引压缩。
+
+### 验收标准
+- [x] Rust `cargo fmt` / `clippy` / `test` / `cargo-deny` 与 Flutter `format` / `analyze` / `test` / Dart 许可审计全绿。
+- [x] 旧预设 JSON 往返序列化 `content_hash` 不变；7 种思考方言请求体快照测试通过。
+- [x] `.dtbak` 路径穿越 / Zip Bomb / SHA256 篡改被拦截，合并冲突保留副本，孤立 blob 清理保护墓碑与 `conflicts/`。
+- [x] 长对话 `chat_stage_guardrail_test` 持续通过（零逐气泡 `BackdropFilter`）；更新检查拒绝降级且严格校验域名白名单与 SHA-256 完整性。
+- [ ] PR 云端 CI 全绿合入 `main`，通过 `dev-latest` / `gh run download` 完成真机验收后推送 `v0.2.0` Tag。
+
+---
+
+## Milestone v0.3：多端增量同步、基础群聊与深度 ST 兼容
 
 ### 核心功能
 - **多端增量同步引擎（Rust + UI）**：
@@ -106,7 +127,7 @@
 
 ---
 
-## Milestone v0.3：高阶群聊、可选 E2EE 与全平台打磨
+## Milestone v0.4：高阶群聊、可选 E2EE 与全平台打磨
 
 ### 核心功能
 - **群聊高阶增强**：
@@ -132,6 +153,6 @@
 | :--- | :--- | :--- | :---: |
 | **许可证与静态门禁** | `ubuntu-latest` | `cargo-deny` + Dart 许可审计 + `clippy` + `flutter analyze` + 单测 | Round 2 |
 | **Android（优先）** | `ubuntu-latest` | `arm64-v8a` APK（主推）/ AAB（发布可选） | Round 2 |
-| **Windows 桌面** | `windows-2022` | `x86_64` 便携 ZIP（v0.2 增补安装器） | Round 2 |
-| **Linux 桌面** | `ubuntu-latest` | `x86_64` `tar.gz`（v0.2 增补 AppImage） | Round 2 |
-| **macOS / iOS** | `macos-latest` | macOS `.dmg` / iOS 归档（社区自签） | v0.3 |
+| **Windows 桌面** | `windows-2022` | `x86_64` 便携 ZIP（v0.3 增补安装器） | Round 2 |
+| **Linux 桌面** | `ubuntu-latest` | `x86_64` `tar.gz`（v0.3 增补 AppImage） | Round 2 |
+| **macOS / iOS** | `macos-latest` | macOS `.dmg` / iOS 归档（社区自签） | v0.4 |

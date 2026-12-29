@@ -1,9 +1,11 @@
 import 'package:dusk_tavern/app.dart';
 import 'package:dusk_tavern/core/providers/appearance_provider.dart';
+import 'package:dusk_tavern/core/utils/user_error_formatter.dart';
 import 'package:dusk_tavern/design_system/theme/dusk_theme.dart';
 import 'package:dusk_tavern/design_system/tokens/dusk_radius.dart';
 import 'package:dusk_tavern/design_system/tokens/dusk_spacing.dart';
 import 'package:dusk_tavern/design_system/tokens/dusk_typography.dart';
+import 'package:dusk_tavern/design_system/widgets/dusk_logo.dart';
 import 'package:dusk_tavern/design_system/widgets/squircle_card.dart';
 import 'package:dusk_tavern/src/rust/frb_generated.dart';
 import 'package:flutter/material.dart';
@@ -22,14 +24,30 @@ Future<void> main() async {
       ),
     );
   } catch (error) {
-    runApp(_BootstrapErrorApp(errorMessage: error.toString()));
+    DuskDiagnosticLog.record(
+      DuskDiagnosticEntry(
+        timestamp: DateTime.now(),
+        category: 'system',
+        action: 'bootstrap_init',
+        detail: error.toString(),
+        outcome: 'error',
+      ),
+    );
+    runApp(
+      _BootstrapErrorApp(
+        friendlyMessage: formatUserFriendlyError(
+          error,
+          fallback: '应用初始化遇到问题，请尝试重启或重新安装对应版本的安装包。',
+        ),
+      ),
+    );
   }
 }
 
 class _BootstrapErrorApp extends StatelessWidget {
-  const _BootstrapErrorApp({required this.errorMessage});
+  const _BootstrapErrorApp({required this.friendlyMessage});
 
-  final String errorMessage;
+  final String friendlyMessage;
 
   @override
   Widget build(BuildContext context) {
@@ -55,11 +73,7 @@ class _BootstrapErrorApp extends StatelessWidget {
                         mainAxisSize: MainAxisSize.min,
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: <Widget>[
-                          Icon(
-                            Icons.error_outline_rounded,
-                            size: 32,
-                            color: colors.semanticDanger,
-                          ),
+                          const DuskLogo(size: 40),
                           const SizedBox(height: DuskSpacing.space3),
                           Text(
                             '应用启动失败',
@@ -67,15 +81,10 @@ class _BootstrapErrorApp extends StatelessWidget {
                           ),
                           const SizedBox(height: DuskSpacing.space2),
                           Text(
-                            '应用初始化遇到问题，请尝试重启或重新安装对应版本的安装包。',
+                            friendlyMessage,
                             style: DuskTypography.bodyCompact(
                               colors.textSecondary,
                             ),
-                          ),
-                          const SizedBox(height: DuskSpacing.space3),
-                          SelectableText(
-                            errorMessage,
-                            style: DuskTypography.mono(colors.semanticDanger),
                           ),
                         ],
                       ),

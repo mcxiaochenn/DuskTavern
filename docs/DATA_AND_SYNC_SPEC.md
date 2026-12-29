@@ -453,3 +453,17 @@ sequenceDiagram
 当未来开启 `envelope_version: 1` 时：
 - 远端存储对象仅保存加密信封（`magic("DSKE1") || nonce(24B) || ciphertext || poly1305_tag(16B)`），主密钥由用户口令经 `Argon2id` 在本地派生并存于系统安全存储，WebDAV / S3 服务端全程无法窥探对话内容与角色设定。
 - 本地 `vault/` 与 `local/index.db` 保持透明解密访问，不破坏同步逻辑与全文搜索体验。
+
+---
+
+## 7. v0.2.0 增量字段与本地目录扩展
+
+1. **预设可选字段（向后兼容）**：`PresetData` 增量新增可选字段 `reasoning` 与 `context`，均标注 `#[serde(default, skip_serializing_if = "Option::is_none")]`。未启用这些字段的旧版预设在序列化与计算 `content_hash` 时保持字节级不变。
+2. **本地非同步目录新增**：
+   - `local/usage/ledger-YYYY-MM.jsonl`：按月分片的调用与 Token 消费账本（不含对话正文与 API Key，可选随备份导出）。
+   - `local/fonts/`：用户手动导入的 TTF / OTF / TTC 字体文件及元数据。
+   - `local/backups/`：手动与定时自动生成的 `.dtbak` 备份包与覆盖恢复前快照。
+   - `local/updates/`：Android 应用内更新下载的安装包临时缓存（可一键清理）。
+   - `local/cache/avatars/`：关于页作者 GitHub 头像 7 天本地缓存（可一键清理）。
+3. **备份归档格式（`.dtbak`）**：基于标准 ZIP 容器并附带 `manifest.json`（含 `format_version`、范围、条数与 `app_version`）。严禁将 API Key 写入归档；解包强制防范路径穿越与 Zip Bomb。`merge` 模式按 HLC 与 `content_hash` 合并并将冲突副本保留至 `vault/conflicts/`；`replace` 模式在切换目录前强制创建当前数据回滚快照。
+4. **安全孤立附件回收（GC）**：扫描 `vault/blobs/` 时将所有实体文件（包括 `deleted == true` 墓碑及 `vault/conflicts/` 冲突副本）中引用的 `blobs/...` 路径均视为存活引用，默认先 `dry_run` 预览确认后才执行物理删除。

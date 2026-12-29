@@ -17,6 +17,7 @@ use zeroize::{Zeroize, ZeroizeOnDrop};
 use crate::domain::common::{DuskError, DuskErrorCode};
 use crate::domain::preset::SamplingParams;
 use crate::engine::prompt_build::AssembledMessage;
+use crate::llm::reasoning::ResolvedReasoning;
 
 /// Maximum sanitized detail snippet retained from upstream error payloads.
 const MAX_ERROR_DETAIL_BYTES: usize = 512;
@@ -66,6 +67,7 @@ pub struct LlmRequest {
     pub messages: Vec<AssembledMessage>,
     pub sampling: SamplingParams,
     pub max_response_tokens: u32,
+    pub reasoning: Option<ResolvedReasoning>,
 }
 
 /// Unified incremental event emitted by every [`LlmProvider`] implementation.
@@ -76,6 +78,8 @@ pub enum LlmStreamChunk {
     Usage {
         prompt_tokens: u32,
         completion_tokens: u32,
+        cached_prompt_tokens: Option<u32>,
+        reasoning_tokens: Option<u32>,
     },
     Done,
 }

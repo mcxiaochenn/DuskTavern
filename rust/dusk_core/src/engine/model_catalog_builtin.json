@@ -1,0 +1,600 @@
+[
+  {
+    "id": "deepseek-flash",
+    "vendor": "DeepSeek",
+    "display_name": "DeepSeek V4.1 Flash",
+    "model_regex": "(^|/)deepseek-flash",
+    "host_hint": "api.deepseek.com",
+    "priority": 120,
+    "context_window": 1048576,
+    "max_output": 393216,
+    "reasoning": {
+      "supported": true,
+      "dialect": "deepseek",
+      "toggleable": true
+    },
+    "pricing": {
+      "currency": "USD",
+      "input_per_mtok": 0.15,
+      "cached_input_per_mtok": 0.003,
+      "output_per_mtok": 0.60,
+      "effective_date": "2026-12-28",
+      "source_url": "https://api-docs.deepseek.com/"
+    }
+  },
+  {
+    "id": "deepseek-v4-pro",
+    "vendor": "DeepSeek",
+    "display_name": "DeepSeek V4 Pro",
+    "model_regex": "(^|/)deepseek-v4-pro",
+    "host_hint": "api.deepseek.com",
+    "priority": 120,
+    "context_window": 1048576,
+    "max_output": 393216,
+    "reasoning": {
+      "supported": true,
+      "dialect": "deepseek",
+      "toggleable": true
+    },
+    "pricing": {
+      "currency": "USD",
+      "input_per_mtok": 0.66,
+      "cached_input_per_mtok": 0.022,
+      "output_per_mtok": 1.98,
+      "effective_date": "2026-12-28",
+      "source_url": "https://api-docs.deepseek.com/"
+    }
+  },
+  {
+    "id": "deepseek-chat-legacy",
+    "vendor": "DeepSeek",
+    "display_name": "DeepSeek Chat / V3 (Legacy)",
+    "model_regex": "(^|/)deepseek-(chat|v3)",
+    "host_hint": "api.deepseek.com",
+    "priority": 90,
+    "context_window": 131072,
+    "max_output": 8192,
+    "reasoning": {
+      "supported": false,
+      "dialect": "deepseek",
+      "toggleable": false
+    },
+    "pricing": {
+      "currency": "USD",
+      "input_per_mtok": 0.27,
+      "cached_input_per_mtok": 0.07,
+      "output_per_mtok": 1.10,
+      "effective_date": "2026-12-28",
+      "source_url": "https://api-docs.deepseek.com/"
+    }
+  },
+  {
+    "id": "deepseek-reasoner-legacy",
+    "vendor": "DeepSeek",
+    "display_name": "DeepSeek Reasoner / R1 (Legacy)",
+    "model_regex": "(^|/)deepseek-(reasoner|r1)",
+    "host_hint": "api.deepseek.com",
+    "priority": 95,
+    "context_window": 131072,
+    "max_output": 65536,
+    "reasoning": {
+      "supported": true,
+      "dialect": "deepseek",
+      "toggleable": false
+    },
+    "pricing": {
+      "currency": "USD",
+      "input_per_mtok": 0.55,
+      "cached_input_per_mtok": 0.14,
+      "output_per_mtok": 2.19,
+      "effective_date": "2026-12-28",
+      "source_url": "https://api-docs.deepseek.com/"
+    }
+  },
+  {
+    "id": "openai-gpt-6-astra",
+    "vendor": "OpenAI",
+    "display_name": "GPT-6 Astra (Flagship)",
+    "model_regex": "(^|/)gpt-6(\\.[0-9]+)?-astra",
+    "host_hint": "api.openai.com",
+    "priority": 120,
+    "context_window": 1000000,
+    "max_output": 128000,
+    "reasoning": {
+      "supported": true,
+      "dialect": "open_ai_effort",
+      "toggleable": true
+    },
+    "pricing": {
+      "currency": "USD",
+      "input_per_mtok": 8.00,
+      "cached_input_per_mtok": 2.00,
+      "output_per_mtok": 40.00,
+      "effective_date": "2026-12-28",
+      "source_url": "https://openai.com/api/pricing/"
+    }
+  },
+  {
+    "id": "openai-gpt-6-sol",
+    "vendor": "OpenAI",
+    "display_name": "GPT-6 Sol (Balanced)",
+    "model_regex": "(^|/)gpt-6(\\.[0-9]+)?-sol",
+    "host_hint": "api.openai.com",
+    "priority": 115,
+    "context_window": 256000,
+    "max_output": 65536,
+    "reasoning": {
+      "supported": true,
+      "dialect": "open_ai_effort",
+      "toggleable": true
+    },
+    "pricing": {
+      "currency": "USD",
+      "input_per_mtok": 2.00,
+      "cached_input_per_mtok": 0.50,
+      "output_per_mtok": 10.00,
+      "effective_date": "2026-12-28",
+      "source_url": "https://openai.com/api/pricing/"
+    }
+  },
+  {
+    "id": "openai-gpt-6-luna",
+    "vendor": "OpenAI",
+    "display_name": "GPT-6 Luna (Economy)",
+    "model_regex": "(^|/)gpt-6(\\.[0-9]+)?-luna",
+    "host_hint": "api.openai.com",
+    "priority": 115,
+    "context_window": 128000,
+    "max_output": 32768,
+    "reasoning": {
+      "supported": true,
+      "dialect": "open_ai_effort",
+      "toggleable": true
+    },
+    "pricing": {
+      "currency": "USD",
+      "input_per_mtok": 0.10,
+      "cached_input_per_mtok": 0.025,
+      "output_per_mtok": 0.50,
+      "effective_date": "2026-12-28",
+      "source_url": "https://openai.com/api/pricing/"
+    }
+  },
+  {
+    "id": "openai-gpt-5",
+    "vendor": "OpenAI",
+    "display_name": "GPT-5 Series",
+    "model_regex": "(^|/)gpt-5",
+    "host_hint": "api.openai.com",
+    "priority": 100,
+    "context_window": 400000,
+    "max_output": 128000,
+    "reasoning": {
+      "supported": true,
+      "dialect": "open_ai_effort",
+      "toggleable": true
+    },
+    "pricing": {
+      "currency": "USD",
+      "input_per_mtok": 1.25,
+      "cached_input_per_mtok": 0.125,
+      "output_per_mtok": 10.00,
+      "effective_date": "2026-12-28",
+      "source_url": "https://openai.com/api/pricing/"
+    }
+  },
+  {
+    "id": "openai-gpt-4.1",
+    "vendor": "OpenAI",
+    "display_name": "GPT-4.1",
+    "model_regex": "(^|/)gpt-4\\.1($|-)",
+    "host_hint": "api.openai.com",
+    "priority": 90,
+    "context_window": 1047576,
+    "max_output": 32768,
+    "reasoning": {
+      "supported": false,
+      "dialect": "none",
+      "toggleable": false
+    },
+    "pricing": {
+      "currency": "USD",
+      "input_per_mtok": 2.00,
+      "cached_input_per_mtok": 0.50,
+      "output_per_mtok": 8.00,
+      "effective_date": "2026-12-28",
+      "source_url": "https://openai.com/api/pricing/"
+    }
+  },
+  {
+    "id": "openai-gpt-4o-mini",
+    "vendor": "OpenAI",
+    "display_name": "GPT-4o mini",
+    "model_regex": "(^|/)gpt-4o-mini",
+    "host_hint": "api.openai.com",
+    "priority": 95,
+    "context_window": 128000,
+    "max_output": 16384,
+    "reasoning": {
+      "supported": false,
+      "dialect": "none",
+      "toggleable": false
+    },
+    "pricing": {
+      "currency": "USD",
+      "input_per_mtok": 0.15,
+      "cached_input_per_mtok": 0.075,
+      "output_per_mtok": 0.60,
+      "effective_date": "2026-12-28",
+      "source_url": "https://openai.com/api/pricing/"
+    }
+  },
+  {
+    "id": "openai-gpt-4o",
+    "vendor": "OpenAI",
+    "display_name": "GPT-4o",
+    "model_regex": "(^|/)gpt-4o($|-)",
+    "host_hint": "api.openai.com",
+    "priority": 85,
+    "context_window": 128000,
+    "max_output": 16384,
+    "reasoning": {
+      "supported": false,
+      "dialect": "none",
+      "toggleable": false
+    },
+    "pricing": {
+      "currency": "USD",
+      "input_per_mtok": 2.50,
+      "cached_input_per_mtok": 1.25,
+      "output_per_mtok": 10.00,
+      "effective_date": "2026-12-28",
+      "source_url": "https://openai.com/api/pricing/"
+    }
+  },
+  {
+    "id": "openai-o-series",
+    "vendor": "OpenAI",
+    "display_name": "OpenAI o1 / o3 / o4-mini",
+    "model_regex": "(^|/)o(1|3|4)(-mini|-pro)?($|-)",
+    "host_hint": "api.openai.com",
+    "priority": 90,
+    "context_window": 200000,
+    "max_output": 100000,
+    "reasoning": {
+      "supported": true,
+      "dialect": "open_ai_effort",
+      "toggleable": false
+    },
+    "pricing": {
+      "currency": "USD",
+      "input_per_mtok": 2.00,
+      "cached_input_per_mtok": 0.50,
+      "output_per_mtok": 8.00,
+      "effective_date": "2026-12-28",
+      "source_url": "https://openai.com/api/pricing/"
+    }
+  },
+  {
+    "id": "claude-fable",
+    "vendor": "Anthropic",
+    "display_name": "Claude Fable",
+    "model_regex": "(^|/)claude-fable",
+    "host_hint": "api.anthropic.com",
+    "priority": 120,
+    "context_window": 1000000,
+    "max_output": 64000,
+    "reasoning": {
+      "supported": true,
+      "dialect": "auto",
+      "toggleable": true
+    },
+    "pricing": {
+      "currency": "USD",
+      "input_per_mtok": 8.00,
+      "cached_input_per_mtok": 0.20,
+      "output_per_mtok": 40.00,
+      "effective_date": "2026-12-28",
+      "source_url": "https://www.anthropic.com/pricing"
+    }
+  },
+  {
+    "id": "claude-opus",
+    "vendor": "Anthropic",
+    "display_name": "Claude Opus",
+    "model_regex": "(^|/)claude-(opus|[0-9]+(-[0-9]+)?-opus)",
+    "host_hint": "api.anthropic.com",
+    "priority": 110,
+    "context_window": 1000000,
+    "max_output": 64000,
+    "reasoning": {
+      "supported": true,
+      "dialect": "auto",
+      "toggleable": true
+    },
+    "pricing": {
+      "currency": "USD",
+      "input_per_mtok": 4.00,
+      "cached_input_per_mtok": 0.20,
+      "output_per_mtok": 20.00,
+      "effective_date": "2026-12-28",
+      "source_url": "https://www.anthropic.com/pricing"
+    }
+  },
+  {
+    "id": "claude-sonnet",
+    "vendor": "Anthropic",
+    "display_name": "Claude Sonnet",
+    "model_regex": "(^|/)claude-(sonnet|[0-9]+(-[0-9]+)?-sonnet)",
+    "host_hint": "api.anthropic.com",
+    "priority": 110,
+    "context_window": 1000000,
+    "max_output": 64000,
+    "reasoning": {
+      "supported": true,
+      "dialect": "auto",
+      "toggleable": true
+    },
+    "pricing": {
+      "currency": "USD",
+      "input_per_mtok": 2.00,
+      "cached_input_per_mtok": 0.10,
+      "output_per_mtok": 10.00,
+      "effective_date": "2026-12-28",
+      "source_url": "https://www.anthropic.com/pricing"
+    }
+  },
+  {
+    "id": "claude-haiku",
+    "vendor": "Anthropic",
+    "display_name": "Claude Haiku",
+    "model_regex": "(^|/)claude-(haiku|[0-9]+(-[0-9]+)?-haiku)",
+    "host_hint": "api.anthropic.com",
+    "priority": 105,
+    "context_window": 1000000,
+    "max_output": 32000,
+    "reasoning": {
+      "supported": true,
+      "dialect": "auto",
+      "toggleable": true
+    },
+    "pricing": {
+      "currency": "USD",
+      "input_per_mtok": 0.50,
+      "cached_input_per_mtok": 0.05,
+      "output_per_mtok": 2.50,
+      "effective_date": "2026-12-28",
+      "source_url": "https://www.anthropic.com/pricing"
+    }
+  },
+  {
+    "id": "gemini-4-carbon",
+    "vendor": "Google",
+    "display_name": "Gemini 4 Carbon",
+    "model_regex": "(^|/)gemini-4(\\.[0-9]+)?-carbon",
+    "host_hint": "generativelanguage.googleapis.com",
+    "priority": 120,
+    "context_window": 1048576,
+    "max_output": 65536,
+    "reasoning": {
+      "supported": true,
+      "dialect": "auto",
+      "toggleable": true
+    },
+    "pricing": {
+      "currency": "USD",
+      "input_per_mtok": 4.00,
+      "cached_input_per_mtok": 0.40,
+      "output_per_mtok": 20.00,
+      "effective_date": "2026-12-28",
+      "source_url": "https://ai.google.dev/gemini-api/docs/pricing"
+    }
+  },
+  {
+    "id": "gemini-3-pro",
+    "vendor": "Google",
+    "display_name": "Gemini 3.x Pro",
+    "model_regex": "(^|/)gemini-3(\\.[0-9]+)?-pro",
+    "host_hint": "generativelanguage.googleapis.com",
+    "priority": 115,
+    "context_window": 1048576,
+    "max_output": 65536,
+    "reasoning": {
+      "supported": true,
+      "dialect": "auto",
+      "toggleable": true
+    },
+    "pricing": {
+      "currency": "USD",
+      "input_per_mtok": 2.00,
+      "cached_input_per_mtok": 0.20,
+      "output_per_mtok": 12.00,
+      "effective_date": "2026-12-28",
+      "source_url": "https://ai.google.dev/gemini-api/docs/pricing"
+    }
+  },
+  {
+    "id": "gemini-flash-lite",
+    "vendor": "Google",
+    "display_name": "Gemini Flash-Lite",
+    "model_regex": "(^|/)gemini-.*flash-lite",
+    "host_hint": "generativelanguage.googleapis.com",
+    "priority": 110,
+    "context_window": 1048576,
+    "max_output": 65536,
+    "reasoning": {
+      "supported": true,
+      "dialect": "auto",
+      "toggleable": true
+    },
+    "pricing": {
+      "currency": "USD",
+      "input_per_mtok": 0.10,
+      "cached_input_per_mtok": 0.025,
+      "output_per_mtok": 0.40,
+      "effective_date": "2026-12-28",
+      "source_url": "https://ai.google.dev/gemini-api/docs/pricing"
+    }
+  },
+  {
+    "id": "gemini-flash",
+    "vendor": "Google",
+    "display_name": "Gemini Flash",
+    "model_regex": "(^|/)gemini-(2\\.5|3(\\.[0-9]+)?|4(\\.[0-9]+)?)-(flash|hydrogen)",
+    "host_hint": "generativelanguage.googleapis.com",
+    "priority": 100,
+    "context_window": 1048576,
+    "max_output": 65536,
+    "reasoning": {
+      "supported": true,
+      "dialect": "auto",
+      "toggleable": true
+    },
+    "pricing": {
+      "currency": "USD",
+      "input_per_mtok": 0.75,
+      "cached_input_per_mtok": 0.075,
+      "output_per_mtok": 3.75,
+      "effective_date": "2026-12-28",
+      "source_url": "https://ai.google.dev/gemini-api/docs/pricing"
+    }
+  },
+  {
+    "id": "gemini-2.5-pro",
+    "vendor": "Google",
+    "display_name": "Gemini 2.5 Pro",
+    "model_regex": "(^|/)gemini-2\\.5-pro",
+    "host_hint": "generativelanguage.googleapis.com",
+    "priority": 105,
+    "context_window": 1048576,
+    "max_output": 65536,
+    "reasoning": {
+      "supported": true,
+      "dialect": "auto",
+      "toggleable": false
+    },
+    "pricing": {
+      "currency": "USD",
+      "input_per_mtok": 1.25,
+      "cached_input_per_mtok": 0.31,
+      "output_per_mtok": 10.00,
+      "effective_date": "2026-12-28",
+      "source_url": "https://ai.google.dev/gemini-api/docs/pricing"
+    }
+  },
+  {
+    "id": "qwen3-qwq",
+    "vendor": "Qwen",
+    "display_name": "Qwen3 / QwQ (DashScope)",
+    "model_regex": "(^|/)(qwen3|qwq)",
+    "host_hint": "dashscope.aliyuncs.com",
+    "priority": 90,
+    "context_window": 131072,
+    "max_output": 16384,
+    "reasoning": {
+      "supported": true,
+      "dialect": "qwen_enable_thinking",
+      "toggleable": true
+    },
+    "pricing": {
+      "currency": "CNY",
+      "input_per_mtok": 2.00,
+      "cached_input_per_mtok": 0.40,
+      "output_per_mtok": 8.00,
+      "effective_date": "2026-12-28",
+      "source_url": "https://help.aliyun.com/zh/model-studio/getting-started/models"
+    }
+  },
+  {
+    "id": "glm-4.5-plus",
+    "vendor": "Zhipu",
+    "display_name": "GLM-4.5+ / GLM-5",
+    "model_regex": "(^|/)glm-(4\\.[5-9]|5)",
+    "host_hint": "open.bigmodel.cn",
+    "priority": 90,
+    "context_window": 131072,
+    "max_output": 65536,
+    "reasoning": {
+      "supported": true,
+      "dialect": "glm_thinking",
+      "toggleable": true
+    },
+    "pricing": {
+      "currency": "CNY",
+      "input_per_mtok": 4.00,
+      "cached_input_per_mtok": 0.80,
+      "output_per_mtok": 16.00,
+      "effective_date": "2026-12-28",
+      "source_url": "https://open.bigmodel.cn/pricing"
+    }
+  },
+  {
+    "id": "moonshot-kimi",
+    "vendor": "Moonshot",
+    "display_name": "Kimi / Moonshot",
+    "model_regex": "(^|/)(kimi|moonshot)",
+    "host_hint": "api.moonshot.cn",
+    "priority": 85,
+    "context_window": 131072,
+    "max_output": 16384,
+    "reasoning": {
+      "supported": true,
+      "dialect": "auto",
+      "toggleable": true
+    },
+    "pricing": {
+      "currency": "CNY",
+      "input_per_mtok": 4.00,
+      "cached_input_per_mtok": 1.00,
+      "output_per_mtok": 16.00,
+      "effective_date": "2026-12-28",
+      "source_url": "https://platform.moonshot.cn/docs/pricing/chat"
+    }
+  },
+  {
+    "id": "xai-grok",
+    "vendor": "xAI",
+    "display_name": "Grok Series",
+    "model_regex": "(^|/)grok-",
+    "host_hint": "api.x.ai",
+    "priority": 85,
+    "context_window": 256000,
+    "max_output": 32768,
+    "reasoning": {
+      "supported": true,
+      "dialect": "open_ai_effort",
+      "toggleable": true
+    },
+    "pricing": {
+      "currency": "USD",
+      "input_per_mtok": 3.00,
+      "cached_input_per_mtok": 0.75,
+      "output_per_mtok": 15.00,
+      "effective_date": "2026-12-28",
+      "source_url": "https://docs.x.ai/docs/models"
+    }
+  },
+  {
+    "id": "siliconflow-deepseek",
+    "vendor": "SiliconFlow",
+    "display_name": "SiliconFlow DeepSeek",
+    "model_regex": "deepseek",
+    "host_hint": "api.siliconflow.cn",
+    "priority": 75,
+    "context_window": 131072,
+    "max_output": 32768,
+    "reasoning": {
+      "supported": true,
+      "dialect": "qwen_enable_thinking",
+      "toggleable": true
+    },
+    "pricing": {
+      "currency": "CNY",
+      "input_per_mtok": 2.00,
+      "cached_input_per_mtok": 0.50,
+      "output_per_mtok": 8.00,
+      "effective_date": "2026-12-28",
+      "source_url": "https://siliconflow.cn/pricing"
+    }
+  }
+]

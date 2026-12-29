@@ -55,6 +55,7 @@ GoogleService-Info.plist
 /test_vault/
 /dist/
 /release-assets/
+/.dusk-native-cache/
 *.sqlite
 *.sqlite3
 *.db

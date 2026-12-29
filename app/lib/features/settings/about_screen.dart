@@ -4,11 +4,14 @@ import 'package:dusk_tavern/core/providers/developer_mode_provider.dart';
 import 'package:dusk_tavern/core/providers/settings_providers.dart';
 import 'package:dusk_tavern/core/router/app_router.dart';
 import 'package:dusk_tavern/design_system/theme/dusk_theme.dart';
+import 'package:dusk_tavern/design_system/theme/dusk_ui_style.dart';
 import 'package:dusk_tavern/design_system/tokens/dusk_radius.dart';
 import 'package:dusk_tavern/design_system/tokens/dusk_spacing.dart';
 import 'package:dusk_tavern/design_system/tokens/dusk_typography.dart';
+import 'package:dusk_tavern/design_system/widgets/dusk_logo.dart';
 import 'package:dusk_tavern/design_system/widgets/dusk_pill_button.dart';
 import 'package:dusk_tavern/design_system/widgets/squircle_card.dart';
+import 'package:dusk_tavern/src/rust/api/providers.dart' as rust_providers;
 import 'package:dusk_tavern/src/rust/api/types.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -16,6 +19,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
 const String _kFallbackMotto = '暮色渐浓，故事正好';
+const String _kAuthorGithubUrl = 'https://github.com/mcxiaochenn';
 const String _kAuthorBlogUrl = 'https://blog.mcxiaochen.top';
 const String _kRepoUrl = 'https://github.com/mcxiaochenn/DuskTavern';
 const String _kIssuesUrl = 'https://github.com/mcxiaochenn/DuskTavern/issues';
@@ -59,6 +63,19 @@ final hitokotoQuoteProvider =
     AsyncNotifierProvider<HitokotoNotifier, HitokotoQuoteDto>(
       HitokotoNotifier.new,
     );
+
+/// Fetches the author's GitHub avatar via Rust with 7-day local caching.
+/// Returns null when offline or uninitialized so the UI falls back cleanly.
+final githubAvatarProvider = FutureProvider.family<Uint8List?, String>((
+  ref,
+  login,
+) async {
+  try {
+    return await rust_providers.fetchGithubAvatar(login: login, size: 160);
+  } catch (_) {
+    return null;
+  }
+});
 
 /// Dusklight Glass About screen (`/settings/about`) with an atmospheric gradient
 /// hero, live Hitokoto motto, device/OS card, author card, project links,
@@ -161,7 +178,7 @@ class _AboutScreenState extends ConsumerState<AboutScreen> {
           ),
           title: Text('隐私说明', style: DuskTypography.title(colors.textPrimary)),
           content: Text(
-            'DuskTavern 是本地优先的开源客户端：你的角色卡、世界书与聊天记录均保存在本地设备，API Key 仅加密保存在系统安全存储中；除你主动发起的模型对话与关于页一言请求外，不会向任何服务器上传个人数据。',
+            'DuskTavern 是本地优先的开源客户端：你的角色卡、世界书与聊天记录均保存在本地设备，API Key 仅加密保存在系统安全存储中；除你主动发起的模型对话、关于页一言、GitHub 作者头像及更新检查（可关闭）外，不会向任何服务器上传个人数据。',
             style: DuskTypography.bodyCompact(colors.textSecondary),
           ),
           actions: <Widget>[
@@ -191,7 +208,7 @@ class _AboutScreenState extends ConsumerState<AboutScreen> {
             style: DuskTypography.title(colors.textPrimary),
           ),
           content: Text(
-            '感谢 Flutter、Rust、flutter_rust_bridge、Riverpod、go_router、一言（Hitokoto）以及所有开放角色卡规范与宽松开源社区的贡献者。',
+            '感谢 Flutter、Rust、flutter_rust_bridge、Riverpod、go_router、skrifa、fl_chart、flutter_svg、dynamic_color、flutter_animate、animations、一言（Hitokoto）以及开放角色卡规范社区。液态弹性交互理念参考 mochi-compose 与 AndroidLiquidGlass（Apache-2.0）。',
             style: DuskTypography.bodyCompact(colors.textSecondary),
           ),
           actions: <Widget>[
@@ -211,11 +228,6 @@ class _AboutScreenState extends ConsumerState<AboutScreen> {
     final isLight = Theme.of(context).brightness == Brightness.light;
     final quoteAsync = ref.watch(hitokotoQuoteProvider);
     final deviceAsync = ref.watch(deviceInfoProvider);
-    final coreStatus = ref.watch(coreStatusProvider);
-    final coreVersion = switch (coreStatus) {
-      AsyncData(:final value) => value.coreVersion,
-      _ => kAppVersion,
-    };
     final bottomPadding =
         MediaQuery.paddingOf(context).bottom + DuskSpacing.space6;
 
@@ -226,8 +238,11 @@ class _AboutScreenState extends ConsumerState<AboutScreen> {
       alpha: isLight ? 0.12 : 0.14,
     );
 
+    final hasBg = DuskUiStyleTheme.of(context).hasBackgroundImage;
+    final canvasBg = hasBg ? Colors.transparent : colors.surfaceCanvas;
+
     return ColoredBox(
-      color: colors.surfaceCanvas,
+      color: canvasBg,
       child: ListView(
         padding: EdgeInsets.only(bottom: bottomPadding),
         children: <Widget>[
@@ -237,7 +252,7 @@ class _AboutScreenState extends ConsumerState<AboutScreen> {
               gradient: LinearGradient(
                 begin: Alignment.topCenter,
                 end: Alignment.bottomCenter,
-                colors: <Color>[heroTopGlow, heroMidGlow, colors.surfaceCanvas],
+                colors: <Color>[heroTopGlow, heroMidGlow, canvasBg],
                 stops: const <double>[0.0, 0.55, 1.0],
               ),
             ),
@@ -266,7 +281,13 @@ class _AboutScreenState extends ConsumerState<AboutScreen> {
                               minWidth: DuskSpacing.minTouchTarget,
                               minHeight: DuskSpacing.minTouchTarget,
                             ),
-                            onPressed: () => context.go(AppRoutes.settings),
+                            onPressed: () {
+                              if (context.canPop()) {
+                                context.pop();
+                              } else {
+                                context.go(AppRoutes.settings);
+                              }
+                            },
                             icon: Icon(
                               Icons.arrow_back_rounded,
                               color: colors.textPrimary,
@@ -274,35 +295,7 @@ class _AboutScreenState extends ConsumerState<AboutScreen> {
                           ),
                         ),
                         const SizedBox(height: DuskSpacing.space2),
-                        Container(
-                          width: 84,
-                          height: 84,
-                          decoration: ShapeDecoration(
-                            gradient: LinearGradient(
-                              begin: Alignment.topLeft,
-                              end: Alignment.bottomRight,
-                              colors: <Color>[
-                                colors.brandPrimary,
-                                colors.brandPrimaryDeep,
-                              ],
-                            ),
-                            shape: DuskRadius.squircle(DuskRadius.lg),
-                            shadows: <BoxShadow>[
-                              BoxShadow(
-                                color: colors.brandPrimary.withValues(
-                                  alpha: isLight ? 0.24 : 0.35,
-                                ),
-                                blurRadius: 24,
-                                offset: const Offset(0, 10),
-                              ),
-                            ],
-                          ),
-                          child: Icon(
-                            Icons.nightlight_round,
-                            size: 42,
-                            color: colors.textOnPrimary,
-                          ),
-                        ),
+                        const DuskLogo(size: 84),
                         const SizedBox(height: DuskSpacing.space4),
                         Text(
                           'DuskTavern',
@@ -360,7 +353,6 @@ class _AboutScreenState extends ConsumerState<AboutScreen> {
                       colors: colors,
                       quoteAsync: quoteAsync,
                       deviceAsync: deviceAsync,
-                      coreVersion: coreVersion,
                     ),
                     const SizedBox(height: DuskSpacing.space3),
                     // Card 2: Developer profile card.
@@ -371,32 +363,10 @@ class _AboutScreenState extends ConsumerState<AboutScreen> {
                         horizontal: DuskSpacing.space4,
                         vertical: DuskSpacing.space3,
                       ),
-                      onTap: () => _openLink(_kAuthorBlogUrl),
+                      onTap: () => _openLink(_kAuthorGithubUrl),
                       child: Row(
                         children: <Widget>[
-                          Container(
-                            width: 48,
-                            height: 48,
-                            decoration: ShapeDecoration(
-                              gradient: LinearGradient(
-                                begin: Alignment.topLeft,
-                                end: Alignment.bottomRight,
-                                colors: <Color>[
-                                  colors.brandSecondary,
-                                  colors.brandPrimaryDeep,
-                                ],
-                              ),
-                              shape: const CircleBorder(),
-                            ),
-                            child: Center(
-                              child: Text(
-                                '尘',
-                                style: DuskTypography.title(
-                                  colors.textOnPrimary,
-                                ),
-                              ),
-                            ),
-                          ),
+                          _AuthorAvatar(colors: colors),
                           const SizedBox(width: DuskSpacing.space3),
                           Expanded(
                             child: Column(
@@ -410,7 +380,8 @@ class _AboutScreenState extends ConsumerState<AboutScreen> {
                                 ),
                                 const SizedBox(height: 2),
                                 Text(
-                                  '@mcxiaochen',
+                                  '@mcxiaochenn',
+                                  key: const Key('about_author_handle'),
                                   style: DuskTypography.caption(
                                     colors.textSecondary,
                                   ),
@@ -429,6 +400,15 @@ class _AboutScreenState extends ConsumerState<AboutScreen> {
                     // Card 3: Project & links.
                     _AboutGroupCard(
                       items: <_AboutRowItem>[
+                        _AboutRowItem(
+                          key: const Key('about_update_row'),
+                          title: '检查更新',
+                          subtitle:
+                              kAppBuildChannel == 'release'
+                                  ? '当前通道：稳定版'
+                                  : '当前通道：开发版',
+                          onTap: () => context.push(AppRoutes.settingsUpdate),
+                        ),
                         _AboutRowItem(
                           key: const Key('about_blog_row'),
                           title: '官方网站 / 博客',
@@ -508,7 +488,6 @@ class _AboutScreenState extends ConsumerState<AboutScreen> {
     required DuskThemeColors colors,
     required AsyncValue<HitokotoQuoteDto> quoteAsync,
     required AsyncValue<DeviceEnvironmentInfo> deviceAsync,
-    required String coreVersion,
   }) {
     final quote = switch (quoteAsync) {
       AsyncData(:final value) => value,
@@ -594,10 +573,55 @@ class _AboutScreenState extends ConsumerState<AboutScreen> {
           const SizedBox(height: DuskSpacing.space3),
           _DeviceInfoBlock(value: device.osVersion, label: device.osName),
           const SizedBox(height: DuskSpacing.space3),
-          _DeviceInfoBlock(value: device.osBuild, label: 'OS 版本'),
-          const SizedBox(height: DuskSpacing.space3),
-          _DeviceInfoBlock(value: 'dusk_core v$coreVersion', label: '核心引擎'),
+          _DeviceInfoBlock(value: device.osBuild, label: '系统版本'),
         ],
+      ),
+    );
+  }
+}
+
+class _AuthorAvatar extends ConsumerWidget {
+  const _AuthorAvatar({required this.colors});
+
+  final DuskThemeColors colors;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final avatarAsync = ref.watch(githubAvatarProvider('mcxiaochenn'));
+    final bytes = switch (avatarAsync) {
+      AsyncData(:final value) => value,
+      _ => null,
+    };
+
+    if (bytes != null && bytes.isNotEmpty) {
+      return ClipOval(
+        child: Image.memory(
+          bytes,
+          key: const Key('about_author_avatar_image'),
+          width: 48,
+          height: 48,
+          fit: BoxFit.cover,
+          errorBuilder: (_, _, _) => _fallback(),
+        ),
+      );
+    }
+    return _fallback();
+  }
+
+  Widget _fallback() {
+    return Container(
+      width: 48,
+      height: 48,
+      decoration: ShapeDecoration(
+        gradient: LinearGradient(
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
+          colors: <Color>[colors.brandSecondary, colors.brandPrimaryDeep],
+        ),
+        shape: const CircleBorder(),
+      ),
+      child: Center(
+        child: Text('尘', style: DuskTypography.title(colors.textOnPrimary)),
       ),
     );
   }

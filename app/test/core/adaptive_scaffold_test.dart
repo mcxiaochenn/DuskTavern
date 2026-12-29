@@ -19,6 +19,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:go_router/go_router.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 class _StubPresetRepo implements PresetRepository {
@@ -122,6 +123,25 @@ class _StubPlatformBridge implements PlatformBridge {
 
   @override
   Future<bool> openExternalUrl(String url) async => true;
+
+  @override
+  Future<String?> getLauncherIcon() async => 'dark';
+
+  @override
+  Future<bool> setLauncherIcon(String variant) async => true;
+
+  @override
+  Future<bool> canInstallPackages() async => true;
+
+  @override
+  Future<bool> openInstallPermissionSettings() async => true;
+
+  @override
+  Future<bool> installApk(String path) async => true;
+
+  @override
+  Future<NetworkTransportType> getNetworkTransport() async =>
+      NetworkTransportType.wifi;
 }
 
 class _CountingCoreStatusNotifier extends CoreStatusNotifier {
@@ -250,6 +270,17 @@ class _StubChatRepo implements ChatRepository {
 
   @override
   Future<void> deleteChat(String chatId) async {}
+
+  @override
+  Future<ReasoningOverrideDto?> getChatGenerationOverride(
+    String chatId,
+  ) async => null;
+
+  @override
+  Future<void> setChatGenerationOverride(
+    String chatId,
+    ReasoningOverrideDto? overrideDto,
+  ) async {}
 
   @override
   Future<ChatTreeDto> getChatTree(String chatId) => throw UnimplementedError();
@@ -479,7 +510,7 @@ void main() {
 
       await tester.tap(find.byKey(const Key('nav_dest_settings')));
       await tester.pumpAndSettle();
-      expect(find.text('管理对话偏好、外观效果与应用选项。'), findsOneWidget);
+      expect(find.text('管理对话偏好、外观效果、数据备份与应用更新。'), findsOneWidget);
       expect(find.byKey(const Key('settings_nav_developer')), findsNothing);
       expect(find.byKey(const Key('refresh_core_status')), findsNothing);
       expect(find.byKey(const Key('heartbeat_toggle')), findsNothing);
@@ -550,6 +581,54 @@ void main() {
       );
     });
 
+    testWidgets(
+      'hideMobileBottomNav avoids adding phantom bottom nav clearance',
+      (tester) async {
+        tester.view.physicalSize = const Size(390, 844);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(tester.view.reset);
+
+        double? observedBottomPadding;
+        final router = GoRouter(
+          initialLocation: '/chat',
+          routes: <RouteBase>[
+            StatefulShellRoute.indexedStack(
+              builder: (context, state, navigationShell) {
+                return AdaptiveScaffold(
+                  navigationShell: navigationShell,
+                  currentUriPath: state.uri.path,
+                  hideMobileBottomNav: true,
+                );
+              },
+              branches: <StatefulShellBranch>[
+                StatefulShellBranch(
+                  routes: <RouteBase>[
+                    GoRoute(
+                      path: '/chat',
+                      builder: (context, state) {
+                        observedBottomPadding =
+                            MediaQuery.paddingOf(context).bottom;
+                        return const SizedBox.expand();
+                      },
+                    ),
+                  ],
+                ),
+              ],
+            ),
+          ],
+        );
+        addTearDown(router.dispose);
+
+        await tester.pumpWidget(
+          ProviderScope(child: MaterialApp.router(routerConfig: router)),
+        );
+        await tester.pumpAndSettle();
+
+        expect(find.byKey(const Key('mobile_bottom_nav')), findsNothing);
+        expect(observedBottomPadding, equals(0.0));
+      },
+    );
+
     testWidgets('nav item and option pill avoid duplicated semantic labels', (
       tester,
     ) async {
@@ -562,6 +641,10 @@ void main() {
         expect(navNode.label, '角色');
 
         await tester.tap(find.byKey(const Key('nav_dest_settings')));
+        await tester.pumpAndSettle();
+        await tester.tap(find.byKey(const Key('settings_nav_appearance')));
+        await tester.pumpAndSettle();
+        await tester.tap(find.byKey(const Key('appearance_nav_theme')));
         await tester.pumpAndSettle();
         final pillNode = tester.getSemantics(
           find.byKey(const Key('theme_mode_dark')),
@@ -582,6 +665,10 @@ void main() {
       await pumpApp(tester, size: const Size(390, 844), prefs: prefs);
 
       await tester.tap(find.byKey(const Key('nav_dest_settings')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('settings_nav_appearance')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('appearance_nav_theme')));
       await tester.pumpAndSettle();
 
       expect(find.byType(BackdropFilter), findsOneWidget);
@@ -611,6 +698,11 @@ void main() {
               )
               .value;
       expect(lightOverlay.statusBarIconBrightness, Brightness.dark);
+
+      await tester.tap(find.byIcon(Icons.arrow_back_rounded).first);
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('appearance_nav_glass')));
+      await tester.pumpAndSettle();
 
       await tester.ensureVisible(
         find.byKey(const Key('glass_quality_low_overhead')),
@@ -665,6 +757,8 @@ void main() {
           200,
           scrollable: settingsScroll,
         );
+        await tester.ensureVisible(find.byKey(const Key('settings_nav_about')));
+        await tester.pumpAndSettle();
         await tester.tap(find.byKey(const Key('settings_nav_about')));
         await tester.pumpAndSettle();
 
@@ -726,7 +820,7 @@ void main() {
         );
         await tester.ensureVisible(find.byKey(const Key('heartbeat_toggle')));
         await tester.pumpAndSettle();
-
+        // Verify button rect & label for diagnostics
         await tester.tap(find.byKey(const Key('heartbeat_toggle')));
         await tester.pump();
         controller.add(
@@ -736,7 +830,7 @@ void main() {
             timestampMs: 12345,
           ),
         );
-        await tester.pump();
+        await tester.pumpAndSettle();
 
         expect(find.text('job-42'), findsOneWidget);
         expect(find.text('7'), findsOneWidget);

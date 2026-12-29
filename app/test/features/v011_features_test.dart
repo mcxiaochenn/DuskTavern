@@ -101,6 +101,25 @@ class _FakePlatformBridge implements PlatformBridge {
     openedUrls.add(url);
     return true;
   }
+
+  @override
+  Future<String?> getLauncherIcon() async => 'dark';
+
+  @override
+  Future<bool> setLauncherIcon(String variant) async => true;
+
+  @override
+  Future<bool> canInstallPackages() async => true;
+
+  @override
+  Future<bool> openInstallPermissionSettings() async => true;
+
+  @override
+  Future<bool> installApk(String path) async => true;
+
+  @override
+  Future<NetworkTransportType> getNetworkTransport() async =>
+      NetworkTransportType.wifi;
 }
 
 class _InMemoryAuditLogRepository implements AuditLogRepository {
@@ -379,6 +398,17 @@ class _StubChatRepo implements ChatRepository {
   Future<void> deleteChat(String chatId) async {}
 
   @override
+  Future<ReasoningOverrideDto?> getChatGenerationOverride(
+    String chatId,
+  ) async => null;
+
+  @override
+  Future<void> setChatGenerationOverride(
+    String chatId,
+    ReasoningOverrideDto? overrideDto,
+  ) async {}
+
+  @override
   Future<ChatTreeDto> getChatTree(String chatId) => throw UnimplementedError();
 
   @override
@@ -589,7 +619,8 @@ void main() {
             find.byKey(const Key('provider_dialog_verify_result')),
             findsOneWidget,
           );
-          expect(find.textContaining('95ms'), findsOneWidget);
+          expect(find.textContaining('响应迅速'), findsOneWidget);
+          expect(find.textContaining('ms'), findsNothing);
           expect(
             find.descendant(
               of: find.byKey(const Key('provider_dialog_verify_result')),
@@ -615,7 +646,8 @@ void main() {
           await tester.pumpAndSettle();
 
           expect(probeGateway.verifyCalls.length, 2);
-          expect(find.textContaining('95ms'), findsOneWidget);
+          expect(find.textContaining('响应迅速'), findsOneWidget);
+          expect(find.textContaining('ms'), findsNothing);
           expect(find.textContaining(secretKey), findsNothing);
         },
       );
@@ -653,8 +685,10 @@ void main() {
           fileTransfer: fileTransfer,
         );
 
-        // Navigate to /gallery/new from Gallery screen.
-        await tester.tap(find.byKey(const Key('gallery_create_button')));
+        // Navigate to /gallery/new via the merged "新增" menu.
+        await tester.tap(find.byKey(const Key('gallery_add_button')));
+        await tester.pumpAndSettle();
+        await tester.tap(find.byKey(const Key('gallery_add_menu_create')));
         await tester.pumpAndSettle();
         expect(find.text('新建角色卡'), findsOneWidget);
 
@@ -934,12 +968,12 @@ void main() {
         await tester.pumpAndSettle();
         expect(find.text('暮色四合时，灯火最温柔。'), findsOneWidget);
 
-        // 2. Renders device info, core version, author card, and open-source links.
+        // 2. Renders device info, author card, and open-source links without internal module names.
         expect(find.text('Xiaomi 17 Pro'), findsOneWidget);
         expect(find.text('4.0.10.0.XBLCNXM.D02'), findsOneWidget);
-        expect(find.text('dusk_core v0.1.1'), findsOneWidget);
+        expect(find.textContaining('dusk_core'), findsNothing);
         expect(find.text('辰渊尘 | ChenDusk'), findsOneWidget);
-        expect(find.text('@mcxiaochen'), findsOneWidget);
+        expect(find.text('@mcxiaochenn'), findsOneWidget);
 
         final aboutScroll =
             find
@@ -955,6 +989,18 @@ void main() {
           scrollable: aboutScroll,
         );
         await tester.tap(find.byKey(const Key('about_author_card')));
+        await tester.pumpAndSettle();
+        expect(
+          platformBridge.openedUrls,
+          contains('https://github.com/mcxiaochenn'),
+        );
+
+        await tester.scrollUntilVisible(
+          find.byKey(const Key('about_blog_row')),
+          200,
+          scrollable: aboutScroll,
+        );
+        await tester.tap(find.byKey(const Key('about_blog_row')));
         await tester.pumpAndSettle();
         expect(
           platformBridge.openedUrls,

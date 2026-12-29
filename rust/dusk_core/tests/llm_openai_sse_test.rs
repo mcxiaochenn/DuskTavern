@@ -59,6 +59,7 @@ fn sample_request(base_url: String) -> LlmRequest {
             stop_sequences: vec!["###".to_owned()],
         },
         max_response_tokens: 256,
+        reasoning: None,
     }
 }
 
@@ -307,6 +308,7 @@ async fn openai_sse_reassembles_fragmented_reasoning_think_tags_and_usage() {
             LlmStreamChunk::Usage {
                 prompt_tokens,
                 completion_tokens,
+                ..
             } => usage = Some((prompt_tokens, completion_tokens)),
             LlmStreamChunk::Done => done_count += 1,
         }
@@ -664,6 +666,8 @@ async fn openai_null_fallbacks_empty_key_and_non_finite_sampling_filter() {
             LlmStreamChunk::Usage {
                 prompt_tokens: 11,
                 completion_tokens: 7,
+                cached_prompt_tokens: None,
+                reasoning_tokens: None,
             },
             LlmStreamChunk::Done,
         ]

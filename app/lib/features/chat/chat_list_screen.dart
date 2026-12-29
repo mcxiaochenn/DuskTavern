@@ -1,6 +1,7 @@
 import 'package:dusk_tavern/core/providers/chat_session_provider.dart';
 import 'package:dusk_tavern/core/providers/gallery_provider.dart';
 import 'package:dusk_tavern/core/router/app_router.dart';
+import 'package:dusk_tavern/core/utils/user_error_formatter.dart';
 import 'package:dusk_tavern/design_system/theme/dusk_theme.dart';
 import 'package:dusk_tavern/design_system/tokens/dusk_radius.dart';
 import 'package:dusk_tavern/design_system/tokens/dusk_spacing.dart';
@@ -69,8 +70,18 @@ class ChatListScreen extends ConsumerWidget {
         ).showSnackBar(SnackBar(content: Text('已删除会话「${chat.title}」')));
       }
     } catch (error) {
+      logSilentWidgetError(
+        ref,
+        category: 'chat',
+        action: 'delete_chat',
+        error: error,
+        contextSummary: '删除会话失败',
+      );
       if (context.mounted) {
-        final msg = error is DuskError ? formatChatError(error) : '$error';
+        final msg =
+            error is DuskError
+                ? formatChatError(error)
+                : formatUserFriendlyError(error, fallback: '删除会话失败，请稍后重试。');
         ScaffoldMessenger.of(
           context,
         ).showSnackBar(SnackBar(content: Text('删除失败：$msg')));
@@ -345,7 +356,10 @@ class _ChatListErrorView extends StatelessWidget {
   Widget build(BuildContext context) {
     final colors = DuskThemeColors.of(context);
     final err = error;
-    final detail = err is DuskError ? formatChatError(err) : '$err';
+    final detail =
+        err is DuskError
+            ? formatChatError(err)
+            : formatUserFriendlyError(err, fallback: '加载对话列表失败，请稍后重试。');
 
     return ListView(
       padding: EdgeInsets.fromLTRB(

@@ -250,6 +250,17 @@ class _StubChatRepo implements ChatRepository {
   Future<void> deleteChat(String chatId) async {}
 
   @override
+  Future<ReasoningOverrideDto?> getChatGenerationOverride(
+    String chatId,
+  ) async => null;
+
+  @override
+  Future<void> setChatGenerationOverride(
+    String chatId,
+    ReasoningOverrideDto? overrideDto,
+  ) async {}
+
+  @override
   Future<ChatTreeDto> getChatTree(String chatId) async => ChatTreeDto(
     meta: ChatMetaDto(
       id: chatId,
@@ -500,6 +511,15 @@ void main() {
           find.byKey(const Key('preset_main_system_input')),
           'Updated system prompt.',
         );
+        final dialogScroll =
+            find
+                .descendant(
+                  of: find.byKey(const Key('preset_editor_dialog')),
+                  matching: find.byType(Scrollable),
+                )
+                .first;
+        await tester.drag(dialogScroll, const Offset(0, -600));
+        await tester.pumpAndSettle();
         await tester.ensureVisible(
           find.byKey(const Key('preset_default_switch')),
         );

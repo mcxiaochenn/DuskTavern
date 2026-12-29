@@ -8,7 +8,7 @@ import '../frb_generated.dart';
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
 // These functions are ignored because they are not marked as `pub`: `content_delta`, `done`, `error`, `reasoning_delta`, `started`, `usage`
-// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`
+// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`
 
 /// Single sanitized audit log entry displayed in the log viewer.
 class AuditLogEntryDto {
@@ -161,6 +161,279 @@ class AuthorNoteDto {
           role == other.role &&
           enabled == other.enabled;
 }
+
+class AutoBackupPolicyDto {
+  final bool enabled;
+  final String interval;
+  final int keep;
+  final String? lastRunAt;
+
+  const AutoBackupPolicyDto({
+    required this.enabled,
+    required this.interval,
+    required this.keep,
+    this.lastRunAt,
+  });
+
+  @override
+  int get hashCode =>
+      enabled.hashCode ^ interval.hashCode ^ keep.hashCode ^ lastRunAt.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is AutoBackupPolicyDto &&
+          runtimeType == other.runtimeType &&
+          enabled == other.enabled &&
+          interval == other.interval &&
+          keep == other.keep &&
+          lastRunAt == other.lastRunAt;
+}
+
+class BackupCountsDto {
+  final int characters;
+  final int personas;
+  final int worldInfo;
+  final int presets;
+  final int chats;
+  final int blobs;
+  final int usageFiles;
+
+  const BackupCountsDto({
+    required this.characters,
+    required this.personas,
+    required this.worldInfo,
+    required this.presets,
+    required this.chats,
+    required this.blobs,
+    required this.usageFiles,
+  });
+
+  @override
+  int get hashCode =>
+      characters.hashCode ^
+      personas.hashCode ^
+      worldInfo.hashCode ^
+      presets.hashCode ^
+      chats.hashCode ^
+      blobs.hashCode ^
+      usageFiles.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is BackupCountsDto &&
+          runtimeType == other.runtimeType &&
+          characters == other.characters &&
+          personas == other.personas &&
+          worldInfo == other.worldInfo &&
+          presets == other.presets &&
+          chats == other.chats &&
+          blobs == other.blobs &&
+          usageFiles == other.usageFiles;
+}
+
+class BackupCreateResultDto {
+  final String path;
+  final BigInt sizeBytes;
+  final BackupCountsDto counts;
+  final String createdAt;
+
+  const BackupCreateResultDto({
+    required this.path,
+    required this.sizeBytes,
+    required this.counts,
+    required this.createdAt,
+  });
+
+  @override
+  int get hashCode =>
+      path.hashCode ^ sizeBytes.hashCode ^ counts.hashCode ^ createdAt.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is BackupCreateResultDto &&
+          runtimeType == other.runtimeType &&
+          path == other.path &&
+          sizeBytes == other.sizeBytes &&
+          counts == other.counts &&
+          createdAt == other.createdAt;
+}
+
+class BackupManifestDto {
+  final String format;
+  final int formatVersion;
+  final String appVersion;
+  final String build;
+  final String createdAt;
+  final BackupScopeDto scope;
+  final BackupCountsDto counts;
+  final int entryCount;
+
+  const BackupManifestDto({
+    required this.format,
+    required this.formatVersion,
+    required this.appVersion,
+    required this.build,
+    required this.createdAt,
+    required this.scope,
+    required this.counts,
+    required this.entryCount,
+  });
+
+  @override
+  int get hashCode =>
+      format.hashCode ^
+      formatVersion.hashCode ^
+      appVersion.hashCode ^
+      build.hashCode ^
+      createdAt.hashCode ^
+      scope.hashCode ^
+      counts.hashCode ^
+      entryCount.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is BackupManifestDto &&
+          runtimeType == other.runtimeType &&
+          format == other.format &&
+          formatVersion == other.formatVersion &&
+          appVersion == other.appVersion &&
+          build == other.build &&
+          createdAt == other.createdAt &&
+          scope == other.scope &&
+          counts == other.counts &&
+          entryCount == other.entryCount;
+}
+
+class BackupOptionsDto {
+  final BackupScopeDto scope;
+  final List<String>? characterIds;
+  final String? appSettingsJson;
+  final String? providerProfilesJson;
+  final String? destDir;
+
+  const BackupOptionsDto({
+    required this.scope,
+    this.characterIds,
+    this.appSettingsJson,
+    this.providerProfilesJson,
+    this.destDir,
+  });
+
+  @override
+  int get hashCode =>
+      scope.hashCode ^
+      characterIds.hashCode ^
+      appSettingsJson.hashCode ^
+      providerProfilesJson.hashCode ^
+      destDir.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is BackupOptionsDto &&
+          runtimeType == other.runtimeType &&
+          scope == other.scope &&
+          characterIds == other.characterIds &&
+          appSettingsJson == other.appSettingsJson &&
+          providerProfilesJson == other.providerProfilesJson &&
+          destDir == other.destDir;
+}
+
+class BackupProgressDto {
+  final String stage;
+  final int processed;
+  final int total;
+  final bool done;
+  final String? resultPath;
+  final DuskError? error;
+
+  const BackupProgressDto({
+    required this.stage,
+    required this.processed,
+    required this.total,
+    required this.done,
+    this.resultPath,
+    this.error,
+  });
+
+  @override
+  int get hashCode =>
+      stage.hashCode ^
+      processed.hashCode ^
+      total.hashCode ^
+      done.hashCode ^
+      resultPath.hashCode ^
+      error.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is BackupProgressDto &&
+          runtimeType == other.runtimeType &&
+          stage == other.stage &&
+          processed == other.processed &&
+          total == other.total &&
+          done == other.done &&
+          resultPath == other.resultPath &&
+          error == other.error;
+}
+
+class BackupScopeDto {
+  final bool characters;
+  final bool personas;
+  final bool worldInfo;
+  final bool presets;
+  final bool chats;
+  final bool blobs;
+  final bool usage;
+  final bool settings;
+  final bool providerProfiles;
+
+  const BackupScopeDto({
+    required this.characters,
+    required this.personas,
+    required this.worldInfo,
+    required this.presets,
+    required this.chats,
+    required this.blobs,
+    required this.usage,
+    required this.settings,
+    required this.providerProfiles,
+  });
+
+  @override
+  int get hashCode =>
+      characters.hashCode ^
+      personas.hashCode ^
+      worldInfo.hashCode ^
+      presets.hashCode ^
+      chats.hashCode ^
+      blobs.hashCode ^
+      usage.hashCode ^
+      settings.hashCode ^
+      providerProfiles.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is BackupScopeDto &&
+          runtimeType == other.runtimeType &&
+          characters == other.characters &&
+          personas == other.personas &&
+          worldInfo == other.worldInfo &&
+          presets == other.presets &&
+          chats == other.chats &&
+          blobs == other.blobs &&
+          usage == other.usage &&
+          settings == other.settings &&
+          providerProfiles == other.providerProfiles;
+}
+
+enum CacheKindDto { thumbnails, updates, avatars }
 
 /// Binary asset descriptor attached to a character card.
 class CharacterAssetDto {
@@ -337,6 +610,8 @@ class CharacterSummaryDto {
           updatedHlc == other.updatedHlc;
 }
 
+enum ChatExportFormatDto { markdown, jsonl }
+
 /// Single message node in a chat tree.
 class ChatMessageDto {
   final String id;
@@ -464,9 +739,12 @@ class ChatStreamEventDto {
   final String? delta;
   final int? promptTokens;
   final int? completionTokens;
+  final int? cachedPromptTokens;
+  final int? reasoningTokens;
   final int? estimatedPromptTokens;
   final List<String> activatedWorldInfoUids;
   final int? trimmedHistoryCount;
+  final String? budgetAlertLevel;
   final DuskError? error;
 
   const ChatStreamEventDto({
@@ -479,9 +757,12 @@ class ChatStreamEventDto {
     this.delta,
     this.promptTokens,
     this.completionTokens,
+    this.cachedPromptTokens,
+    this.reasoningTokens,
     this.estimatedPromptTokens,
     required this.activatedWorldInfoUids,
     this.trimmedHistoryCount,
+    this.budgetAlertLevel,
     this.error,
   });
 
@@ -496,9 +777,12 @@ class ChatStreamEventDto {
       delta.hashCode ^
       promptTokens.hashCode ^
       completionTokens.hashCode ^
+      cachedPromptTokens.hashCode ^
+      reasoningTokens.hashCode ^
       estimatedPromptTokens.hashCode ^
       activatedWorldInfoUids.hashCode ^
       trimmedHistoryCount.hashCode ^
+      budgetAlertLevel.hashCode ^
       error.hashCode;
 
   @override
@@ -515,9 +799,12 @@ class ChatStreamEventDto {
           delta == other.delta &&
           promptTokens == other.promptTokens &&
           completionTokens == other.completionTokens &&
+          cachedPromptTokens == other.cachedPromptTokens &&
+          reasoningTokens == other.reasoningTokens &&
           estimatedPromptTokens == other.estimatedPromptTokens &&
           activatedWorldInfoUids == other.activatedWorldInfoUids &&
           trimmedHistoryCount == other.trimmedHistoryCount &&
+          budgetAlertLevel == other.budgetAlertLevel &&
           error == other.error;
 }
 
@@ -603,6 +890,31 @@ class ChatTreeDto {
           activePathIds == other.activePathIds;
 }
 
+class ChatUsageReportDto {
+  final String chatId;
+  final UsageTotalsDto totals;
+  final List<UsageEntryDto> recentEntries;
+
+  const ChatUsageReportDto({
+    required this.chatId,
+    required this.totals,
+    required this.recentEntries,
+  });
+
+  @override
+  int get hashCode =>
+      chatId.hashCode ^ totals.hashCode ^ recentEntries.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is ChatUsageReportDto &&
+          runtimeType == other.runtimeType &&
+          chatId == other.chatId &&
+          totals == other.totals &&
+          recentEntries == other.recentEntries;
+}
+
 /// Client-side sanitized change log input passed from Flutter UI settings changes.
 class ClientAuditLogInputDto {
   final String category;
@@ -645,6 +957,33 @@ class ClientAuditLogInputDto {
           changedFields == other.changedFields &&
           outcome == other.outcome &&
           errorCode == other.errorCode;
+}
+
+class ContextParamsDto {
+  final int? maxHistoryMessages;
+  final bool includeReasoningInHistory;
+  final bool autoContextFromCatalog;
+
+  const ContextParamsDto({
+    this.maxHistoryMessages,
+    required this.includeReasoningInHistory,
+    required this.autoContextFromCatalog,
+  });
+
+  @override
+  int get hashCode =>
+      maxHistoryMessages.hashCode ^
+      includeReasoningInHistory.hashCode ^
+      autoContextFromCatalog.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is ContextParamsDto &&
+          runtimeType == other.runtimeType &&
+          maxHistoryMessages == other.maxHistoryMessages &&
+          includeReasoningInHistory == other.includeReasoningInHistory &&
+          autoContextFromCatalog == other.autoContextFromCatalog;
 }
 
 /// Periodic heartbeat event emitted via `StreamSink` for FFI smoke verification.
@@ -736,6 +1075,24 @@ class CoreStatus {
           activeJobs == other.activeJobs;
 }
 
+class CurrencyCostDto {
+  final String currency;
+  final double amount;
+
+  const CurrencyCostDto({required this.currency, required this.amount});
+
+  @override
+  int get hashCode => currency.hashCode ^ amount.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is CurrencyCostDto &&
+          runtimeType == other.runtimeType &&
+          currency == other.currency &&
+          amount == other.amount;
+}
+
 /// Result returned after exporting a character card to PNG bytes.
 class ExportPngResultDto {
   final Uint8List pngBytes;
@@ -760,6 +1117,31 @@ class ExportPngResultDto {
           pngBytes == other.pngBytes &&
           warnings == other.warnings &&
           wroteV2Backfill == other.wroteV2Backfill;
+}
+
+class GcReportDto {
+  final bool dryRun;
+  final BigInt orphanCount;
+  final BigInt freedBytes;
+
+  const GcReportDto({
+    required this.dryRun,
+    required this.orphanCount,
+    required this.freedBytes,
+  });
+
+  @override
+  int get hashCode =>
+      dryRun.hashCode ^ orphanCount.hashCode ^ freedBytes.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is GcReportDto &&
+          runtimeType == other.runtimeType &&
+          dryRun == other.dryRun &&
+          orphanCount == other.orphanCount &&
+          freedBytes == other.freedBytes;
 }
 
 /// Public quote fetched from Hitokoto (一言) for the About screen.
@@ -809,6 +1191,37 @@ class ImportCharacterResultDto {
           warnings == other.warnings;
 }
 
+class LargestChatItemDto {
+  final String chatId;
+  final String title;
+  final String characterId;
+  final BigInt sizeBytes;
+
+  const LargestChatItemDto({
+    required this.chatId,
+    required this.title,
+    required this.characterId,
+    required this.sizeBytes,
+  });
+
+  @override
+  int get hashCode =>
+      chatId.hashCode ^
+      title.hashCode ^
+      characterId.hashCode ^
+      sizeBytes.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is LargestChatItemDto &&
+          runtimeType == other.runtimeType &&
+          chatId == other.chatId &&
+          title == other.title &&
+          characterId == other.characterId &&
+          sizeBytes == other.sizeBytes;
+}
+
 /// Result returned by `list_provider_models`.
 class ListModelsResultDto {
   final List<ProviderModelDto> models;
@@ -830,6 +1243,41 @@ class ListModelsResultDto {
 
 /// LLM wire protocol family mirrored across the FFI boundary.
 enum LlmProviderKindDto { openAiCompatible, gemini, claude }
+
+class LocalBackupItemDto {
+  final String path;
+  final String name;
+  final BigInt sizeBytes;
+  final String createdAt;
+  final bool isAuto;
+
+  const LocalBackupItemDto({
+    required this.path,
+    required this.name,
+    required this.sizeBytes,
+    required this.createdAt,
+    required this.isAuto,
+  });
+
+  @override
+  int get hashCode =>
+      path.hashCode ^
+      name.hashCode ^
+      sizeBytes.hashCode ^
+      createdAt.hashCode ^
+      isAuto.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is LocalBackupItemDto &&
+          runtimeType == other.runtimeType &&
+          path == other.path &&
+          name == other.name &&
+          sizeBytes == other.sizeBytes &&
+          createdAt == other.createdAt &&
+          isAuto == other.isAuto;
+}
 
 /// Role enum mirrored across the FFI boundary.
 enum MessageRoleDto { system, user, assistant }
@@ -872,6 +1320,133 @@ class MessageSwipeDto {
           model == other.model &&
           tokenCount == other.tokenCount &&
           createdAt == other.createdAt;
+}
+
+class ModelCatalogEntryDto {
+  final String id;
+  final String vendor;
+  final String displayName;
+  final String modelRegex;
+  final String? hostHint;
+  final int priority;
+  final int contextWindow;
+  final int maxOutput;
+  final ModelReasoningSpecDto reasoning;
+  final ModelPricingSpecDto? pricing;
+  final bool enabled;
+  final bool isBuiltin;
+
+  const ModelCatalogEntryDto({
+    required this.id,
+    required this.vendor,
+    required this.displayName,
+    required this.modelRegex,
+    this.hostHint,
+    required this.priority,
+    required this.contextWindow,
+    required this.maxOutput,
+    required this.reasoning,
+    this.pricing,
+    required this.enabled,
+    required this.isBuiltin,
+  });
+
+  @override
+  int get hashCode =>
+      id.hashCode ^
+      vendor.hashCode ^
+      displayName.hashCode ^
+      modelRegex.hashCode ^
+      hostHint.hashCode ^
+      priority.hashCode ^
+      contextWindow.hashCode ^
+      maxOutput.hashCode ^
+      reasoning.hashCode ^
+      pricing.hashCode ^
+      enabled.hashCode ^
+      isBuiltin.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is ModelCatalogEntryDto &&
+          runtimeType == other.runtimeType &&
+          id == other.id &&
+          vendor == other.vendor &&
+          displayName == other.displayName &&
+          modelRegex == other.modelRegex &&
+          hostHint == other.hostHint &&
+          priority == other.priority &&
+          contextWindow == other.contextWindow &&
+          maxOutput == other.maxOutput &&
+          reasoning == other.reasoning &&
+          pricing == other.pricing &&
+          enabled == other.enabled &&
+          isBuiltin == other.isBuiltin;
+}
+
+class ModelPricingSpecDto {
+  final String currency;
+  final double inputPerMtok;
+  final double cachedInputPerMtok;
+  final double outputPerMtok;
+  final String effectiveDate;
+  final String sourceUrl;
+
+  const ModelPricingSpecDto({
+    required this.currency,
+    required this.inputPerMtok,
+    required this.cachedInputPerMtok,
+    required this.outputPerMtok,
+    required this.effectiveDate,
+    required this.sourceUrl,
+  });
+
+  @override
+  int get hashCode =>
+      currency.hashCode ^
+      inputPerMtok.hashCode ^
+      cachedInputPerMtok.hashCode ^
+      outputPerMtok.hashCode ^
+      effectiveDate.hashCode ^
+      sourceUrl.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is ModelPricingSpecDto &&
+          runtimeType == other.runtimeType &&
+          currency == other.currency &&
+          inputPerMtok == other.inputPerMtok &&
+          cachedInputPerMtok == other.cachedInputPerMtok &&
+          outputPerMtok == other.outputPerMtok &&
+          effectiveDate == other.effectiveDate &&
+          sourceUrl == other.sourceUrl;
+}
+
+class ModelReasoningSpecDto {
+  final bool supported;
+  final ReasoningDialectDto dialect;
+  final bool toggleable;
+
+  const ModelReasoningSpecDto({
+    required this.supported,
+    required this.dialect,
+    required this.toggleable,
+  });
+
+  @override
+  int get hashCode =>
+      supported.hashCode ^ dialect.hashCode ^ toggleable.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is ModelReasoningSpecDto &&
+          runtimeType == other.runtimeType &&
+          supported == other.supported &&
+          dialect == other.dialect &&
+          toggleable == other.toggleable;
 }
 
 /// User Persona DTO persisted at `vault/personas/<id>.json`.
@@ -940,6 +1515,8 @@ class PresetDto {
   final int maxResponseTokens;
   final SamplingParamsDto sampling;
   final List<PromptOrderItemDto> promptOrder;
+  final ReasoningParamsDto? reasoning;
+  final ContextParamsDto? context;
   final String extensionsJson;
   final String updatedAt;
 
@@ -952,6 +1529,8 @@ class PresetDto {
     required this.maxResponseTokens,
     required this.sampling,
     required this.promptOrder,
+    this.reasoning,
+    this.context,
     required this.extensionsJson,
     required this.updatedAt,
   });
@@ -966,6 +1545,8 @@ class PresetDto {
       maxResponseTokens.hashCode ^
       sampling.hashCode ^
       promptOrder.hashCode ^
+      reasoning.hashCode ^
+      context.hashCode ^
       extensionsJson.hashCode ^
       updatedAt.hashCode;
 
@@ -982,6 +1563,8 @@ class PresetDto {
           maxResponseTokens == other.maxResponseTokens &&
           sampling == other.sampling &&
           promptOrder == other.promptOrder &&
+          reasoning == other.reasoning &&
+          context == other.context &&
           extensionsJson == other.extensionsJson &&
           updatedAt == other.updatedAt;
 }
@@ -1116,6 +1699,97 @@ class ProviderVerifyResultDto {
           message == other.message;
 }
 
+enum ReasoningDialectDto {
+  auto,
+  openAiEffort,
+  openRouter,
+  qwenEnableThinking,
+  glmThinking,
+  deepSeek,
+  none;
+
+  static Future<ReasoningDialectDto> default_() =>
+      RustLib.instance.api.crateApiTypesReasoningDialectDtoDefault();
+}
+
+enum ReasoningEffortDto {
+  minimal,
+  low,
+  medium,
+  high,
+  max;
+
+  static Future<ReasoningEffortDto> default_() =>
+      RustLib.instance.api.crateApiTypesReasoningEffortDtoDefault();
+}
+
+enum ReasoningModeDto {
+  auto,
+  enabled,
+  disabled;
+
+  static Future<ReasoningModeDto> default_() =>
+      RustLib.instance.api.crateApiTypesReasoningModeDtoDefault();
+}
+
+class ReasoningOverrideDto {
+  final ReasoningModeDto? mode;
+  final ReasoningEffortDto? effort;
+  final int? budgetTokens;
+
+  const ReasoningOverrideDto({this.mode, this.effort, this.budgetTokens});
+
+  static Future<ReasoningOverrideDto> default_() =>
+      RustLib.instance.api.crateApiTypesReasoningOverrideDtoDefault();
+
+  @override
+  int get hashCode => mode.hashCode ^ effort.hashCode ^ budgetTokens.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is ReasoningOverrideDto &&
+          runtimeType == other.runtimeType &&
+          mode == other.mode &&
+          effort == other.effort &&
+          budgetTokens == other.budgetTokens;
+}
+
+class ReasoningParamsDto {
+  final ReasoningModeDto mode;
+  final ReasoningEffortDto? effort;
+  final int? budgetTokens;
+  final ReasoningDialectDto dialect;
+  final bool showReasoning;
+
+  const ReasoningParamsDto({
+    required this.mode,
+    this.effort,
+    this.budgetTokens,
+    required this.dialect,
+    required this.showReasoning,
+  });
+
+  @override
+  int get hashCode =>
+      mode.hashCode ^
+      effort.hashCode ^
+      budgetTokens.hashCode ^
+      dialect.hashCode ^
+      showReasoning.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is ReasoningParamsDto &&
+          runtimeType == other.runtimeType &&
+          mode == other.mode &&
+          effort == other.effort &&
+          budgetTokens == other.budgetTokens &&
+          dialect == other.dialect &&
+          showReasoning == other.showReasoning;
+}
+
 /// Summary statistics returned by `rebuild_local_index`.
 class RebuildStatsDto {
   final int characters;
@@ -1177,6 +1851,8 @@ class RegenerateRequestDto {
   final String apiKey;
   final String modelId;
   final int? utcOffsetSeconds;
+  final String? providerProfileId;
+  final ReasoningOverrideDto? reasoningOverride;
 
   const RegenerateRequestDto({
     required this.chatId,
@@ -1186,6 +1862,8 @@ class RegenerateRequestDto {
     required this.apiKey,
     required this.modelId,
     this.utcOffsetSeconds,
+    this.providerProfileId,
+    this.reasoningOverride,
   });
 
   @override
@@ -1196,7 +1874,9 @@ class RegenerateRequestDto {
       baseUrl.hashCode ^
       apiKey.hashCode ^
       modelId.hashCode ^
-      utcOffsetSeconds.hashCode;
+      utcOffsetSeconds.hashCode ^
+      providerProfileId.hashCode ^
+      reasoningOverride.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -1209,7 +1889,54 @@ class RegenerateRequestDto {
           baseUrl == other.baseUrl &&
           apiKey == other.apiKey &&
           modelId == other.modelId &&
-          utcOffsetSeconds == other.utcOffsetSeconds;
+          utcOffsetSeconds == other.utcOffsetSeconds &&
+          providerProfileId == other.providerProfileId &&
+          reasoningOverride == other.reasoningOverride;
+}
+
+enum RestoreModeDto { merge, replace }
+
+class RestoreReportDto {
+  final int added;
+  final int updated;
+  final int skipped;
+  final int conflicts;
+  final String? preRestoreSnapshotPath;
+  final String? appSettingsJson;
+  final String? providerProfilesJson;
+
+  const RestoreReportDto({
+    required this.added,
+    required this.updated,
+    required this.skipped,
+    required this.conflicts,
+    this.preRestoreSnapshotPath,
+    this.appSettingsJson,
+    this.providerProfilesJson,
+  });
+
+  @override
+  int get hashCode =>
+      added.hashCode ^
+      updated.hashCode ^
+      skipped.hashCode ^
+      conflicts.hashCode ^
+      preRestoreSnapshotPath.hashCode ^
+      appSettingsJson.hashCode ^
+      providerProfilesJson.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is RestoreReportDto &&
+          runtimeType == other.runtimeType &&
+          added == other.added &&
+          updated == other.updated &&
+          skipped == other.skipped &&
+          conflicts == other.conflicts &&
+          preRestoreSnapshotPath == other.preRestoreSnapshotPath &&
+          appSettingsJson == other.appSettingsJson &&
+          providerProfilesJson == other.providerProfilesJson;
 }
 
 /// Sampling hyperparameters DTO inside a [`PresetDto`].
@@ -1277,6 +2004,8 @@ class SendMessageRequestDto {
   final String apiKey;
   final String modelId;
   final int? utcOffsetSeconds;
+  final String? providerProfileId;
+  final ReasoningOverrideDto? reasoningOverride;
 
   const SendMessageRequestDto({
     required this.chatId,
@@ -1287,6 +2016,8 @@ class SendMessageRequestDto {
     required this.apiKey,
     required this.modelId,
     this.utcOffsetSeconds,
+    this.providerProfileId,
+    this.reasoningOverride,
   });
 
   @override
@@ -1298,7 +2029,9 @@ class SendMessageRequestDto {
       baseUrl.hashCode ^
       apiKey.hashCode ^
       modelId.hashCode ^
-      utcOffsetSeconds.hashCode;
+      utcOffsetSeconds.hashCode ^
+      providerProfileId.hashCode ^
+      reasoningOverride.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -1312,7 +2045,512 @@ class SendMessageRequestDto {
           baseUrl == other.baseUrl &&
           apiKey == other.apiKey &&
           modelId == other.modelId &&
-          utcOffsetSeconds == other.utcOffsetSeconds;
+          utcOffsetSeconds == other.utcOffsetSeconds &&
+          providerProfileId == other.providerProfileId &&
+          reasoningOverride == other.reasoningOverride;
+}
+
+class StorageCategoryItemDto {
+  final String key;
+  final String label;
+  final BigInt sizeBytes;
+  final BigInt fileCount;
+  final bool clearable;
+
+  const StorageCategoryItemDto({
+    required this.key,
+    required this.label,
+    required this.sizeBytes,
+    required this.fileCount,
+    required this.clearable,
+  });
+
+  @override
+  int get hashCode =>
+      key.hashCode ^
+      label.hashCode ^
+      sizeBytes.hashCode ^
+      fileCount.hashCode ^
+      clearable.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is StorageCategoryItemDto &&
+          runtimeType == other.runtimeType &&
+          key == other.key &&
+          label == other.label &&
+          sizeBytes == other.sizeBytes &&
+          fileCount == other.fileCount &&
+          clearable == other.clearable;
+}
+
+class StorageReportDto {
+  final BigInt totalBytes;
+  final List<StorageCategoryItemDto> categories;
+  final List<LargestChatItemDto> largestChats;
+  final BigInt orphanBlobCount;
+  final BigInt orphanBlobBytes;
+
+  const StorageReportDto({
+    required this.totalBytes,
+    required this.categories,
+    required this.largestChats,
+    required this.orphanBlobCount,
+    required this.orphanBlobBytes,
+  });
+
+  @override
+  int get hashCode =>
+      totalBytes.hashCode ^
+      categories.hashCode ^
+      largestChats.hashCode ^
+      orphanBlobCount.hashCode ^
+      orphanBlobBytes.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is StorageReportDto &&
+          runtimeType == other.runtimeType &&
+          totalBytes == other.totalBytes &&
+          categories == other.categories &&
+          largestChats == other.largestChats &&
+          orphanBlobCount == other.orphanBlobCount &&
+          orphanBlobBytes == other.orphanBlobBytes;
+}
+
+class UpdateAssetDto {
+  final String platform;
+  final String arch;
+  final String name;
+  final BigInt size;
+  final String sha256;
+  final String downloadUrl;
+
+  const UpdateAssetDto({
+    required this.platform,
+    required this.arch,
+    required this.name,
+    required this.size,
+    required this.sha256,
+    required this.downloadUrl,
+  });
+
+  @override
+  int get hashCode =>
+      platform.hashCode ^
+      arch.hashCode ^
+      name.hashCode ^
+      size.hashCode ^
+      sha256.hashCode ^
+      downloadUrl.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is UpdateAssetDto &&
+          runtimeType == other.runtimeType &&
+          platform == other.platform &&
+          arch == other.arch &&
+          name == other.name &&
+          size == other.size &&
+          sha256 == other.sha256 &&
+          downloadUrl == other.downloadUrl;
+}
+
+enum UpdateChannelDto { stable, dev }
+
+class UpdateCheckRequestDto {
+  final UpdateChannelDto channel;
+  final String localVersion;
+  final BigInt localBuild;
+  final String platform;
+  final String arch;
+
+  const UpdateCheckRequestDto({
+    required this.channel,
+    required this.localVersion,
+    required this.localBuild,
+    required this.platform,
+    required this.arch,
+  });
+
+  @override
+  int get hashCode =>
+      channel.hashCode ^
+      localVersion.hashCode ^
+      localBuild.hashCode ^
+      platform.hashCode ^
+      arch.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is UpdateCheckRequestDto &&
+          runtimeType == other.runtimeType &&
+          channel == other.channel &&
+          localVersion == other.localVersion &&
+          localBuild == other.localBuild &&
+          platform == other.platform &&
+          arch == other.arch;
+}
+
+class UpdateCheckResultDto {
+  final bool hasUpdate;
+  final UpdateChannelDto channel;
+  final String reason;
+  final UpdateManifestDto? latest;
+  final UpdateAssetDto? selectedAsset;
+
+  const UpdateCheckResultDto({
+    required this.hasUpdate,
+    required this.channel,
+    required this.reason,
+    this.latest,
+    this.selectedAsset,
+  });
+
+  @override
+  int get hashCode =>
+      hasUpdate.hashCode ^
+      channel.hashCode ^
+      reason.hashCode ^
+      latest.hashCode ^
+      selectedAsset.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is UpdateCheckResultDto &&
+          runtimeType == other.runtimeType &&
+          hasUpdate == other.hasUpdate &&
+          channel == other.channel &&
+          reason == other.reason &&
+          latest == other.latest &&
+          selectedAsset == other.selectedAsset;
+}
+
+class UpdateDownloadProgressDto {
+  final BigInt receivedBytes;
+  final BigInt totalBytes;
+  final bool done;
+  final String? filePath;
+  final DuskError? error;
+
+  const UpdateDownloadProgressDto({
+    required this.receivedBytes,
+    required this.totalBytes,
+    required this.done,
+    this.filePath,
+    this.error,
+  });
+
+  @override
+  int get hashCode =>
+      receivedBytes.hashCode ^
+      totalBytes.hashCode ^
+      done.hashCode ^
+      filePath.hashCode ^
+      error.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is UpdateDownloadProgressDto &&
+          runtimeType == other.runtimeType &&
+          receivedBytes == other.receivedBytes &&
+          totalBytes == other.totalBytes &&
+          done == other.done &&
+          filePath == other.filePath &&
+          error == other.error;
+}
+
+class UpdateManifestDto {
+  final int schema;
+  final UpdateChannelDto channel;
+  final String version;
+  final BigInt build;
+  final String gitSha;
+  final String tag;
+  final String publishedAt;
+  final String notes;
+  final String htmlUrl;
+  final List<UpdateAssetDto> assets;
+
+  const UpdateManifestDto({
+    required this.schema,
+    required this.channel,
+    required this.version,
+    required this.build,
+    required this.gitSha,
+    required this.tag,
+    required this.publishedAt,
+    required this.notes,
+    required this.htmlUrl,
+    required this.assets,
+  });
+
+  @override
+  int get hashCode =>
+      schema.hashCode ^
+      channel.hashCode ^
+      version.hashCode ^
+      build.hashCode ^
+      gitSha.hashCode ^
+      tag.hashCode ^
+      publishedAt.hashCode ^
+      notes.hashCode ^
+      htmlUrl.hashCode ^
+      assets.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is UpdateManifestDto &&
+          runtimeType == other.runtimeType &&
+          schema == other.schema &&
+          channel == other.channel &&
+          version == other.version &&
+          build == other.build &&
+          gitSha == other.gitSha &&
+          tag == other.tag &&
+          publishedAt == other.publishedAt &&
+          notes == other.notes &&
+          htmlUrl == other.htmlUrl &&
+          assets == other.assets;
+}
+
+class UsageBucketDto {
+  final String key;
+  final String label;
+  final UsageTotalsDto totals;
+
+  const UsageBucketDto({
+    required this.key,
+    required this.label,
+    required this.totals,
+  });
+
+  @override
+  int get hashCode => key.hashCode ^ label.hashCode ^ totals.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is UsageBucketDto &&
+          runtimeType == other.runtimeType &&
+          key == other.key &&
+          label == other.label &&
+          totals == other.totals;
+}
+
+class UsageBudgetConfigDto {
+  final bool enabled;
+  final String currency;
+  final double monthlyLimit;
+
+  const UsageBudgetConfigDto({
+    required this.enabled,
+    required this.currency,
+    required this.monthlyLimit,
+  });
+
+  @override
+  int get hashCode =>
+      enabled.hashCode ^ currency.hashCode ^ monthlyLimit.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is UsageBudgetConfigDto &&
+          runtimeType == other.runtimeType &&
+          enabled == other.enabled &&
+          currency == other.currency &&
+          monthlyLimit == other.monthlyLimit;
+}
+
+class UsageBudgetStatusDto {
+  final bool enabled;
+  final String currency;
+  final double monthlyLimit;
+  final double spent;
+  final double ratio;
+  final String alertLevel;
+
+  const UsageBudgetStatusDto({
+    required this.enabled,
+    required this.currency,
+    required this.monthlyLimit,
+    required this.spent,
+    required this.ratio,
+    required this.alertLevel,
+  });
+
+  @override
+  int get hashCode =>
+      enabled.hashCode ^
+      currency.hashCode ^
+      monthlyLimit.hashCode ^
+      spent.hashCode ^
+      ratio.hashCode ^
+      alertLevel.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is UsageBudgetStatusDto &&
+          runtimeType == other.runtimeType &&
+          enabled == other.enabled &&
+          currency == other.currency &&
+          monthlyLimit == other.monthlyLimit &&
+          spent == other.spent &&
+          ratio == other.ratio &&
+          alertLevel == other.alertLevel;
+}
+
+class UsageEntryDto {
+  final String id;
+  final String ts;
+  final String chatId;
+  final String characterId;
+  final String kind;
+  final String provider;
+  final String baseHost;
+  final String modelId;
+  final int promptTokens;
+  final int completionTokens;
+  final int cachedPromptTokens;
+  final int reasoningTokens;
+  final bool estimated;
+  final String outcome;
+  final BigInt latencyMs;
+
+  const UsageEntryDto({
+    required this.id,
+    required this.ts,
+    required this.chatId,
+    required this.characterId,
+    required this.kind,
+    required this.provider,
+    required this.baseHost,
+    required this.modelId,
+    required this.promptTokens,
+    required this.completionTokens,
+    required this.cachedPromptTokens,
+    required this.reasoningTokens,
+    required this.estimated,
+    required this.outcome,
+    required this.latencyMs,
+  });
+
+  @override
+  int get hashCode =>
+      id.hashCode ^
+      ts.hashCode ^
+      chatId.hashCode ^
+      characterId.hashCode ^
+      kind.hashCode ^
+      provider.hashCode ^
+      baseHost.hashCode ^
+      modelId.hashCode ^
+      promptTokens.hashCode ^
+      completionTokens.hashCode ^
+      cachedPromptTokens.hashCode ^
+      reasoningTokens.hashCode ^
+      estimated.hashCode ^
+      outcome.hashCode ^
+      latencyMs.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is UsageEntryDto &&
+          runtimeType == other.runtimeType &&
+          id == other.id &&
+          ts == other.ts &&
+          chatId == other.chatId &&
+          characterId == other.characterId &&
+          kind == other.kind &&
+          provider == other.provider &&
+          baseHost == other.baseHost &&
+          modelId == other.modelId &&
+          promptTokens == other.promptTokens &&
+          completionTokens == other.completionTokens &&
+          cachedPromptTokens == other.cachedPromptTokens &&
+          reasoningTokens == other.reasoningTokens &&
+          estimated == other.estimated &&
+          outcome == other.outcome &&
+          latencyMs == other.latencyMs;
+}
+
+enum UsageGroupByDto { day, model, provider, character, chat }
+
+class UsageSummaryReportDto {
+  final UsageTotalsDto totals;
+  final List<UsageBucketDto> buckets;
+  final UsageBudgetStatusDto budget;
+
+  const UsageSummaryReportDto({
+    required this.totals,
+    required this.buckets,
+    required this.budget,
+  });
+
+  @override
+  int get hashCode => totals.hashCode ^ buckets.hashCode ^ budget.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is UsageSummaryReportDto &&
+          runtimeType == other.runtimeType &&
+          totals == other.totals &&
+          buckets == other.buckets &&
+          budget == other.budget;
+}
+
+class UsageTotalsDto {
+  final BigInt requestCount;
+  final BigInt promptTokens;
+  final BigInt completionTokens;
+  final BigInt cachedPromptTokens;
+  final BigInt reasoningTokens;
+  final BigInt estimatedCount;
+  final List<CurrencyCostDto> costs;
+
+  const UsageTotalsDto({
+    required this.requestCount,
+    required this.promptTokens,
+    required this.completionTokens,
+    required this.cachedPromptTokens,
+    required this.reasoningTokens,
+    required this.estimatedCount,
+    required this.costs,
+  });
+
+  @override
+  int get hashCode =>
+      requestCount.hashCode ^
+      promptTokens.hashCode ^
+      completionTokens.hashCode ^
+      cachedPromptTokens.hashCode ^
+      reasoningTokens.hashCode ^
+      estimatedCount.hashCode ^
+      costs.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is UsageTotalsDto &&
+          runtimeType == other.runtimeType &&
+          requestCount == other.requestCount &&
+          promptTokens == other.promptTokens &&
+          completionTokens == other.completionTokens &&
+          cachedPromptTokens == other.cachedPromptTokens &&
+          reasoningTokens == other.reasoningTokens &&
+          estimatedCount == other.estimatedCount &&
+          costs == other.costs;
 }
 
 /// Full World Info (Lorebook) DTO persisted at `vault/world_info/<id>.json`.

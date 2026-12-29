@@ -281,6 +281,7 @@ async fn claude_sse_normalizes_roles_streams_thinking_text_and_usage() {
         ],
         sampling: rich_sampling(),
         max_response_tokens: 512,
+        reasoning: None,
     };
 
     let provider = test_claude_provider();
@@ -341,14 +342,21 @@ async fn claude_sse_normalizes_roles_streams_thinking_text_and_usage() {
             LlmStreamChunk::Usage {
                 prompt_tokens,
                 completion_tokens,
-            } => usages.push((prompt_tokens, completion_tokens)),
+                cached_prompt_tokens,
+                reasoning_tokens,
+            } => usages.push((
+                prompt_tokens,
+                completion_tokens,
+                cached_prompt_tokens,
+                reasoning_tokens,
+            )),
             LlmStreamChunk::Done => done_count += 1,
         }
     }
 
     assert_eq!(reasoning, "Init plan.");
     assert_eq!(content, "暮光酒馆欢迎你！");
-    assert_eq!(usages, vec![(150, 28)]);
+    assert_eq!(usages, vec![(150, 28, Some(30), None)]);
     assert_eq!(done_count, 1);
 }
 
@@ -378,6 +386,7 @@ async fn claude_system_only_messages_inject_synthetic_user_and_handle_errors_and
         messages: vec![msg(PromptRole::System, "Only system prompt")],
         sampling: SamplingParams::default(),
         max_response_tokens: 128,
+        reasoning: None,
     };
 
     let provider = test_claude_provider();
@@ -533,6 +542,7 @@ async fn gemini_sse_maps_roles_uses_header_key_separates_thought_parts_and_usage
         ],
         sampling: rich_sampling(),
         max_response_tokens: 1024,
+        reasoning: None,
     };
 
     let provider = test_gemini_provider();
@@ -599,14 +609,21 @@ async fn gemini_sse_maps_roles_uses_header_key_separates_thought_parts_and_usage
             LlmStreamChunk::Usage {
                 prompt_tokens,
                 completion_tokens,
-            } => usages.push((prompt_tokens, completion_tokens)),
+                cached_prompt_tokens,
+                reasoning_tokens,
+            } => usages.push((
+                prompt_tokens,
+                completion_tokens,
+                cached_prompt_tokens,
+                reasoning_tokens,
+            )),
             LlmStreamChunk::Done => done_count += 1,
         }
     }
 
     assert_eq!(reasoning, "Thinking step 1 + step 2");
     assert_eq!(content, "星光酒馆！");
-    assert_eq!(usages, vec![(64, 33)]);
+    assert_eq!(usages, vec![(64, 33, None, Some(18))]);
     assert_eq!(done_count, 1);
 }
 
@@ -639,6 +656,7 @@ async fn gemini_handles_http_errors_prompt_block_inline_error_and_cancellation()
         messages: vec![msg(PromptRole::User, "Hi")],
         sampling: SamplingParams::default(),
         max_response_tokens: 256,
+        reasoning: None,
     };
 
     let (tx1, _rx1) = mpsc::channel(4);
@@ -801,6 +819,7 @@ async fn unified_stream_llm_dispatches_claude_and_gemini_without_format_unsuppor
             messages: vec![msg(PromptRole::User, "Hello")],
             sampling: SamplingParams::default(),
             max_response_tokens: 64,
+            reasoning: None,
         };
         let (tx, _rx) = mpsc::channel(4);
         let err = dusk_core::llm::stream_llm(req, cancel, tx)
@@ -837,6 +856,7 @@ async fn claude_top_p_fallback_assistant_prefill_trim_http200_json_and_validatio
         messages: vec![msg(PromptRole::User, "Hi")],
         sampling: SamplingParams::default(),
         max_response_tokens: 64,
+        reasoning: None,
     };
     let (tx_bad, _rx_bad) = mpsc::channel(4);
     assert_eq!(
@@ -886,6 +906,7 @@ async fn claude_top_p_fallback_assistant_prefill_trim_http200_json_and_validatio
         ],
         sampling,
         max_response_tokens: 128,
+        reasoning: None,
     };
 
     let (tx1, _rx1) = mpsc::channel(8);
@@ -945,6 +966,7 @@ async fn gemini_normalizes_leading_and_trailing_assistant_turns_for_first_mes() 
         messages: vec![msg(PromptRole::User, "Hi")],
         sampling: SamplingParams::default(),
         max_response_tokens: 64,
+        reasoning: None,
     };
     let (tx_bad, _rx_bad) = mpsc::channel(4);
     assert_eq!(
@@ -1016,6 +1038,7 @@ async fn gemini_normalizes_leading_and_trailing_assistant_turns_for_first_mes() 
             messages: input_msgs,
             sampling: SamplingParams::default(),
             max_response_tokens: 128,
+            reasoning: None,
         };
         let (tx, _rx) = mpsc::channel(8);
         provider
@@ -1071,6 +1094,7 @@ async fn claude_and_gemini_block_cross_origin_redirects_without_leaking_keys() {
         messages: vec![msg(PromptRole::User, "Hello")],
         sampling: SamplingParams::default(),
         max_response_tokens: 64,
+        reasoning: None,
     };
     let (tx_c, _rx_c) = mpsc::channel(4);
     let err_c = claude
@@ -1092,6 +1116,7 @@ async fn claude_and_gemini_block_cross_origin_redirects_without_leaking_keys() {
         messages: vec![msg(PromptRole::User, "Hello")],
         sampling: SamplingParams::default(),
         max_response_tokens: 64,
+        reasoning: None,
     };
     let (tx_g, _rx_g) = mpsc::channel(4);
     let err_g = gemini
@@ -1142,6 +1167,7 @@ async fn claude_and_gemini_enforce_header_and_stream_idle_timeouts() {
         messages: vec![msg(PromptRole::User, "Hi")],
         sampling: SamplingParams::default(),
         max_response_tokens: 64,
+        reasoning: None,
     };
     let (tx1, _rx1) = mpsc::channel(4);
     let err_c1 = fast_claude
@@ -1196,6 +1222,7 @@ async fn claude_and_gemini_enforce_header_and_stream_idle_timeouts() {
         messages: vec![msg(PromptRole::User, "Hi")],
         sampling: SamplingParams::default(),
         max_response_tokens: 64,
+        reasoning: None,
     };
     let (tx3, _rx3) = mpsc::channel(4);
     let err_g1 = fast_gemini

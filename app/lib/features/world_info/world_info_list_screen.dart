@@ -1,5 +1,6 @@
 import 'package:dusk_tavern/core/providers/world_info_provider.dart';
 import 'package:dusk_tavern/core/router/app_router.dart';
+import 'package:dusk_tavern/core/utils/user_error_formatter.dart';
 import 'package:dusk_tavern/design_system/theme/dusk_theme.dart';
 import 'package:dusk_tavern/design_system/tokens/dusk_radius.dart';
 import 'package:dusk_tavern/design_system/tokens/dusk_spacing.dart';
@@ -97,10 +98,17 @@ class _WorldInfoListScreenState extends ConsumerState<WorldInfoListScreen> {
   }
 
   String _formatError(Object error) {
-    if (error is DuskError) {
-      return '${error.code.name}: ${error.detail}';
-    }
-    return error.toString();
+    DuskDiagnosticLog.record(
+      DuskDiagnosticEntry(
+        timestamp: DateTime.now(),
+        category: 'ui',
+        action: 'world_info_list_error',
+        outcome: 'error',
+        detail: error.toString(),
+        errorCode: error is DuskError ? error.code.name : null,
+      ),
+    );
+    return formatUserFriendlyError(error, fallback: '操作失败，请稍后重试。');
   }
 
   @override
@@ -416,12 +424,19 @@ class _CreateWorldInfoDialogState extends State<_CreateWorldInfoDialog> {
       if (!mounted) {
         return;
       }
+      DuskDiagnosticLog.record(
+        DuskDiagnosticEntry(
+          timestamp: DateTime.now(),
+          category: 'ui',
+          action: 'world_info_create_error',
+          outcome: 'error',
+          detail: error.toString(),
+          errorCode: error is DuskError ? error.code.name : null,
+        ),
+      );
       setState(() {
         _isSubmitting = false;
-        _errorText =
-            error is DuskError
-                ? '${error.code.name}: ${error.detail}'
-                : error.toString();
+        _errorText = formatUserFriendlyError(error, fallback: '创建世界书失败，请稍后重试。');
       });
     }
   }

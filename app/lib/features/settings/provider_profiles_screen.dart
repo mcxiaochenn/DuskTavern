@@ -3,6 +3,7 @@ import 'package:dusk_tavern/core/providers/settings_providers.dart';
 import 'package:dusk_tavern/core/router/app_router.dart';
 import 'package:dusk_tavern/core/security/credential_store.dart';
 import 'package:dusk_tavern/core/security/provider_presets.dart';
+import 'package:dusk_tavern/core/utils/user_error_formatter.dart';
 import 'package:dusk_tavern/design_system/theme/dusk_theme.dart';
 import 'package:dusk_tavern/design_system/tokens/dusk_radius.dart';
 import 'package:dusk_tavern/design_system/tokens/dusk_spacing.dart';
@@ -92,12 +93,23 @@ class _ProviderProfilesScreenState
         SnackBar(content: Text('已保存模型端点「${result.profile.name}」')),
       );
     } catch (error) {
+      logSilentWidgetError(
+        ref,
+        category: 'provider',
+        action: 'save_provider_profile',
+        error: error,
+        contextSummary: '保存模型配置失败',
+      );
       if (!mounted) {
         return;
       }
-      ScaffoldMessenger.of(
-        context,
-      ).showSnackBar(SnackBar(content: Text('保存失败：$error')));
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            formatUserFriendlyError(error, fallback: '保存配置失败，请检查输入后重试。'),
+          ),
+        ),
+      );
     }
   }
 
@@ -131,7 +143,7 @@ class _ProviderProfilesScreenState
       setState(() {
         _cardVerifyResults[profile.id] = _VerifyFeedback(
           ok: res.ok,
-          message: '${res.message}（${res.latencyMs}ms）',
+          message: '${res.message}（${_formatLatencyLabel(res.latencyMs)}）',
         );
       });
     } catch (error) {
@@ -157,12 +169,23 @@ class _ProviderProfilesScreenState
     try {
       await ref.read(providerProfilesProvider.notifier).setDefault(profileId);
     } catch (error) {
+      logSilentWidgetError(
+        ref,
+        category: 'provider',
+        action: 'set_default_provider',
+        error: error,
+        contextSummary: '设置默认端点失败',
+      );
       if (!mounted) {
         return;
       }
-      ScaffoldMessenger.of(
-        context,
-      ).showSnackBar(SnackBar(content: Text('设置默认端点失败：$error')));
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            formatUserFriendlyError(error, fallback: '切换默认模型失败，请稍后重试。'),
+          ),
+        ),
+      );
     }
   }
 
@@ -212,12 +235,23 @@ class _ProviderProfilesScreenState
         setState(() => _cardVerifyResults.remove(profile.id));
       }
     } catch (error) {
+      logSilentWidgetError(
+        ref,
+        category: 'provider',
+        action: 'delete_provider',
+        error: error,
+        contextSummary: '删除模型配置失败',
+      );
       if (!mounted) {
         return;
       }
-      ScaffoldMessenger.of(
-        context,
-      ).showSnackBar(SnackBar(content: Text('删除失败：$error')));
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            formatUserFriendlyError(error, fallback: '删除配置失败，请稍后重试。'),
+          ),
+        ),
+      );
     }
   }
 
@@ -343,8 +377,11 @@ class _ProviderProfilesScreenState
               ),
               const SizedBox(height: DuskSpacing.space2),
               Text(
-                '${profilesAsync.error}',
-                style: DuskTypography.mono(colors.textSecondary),
+                formatUserFriendlyError(
+                  profilesAsync.error!,
+                  fallback: '加载端点配置失败，请稍后重试。',
+                ),
+                style: DuskTypography.bodyCompact(colors.textSecondary),
               ),
               const SizedBox(height: DuskSpacing.space4),
               DuskPillButton(
@@ -789,7 +826,7 @@ class _ProviderProfileDialogState extends State<_ProviderProfileDialog> {
         _isVerifying = false;
         _verifyFeedback = _VerifyFeedback(
           ok: res.ok,
-          message: '${res.message}（${res.latencyMs}ms）',
+          message: '${res.message}（${_formatLatencyLabel(res.latencyMs)}）',
         );
       });
     } catch (error) {
@@ -927,7 +964,7 @@ class _ProviderProfileDialogState extends State<_ProviderProfileDialog> {
               const SizedBox(height: DuskSpacing.space3),
               DropdownButtonFormField<LlmProviderKindDto>(
                 key: const Key('provider_kind_dropdown'),
-                value: _kind,
+                initialValue: _kind,
                 dropdownColor: colors.surfaceElevated2,
                 decoration: _inputDecoration(colors, '接口协议'),
                 items: <DropdownMenuItem<LlmProviderKindDto>>[
@@ -1145,7 +1182,7 @@ class _ModelPickerDialogState extends State<_ModelPickerDialog> {
         side: BorderSide(color: colors.borderStrong),
       ),
       title: Text(
-        '选择模型（共 ${widget.models.length} 个 · ${widget.latencyMs}ms）',
+        '选择模型（共 ${widget.models.length} 个）',
         style: DuskTypography.title(colors.textPrimary),
       ),
       content: SizedBox(
@@ -1240,9 +1277,26 @@ class _ModelPickerDialogState extends State<_ModelPickerDialog> {
   }
 }
 
+String _formatLatencyLabel(int latencyMs) {
+  if (latencyMs < 1000) {
+    return '响应迅速';
+  }
+  return '${(latencyMs / 1000).toStringAsFixed(1)} 秒';
+}
+
 String _formatProbeError(Object error) {
+  DuskDiagnosticLog.record(
+    DuskDiagnosticEntry(
+      timestamp: DateTime.now(),
+      category: 'provider',
+      action: 'probe_provider',
+      detail: error.toString(),
+      outcome: 'error',
+      errorCode: error is DuskError ? error.code.name : null,
+    ),
+  );
   if (error is DuskError) {
     return formatChatError(error);
   }
-  return error.toString();
+  return formatUserFriendlyError(error, fallback: '连接检测失败，请检查地址和密钥后重试。');
 }

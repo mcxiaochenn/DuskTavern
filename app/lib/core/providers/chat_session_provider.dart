@@ -1,7 +1,9 @@
 import 'dart:async';
 
 import 'package:dusk_tavern/core/providers/core_provider.dart';
+import 'package:dusk_tavern/core/providers/usage_provider.dart';
 import 'package:dusk_tavern/core/security/credential_store.dart';
+import 'package:dusk_tavern/core/utils/user_error_formatter.dart';
 import 'package:dusk_tavern/src/rust/api/chat.dart' as rust_chat;
 import 'package:dusk_tavern/src/rust/api/lifecycle.dart' as rust_lifecycle;
 import 'package:dusk_tavern/src/rust/api/types.dart';
@@ -55,6 +57,13 @@ abstract class ChatRepository {
     required String chatId,
     required AuthorNoteDto note,
   });
+
+  Future<ReasoningOverrideDto?> getChatGenerationOverride(String chatId);
+
+  Future<void> setChatGenerationOverride(
+    String chatId,
+    ReasoningOverrideDto? overrideDto,
+  );
 
   Future<bool> cancelJob(String jobId);
 }
@@ -135,6 +144,19 @@ class RustChatRepository implements ChatRepository {
     required String chatId,
     required AuthorNoteDto note,
   }) => rust_chat.updateAuthorNote(chatId: chatId, note: note);
+
+  @override
+  Future<ReasoningOverrideDto?> getChatGenerationOverride(String chatId) =>
+      rust_chat.getChatGenerationOverride(chatId: chatId);
+
+  @override
+  Future<void> setChatGenerationOverride(
+    String chatId,
+    ReasoningOverrideDto? overrideDto,
+  ) => rust_chat.setChatGenerationOverride(
+    chatId: chatId,
+    overrideDto: overrideDto,
+  );
 
   @override
   Future<bool> cancelJob(String jobId) =>
@@ -375,6 +397,8 @@ class ChatSessionState {
     int? lastCompletionTokens,
     List<String> activatedWorldInfoUids = const <String>[],
     int? trimmedHistoryCount,
+    ReasoningOverrideDto? reasoningOverride,
+    String? lastBudgetAlertLevel,
     DuskError? lastError,
   }) : this._(
          meta: meta,
@@ -393,6 +417,8 @@ class ChatSessionState {
          lastCompletionTokens: lastCompletionTokens,
          activatedWorldInfoUids: activatedWorldInfoUids,
          trimmedHistoryCount: trimmedHistoryCount,
+         reasoningOverride: reasoningOverride,
+         lastBudgetAlertLevel: lastBudgetAlertLevel,
          lastError: lastError,
          branchIndex: _BranchIndex.build(
            allMessages: allMessages,
@@ -418,6 +444,8 @@ class ChatSessionState {
     this.lastCompletionTokens,
     this.activatedWorldInfoUids = const <String>[],
     this.trimmedHistoryCount,
+    this.reasoningOverride,
+    this.lastBudgetAlertLevel,
     this.lastError,
     required _BranchIndex branchIndex,
   }) : _branchIndex = branchIndex;
@@ -447,6 +475,8 @@ class ChatSessionState {
   final int? lastCompletionTokens;
   final List<String> activatedWorldInfoUids;
   final int? trimmedHistoryCount;
+  final ReasoningOverrideDto? reasoningOverride;
+  final String? lastBudgetAlertLevel;
   final DuskError? lastError;
 
   final _BranchIndex _branchIndex;
@@ -460,6 +490,8 @@ class ChatSessionState {
     int? lastCompletionTokens,
     List<String> activatedWorldInfoUids = const <String>[],
     int? trimmedHistoryCount,
+    ReasoningOverrideDto? reasoningOverride,
+    String? lastBudgetAlertLevel,
     DuskError? lastError,
   }) {
     final byId = <String, ChatMessageDto>{
@@ -493,6 +525,8 @@ class ChatSessionState {
       lastCompletionTokens: lastCompletionTokens,
       activatedWorldInfoUids: List<String>.unmodifiable(activatedWorldInfoUids),
       trimmedHistoryCount: trimmedHistoryCount,
+      reasoningOverride: reasoningOverride,
+      lastBudgetAlertLevel: lastBudgetAlertLevel,
       lastError: lastError,
       branchIndex: index,
     );
@@ -553,6 +587,8 @@ class ChatSessionState {
     Object? lastCompletionTokens = _sentinel,
     List<String>? activatedWorldInfoUids,
     Object? trimmedHistoryCount = _sentinel,
+    Object? reasoningOverride = _sentinel,
+    Object? lastBudgetAlertLevel = _sentinel,
     Object? lastError = _sentinel,
   }) {
     final nextAll = allMessages ?? this.allMessages;
@@ -608,6 +644,14 @@ class ChatSessionState {
           identical(trimmedHistoryCount, _sentinel)
               ? this.trimmedHistoryCount
               : trimmedHistoryCount as int?,
+      reasoningOverride:
+          identical(reasoningOverride, _sentinel)
+              ? this.reasoningOverride
+              : reasoningOverride as ReasoningOverrideDto?,
+      lastBudgetAlertLevel:
+          identical(lastBudgetAlertLevel, _sentinel)
+              ? this.lastBudgetAlertLevel
+              : lastBudgetAlertLevel as String?,
       lastError:
           identical(lastError, _sentinel)
               ? this.lastError
@@ -648,7 +692,13 @@ class ChatSessionNotifier extends AsyncNotifier<ChatSessionState> {
     await ref.watch(coreStatusProvider.future);
     final repo = ref.watch(chatRepositoryProvider);
     final tree = await repo.getChatTree(chatId);
-    return ChatSessionState.fromTree(tree);
+    ReasoningOverrideDto? overrideDto;
+    try {
+      overrideDto = await repo.getChatGenerationOverride(chatId);
+    } catch (_) {
+      overrideDto = null;
+    }
+    return ChatSessionState.fromTree(tree, reasoningOverride: overrideDto);
   }
 
   void _disposeStreamResources({bool cancelActiveJob = false}) {
@@ -701,7 +751,12 @@ class ChatSessionNotifier extends AsyncNotifier<ChatSessionState> {
     }
     final repo = ref.read(chatRepositoryProvider);
     final next = await AsyncValue.guard(() async {
-      final tree = await repo.getChatTree(chatId);
+      final results = await Future.wait<Object?>(<Future<Object?>>[
+        repo.getChatTree(chatId),
+        repo.getChatGenerationOverride(chatId),
+      ]);
+      final tree = results[0]! as ChatTreeDto;
+      final overrideVal = results[1] as ReasoningOverrideDto?;
       return ChatSessionState.fromTree(
         tree,
         lastEstimatedPromptTokens: prev?.lastEstimatedPromptTokens,
@@ -710,6 +765,8 @@ class ChatSessionNotifier extends AsyncNotifier<ChatSessionState> {
         activatedWorldInfoUids:
             prev?.activatedWorldInfoUids ?? const <String>[],
         trimmedHistoryCount: prev?.trimmedHistoryCount,
+        reasoningOverride: overrideVal ?? prev?.reasoningOverride,
+        lastBudgetAlertLevel: prev?.lastBudgetAlertLevel,
       );
     });
     if (!ref.mounted) {
@@ -725,6 +782,22 @@ class ChatSessionNotifier extends AsyncNotifier<ChatSessionState> {
       return;
     }
     state = AsyncData(current.copyWith(pendingBranchParentId: msgId));
+  }
+
+  /// Updates and persists the per-chat reasoning override in `local/view_state.json`.
+  Future<void> setReasoningOverride(ReasoningOverrideDto? next) async {
+    final current = _currentData;
+    if (current == null) {
+      return;
+    }
+    state = AsyncData(current.copyWith(reasoningOverride: next));
+    try {
+      await ref
+          .read(chatRepositoryProvider)
+          .setChatGenerationOverride(chatId, next);
+    } catch (_) {
+      // Non-fatal persistence failure; in-memory choice remains active.
+    }
   }
 
   /// Dismisses the current non-fatal chat error banner.
@@ -770,7 +843,7 @@ class ChatSessionNotifier extends AsyncNotifier<ChatSessionState> {
               lastError: const DuskError(
                 code: DuskErrorCode.ioFailure,
                 messageKey: 'error.security.credential_read_failed',
-                detail: '无法读取平台安全存储中的 API 密钥，请检查系统钥匙串状态后重试。',
+                detail: '无法读取已保存的 API 密钥，请重新保存配置后再试。',
                 retryable: true,
               ),
             ),
@@ -804,7 +877,7 @@ class ChatSessionNotifier extends AsyncNotifier<ChatSessionState> {
           lastError: const DuskError(
             code: DuskErrorCode.invalidInput,
             messageKey: 'error.provider.not_configured',
-            detail: '尚未配置默认模型 API 端点，请前往「设置 → 模型端点与 API 密钥」添加配置。',
+            detail: '请先前往「设置 → 模型与 API 配置」添加默认模型服务。',
             retryable: false,
           ),
         ),
@@ -828,6 +901,8 @@ class ChatSessionNotifier extends AsyncNotifier<ChatSessionState> {
       apiKey: transientApiKey,
       modelId: profile.defaultModelId,
       utcOffsetSeconds: DateTime.now().timeZoneOffset.inSeconds,
+      providerProfileId: profile.id,
+      reasoningOverride: latest.reasoningOverride,
     );
 
     onAccepted?.call();
@@ -911,7 +986,7 @@ class ChatSessionNotifier extends AsyncNotifier<ChatSessionState> {
               lastError: const DuskError(
                 code: DuskErrorCode.ioFailure,
                 messageKey: 'error.security.credential_read_failed',
-                detail: '无法读取平台安全存储中的 API 密钥，请检查系统钥匙串状态后重试。',
+                detail: '无法读取已保存的 API 密钥，请重新保存配置后再试。',
                 retryable: true,
               ),
             ),
@@ -945,7 +1020,7 @@ class ChatSessionNotifier extends AsyncNotifier<ChatSessionState> {
           lastError: const DuskError(
             code: DuskErrorCode.invalidInput,
             messageKey: 'error.provider.not_configured',
-            detail: '尚未配置默认模型 API 端点，请前往「设置 → 模型端点与 API 密钥」添加配置。',
+            detail: '请先前往「设置 → 模型与 API 配置」添加默认模型服务。',
             retryable: false,
           ),
         ),
@@ -962,6 +1037,8 @@ class ChatSessionNotifier extends AsyncNotifier<ChatSessionState> {
       apiKey: transientApiKey,
       modelId: profile.defaultModelId,
       utcOffsetSeconds: DateTime.now().timeZoneOffset.inSeconds,
+      providerProfileId: profile.id,
+      reasoningOverride: latest.reasoningOverride,
     );
 
     await _runStreamingTurn(
@@ -1122,6 +1199,7 @@ class ChatSessionNotifier extends AsyncNotifier<ChatSessionState> {
     int? completionTokens = initialState.lastCompletionTokens;
     List<String> activatedWi = initialState.activatedWorldInfoUids;
     int? trimmedHistoryCount = initialState.trimmedHistoryCount;
+    String? budgetAlertLevel;
 
     void flushPendingBuffers() {
       _flushTimer?.cancel();
@@ -1180,6 +1258,8 @@ class ChatSessionNotifier extends AsyncNotifier<ChatSessionState> {
       try {
         final tree = await repo.getChatTree(chatId);
         if (ref.mounted) {
+          final latestOverride =
+              _currentData?.reasoningOverride ?? initialState.reasoningOverride;
           state = AsyncData(
             ChatSessionState.fromTree(
               tree,
@@ -1188,10 +1268,14 @@ class ChatSessionNotifier extends AsyncNotifier<ChatSessionState> {
               lastCompletionTokens: completionTokens,
               activatedWorldInfoUids: activatedWi,
               trimmedHistoryCount: trimmedHistoryCount,
+              reasoningOverride: latestOverride,
+              lastBudgetAlertLevel: budgetAlertLevel,
               lastError: streamError,
             ),
           );
           ref.invalidate(chatListProvider);
+          ref.invalidate(usageSummaryProvider);
+          ref.invalidate(chatUsageProvider(chatId));
         }
       } catch (error) {
         if (ref.mounted) {
@@ -1272,16 +1356,19 @@ class ChatSessionNotifier extends AsyncNotifier<ChatSessionState> {
             case ChatStreamEventKindDto.usage:
               promptTokens = event.promptTokens ?? promptTokens;
               completionTokens = event.completionTokens ?? completionTokens;
+              budgetAlertLevel = event.budgetAlertLevel ?? budgetAlertLevel;
               final latest = _currentData;
               if (latest != null) {
                 state = AsyncData(
                   latest.copyWith(
                     lastPromptTokens: promptTokens,
                     lastCompletionTokens: completionTokens,
+                    lastBudgetAlertLevel: budgetAlertLevel,
                   ),
                 );
               }
             case ChatStreamEventKindDto.done:
+              budgetAlertLevel = event.budgetAlertLevel ?? budgetAlertLevel;
               flushPendingBuffers();
             case ChatStreamEventKindDto.error:
               flushPendingBuffers();
@@ -1290,7 +1377,7 @@ class ChatSessionNotifier extends AsyncNotifier<ChatSessionState> {
                   const DuskError(
                     code: DuskErrorCode.internalError,
                     messageKey: 'error.chat.stream_error',
-                    detail: '模型流式响应异常中止',
+                    detail: '回复生成中断，请稍后重试。',
                     retryable: true,
                   );
           }
@@ -1344,6 +1431,8 @@ class ChatSessionNotifier extends AsyncNotifier<ChatSessionState> {
         activatedWorldInfoUids:
             prev?.activatedWorldInfoUids ?? const <String>[],
         trimmedHistoryCount: prev?.trimmedHistoryCount,
+        reasoningOverride: prev?.reasoningOverride,
+        lastBudgetAlertLevel: prev?.lastBudgetAlertLevel,
         lastError: prev?.lastError,
       ),
     );
@@ -1356,21 +1445,20 @@ final chatSessionProvider =
       ChatSessionNotifier.new,
     );
 
-/// Formats a [DuskError] into a concise, credential-safe Chinese message.
+/// Formats a [DuskError] into a concise, credential-safe plain-language Chinese message.
 String formatChatError(DuskError error) {
-  return switch (error.code) {
-    DuskErrorCode.cancelled => '已中止当前回复生成。',
-    DuskErrorCode.authFailed => 'API 鉴权失败，请检查模型端点的密钥配置。',
-    DuskErrorCode.rateLimited => '请求触发上游限流（HTTP 429），请稍后重试。',
-    DuskErrorCode.networkTimeout => '请求超时，请检查网络连接或端点响应状态。',
-    DuskErrorCode.networkUnreachable => '无法连接到模型端点，请检查网络或 Base URL。',
-    DuskErrorCode.invalidInput =>
-      error.detail.trim().isNotEmpty ? error.detail.trim() : '请求参数无效，请检查配置。',
-    DuskErrorCode.providerError =>
-      error.detail.trim().isNotEmpty
-          ? '上游服务错误：${error.detail.trim()}'
-          : '模型服务返回异常响应。',
-    _ =>
-      error.detail.trim().isNotEmpty ? error.detail.trim() : error.messageKey,
+  if (error.code == DuskErrorCode.cancelled) {
+    return '已中止当前回复生成。';
+  }
+  const vettedMessageKeys = <String>{
+    'error.provider.not_configured',
+    'error.security.credential_read_failed',
+    'error.chat.empty_message',
+    'error.chat.message_not_found',
   };
+  final detail = error.detail.trim();
+  if (vettedMessageKeys.contains(error.messageKey) && detail.isNotEmpty) {
+    return detail;
+  }
+  return formatUserFriendlyError(error, fallback: '回复生成未能完成，请稍后重试。');
 }

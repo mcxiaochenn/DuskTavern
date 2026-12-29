@@ -18,9 +18,11 @@ use crate::domain::common::{DuskError, DuskErrorCode};
 pub mod claude;
 pub mod discovery;
 pub mod gemini;
+pub mod github_avatar;
 pub mod hitokoto;
 pub mod openai;
 pub mod provider;
+pub mod reasoning;
 pub mod stream;
 
 pub use claude::{
@@ -37,6 +39,7 @@ pub use discovery::{
 pub use gemini::{
     normalize_gemini_stream_url, GeminiClientConfig, GeminiProvider, SYNTHETIC_CONTINUE_TURN,
 };
+pub use github_avatar::{avatars_cache_dir, fetch_github_avatar};
 pub use hitokoto::{fetch_hitokoto, fetch_hitokoto_from_url, HitokotoQuote, DEFAULT_HITOKOTO_URL};
 pub use openai::{
     normalize_openai_chat_completions_url, OpenAiClientConfig, OpenAiCompatibleProvider,
@@ -44,6 +47,11 @@ pub use openai::{
 pub use provider::{
     cancelled_error, map_http_status_error, map_reqwest_error, sanitize_secret_text, LlmProvider,
     LlmProviderKind, LlmRequest, LlmStreamChunk, LlmStreamFuture, SecretApiKey,
+};
+pub use reasoning::{
+    apply_claude_reasoning, apply_gemini_reasoning, apply_openai_reasoning,
+    default_budget_for_effort, resolve_dialect, resolve_reasoning, ReasoningOverride,
+    ResolvedReasoning,
 };
 pub use stream::{
     SplitSegment, SseEvent, SseParser, ThinkTagSplitter, MAX_SSE_EVENT_BYTES, MAX_SSE_LINE_BYTES,

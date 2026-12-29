@@ -1,8 +1,12 @@
+import 'dart:async';
+
 import 'package:dusk_tavern/core/providers/appearance_provider.dart';
 import 'package:dusk_tavern/core/providers/gallery_provider.dart';
 import 'package:dusk_tavern/core/router/adaptive_scaffold.dart';
 import 'package:dusk_tavern/core/router/app_router.dart';
+import 'package:dusk_tavern/core/utils/user_error_formatter.dart';
 import 'package:dusk_tavern/design_system/theme/dusk_theme.dart';
+import 'package:dusk_tavern/design_system/tokens/dusk_motion.dart';
 import 'package:dusk_tavern/design_system/tokens/dusk_radius.dart';
 import 'package:dusk_tavern/design_system/tokens/dusk_spacing.dart';
 import 'package:dusk_tavern/design_system/tokens/dusk_typography.dart';
@@ -10,8 +14,8 @@ import 'package:dusk_tavern/design_system/widgets/dusk_glass_surface.dart';
 import 'package:dusk_tavern/design_system/widgets/dusk_pill_button.dart';
 import 'package:dusk_tavern/design_system/widgets/squircle_card.dart';
 import 'package:dusk_tavern/src/rust/api/types.dart';
-import 'package:dusk_tavern/src/rust/domain/common.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter_animate/flutter_animate.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
@@ -69,12 +73,23 @@ class _GalleryScreenState extends ConsumerState<GalleryScreen> {
         await _showImportWarningsDialog(result.character.name, result.warnings);
       }
     } catch (error) {
+      logSilentWidgetError(
+        ref,
+        category: 'character',
+        action: 'import_character',
+        error: error,
+        contextSummary: '导入角色卡失败',
+      );
       if (!mounted) {
         return;
       }
-      ScaffoldMessenger.of(
-        context,
-      ).showSnackBar(SnackBar(content: Text('导入失败：${_formatError(error)}')));
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            formatUserFriendlyError(error, fallback: '导入角色卡失败，请确认文件完整后重试。'),
+          ),
+        ),
+      );
     } finally {
       if (mounted) {
         setState(() => _isImporting = false);
@@ -131,13 +146,6 @@ class _GalleryScreenState extends ConsumerState<GalleryScreen> {
         );
       },
     );
-  }
-
-  String _formatError(Object error) {
-    if (error is DuskError) {
-      return '${error.code.name}: ${error.detail}';
-    }
-    return error.toString();
   }
 
   @override
@@ -238,7 +246,9 @@ class _GalleryScreenState extends ConsumerState<GalleryScreen> {
               minHeight: DuskSpacing.minTouchTarget,
             ),
             onPressed:
-                () => ref.read(galleryFilterProvider.notifier).toggleViewMode(),
+                () => unawaited(
+                  ref.read(galleryFilterProvider.notifier).toggleViewMode(),
+                ),
             icon: Icon(
               viewMode == GalleryViewMode.grid
                   ? Icons.view_list_rounded
@@ -248,28 +258,57 @@ class _GalleryScreenState extends ConsumerState<GalleryScreen> {
           ),
           const SizedBox(width: DuskSpacing.space1),
         ],
-        DuskPillButton(
-          key: const Key('gallery_import_button'),
-          label: '导入',
-          icon: Icons.file_upload_outlined,
-          variant: DuskPillButtonVariant.secondary,
-          isLoading: _isImporting,
-          padding: const EdgeInsets.symmetric(
-            horizontal: DuskSpacing.space3,
-            vertical: DuskSpacing.space2,
+        MenuAnchor(
+          style: MenuStyle(
+            backgroundColor: WidgetStatePropertyAll<Color>(
+              colors.surfaceElevated1,
+            ),
+            shape: WidgetStatePropertyAll<OutlinedBorder>(
+              DuskRadius.squircle(
+                DuskRadius.md,
+                side: BorderSide(color: colors.borderSubtle),
+              ),
+            ),
           ),
-          onPressed: _importCharacter,
-        ),
-        const SizedBox(width: DuskSpacing.space2),
-        DuskPillButton(
-          key: const Key('gallery_create_button'),
-          label: '新建',
-          icon: Icons.add_rounded,
-          padding: const EdgeInsets.symmetric(
-            horizontal: DuskSpacing.space3,
-            vertical: DuskSpacing.space2,
-          ),
-          onPressed: () => context.go(AppRoutes.galleryNew),
+          menuChildren: <Widget>[
+            MenuItemButton(
+              key: const Key('gallery_add_menu_create'),
+              leadingIcon: Icon(
+                Icons.person_add_alt_1_rounded,
+                color: colors.brandPrimary,
+              ),
+              onPressed: () => context.go(AppRoutes.galleryNew),
+              child: const Text('新建角色'),
+            ),
+            MenuItemButton(
+              key: const Key('gallery_add_menu_import'),
+              leadingIcon: Icon(
+                Icons.file_upload_outlined,
+                color: colors.brandPrimary,
+              ),
+              onPressed: _isImporting ? null : _importCharacter,
+              child: const Text('导入角色卡'),
+            ),
+          ],
+          builder: (context, controller, _) {
+            return DuskPillButton(
+              key: const Key('gallery_add_button'),
+              label: '新增',
+              icon: Icons.add_rounded,
+              isLoading: _isImporting,
+              padding: const EdgeInsets.symmetric(
+                horizontal: DuskSpacing.space3,
+                vertical: DuskSpacing.space2,
+              ),
+              onPressed: () {
+                if (controller.isOpen) {
+                  controller.close();
+                } else {
+                  controller.open();
+                }
+              },
+            );
+          },
         ),
       ],
     );
@@ -401,8 +440,11 @@ class _GalleryScreenState extends ConsumerState<GalleryScreen> {
                   ),
                   const SizedBox(height: DuskSpacing.space2),
                   Text(
-                    _formatError(allCharactersAsync.error!),
-                    style: DuskTypography.mono(colors.textSecondary),
+                    formatUserFriendlyError(
+                      allCharactersAsync.error!,
+                      fallback: '暂时无法读取角色库，请点击重试。',
+                    ),
+                    style: DuskTypography.bodyCompact(colors.textSecondary),
                   ),
                   const SizedBox(height: DuskSpacing.space4),
                   DuskPillButton(
@@ -608,10 +650,31 @@ class _GalleryScreenState extends ConsumerState<GalleryScreen> {
           ),
           delegate: SliverChildBuilderDelegate((context, index) {
             final character = filtered[index];
-            return _CharacterGridCard(
+            final card = _CharacterGridCard(
               character: character,
               onTap: () => context.go(AppRoutes.galleryDetail(character.id)),
             );
+            final level = DuskMotion.effectiveLevel(
+              context,
+              ref.watch(motionSettingsProvider).level,
+            );
+            if (level != MotionLevel.full || index >= 12) {
+              return card;
+            }
+            return card
+                .animate()
+                .fadeIn(
+                  duration: DuskMotion.short,
+                  delay: Duration(milliseconds: index * 24),
+                  curve: DuskMotion.decelerate,
+                )
+                .slideY(
+                  begin: 0.04,
+                  end: 0,
+                  duration: DuskMotion.medium,
+                  delay: Duration(milliseconds: index * 24),
+                  curve: DuskMotion.decelerate,
+                );
           }, childCount: filtered.length),
         ),
       ),

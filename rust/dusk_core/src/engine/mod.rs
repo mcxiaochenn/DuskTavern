@@ -6,6 +6,7 @@
 use crate::domain::common::DuskErrorCode;
 
 pub mod macro_engine;
+pub mod model_catalog;
 pub mod prompt_build;
 pub mod tokenizer;
 pub mod world_info;

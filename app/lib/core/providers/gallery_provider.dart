@@ -1,5 +1,6 @@
 import 'dart:io';
 
+import 'package:dusk_tavern/core/providers/appearance_provider.dart';
 import 'package:dusk_tavern/core/providers/chat_session_provider.dart';
 import 'package:dusk_tavern/core/providers/core_provider.dart';
 import 'package:dusk_tavern/core/providers/world_info_provider.dart';
@@ -251,6 +252,9 @@ final characterFileTransferProvider = Provider<CharacterFileTransfer>((ref) {
   return const FilePickerCharacterTransfer();
 });
 
+/// SharedPreferences key storing the user's preferred character gallery layout.
+const String kGalleryViewModeKey = 'appearance.gallery_view_mode';
+
 /// Layout toggle for [GalleryScreen].
 enum GalleryViewMode { grid, list }
 
@@ -301,7 +305,11 @@ class GalleryFilterState {
 /// Hand-written Riverpod 3.x notifier managing gallery search, tag, and layout.
 class GalleryFilterNotifier extends Notifier<GalleryFilterState> {
   @override
-  GalleryFilterState build() => const GalleryFilterState();
+  GalleryFilterState build() {
+    final prefs = ref.watch(sharedPreferencesProvider);
+    final raw = prefs?.getString(kGalleryViewModeKey);
+    return GalleryFilterState(viewMode: _parseViewMode(raw));
+  }
 
   void setQuery(String query) {
     state = state.copyWith(query: query);
@@ -314,17 +322,31 @@ class GalleryFilterNotifier extends Notifier<GalleryFilterState> {
     );
   }
 
-  void toggleViewMode() {
-    state = state.copyWith(
-      viewMode:
-          state.viewMode == GalleryViewMode.grid
-              ? GalleryViewMode.list
-              : GalleryViewMode.grid,
-    );
+  Future<void> setViewMode(GalleryViewMode mode) async {
+    if (state.viewMode == mode) return;
+    state = state.copyWith(viewMode: mode);
+    await ref
+        .read(sharedPreferencesProvider)
+        ?.setString(kGalleryViewModeKey, mode.name);
+  }
+
+  Future<void> toggleViewMode() {
+    final next =
+        state.viewMode == GalleryViewMode.grid
+            ? GalleryViewMode.list
+            : GalleryViewMode.grid;
+    return setViewMode(next);
   }
 
   void clearFilters() {
     state = state.copyWith(query: '', selectedTag: null);
+  }
+
+  static GalleryViewMode _parseViewMode(String? raw) {
+    for (final mode in GalleryViewMode.values) {
+      if (mode.name == raw) return mode;
+    }
+    return GalleryViewMode.grid;
   }
 }
 

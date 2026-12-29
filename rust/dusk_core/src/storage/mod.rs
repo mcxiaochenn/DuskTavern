@@ -20,9 +20,13 @@ use crate::domain::{
 };
 
 pub mod audit_log;
+pub mod backup;
 pub mod blobs;
+pub mod fonts;
 pub mod index_db;
 pub mod rebuilder;
+pub mod storage_report;
+pub mod usage_ledger;
 pub mod vault;
 pub mod view_state;
 
@@ -40,7 +44,10 @@ pub use rebuilder::RebuildStats;
 pub use vault::{
     ConflictFileEntry, VaultEncryptionEnvelope, VaultMeta, DEFAULT_GC_EPOCH, VAULT_FORMAT_VERSION,
 };
-pub use view_state::{ChatViewState, ViewState, VIEW_STATE_FILE_NAME, VIEW_STATE_SCHEMA_VERSION};
+pub use view_state::{
+    ChatGenerationOverride, ChatViewState, ViewState, VIEW_STATE_FILE_NAME,
+    VIEW_STATE_SCHEMA_VERSION,
+};
 
 /// Thread-safe local storage coordinator for `vault/` files and `local/index.db`.
 pub struct StorageEngine {
@@ -94,7 +101,7 @@ impl StorageEngine {
         vault::load_vault_meta(&self.vault_root)
     }
 
-    fn read_vault(&self) -> Result<RwLockReadGuard<'_, ()>, DuskError> {
+    pub(crate) fn read_vault(&self) -> Result<RwLockReadGuard<'_, ()>, DuskError> {
         self.vault_rw.read().map_err(|_| {
             DuskError::new(
                 DuskErrorCode::InternalError,
@@ -105,7 +112,7 @@ impl StorageEngine {
         })
     }
 
-    fn write_vault(&self) -> Result<RwLockWriteGuard<'_, ()>, DuskError> {
+    pub(crate) fn write_vault(&self) -> Result<RwLockWriteGuard<'_, ()>, DuskError> {
         self.vault_rw.write().map_err(|_| {
             DuskError::new(
                 DuskErrorCode::InternalError,
@@ -604,6 +611,91 @@ impl StorageEngine {
     pub fn max_persisted_hlc(&self) -> Result<Option<Hlc>, DuskError> {
         let conn = self.lock_index()?;
         index_db::max_persisted_hlc(&conn)
+    }
+
+    /// Sets or clears the local reasoning generation override for `chat_id`.
+    pub fn set_generation_override(
+        &self,
+        chat_id: &str,
+        override_val: Option<ChatGenerationOverride>,
+    ) -> Result<(), DuskError> {
+        let _guard = self.lock_view_state()?;
+        let mut vs = view_state::load_view_state(&self.local_root)?;
+        vs.set_generation_override(chat_id, override_val)?;
+        view_state::save_view_state(&self.local_root, &vs)
+    }
+
+    /// Atomically swaps `vault_root` with a validated staging directory while holding
+    /// `vault_rw` (write) -> `index` locks, rebuilds `local/index.db`, and rolls back
+    /// automatically if layout initialization, swap, or index validation fails.
+    pub(crate) fn swap_vault_dir_and_rebuild(
+        &self,
+        stage_dir: &Path,
+        backup_old_dir: &Path,
+    ) -> Result<RebuildStats, DuskError> {
+        let _write = self.write_vault()?;
+        let mut conn = self.lock_index()?;
+
+        // Ensure canonical directories exist and validate `vault/meta/vault.json` before swap.
+        let _meta = vault::ensure_vault_layout(stage_dir, &self.local_root)?;
+
+        if let Err(err) = std::fs::rename(&self.vault_root, backup_old_dir) {
+            let _ = std::fs::remove_dir_all(stage_dir);
+            return Err(DuskError::new(
+                DuskErrorCode::IoFailure,
+                "error.backup.swap_failed",
+                format!("failed to move existing vault aside: {err}"),
+                false,
+            ));
+        }
+        if let Err(err) = std::fs::rename(stage_dir, &self.vault_root) {
+            let _ = std::fs::rename(backup_old_dir, &self.vault_root);
+            let _ = std::fs::remove_dir_all(stage_dir);
+            return Err(DuskError::new(
+                DuskErrorCode::IoFailure,
+                "error.backup.swap_failed",
+                format!("failed to activate restored vault (rolled back): {err}"),
+                false,
+            ));
+        }
+
+        match rebuilder::rebuild_index_from_vault(&self.vault_root, &mut conn) {
+            Ok(stats) => {
+                let _ = std::fs::remove_dir_all(backup_old_dir);
+                Ok(stats)
+            }
+            Err(err) => {
+                // Roll back the invalid restored vault to the preserved original vault.
+                let broken_dir = backup_old_dir.with_extension("broken");
+                let _ = std::fs::remove_dir_all(&broken_dir);
+                if std::fs::rename(&self.vault_root, &broken_dir).is_ok() {
+                    let _ = std::fs::rename(backup_old_dir, &self.vault_root);
+                    let _ = std::fs::remove_dir_all(&broken_dir);
+                    let _ = rebuilder::rebuild_index_from_vault(&self.vault_root, &mut conn);
+                }
+                Err(err)
+            }
+        }
+    }
+
+    /// Rebuilds `local/index.db` when the caller already holds the exclusive `write_vault` lock.
+    pub(crate) fn rebuild_index_under_write_lock(&self) -> Result<RebuildStats, DuskError> {
+        let mut conn = self.lock_index()?;
+        rebuilder::rebuild_index_from_vault(&self.vault_root, &mut conn)
+    }
+
+    /// Runs SQLite WAL checkpoint and `VACUUM` on the rebuildable `local/index.db`.
+    pub fn vacuum_index_db(&self) -> Result<(), DuskError> {
+        let conn = self.lock_index()?;
+        conn.execute_batch("PRAGMA wal_checkpoint(TRUNCATE); VACUUM;")
+            .map_err(|err| {
+                DuskError::new(
+                    DuskErrorCode::IoFailure,
+                    "error.index.vacuum_failed",
+                    format!("failed to vacuum index.db: {err}"),
+                    false,
+                )
+            })
     }
 
     /// Rebuilds all tables of `local/index.db` losslessly from `vault/` in $O(N)$ time.

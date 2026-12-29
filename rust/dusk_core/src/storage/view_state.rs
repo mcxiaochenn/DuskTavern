@@ -11,7 +11,7 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
-use crate::domain::{DuskError, DuskErrorCode};
+use crate::domain::{DuskError, DuskErrorCode, ReasoningEffort, ReasoningMode};
 use crate::storage::vault::{atomic_write_json, validate_safe_id};
 
 /// Current schema version for `local/view_state.json`.
@@ -24,7 +24,16 @@ fn default_view_state_schema_version() -> u32 {
     VIEW_STATE_SCHEMA_VERSION
 }
 
-/// Per-chat local view state overrides (`active_leaf_msg_id` and per-message `active_swipe`).
+/// Optional per-chat generation override persisted locally under `local/view_state.json`.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct ChatGenerationOverride {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reasoning_mode: Option<ReasoningMode>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reasoning_effort: Option<ReasoningEffort>,
+}
+
+/// Per-chat local view state overrides (`active_leaf_msg_id`, `active_swipes`, and generation overrides).
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub struct ChatViewState {
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -32,6 +41,8 @@ pub struct ChatViewState {
     /// Maps `msg_id -> active_swipe` index.
     #[serde(default)]
     pub active_swipes: BTreeMap<String, u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub generation_override: Option<ChatGenerationOverride>,
 }
 
 /// Complete local view state persisted at `local/view_state.json`.
@@ -81,7 +92,33 @@ impl ViewState {
             None => {
                 if let Some(entry) = self.chats.get_mut(chat_id) {
                     entry.active_leaf_msg_id = None;
-                    if entry.active_swipes.is_empty() {
+                    if entry.active_swipes.is_empty() && entry.generation_override.is_none() {
+                        self.chats.remove(chat_id);
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// Sets or clears the local reasoning generation override for `chat_id`.
+    pub fn set_generation_override(
+        &mut self,
+        chat_id: &str,
+        override_val: Option<ChatGenerationOverride>,
+    ) -> Result<(), DuskError> {
+        validate_safe_id(chat_id, "chat_id")?;
+        let cleaned =
+            override_val.filter(|o| o.reasoning_mode.is_some() || o.reasoning_effort.is_some());
+        match cleaned {
+            Some(val) => {
+                let entry = self.chats.entry(chat_id.to_string()).or_default();
+                entry.generation_override = Some(val);
+            }
+            None => {
+                if let Some(entry) = self.chats.get_mut(chat_id) {
+                    entry.generation_override = None;
+                    if entry.active_leaf_msg_id.is_none() && entry.active_swipes.is_empty() {
                         self.chats.remove(chat_id);
                     }
                 }

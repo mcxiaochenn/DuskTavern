@@ -1,10 +1,12 @@
 import 'dart:math' as math;
 import 'dart:ui';
 
+import 'package:dusk_tavern/core/providers/appearance/glass_settings_provider.dart';
 import 'package:dusk_tavern/design_system/theme/dusk_theme.dart';
 import 'package:dusk_tavern/design_system/tokens/dusk_radius.dart';
 import 'package:dusk_tavern/design_system/tokens/dusk_spacing.dart';
 import 'package:dusk_tavern/design_system/widgets/dusk_glass_surface.dart';
+import 'package:dusk_tavern/design_system/widgets/dusk_liquid_glass_box.dart';
 import 'package:dusk_tavern/design_system/widgets/dusk_pill_button.dart';
 import 'package:dusk_tavern/design_system/widgets/squircle_card.dart';
 import 'package:flutter/material.dart';
@@ -283,8 +285,138 @@ void main() {
       );
 
       expect(find.byType(BackdropFilter), findsNothing);
+      expect(find.byType(DuskLiquidGlassBox), findsNothing);
       expect(find.text('pill'), findsOneWidget);
     });
+
+    test(
+      'liquidGlassSettingsFor maps unified translucency & iOS optical bounds',
+      () {
+        final clear = DuskGlassSurface.liquidGlassSettingsFor(
+          tintColor: const Color(0xFFFFFFFF),
+          opacity: 1.0,
+          refraction: 0.55,
+          isLight: true,
+        );
+        expect(clear.glassColor.a, closeTo(0.08, 1e-4));
+        expect(clear.blur, closeTo(1.5, 1e-4));
+        expect(clear.thickness, closeTo(12.6, 1e-4));
+        expect(clear.refractiveIndex, closeTo(1.198, 1e-3));
+        expect(clear.chromaticAberration, closeTo(0.044, 1e-3));
+
+        final defaultIos = DuskGlassSurface.liquidGlassSettingsFor(
+          tintColor: const Color(0xFFFFFFFF),
+          opacity: GlassSettings.defaultOpacity,
+          refraction: GlassSettings.defaultRefraction,
+          isLight: true,
+        );
+        expect(defaultIos.blur, closeTo(3.6, 1e-4));
+        expect(defaultIos.glassColor.a, greaterThan(clear.glassColor.a));
+
+        final dense = DuskGlassSurface.liquidGlassSettingsFor(
+          tintColor: const Color(0xFF000000),
+          opacity: 0.0,
+          refraction: 0.0,
+          isLight: false,
+        );
+        expect(dense.glassColor.a, closeTo(0.48, 1e-4));
+        expect(dense.blur, closeTo(12.0, 1e-4));
+        expect(dense.refractiveIndex, closeTo(1.0, 1e-4));
+        expect(dense.chromaticAberration, closeTo(0.0, 1e-4));
+
+        final balancedLiquid = DuskGlassSurface.liquidGlassSettingsFor(
+          tintColor: const Color(0xFF000000),
+          opacity: 0.0,
+          refraction: 0.55,
+          isLight: false,
+          quality: GlassQuality.balanced,
+        );
+        expect(balancedLiquid.blur, closeTo(9.0, 1e-4));
+
+        final lens = DuskGlassSurface.liquidLensSettingsFor(
+          refraction: GlassSettings.defaultRefraction,
+          isLight: false,
+        );
+        expect(lens.blur, closeTo(0.0, 1e-6));
+        expect(lens.refractiveIndex, greaterThan(1.3));
+        expect(lens.chromaticAberration, greaterThan(0.15));
+        expect(lens.lightIntensity, greaterThanOrEqualTo(0.85));
+
+        final lensHalf = DuskGlassSurface.liquidLensSettingsFor(
+          refraction: GlassSettings.defaultRefraction,
+          isLight: false,
+          visibility: 0.5,
+        );
+        expect(lensHalf.blur, closeTo(0.0, 1e-6));
+        expect(lensHalf.thickness, closeTo(lens.thickness * 0.5, 1e-4));
+        expect(lensHalf.refractiveIndex, greaterThan(1.0));
+        expect(lensHalf.refractiveIndex, lessThan(lens.refractiveIndex));
+
+        final lensZero = DuskGlassSurface.liquidLensSettingsFor(
+          refraction: GlassSettings.defaultRefraction,
+          isLight: false,
+          visibility: 0.0,
+        );
+        expect(lensZero.blur, closeTo(0.0, 1e-6));
+        expect(lensZero.thickness, closeTo(0.0, 1e-4));
+        expect(lensZero.refractiveIndex, closeTo(1.0, 1e-4));
+        expect(lensZero.chromaticAberration, closeTo(0.0, 1e-4));
+      },
+    );
+
+    testWidgets(
+      'liquid style uses DuskLiquidGlassBox in full/balanced and skips it in lowOverhead',
+      (tester) async {
+        await tester.pumpWidget(
+          _wrap(
+            child: const DuskGlassSurface(
+              tier: GlassTier.standard,
+              quality: GlassQuality.full,
+              styleOverride: GlassStyle.liquid,
+              isPill: true,
+              child: Text('liquid-full'),
+            ),
+          ),
+        );
+        final fullBox = tester.widget<DuskLiquidGlassBox>(
+          find.byType(DuskLiquidGlassBox),
+        );
+        expect(fullBox.fake, isFalse);
+        expect(fullBox.isPill, isTrue);
+        expect(find.text('liquid-full'), findsOneWidget);
+
+        await tester.pumpWidget(
+          _wrap(
+            child: const DuskGlassSurface(
+              tier: GlassTier.standard,
+              quality: GlassQuality.balanced,
+              styleOverride: GlassStyle.liquid,
+              isPill: true,
+              child: Text('liquid-balanced'),
+            ),
+          ),
+        );
+        final balancedBox = tester.widget<DuskLiquidGlassBox>(
+          find.byType(DuskLiquidGlassBox),
+        );
+        expect(balancedBox.fake, isTrue);
+        expect(find.byType(BackdropFilter), findsOneWidget);
+
+        await tester.pumpWidget(
+          _wrap(
+            child: const DuskGlassSurface(
+              tier: GlassTier.standard,
+              quality: GlassQuality.lowOverhead,
+              styleOverride: GlassStyle.liquid,
+              isPill: true,
+              child: Text('liquid-low'),
+            ),
+          ),
+        );
+        expect(find.byType(DuskLiquidGlassBox), findsNothing);
+        expect(find.byType(BackdropFilter), findsNothing);
+      },
+    );
   });
 
   group('WCAG 2.1 AA contrast verification', () {

@@ -175,6 +175,17 @@ class _EmptyChatRepo implements ChatRepository {
   Future<void> deleteChat(String chatId) async {}
 
   @override
+  Future<ReasoningOverrideDto?> getChatGenerationOverride(
+    String chatId,
+  ) async => null;
+
+  @override
+  Future<void> setChatGenerationOverride(
+    String chatId,
+    ReasoningOverrideDto? overrideDto,
+  ) async {}
+
+  @override
   Future<ChatTreeDto> getChatTree(String chatId) => throw UnimplementedError();
 
   @override

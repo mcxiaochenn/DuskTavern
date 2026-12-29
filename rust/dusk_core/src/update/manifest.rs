@@ -1,0 +1,143 @@
+//! Update manifest schema v1, platform asset matching, and version comparison rules.
+
+use semver::Version;
+use serde::{Deserialize, Serialize};
+
+pub const UPDATE_MANIFEST_SCHEMA: u32 = 1;
+
+/// Release channel selector.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum UpdateChannel {
+    #[default]
+    Stable,
+    Dev,
+}
+
+/// Downloadable binary asset entry inside `update-manifest.json`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct UpdateAsset {
+    pub platform: String,
+    pub arch: String,
+    pub name: String,
+    #[serde(default)]
+    pub size: u64,
+    #[serde(default)]
+    pub sha256: String,
+    #[serde(default)]
+    pub download_url: String,
+}
+
+/// Canonical `update-manifest.json` schema v1.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct UpdateManifest {
+    pub schema: u32,
+    pub channel: UpdateChannel,
+    pub version: String,
+    pub build: u64,
+    #[serde(default)]
+    pub git_sha: String,
+    pub tag: String,
+    #[serde(default)]
+    pub published_at: String,
+    #[serde(default)]
+    pub notes: String,
+    #[serde(default)]
+    pub html_url: String,
+    #[serde(default)]
+    pub assets: Vec<UpdateAsset>,
+    /// Reserved for future Ed25519 manifest signature verification.
+    #[serde(default)]
+    pub signature: Option<String>,
+}
+
+/// Parses a `SHA256SUMS.txt` file into `(filename, lowercase_hex_sha256)` pairs.
+pub fn parse_sha256_sums(text: &str) -> std::collections::BTreeMap<String, String> {
+    let mut map = std::collections::BTreeMap::new();
+    for line in text.lines() {
+        let trimmed = line.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        let mut parts = trimmed.split_whitespace();
+        if let (Some(hash), Some(name)) = (parts.next(), parts.next()) {
+            let clean_name = name.trim_start_matches('*');
+            if hash.len() == 64 && hash.bytes().all(|b| b.is_ascii_hexdigit()) {
+                map.insert(clean_name.to_owned(), hash.to_ascii_lowercase());
+            }
+        }
+    }
+    map
+}
+
+/// Selects the matching asset for the current platform & architecture.
+pub fn select_asset_for_platform<'a>(
+    assets: &'a [UpdateAsset],
+    platform: &str,
+    arch: &str,
+) -> Option<&'a UpdateAsset> {
+    let p = platform.trim().to_ascii_lowercase();
+    let a = arch.trim().to_ascii_lowercase();
+    assets.iter().find(|asset| {
+        asset.platform.eq_ignore_ascii_case(&p) && asset.arch.eq_ignore_ascii_case(&a)
+    })
+}
+
+/// Evaluates whether a remote release is strictly newer than the installed build
+/// while never prompting a downgrade (Android `versionCode` protection).
+pub fn is_update_available(
+    channel: UpdateChannel,
+    local_version: &str,
+    local_build: u64,
+    remote_version: &str,
+    remote_build: u64,
+) -> (bool, String) {
+    // Hard downgrade guard: never offer an update whose build number is <= installed build.
+    if remote_build > 0 && local_build > 0 && remote_build <= local_build {
+        return (false, "up_to_date_or_newer_local_build".to_owned());
+    }
+
+    let clean_local = local_version.trim().trim_start_matches(['v', 'V']);
+    let clean_remote = remote_version.trim().trim_start_matches(['v', 'V']);
+    let parsed_versions = (Version::parse(clean_local), Version::parse(clean_remote));
+
+    match channel {
+        UpdateChannel::Dev => {
+            if let (Ok(lv), Ok(rv)) = &parsed_versions {
+                let l_core = (lv.major, lv.minor, lv.patch);
+                let r_core = (rv.major, rv.minor, rv.patch);
+                if r_core < l_core {
+                    return (false, "dev_version_downgrade_blocked".to_owned());
+                }
+            }
+            if remote_build > local_build {
+                (true, "newer_dev_build".to_owned())
+            } else {
+                (false, "up_to_date".to_owned())
+            }
+        }
+        UpdateChannel::Stable => match parsed_versions {
+            (Ok(lv), Ok(rv)) => {
+                if !rv.pre.is_empty() {
+                    return (false, "stable_ignores_prerelease".to_owned());
+                }
+                let l_core = (lv.major, lv.minor, lv.patch);
+                let r_core = (rv.major, rv.minor, rv.patch);
+                if r_core > l_core {
+                    (true, "newer_stable_version".to_owned())
+                } else if r_core == l_core && remote_build > local_build {
+                    (true, "newer_stable_build".to_owned())
+                } else {
+                    (false, "up_to_date".to_owned())
+                }
+            }
+            _ => {
+                if remote_build > local_build {
+                    (true, "newer_build_fallback".to_owned())
+                } else {
+                    (false, "version_parse_fallback_equal".to_owned())
+                }
+            }
+        },
+    }
+}

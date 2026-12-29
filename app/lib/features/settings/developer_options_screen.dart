@@ -1,13 +1,17 @@
 import 'dart:async';
 
+import 'package:dusk_tavern/core/providers/appearance/glass_settings_provider.dart';
 import 'package:dusk_tavern/core/providers/core_provider.dart';
 import 'package:dusk_tavern/core/providers/developer_mode_provider.dart';
 import 'package:dusk_tavern/core/providers/settings_providers.dart';
 import 'package:dusk_tavern/core/router/app_router.dart';
 import 'package:dusk_tavern/design_system/theme/dusk_theme.dart';
+import 'package:dusk_tavern/design_system/theme/dusk_ui_style.dart';
 import 'package:dusk_tavern/design_system/tokens/dusk_radius.dart';
 import 'package:dusk_tavern/design_system/tokens/dusk_spacing.dart';
 import 'package:dusk_tavern/design_system/tokens/dusk_typography.dart';
+import 'package:dusk_tavern/design_system/widgets/dusk_glass_surface.dart';
+import 'package:dusk_tavern/design_system/widgets/dusk_option_pill.dart';
 import 'package:dusk_tavern/design_system/widgets/dusk_pill_button.dart';
 import 'package:dusk_tavern/design_system/widgets/squircle_card.dart';
 import 'package:dusk_tavern/src/rust/api/lifecycle.dart';
@@ -239,16 +243,35 @@ class _DeveloperOptionsScreenState
   @override
   Widget build(BuildContext context) {
     final colors = DuskThemeColors.of(context);
+    final uiStyle = DuskUiStyleTheme.of(context);
     final coreStatus = ref.watch(coreStatusProvider);
     final bottomPadding =
         MediaQuery.paddingOf(context).bottom + DuskSpacing.space6;
 
-    return SafeArea(
-      bottom: false,
-      child: ListView(
+    return Scaffold(
+      backgroundColor:
+          uiStyle.hasBackgroundImage
+              ? Colors.transparent
+              : colors.surfaceCanvas,
+      appBar: AppBar(
+        leading: IconButton(
+          key: const Key('developer_back_button'),
+          tooltip: '返回设置',
+          onPressed: () {
+            if (context.canPop()) {
+              context.pop();
+            } else {
+              context.go(AppRoutes.settings);
+            }
+          },
+          icon: const Icon(Icons.arrow_back_rounded),
+        ),
+        title: const Text('开发者选项'),
+      ),
+      body: ListView(
         padding: EdgeInsets.fromLTRB(
           DuskSpacing.pagePaddingHorizontal,
-          DuskSpacing.space4,
+          DuskSpacing.space2,
           DuskSpacing.pagePaddingHorizontal,
           bottomPadding,
         ),
@@ -261,31 +284,6 @@ class _DeveloperOptionsScreenState
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: <Widget>[
-                  Row(
-                    children: <Widget>[
-                      IconButton(
-                        key: const Key('developer_back_button'),
-                        tooltip: '返回设置',
-                        constraints: const BoxConstraints(
-                          minWidth: DuskSpacing.minTouchTarget,
-                          minHeight: DuskSpacing.minTouchTarget,
-                        ),
-                        onPressed: () => context.go(AppRoutes.settings),
-                        icon: Icon(
-                          Icons.arrow_back_rounded,
-                          color: colors.textPrimary,
-                        ),
-                      ),
-                      const SizedBox(width: DuskSpacing.space2),
-                      Expanded(
-                        child: Text(
-                          '开发者选项',
-                          style: DuskTypography.title(colors.textPrimary),
-                        ),
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: DuskSpacing.space3),
                   SquircleCard(
                     borderRadius: DuskRadius.lg,
                     padding: const EdgeInsets.symmetric(
@@ -321,6 +319,8 @@ class _DeveloperOptionsScreenState
                   _buildCoreStatusCard(colors: colors, coreStatus: coreStatus),
                   const SizedBox(height: DuskSpacing.space4),
                   _buildHeartbeatCard(colors: colors),
+                  const SizedBox(height: DuskSpacing.space4),
+                  const _GlassLabCard(),
                 ],
               ),
             ),
@@ -528,6 +528,256 @@ class _DeveloperOptionsScreenState
       ),
     );
   }
+}
+
+class _GlassLabCard extends ConsumerStatefulWidget {
+  const _GlassLabCard();
+
+  @override
+  ConsumerState<_GlassLabCard> createState() => _GlassLabCardState();
+}
+
+class _GlassLabCardState extends ConsumerState<_GlassLabCard> {
+  GlassStyle? _previewStyleOverride;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = DuskThemeColors.of(context);
+    final isLight = Theme.of(context).brightness == Brightness.light;
+    final glass = ref.watch(glassSettingsProvider);
+    final notifier = ref.read(glassSettingsProvider.notifier);
+    final previewStyle = _previewStyleOverride ?? GlassStyle.liquid;
+    final backendAsync = ref.watch(liquidGlassBackendProvider);
+    final backend = switch (backendAsync) {
+      AsyncData(:final value) => value,
+      _ => null,
+    };
+    final shaderStatus =
+        backend == null
+            ? '检测中…'
+            : backend.loadError != null
+            ? '加载失败: ${backend.loadError}'
+            : backend.shaderReady
+            ? 'Impeller 着色器已就绪'
+            : backend.shaderFilterSupported
+            ? '支持 shader 但未加载'
+            : '非 Impeller（FakeLiquid）';
+
+    final liquidSettings = DuskGlassSurface.liquidGlassSettingsFor(
+      tintColor: colors.glassFill,
+      opacity: glass.opacity,
+      refraction: glass.refraction,
+      isLight: isLight,
+      quality: glass.quality,
+    );
+    final lensSettings = DuskGlassSurface.liquidLensSettingsFor(
+      refraction: glass.refraction,
+      isLight: isLight,
+    );
+
+    return SquircleCard(
+      borderRadius: DuskRadius.lg,
+      padding: const EdgeInsets.all(DuskSpacing.space5),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: <Widget>[
+          Row(
+            children: <Widget>[
+              Expanded(
+                child: Text(
+                  '液态玻璃光学参数（全局生效）',
+                  style: DuskTypography.title(colors.textPrimary),
+                ),
+              ),
+              TextButton.icon(
+                key: const Key('developer_glass_refraction_reset'),
+                onPressed: () async {
+                  await notifier.resetRefractionToDefault();
+                  if (!context.mounted) return;
+                  ScaffoldMessenger.of(context).showSnackBar(
+                    const SnackBar(content: Text('已恢复默认折射强度（55%）')),
+                  );
+                },
+                icon: const Icon(Icons.restart_alt_rounded, size: 16),
+                label: const Text('恢复默认'),
+              ),
+            ],
+          ),
+          const SizedBox(height: DuskSpacing.space1),
+          Text(
+            '调节全局液态玻璃边缘倒角折射与色散强度，保存后实时作用于底栏与全部液态玻璃表面。',
+            style: DuskTypography.bodyCompact(colors.textSecondary),
+          ),
+          const SizedBox(height: DuskSpacing.space2),
+          Text(
+            '后端状态：$shaderStatus',
+            style: DuskTypography.mono(colors.brandPrimary),
+          ),
+          const SizedBox(height: DuskSpacing.space3),
+          Wrap(
+            spacing: DuskSpacing.space2,
+            children: <Widget>[
+              DuskOptionPill(
+                label: '液态玻璃预览',
+                selected: previewStyle == GlassStyle.liquid,
+                onTap:
+                    () => setState(
+                      () => _previewStyleOverride = GlassStyle.liquid,
+                    ),
+              ),
+              DuskOptionPill(
+                label: '毛玻璃对比',
+                selected: previewStyle == GlassStyle.frosted,
+                onTap:
+                    () => setState(
+                      () => _previewStyleOverride = GlassStyle.frosted,
+                    ),
+              ),
+            ],
+          ),
+          const SizedBox(height: DuskSpacing.space3),
+          ClipRRect(
+            borderRadius: BorderRadius.circular(DuskRadius.md),
+            child: SizedBox(
+              height: 132,
+              child: Stack(
+                fit: StackFit.expand,
+                children: <Widget>[
+                  CustomPaint(
+                    painter: _LabGridPainter(
+                      primary: colors.brandPrimary,
+                      accent: colors.semanticWarning,
+                      base: colors.surfaceElevated2,
+                    ),
+                  ),
+                  Center(
+                    child: IgnorePointer(
+                      child: Text(
+                        'REFRACTION • 120Hz',
+                        style: DuskTypography.title(
+                          colors.textPrimary.withValues(alpha: 0.72),
+                        ).copyWith(letterSpacing: 2.0),
+                      ),
+                    ),
+                  ),
+                  Center(
+                    child: SizedBox(
+                      width: 236,
+                      height: 70,
+                      child: DuskGlassSurface(
+                        tier: GlassTier.standard,
+                        quality: GlassQuality.full,
+                        styleOverride: previewStyle,
+                        refractionOverride: glass.refraction,
+                        opacityOverride: glass.opacity,
+                        isPill: true,
+                        child: Center(
+                          child: Text(
+                            previewStyle == GlassStyle.liquid
+                                ? 'Liquid Glass'
+                                : 'Frosted Glass',
+                            style: DuskTypography.subtitle(colors.textPrimary),
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+          const SizedBox(height: DuskSpacing.space4),
+          Row(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            children: <Widget>[
+              Text(
+                '全局折射强度',
+                style: DuskTypography.subtitle(colors.textPrimary),
+              ),
+              Text(
+                '${(glass.refraction * 100).round()}%',
+                key: const Key('developer_glass_refraction_label'),
+                style: DuskTypography.mono(colors.textSecondary),
+              ),
+            ],
+          ),
+          Slider(
+            key: const Key('developer_glass_refraction_slider'),
+            value: glass.refraction,
+            onChanged: notifier.setRefraction,
+          ),
+          const SizedBox(height: DuskSpacing.space2),
+          _DiagnosticRow(
+            label: '全局通透度（外观设置）',
+            value: '${(glass.opacity * 100).round()}%',
+          ),
+          _DiagnosticRow(
+            label: '静置倒角厚度',
+            value: '${liquidSettings.thickness.toStringAsFixed(1)} dp',
+          ),
+          _DiagnosticRow(
+            label: '静置折射率 (IOR)',
+            value: liquidSettings.refractiveIndex.toStringAsFixed(2),
+          ),
+          _DiagnosticRow(
+            label: '色散强度',
+            value: liquidSettings.chromaticAberration.toStringAsFixed(3),
+          ),
+          _DiagnosticRow(
+            label: '实时模糊半径',
+            value: '${liquidSettings.blur.toStringAsFixed(1)} px',
+          ),
+          _DiagnosticRow(
+            label: '按压水滴 IOR（零模糊）',
+            value: lensSettings.refractiveIndex.toStringAsFixed(2),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _LabGridPainter extends CustomPainter {
+  const _LabGridPainter({
+    required this.primary,
+    required this.accent,
+    required this.base,
+  });
+
+  final Color primary;
+  final Color accent;
+  final Color base;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    canvas.drawRect(Offset.zero & size, Paint()..color = base);
+    final linePaint =
+        Paint()
+          ..color = primary.withValues(alpha: 0.45)
+          ..strokeWidth = 2;
+    for (double x = 0; x < size.width; x += 20) {
+      canvas.drawLine(Offset(x, 0), Offset(x, size.height), linePaint);
+    }
+    for (double y = 0; y < size.height; y += 20) {
+      canvas.drawLine(Offset(0, y), Offset(size.width, y), linePaint);
+    }
+    canvas.drawCircle(
+      Offset(size.width * 0.25, size.height * 0.5),
+      28,
+      Paint()..color = accent.withValues(alpha: 0.8),
+    );
+    canvas.drawCircle(
+      Offset(size.width * 0.78, size.height * 0.5),
+      32,
+      Paint()..color = primary.withValues(alpha: 0.8),
+    );
+  }
+
+  @override
+  bool shouldRepaint(_LabGridPainter oldDelegate) =>
+      oldDelegate.primary != primary ||
+      oldDelegate.accent != accent ||
+      oldDelegate.base != base;
 }
 
 class _StatusBadge extends StatelessWidget {

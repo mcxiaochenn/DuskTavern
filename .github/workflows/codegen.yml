@@ -20,7 +20,7 @@ concurrency:
   cancel-in-progress: false
 
 env:
-  FLUTTER_VERSION: '3.29.3'
+  FLUTTER_VERSION: '3.47.1'
   RUST_VERSION: '1.89.0'
   FRB_VERSION: '2.11.1'
 
@@ -314,6 +314,12 @@ jobs:
         uses: dtolnay/rust-toolchain@1.89.0
         with:
           components: rustfmt
+
+      - name: Cache Cargo artifacts
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: "rust -> target"
+          shared-key: "codegen"
 
       - name: Install cargo-expand 1.0.118
         uses: taiki-e/install-action@v2

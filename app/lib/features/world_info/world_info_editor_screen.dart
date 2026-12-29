@@ -1,5 +1,6 @@
 import 'package:dusk_tavern/core/providers/world_info_provider.dart';
 import 'package:dusk_tavern/core/router/app_router.dart';
+import 'package:dusk_tavern/core/utils/user_error_formatter.dart';
 import 'package:dusk_tavern/design_system/theme/dusk_theme.dart';
 import 'package:dusk_tavern/design_system/tokens/dusk_radius.dart';
 import 'package:dusk_tavern/design_system/tokens/dusk_spacing.dart';
@@ -265,10 +266,17 @@ class _WorldInfoEditorScreenState extends ConsumerState<WorldInfoEditorScreen> {
   }
 
   String _formatError(Object error) {
-    if (error is DuskError) {
-      return '${error.code.name}: ${error.detail}';
-    }
-    return error.toString();
+    DuskDiagnosticLog.record(
+      DuskDiagnosticEntry(
+        timestamp: DateTime.now(),
+        category: 'ui',
+        action: 'world_info_editor_error',
+        outcome: 'error',
+        detail: error.toString(),
+        errorCode: error is DuskError ? error.code.name : null,
+      ),
+    );
+    return formatUserFriendlyError(error, fallback: '保存失败，请稍后重试。');
   }
 
   @override
@@ -817,7 +825,7 @@ class _WorldInfoEntryDialogState extends State<_WorldInfoEntryDialog> {
               const SizedBox(height: DuskSpacing.space3),
               DropdownButtonFormField<SelectiveLogicDto>(
                 key: const Key('wi_entry_logic_dropdown'),
-                value: _selectiveLogic,
+                initialValue: _selectiveLogic,
                 dropdownColor: colors.surfaceElevated2,
                 decoration: _fieldDecoration(colors, '次级关键词逻辑'),
                 items: <DropdownMenuItem<SelectiveLogicDto>>[
@@ -842,7 +850,7 @@ class _WorldInfoEntryDialogState extends State<_WorldInfoEntryDialog> {
                   Expanded(
                     child: DropdownButtonFormField<WorldInfoPositionDto>(
                       key: const Key('wi_entry_position_dropdown'),
-                      value: _position,
+                      initialValue: _position,
                       dropdownColor: colors.surfaceElevated2,
                       decoration: _fieldDecoration(colors, '插入位置'),
                       items: <DropdownMenuItem<WorldInfoPositionDto>>[
@@ -884,7 +892,7 @@ class _WorldInfoEntryDialogState extends State<_WorldInfoEntryDialog> {
                 children: <Widget>[
                   Expanded(
                     child: DropdownButtonFormField<MessageRoleDto>(
-                      value: _role,
+                      initialValue: _role,
                       dropdownColor: colors.surfaceElevated2,
                       decoration: _fieldDecoration(colors, '注入角色'),
                       items: const <DropdownMenuItem<MessageRoleDto>>[

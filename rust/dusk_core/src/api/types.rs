@@ -473,6 +473,8 @@ pub struct PresetDto {
     pub max_response_tokens: u32,
     pub sampling: SamplingParamsDto,
     pub prompt_order: Vec<PromptOrderItemDto>,
+    pub reasoning: Option<ReasoningParamsDto>,
+    pub context: Option<ContextParamsDto>,
     pub extensions_json: String,
     pub updated_at: String,
 }
@@ -603,6 +605,8 @@ pub struct SendMessageRequestDto {
     pub api_key: String,
     pub model_id: String,
     pub utc_offset_seconds: Option<i32>,
+    pub provider_profile_id: Option<String>,
+    pub reasoning_override: Option<ReasoningOverrideDto>,
 }
 
 impl fmt::Debug for SendMessageRequestDto {
@@ -616,6 +620,8 @@ impl fmt::Debug for SendMessageRequestDto {
             .field("api_key", &"[REDACTED]")
             .field("model_id", &self.model_id)
             .field("utc_offset_seconds", &self.utc_offset_seconds)
+            .field("provider_profile_id", &self.provider_profile_id)
+            .field("reasoning_override", &self.reasoning_override)
             .finish()
     }
 }
@@ -630,6 +636,8 @@ pub struct RegenerateRequestDto {
     pub api_key: String,
     pub model_id: String,
     pub utc_offset_seconds: Option<i32>,
+    pub provider_profile_id: Option<String>,
+    pub reasoning_override: Option<ReasoningOverrideDto>,
 }
 
 impl fmt::Debug for RegenerateRequestDto {
@@ -642,6 +650,8 @@ impl fmt::Debug for RegenerateRequestDto {
             .field("api_key", &"[REDACTED]")
             .field("model_id", &self.model_id)
             .field("utc_offset_seconds", &self.utc_offset_seconds)
+            .field("provider_profile_id", &self.provider_profile_id)
+            .field("reasoning_override", &self.reasoning_override)
             .finish()
     }
 }
@@ -669,9 +679,12 @@ pub struct ChatStreamEventDto {
     pub delta: Option<String>,
     pub prompt_tokens: Option<u32>,
     pub completion_tokens: Option<u32>,
+    pub cached_prompt_tokens: Option<u32>,
+    pub reasoning_tokens: Option<u32>,
     pub estimated_prompt_tokens: Option<u32>,
     pub activated_world_info_uids: Vec<String>,
     pub trimmed_history_count: Option<u32>,
+    pub budget_alert_level: Option<String>,
     pub error: Option<DuskError>,
 }
 
@@ -697,9 +710,12 @@ impl ChatStreamEventDto {
             delta: None,
             prompt_tokens: None,
             completion_tokens: None,
+            cached_prompt_tokens: None,
+            reasoning_tokens: None,
             estimated_prompt_tokens: Some(estimated_prompt_tokens),
             activated_world_info_uids,
             trimmed_history_count: Some(trimmed_history_count),
+            budget_alert_level: None,
             error: None,
         }
     }
@@ -721,9 +737,12 @@ impl ChatStreamEventDto {
             delta: Some(delta),
             prompt_tokens: None,
             completion_tokens: None,
+            cached_prompt_tokens: None,
+            reasoning_tokens: None,
             estimated_prompt_tokens: None,
             activated_world_info_uids: Vec::new(),
             trimmed_history_count: None,
+            budget_alert_level: None,
             error: None,
         }
     }
@@ -745,13 +764,17 @@ impl ChatStreamEventDto {
             delta: Some(delta),
             prompt_tokens: None,
             completion_tokens: None,
+            cached_prompt_tokens: None,
+            reasoning_tokens: None,
             estimated_prompt_tokens: None,
             activated_world_info_uids: Vec::new(),
             trimmed_history_count: None,
+            budget_alert_level: None,
             error: None,
         }
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub(crate) fn usage(
         job_id: String,
         chat_id: String,
@@ -759,6 +782,8 @@ impl ChatStreamEventDto {
         swipe_index: u32,
         prompt_tokens: u32,
         completion_tokens: u32,
+        cached_prompt_tokens: Option<u32>,
+        reasoning_tokens: Option<u32>,
     ) -> Self {
         Self {
             kind: ChatStreamEventKindDto::Usage,
@@ -770,9 +795,12 @@ impl ChatStreamEventDto {
             delta: None,
             prompt_tokens: Some(prompt_tokens),
             completion_tokens: Some(completion_tokens),
+            cached_prompt_tokens,
+            reasoning_tokens,
             estimated_prompt_tokens: None,
             activated_world_info_uids: Vec::new(),
             trimmed_history_count: None,
+            budget_alert_level: None,
             error: None,
         }
     }
@@ -794,9 +822,12 @@ impl ChatStreamEventDto {
             delta: None,
             prompt_tokens: None,
             completion_tokens: None,
+            cached_prompt_tokens: None,
+            reasoning_tokens: None,
             estimated_prompt_tokens: None,
             activated_world_info_uids: Vec::new(),
             trimmed_history_count: None,
+            budget_alert_level: None,
             error: None,
         }
     }
@@ -817,9 +848,12 @@ impl ChatStreamEventDto {
             delta: None,
             prompt_tokens: None,
             completion_tokens: None,
+            cached_prompt_tokens: None,
+            reasoning_tokens: None,
             estimated_prompt_tokens: None,
             activated_world_info_uids: Vec::new(),
             trimmed_history_count: None,
+            budget_alert_level: None,
             error: Some(error),
         }
     }
@@ -1039,4 +1073,1025 @@ pub struct ClientAuditLogInputDto {
     pub changed_fields: Vec<String>,
     pub outcome: String,
     pub error_code: Option<String>,
+}
+
+// ============================================================================
+// v0.2.0 Reasoning, Context, Model Catalog & Usage DTOs
+// ============================================================================
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub enum ReasoningModeDto {
+    #[default]
+    Auto,
+    Enabled,
+    Disabled,
+}
+
+impl From<crate::domain::ReasoningMode> for ReasoningModeDto {
+    fn from(v: crate::domain::ReasoningMode) -> Self {
+        match v {
+            crate::domain::ReasoningMode::Auto => Self::Auto,
+            crate::domain::ReasoningMode::Enabled => Self::Enabled,
+            crate::domain::ReasoningMode::Disabled => Self::Disabled,
+        }
+    }
+}
+
+impl From<ReasoningModeDto> for crate::domain::ReasoningMode {
+    fn from(v: ReasoningModeDto) -> Self {
+        match v {
+            ReasoningModeDto::Auto => Self::Auto,
+            ReasoningModeDto::Enabled => Self::Enabled,
+            ReasoningModeDto::Disabled => Self::Disabled,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub enum ReasoningEffortDto {
+    Minimal,
+    Low,
+    #[default]
+    Medium,
+    High,
+    Max,
+}
+
+impl From<crate::domain::ReasoningEffort> for ReasoningEffortDto {
+    fn from(v: crate::domain::ReasoningEffort) -> Self {
+        match v {
+            crate::domain::ReasoningEffort::Minimal => Self::Minimal,
+            crate::domain::ReasoningEffort::Low => Self::Low,
+            crate::domain::ReasoningEffort::Medium => Self::Medium,
+            crate::domain::ReasoningEffort::High => Self::High,
+            crate::domain::ReasoningEffort::Max => Self::Max,
+        }
+    }
+}
+
+impl From<ReasoningEffortDto> for crate::domain::ReasoningEffort {
+    fn from(v: ReasoningEffortDto) -> Self {
+        match v {
+            ReasoningEffortDto::Minimal => Self::Minimal,
+            ReasoningEffortDto::Low => Self::Low,
+            ReasoningEffortDto::Medium => Self::Medium,
+            ReasoningEffortDto::High => Self::High,
+            ReasoningEffortDto::Max => Self::Max,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub enum ReasoningDialectDto {
+    #[default]
+    Auto,
+    OpenAiEffort,
+    OpenRouter,
+    QwenEnableThinking,
+    GlmThinking,
+    DeepSeek,
+    None,
+}
+
+impl From<crate::domain::ReasoningDialect> for ReasoningDialectDto {
+    fn from(v: crate::domain::ReasoningDialect) -> Self {
+        match v {
+            crate::domain::ReasoningDialect::Auto => Self::Auto,
+            crate::domain::ReasoningDialect::OpenAiEffort => Self::OpenAiEffort,
+            crate::domain::ReasoningDialect::OpenRouter => Self::OpenRouter,
+            crate::domain::ReasoningDialect::QwenEnableThinking => Self::QwenEnableThinking,
+            crate::domain::ReasoningDialect::GlmThinking => Self::GlmThinking,
+            crate::domain::ReasoningDialect::DeepSeek => Self::DeepSeek,
+            crate::domain::ReasoningDialect::None => Self::None,
+        }
+    }
+}
+
+impl From<ReasoningDialectDto> for crate::domain::ReasoningDialect {
+    fn from(v: ReasoningDialectDto) -> Self {
+        match v {
+            ReasoningDialectDto::Auto => Self::Auto,
+            ReasoningDialectDto::OpenAiEffort => Self::OpenAiEffort,
+            ReasoningDialectDto::OpenRouter => Self::OpenRouter,
+            ReasoningDialectDto::QwenEnableThinking => Self::QwenEnableThinking,
+            ReasoningDialectDto::GlmThinking => Self::GlmThinking,
+            ReasoningDialectDto::DeepSeek => Self::DeepSeek,
+            ReasoningDialectDto::None => Self::None,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ReasoningParamsDto {
+    pub mode: ReasoningModeDto,
+    pub effort: Option<ReasoningEffortDto>,
+    pub budget_tokens: Option<u32>,
+    pub dialect: ReasoningDialectDto,
+    pub show_reasoning: bool,
+}
+
+impl From<crate::domain::ReasoningParams> for ReasoningParamsDto {
+    fn from(v: crate::domain::ReasoningParams) -> Self {
+        Self {
+            mode: v.mode.into(),
+            effort: v.effort.map(Into::into),
+            budget_tokens: v.budget_tokens,
+            dialect: v.dialect.into(),
+            show_reasoning: v.show_reasoning,
+        }
+    }
+}
+
+impl From<ReasoningParamsDto> for crate::domain::ReasoningParams {
+    fn from(v: ReasoningParamsDto) -> Self {
+        Self {
+            mode: v.mode.into(),
+            effort: v.effort.map(Into::into),
+            budget_tokens: v.budget_tokens,
+            dialect: v.dialect.into(),
+            show_reasoning: v.show_reasoning,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ContextParamsDto {
+    pub max_history_messages: Option<u32>,
+    pub include_reasoning_in_history: bool,
+    pub auto_context_from_catalog: bool,
+}
+
+impl From<crate::domain::ContextParams> for ContextParamsDto {
+    fn from(v: crate::domain::ContextParams) -> Self {
+        Self {
+            max_history_messages: v.max_history_messages,
+            include_reasoning_in_history: v.include_reasoning_in_history,
+            auto_context_from_catalog: v.auto_context_from_catalog,
+        }
+    }
+}
+
+impl From<ContextParamsDto> for crate::domain::ContextParams {
+    fn from(v: ContextParamsDto) -> Self {
+        Self {
+            max_history_messages: v.max_history_messages,
+            include_reasoning_in_history: v.include_reasoning_in_history,
+            auto_context_from_catalog: v.auto_context_from_catalog,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct ReasoningOverrideDto {
+    pub mode: Option<ReasoningModeDto>,
+    pub effort: Option<ReasoningEffortDto>,
+    pub budget_tokens: Option<u32>,
+}
+
+impl From<ReasoningOverrideDto> for crate::llm::ReasoningOverride {
+    fn from(v: ReasoningOverrideDto) -> Self {
+        Self {
+            mode: v.mode.map(Into::into),
+            effort: v.effort.map(Into::into),
+            budget_tokens: v.budget_tokens,
+        }
+    }
+}
+
+impl From<crate::storage::ChatGenerationOverride> for ReasoningOverrideDto {
+    fn from(v: crate::storage::ChatGenerationOverride) -> Self {
+        Self {
+            mode: v.reasoning_mode.map(Into::into),
+            effort: v.reasoning_effort.map(Into::into),
+            budget_tokens: None,
+        }
+    }
+}
+
+impl From<ReasoningOverrideDto> for crate::storage::ChatGenerationOverride {
+    fn from(v: ReasoningOverrideDto) -> Self {
+        Self {
+            reasoning_mode: v.mode.map(Into::into),
+            reasoning_effort: v.effort.map(Into::into),
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ModelReasoningSpecDto {
+    pub supported: bool,
+    pub dialect: ReasoningDialectDto,
+    pub toggleable: bool,
+}
+
+impl From<crate::engine::model_catalog::ModelReasoningSpec> for ModelReasoningSpecDto {
+    fn from(v: crate::engine::model_catalog::ModelReasoningSpec) -> Self {
+        Self {
+            supported: v.supported,
+            dialect: v.dialect.into(),
+            toggleable: v.toggleable,
+        }
+    }
+}
+
+impl From<ModelReasoningSpecDto> for crate::engine::model_catalog::ModelReasoningSpec {
+    fn from(v: ModelReasoningSpecDto) -> Self {
+        Self {
+            supported: v.supported,
+            dialect: v.dialect.into(),
+            toggleable: v.toggleable,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ModelPricingSpecDto {
+    pub currency: String,
+    pub input_per_mtok: f64,
+    pub cached_input_per_mtok: f64,
+    pub output_per_mtok: f64,
+    pub effective_date: String,
+    pub source_url: String,
+}
+
+impl From<crate::engine::model_catalog::ModelPricingSpec> for ModelPricingSpecDto {
+    fn from(v: crate::engine::model_catalog::ModelPricingSpec) -> Self {
+        Self {
+            currency: v.currency,
+            input_per_mtok: v.input_per_mtok,
+            cached_input_per_mtok: v.cached_input_per_mtok,
+            output_per_mtok: v.output_per_mtok,
+            effective_date: v.effective_date,
+            source_url: v.source_url,
+        }
+    }
+}
+
+impl From<ModelPricingSpecDto> for crate::engine::model_catalog::ModelPricingSpec {
+    fn from(v: ModelPricingSpecDto) -> Self {
+        Self {
+            currency: v.currency,
+            input_per_mtok: v.input_per_mtok,
+            cached_input_per_mtok: v.cached_input_per_mtok,
+            output_per_mtok: v.output_per_mtok,
+            effective_date: v.effective_date,
+            source_url: v.source_url,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ModelCatalogEntryDto {
+    pub id: String,
+    pub vendor: String,
+    pub display_name: String,
+    pub model_regex: String,
+    pub host_hint: Option<String>,
+    pub priority: i32,
+    pub context_window: u32,
+    pub max_output: u32,
+    pub reasoning: ModelReasoningSpecDto,
+    pub pricing: Option<ModelPricingSpecDto>,
+    pub enabled: bool,
+    pub is_builtin: bool,
+}
+
+impl From<crate::engine::model_catalog::ModelCatalogEntry> for ModelCatalogEntryDto {
+    fn from(v: crate::engine::model_catalog::ModelCatalogEntry) -> Self {
+        Self {
+            id: v.id,
+            vendor: v.vendor,
+            display_name: v.display_name,
+            model_regex: v.model_regex,
+            host_hint: v.host_hint,
+            priority: v.priority,
+            context_window: v.context_window,
+            max_output: v.max_output,
+            reasoning: v.reasoning.into(),
+            pricing: v.pricing.map(Into::into),
+            enabled: v.enabled,
+            is_builtin: v.is_builtin,
+        }
+    }
+}
+
+impl From<ModelCatalogEntryDto> for crate::engine::model_catalog::ModelCatalogEntry {
+    fn from(v: ModelCatalogEntryDto) -> Self {
+        Self {
+            id: v.id,
+            vendor: v.vendor,
+            display_name: v.display_name,
+            model_regex: v.model_regex,
+            host_hint: v.host_hint,
+            priority: v.priority,
+            context_window: v.context_window,
+            max_output: v.max_output,
+            reasoning: v.reasoning.into(),
+            pricing: v.pricing.map(Into::into),
+            enabled: v.enabled,
+            is_builtin: v.is_builtin,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum UsageGroupByDto {
+    Day,
+    Model,
+    Provider,
+    Character,
+    Chat,
+}
+
+impl From<UsageGroupByDto> for crate::storage::usage_ledger::UsageGroupBy {
+    fn from(v: UsageGroupByDto) -> Self {
+        match v {
+            UsageGroupByDto::Day => Self::Day,
+            UsageGroupByDto::Model => Self::Model,
+            UsageGroupByDto::Provider => Self::Provider,
+            UsageGroupByDto::Character => Self::Character,
+            UsageGroupByDto::Chat => Self::Chat,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct CurrencyCostDto {
+    pub currency: String,
+    pub amount: f64,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct UsageTotalsDto {
+    pub request_count: u64,
+    pub prompt_tokens: u64,
+    pub completion_tokens: u64,
+    pub cached_prompt_tokens: u64,
+    pub reasoning_tokens: u64,
+    pub estimated_count: u64,
+    pub costs: Vec<CurrencyCostDto>,
+}
+
+impl From<crate::storage::usage_ledger::UsageTotals> for UsageTotalsDto {
+    fn from(v: crate::storage::usage_ledger::UsageTotals) -> Self {
+        Self {
+            request_count: v.request_count,
+            prompt_tokens: v.prompt_tokens,
+            completion_tokens: v.completion_tokens,
+            cached_prompt_tokens: v.cached_prompt_tokens,
+            reasoning_tokens: v.reasoning_tokens,
+            estimated_count: v.estimated_count,
+            costs: v
+                .cost_by_currency
+                .into_iter()
+                .map(|(currency, amount)| CurrencyCostDto { currency, amount })
+                .collect(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct UsageBucketDto {
+    pub key: String,
+    pub label: String,
+    pub totals: UsageTotalsDto,
+}
+
+impl From<crate::storage::usage_ledger::UsageBucket> for UsageBucketDto {
+    fn from(v: crate::storage::usage_ledger::UsageBucket) -> Self {
+        Self {
+            key: v.key,
+            label: v.label,
+            totals: v.totals.into(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct UsageBudgetConfigDto {
+    pub enabled: bool,
+    pub currency: String,
+    pub monthly_limit: f64,
+}
+
+impl From<crate::storage::usage_ledger::UsageBudgetConfig> for UsageBudgetConfigDto {
+    fn from(v: crate::storage::usage_ledger::UsageBudgetConfig) -> Self {
+        Self {
+            enabled: v.enabled,
+            currency: v.currency,
+            monthly_limit: v.monthly_limit,
+        }
+    }
+}
+
+impl From<UsageBudgetConfigDto> for crate::storage::usage_ledger::UsageBudgetConfig {
+    fn from(v: UsageBudgetConfigDto) -> Self {
+        Self {
+            enabled: v.enabled,
+            currency: v.currency,
+            monthly_limit: v.monthly_limit,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct UsageBudgetStatusDto {
+    pub enabled: bool,
+    pub currency: String,
+    pub monthly_limit: f64,
+    pub spent: f64,
+    pub ratio: f64,
+    pub alert_level: String,
+}
+
+impl From<crate::storage::usage_ledger::UsageBudgetStatus> for UsageBudgetStatusDto {
+    fn from(v: crate::storage::usage_ledger::UsageBudgetStatus) -> Self {
+        Self {
+            enabled: v.enabled,
+            currency: v.currency,
+            monthly_limit: v.monthly_limit,
+            spent: v.spent,
+            ratio: v.ratio,
+            alert_level: v.alert_level,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct UsageSummaryReportDto {
+    pub totals: UsageTotalsDto,
+    pub buckets: Vec<UsageBucketDto>,
+    pub budget: UsageBudgetStatusDto,
+}
+
+impl From<crate::storage::usage_ledger::UsageSummaryReport> for UsageSummaryReportDto {
+    fn from(v: crate::storage::usage_ledger::UsageSummaryReport) -> Self {
+        Self {
+            totals: v.totals.into(),
+            buckets: v.buckets.into_iter().map(Into::into).collect(),
+            budget: v.budget.into(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct UsageEntryDto {
+    pub id: String,
+    pub ts: String,
+    pub chat_id: String,
+    pub character_id: String,
+    pub kind: String,
+    pub provider: String,
+    pub base_host: String,
+    pub model_id: String,
+    pub prompt_tokens: u32,
+    pub completion_tokens: u32,
+    pub cached_prompt_tokens: u32,
+    pub reasoning_tokens: u32,
+    pub estimated: bool,
+    pub outcome: String,
+    pub latency_ms: u64,
+}
+
+impl From<crate::storage::usage_ledger::UsageEntry> for UsageEntryDto {
+    fn from(v: crate::storage::usage_ledger::UsageEntry) -> Self {
+        Self {
+            id: v.id,
+            ts: v.ts,
+            chat_id: v.chat_id,
+            character_id: v.character_id,
+            kind: v.kind,
+            provider: v.provider,
+            base_host: v.base_host,
+            model_id: v.model_id,
+            prompt_tokens: v.prompt_tokens,
+            completion_tokens: v.completion_tokens,
+            cached_prompt_tokens: v.cached_prompt_tokens,
+            reasoning_tokens: v.reasoning_tokens,
+            estimated: v.estimated,
+            outcome: v.outcome,
+            latency_ms: v.latency_ms,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ChatUsageReportDto {
+    pub chat_id: String,
+    pub totals: UsageTotalsDto,
+    pub recent_entries: Vec<UsageEntryDto>,
+}
+
+impl From<crate::storage::usage_ledger::ChatUsageReport> for ChatUsageReportDto {
+    fn from(v: crate::storage::usage_ledger::ChatUsageReport) -> Self {
+        Self {
+            chat_id: v.chat_id,
+            totals: v.totals.into(),
+            recent_entries: v.recent_entries.into_iter().map(Into::into).collect(),
+        }
+    }
+}
+
+// ============================================================================
+// v0.2.0 Backup, Storage & Update DTOs
+// ============================================================================
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BackupScopeDto {
+    pub characters: bool,
+    pub personas: bool,
+    pub world_info: bool,
+    pub presets: bool,
+    pub chats: bool,
+    pub blobs: bool,
+    pub usage: bool,
+    pub settings: bool,
+    pub provider_profiles: bool,
+}
+
+impl From<crate::storage::backup::BackupScope> for BackupScopeDto {
+    fn from(v: crate::storage::backup::BackupScope) -> Self {
+        Self {
+            characters: v.characters,
+            personas: v.personas,
+            world_info: v.world_info,
+            presets: v.presets,
+            chats: v.chats,
+            blobs: v.blobs,
+            usage: v.usage,
+            settings: v.settings,
+            provider_profiles: v.provider_profiles,
+        }
+    }
+}
+
+impl From<BackupScopeDto> for crate::storage::backup::BackupScope {
+    fn from(v: BackupScopeDto) -> Self {
+        Self {
+            characters: v.characters,
+            personas: v.personas,
+            world_info: v.world_info,
+            presets: v.presets,
+            chats: v.chats,
+            blobs: v.blobs,
+            usage: v.usage,
+            settings: v.settings,
+            provider_profiles: v.provider_profiles,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BackupCountsDto {
+    pub characters: u32,
+    pub personas: u32,
+    pub world_info: u32,
+    pub presets: u32,
+    pub chats: u32,
+    pub blobs: u32,
+    pub usage_files: u32,
+}
+
+impl From<crate::storage::backup::BackupCounts> for BackupCountsDto {
+    fn from(v: crate::storage::backup::BackupCounts) -> Self {
+        Self {
+            characters: v.characters,
+            personas: v.personas,
+            world_info: v.world_info,
+            presets: v.presets,
+            chats: v.chats,
+            blobs: v.blobs,
+            usage_files: v.usage_files,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BackupManifestDto {
+    pub format: String,
+    pub format_version: u32,
+    pub app_version: String,
+    pub build: String,
+    pub created_at: String,
+    pub scope: BackupScopeDto,
+    pub counts: BackupCountsDto,
+    pub entry_count: u32,
+}
+
+impl From<crate::storage::backup::BackupManifest> for BackupManifestDto {
+    fn from(v: crate::storage::backup::BackupManifest) -> Self {
+        Self {
+            format: v.format,
+            format_version: v.format_version,
+            app_version: v.app_version,
+            build: v.build,
+            created_at: v.created_at,
+            scope: v.scope.into(),
+            counts: v.counts.into(),
+            entry_count: v.entries.len() as u32,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BackupOptionsDto {
+    pub scope: BackupScopeDto,
+    pub character_ids: Option<Vec<String>>,
+    pub app_settings_json: Option<String>,
+    pub provider_profiles_json: Option<String>,
+    pub dest_dir: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BackupCreateResultDto {
+    pub path: String,
+    pub size_bytes: u64,
+    pub counts: BackupCountsDto,
+    pub created_at: String,
+}
+
+impl From<crate::storage::backup::BackupCreateResult> for BackupCreateResultDto {
+    fn from(v: crate::storage::backup::BackupCreateResult) -> Self {
+        Self {
+            path: v.path,
+            size_bytes: v.size_bytes,
+            counts: v.counts.into(),
+            created_at: v.created_at,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BackupProgressDto {
+    pub stage: String,
+    pub processed: u32,
+    pub total: u32,
+    pub done: bool,
+    pub result_path: Option<String>,
+    pub error: Option<DuskError>,
+}
+
+impl From<crate::storage::backup::BackupProgress> for BackupProgressDto {
+    fn from(v: crate::storage::backup::BackupProgress) -> Self {
+        Self {
+            stage: v.stage,
+            processed: v.processed,
+            total: v.total,
+            done: v.done,
+            result_path: v.result_path,
+            error: None,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum RestoreModeDto {
+    Merge,
+    Replace,
+}
+
+impl From<RestoreModeDto> for crate::storage::backup::RestoreMode {
+    fn from(v: RestoreModeDto) -> Self {
+        match v {
+            RestoreModeDto::Merge => Self::Merge,
+            RestoreModeDto::Replace => Self::Replace,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RestoreReportDto {
+    pub added: u32,
+    pub updated: u32,
+    pub skipped: u32,
+    pub conflicts: u32,
+    pub pre_restore_snapshot_path: Option<String>,
+    pub app_settings_json: Option<String>,
+    pub provider_profiles_json: Option<String>,
+}
+
+impl From<crate::storage::backup::RestoreReport> for RestoreReportDto {
+    fn from(v: crate::storage::backup::RestoreReport) -> Self {
+        Self {
+            added: v.added,
+            updated: v.updated,
+            skipped: v.skipped,
+            conflicts: v.conflicts,
+            pre_restore_snapshot_path: v.pre_restore_snapshot_path,
+            app_settings_json: v.app_settings_json,
+            provider_profiles_json: v.provider_profiles_json,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AutoBackupPolicyDto {
+    pub enabled: bool,
+    pub interval: String,
+    pub keep: u32,
+    pub last_run_at: Option<String>,
+}
+
+impl From<crate::storage::backup::AutoBackupPolicy> for AutoBackupPolicyDto {
+    fn from(v: crate::storage::backup::AutoBackupPolicy) -> Self {
+        Self {
+            enabled: v.enabled,
+            interval: v.interval,
+            keep: v.keep,
+            last_run_at: v.last_run_at,
+        }
+    }
+}
+
+impl From<AutoBackupPolicyDto> for crate::storage::backup::AutoBackupPolicy {
+    fn from(v: AutoBackupPolicyDto) -> Self {
+        Self {
+            enabled: v.enabled,
+            interval: v.interval,
+            keep: v.keep,
+            last_run_at: v.last_run_at,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LocalBackupItemDto {
+    pub path: String,
+    pub name: String,
+    pub size_bytes: u64,
+    pub created_at: String,
+    pub is_auto: bool,
+}
+
+impl From<crate::storage::backup::LocalBackupItem> for LocalBackupItemDto {
+    fn from(v: crate::storage::backup::LocalBackupItem) -> Self {
+        Self {
+            path: v.path,
+            name: v.name,
+            size_bytes: v.size_bytes,
+            created_at: v.created_at,
+            is_auto: v.is_auto,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum ChatExportFormatDto {
+    Markdown,
+    Jsonl,
+}
+
+impl From<ChatExportFormatDto> for crate::storage::backup::ChatExportFormat {
+    fn from(v: ChatExportFormatDto) -> Self {
+        match v {
+            ChatExportFormatDto::Markdown => Self::Markdown,
+            ChatExportFormatDto::Jsonl => Self::Jsonl,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct StorageCategoryItemDto {
+    pub key: String,
+    pub label: String,
+    pub size_bytes: u64,
+    pub file_count: u64,
+    pub clearable: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LargestChatItemDto {
+    pub chat_id: String,
+    pub title: String,
+    pub character_id: String,
+    pub size_bytes: u64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct StorageReportDto {
+    pub total_bytes: u64,
+    pub categories: Vec<StorageCategoryItemDto>,
+    pub largest_chats: Vec<LargestChatItemDto>,
+    pub orphan_blob_count: u64,
+    pub orphan_blob_bytes: u64,
+}
+
+impl From<crate::storage::storage_report::StorageReport> for StorageReportDto {
+    fn from(v: crate::storage::storage_report::StorageReport) -> Self {
+        Self {
+            total_bytes: v.total_bytes,
+            categories: v
+                .categories
+                .into_iter()
+                .map(|c| StorageCategoryItemDto {
+                    key: c.key,
+                    label: c.label,
+                    size_bytes: c.size_bytes,
+                    file_count: c.file_count,
+                    clearable: c.clearable,
+                })
+                .collect(),
+            largest_chats: v
+                .largest_chats
+                .into_iter()
+                .map(|c| LargestChatItemDto {
+                    chat_id: c.chat_id,
+                    title: c.title,
+                    character_id: c.character_id,
+                    size_bytes: c.size_bytes,
+                })
+                .collect(),
+            orphan_blob_count: v.orphan_blob_count,
+            orphan_blob_bytes: v.orphan_blob_bytes,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum CacheKindDto {
+    Thumbnails,
+    Updates,
+    Avatars,
+}
+
+impl From<CacheKindDto> for crate::storage::storage_report::CacheKind {
+    fn from(v: CacheKindDto) -> Self {
+        match v {
+            CacheKindDto::Thumbnails => Self::Thumbnails,
+            CacheKindDto::Updates => Self::Updates,
+            CacheKindDto::Avatars => Self::Avatars,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct GcReportDto {
+    pub dry_run: bool,
+    pub orphan_count: u64,
+    pub freed_bytes: u64,
+}
+
+impl From<crate::storage::storage_report::GcReport> for GcReportDto {
+    fn from(v: crate::storage::storage_report::GcReport) -> Self {
+        Self {
+            dry_run: v.dry_run,
+            orphan_count: v.orphan_count,
+            freed_bytes: v.freed_bytes,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum UpdateChannelDto {
+    Stable,
+    Dev,
+}
+
+impl From<crate::update::UpdateChannel> for UpdateChannelDto {
+    fn from(v: crate::update::UpdateChannel) -> Self {
+        match v {
+            crate::update::UpdateChannel::Stable => Self::Stable,
+            crate::update::UpdateChannel::Dev => Self::Dev,
+        }
+    }
+}
+
+impl From<UpdateChannelDto> for crate::update::UpdateChannel {
+    fn from(v: UpdateChannelDto) -> Self {
+        match v {
+            UpdateChannelDto::Stable => Self::Stable,
+            UpdateChannelDto::Dev => Self::Dev,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct UpdateAssetDto {
+    pub platform: String,
+    pub arch: String,
+    pub name: String,
+    pub size: u64,
+    pub sha256: String,
+    pub download_url: String,
+}
+
+impl From<crate::update::UpdateAsset> for UpdateAssetDto {
+    fn from(v: crate::update::UpdateAsset) -> Self {
+        Self {
+            platform: v.platform,
+            arch: v.arch,
+            name: v.name,
+            size: v.size,
+            sha256: v.sha256,
+            download_url: v.download_url,
+        }
+    }
+}
+
+impl From<UpdateAssetDto> for crate::update::UpdateAsset {
+    fn from(v: UpdateAssetDto) -> Self {
+        Self {
+            platform: v.platform,
+            arch: v.arch,
+            name: v.name,
+            size: v.size,
+            sha256: v.sha256,
+            download_url: v.download_url,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct UpdateManifestDto {
+    pub schema: u32,
+    pub channel: UpdateChannelDto,
+    pub version: String,
+    pub build: u64,
+    pub git_sha: String,
+    pub tag: String,
+    pub published_at: String,
+    pub notes: String,
+    pub html_url: String,
+    pub assets: Vec<UpdateAssetDto>,
+}
+
+impl From<crate::update::UpdateManifest> for UpdateManifestDto {
+    fn from(v: crate::update::UpdateManifest) -> Self {
+        Self {
+            schema: v.schema,
+            channel: v.channel.into(),
+            version: v.version,
+            build: v.build,
+            git_sha: v.git_sha,
+            tag: v.tag,
+            published_at: v.published_at,
+            notes: v.notes,
+            html_url: v.html_url,
+            assets: v.assets.into_iter().map(Into::into).collect(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct UpdateCheckRequestDto {
+    pub channel: UpdateChannelDto,
+    pub local_version: String,
+    pub local_build: u64,
+    pub platform: String,
+    pub arch: String,
+}
+
+impl From<UpdateCheckRequestDto> for crate::update::UpdateCheckRequest {
+    fn from(v: UpdateCheckRequestDto) -> Self {
+        Self {
+            channel: v.channel.into(),
+            local_version: v.local_version,
+            local_build: v.local_build,
+            platform: v.platform,
+            arch: v.arch,
+            source: crate::update::UpdateSource::Github,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct UpdateCheckResultDto {
+    pub has_update: bool,
+    pub channel: UpdateChannelDto,
+    pub reason: String,
+    pub latest: Option<UpdateManifestDto>,
+    pub selected_asset: Option<UpdateAssetDto>,
+}
+
+impl From<crate::update::UpdateCheckResult> for UpdateCheckResultDto {
+    fn from(v: crate::update::UpdateCheckResult) -> Self {
+        Self {
+            has_update: v.has_update,
+            channel: v.channel.into(),
+            reason: v.reason,
+            latest: v.latest.map(Into::into),
+            selected_asset: v.selected_asset.map(Into::into),
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct UpdateDownloadProgressDto {
+    pub received_bytes: u64,
+    pub total_bytes: u64,
+    pub done: bool,
+    pub file_path: Option<String>,
+    pub error: Option<DuskError>,
+}
+
+impl From<crate::update::UpdateDownloadProgress> for UpdateDownloadProgressDto {
+    fn from(v: crate::update::UpdateDownloadProgress) -> Self {
+        Self {
+            received_bytes: v.received_bytes,
+            total_bytes: v.total_bytes,
+            done: v.done,
+            file_path: v.file_path,
+            error: None,
+        }
+    }
 }

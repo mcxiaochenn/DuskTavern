@@ -1,5 +1,6 @@
 import 'package:dusk_tavern/core/providers/preset_provider.dart';
 import 'package:dusk_tavern/core/router/app_router.dart';
+import 'package:dusk_tavern/core/utils/user_error_formatter.dart';
 import 'package:dusk_tavern/design_system/theme/dusk_theme.dart';
 import 'package:dusk_tavern/design_system/tokens/dusk_radius.dart';
 import 'package:dusk_tavern/design_system/tokens/dusk_spacing.dart';
@@ -469,6 +470,14 @@ class _PresetEditorDialogState extends State<_PresetEditorDialog> {
   late final TextEditingController _freqPenaltyController;
   late final TextEditingController _presPenaltyController;
   late final TextEditingController _stopsController;
+  late final TextEditingController _budgetTokensController;
+  late final TextEditingController _maxHistoryController;
+  late ReasoningModeDto _reasoningMode;
+  ReasoningEffortDto? _reasoningEffort;
+  late ReasoningDialectDto _reasoningDialect;
+  late bool _showReasoning;
+  late bool _autoContextFromCatalog;
+  late bool _includeReasoningInHistory;
   late bool _setAsDefault;
   String? _validationError;
 
@@ -477,6 +486,8 @@ class _PresetEditorDialogState extends State<_PresetEditorDialog> {
     super.initState();
     final init = widget.initial;
     final sampling = init?.sampling;
+    final reasoning = init?.reasoning;
+    final ctx = init?.context;
     _nameController = TextEditingController(text: init?.name ?? '');
     _mainSystemController = TextEditingController(
       text: init == null ? '' : extractMainSystemPrompt(init),
@@ -506,6 +517,18 @@ class _PresetEditorDialogState extends State<_PresetEditorDialog> {
     _stopsController = TextEditingController(
       text: (sampling?.stopSequences ?? const <String>[]).join('\n'),
     );
+    _budgetTokensController = TextEditingController(
+      text: reasoning?.budgetTokens?.toString() ?? '',
+    );
+    _maxHistoryController = TextEditingController(
+      text: ctx?.maxHistoryMessages?.toString() ?? '',
+    );
+    _reasoningMode = reasoning?.mode ?? ReasoningModeDto.auto;
+    _reasoningEffort = reasoning?.effort;
+    _reasoningDialect = reasoning?.dialect ?? ReasoningDialectDto.auto;
+    _showReasoning = reasoning?.showReasoning ?? true;
+    _autoContextFromCatalog = ctx?.autoContextFromCatalog ?? true;
+    _includeReasoningInHistory = ctx?.includeReasoningInHistory ?? false;
     _setAsDefault = widget.initialSetAsDefault;
   }
 
@@ -521,6 +544,8 @@ class _PresetEditorDialogState extends State<_PresetEditorDialog> {
     _freqPenaltyController.dispose();
     _presPenaltyController.dispose();
     _stopsController.dispose();
+    _budgetTokensController.dispose();
+    _maxHistoryController.dispose();
     super.dispose();
   }
 
@@ -586,6 +611,16 @@ class _PresetEditorDialogState extends State<_PresetEditorDialog> {
       errors,
     );
     final topK = _parseOptionalU32(_topKController.text, 'Top-K', errors);
+    final budgetTokens = _parseOptionalU32(
+      _budgetTokensController.text,
+      '思考预算 Tokens',
+      errors,
+    );
+    final maxHistoryMessages = _parseOptionalU32(
+      _maxHistoryController.text,
+      '最大历史消息数',
+      errors,
+    );
     final freqPenalty = _parseOptionalFiniteDouble(
       _freqPenaltyController.text,
       'Frequency Penalty',
@@ -633,6 +668,18 @@ class _PresetEditorDialogState extends State<_PresetEditorDialog> {
         stopSequences: stops,
       ),
       promptOrder: nextPromptOrder,
+      reasoning: ReasoningParamsDto(
+        mode: _reasoningMode,
+        effort: _reasoningEffort,
+        budgetTokens: budgetTokens,
+        dialect: _reasoningDialect,
+        showReasoning: _showReasoning,
+      ),
+      context: ContextParamsDto(
+        maxHistoryMessages: maxHistoryMessages,
+        includeReasoningInHistory: _includeReasoningInHistory,
+        autoContextFromCatalog: _autoContextFromCatalog,
+      ),
       extensionsJson: init?.extensionsJson ?? '{}',
       updatedAt: init?.updatedAt ?? '',
     );
@@ -792,6 +839,152 @@ class _PresetEditorDialogState extends State<_PresetEditorDialog> {
                 alignLabelWithHint: true,
               ),
             ),
+            const SizedBox(height: DuskSpacing.space4),
+            Text('思考与上下文', style: DuskTypography.subtitle(colors.textPrimary)),
+            const SizedBox(height: DuskSpacing.space2),
+            DropdownButtonFormField<ReasoningModeDto>(
+              key: const Key('preset_reasoning_mode_dropdown'),
+              initialValue: _reasoningMode,
+              decoration: const InputDecoration(labelText: '思考模式'),
+              items: const <DropdownMenuItem<ReasoningModeDto>>[
+                DropdownMenuItem(
+                  value: ReasoningModeDto.auto,
+                  child: Text('自动（按模型目录）'),
+                ),
+                DropdownMenuItem(
+                  value: ReasoningModeDto.enabled,
+                  child: Text('强制开启'),
+                ),
+                DropdownMenuItem(
+                  value: ReasoningModeDto.disabled,
+                  child: Text('强制关闭'),
+                ),
+              ],
+              onChanged: (v) {
+                if (v != null) setState(() => _reasoningMode = v);
+              },
+            ),
+            const SizedBox(height: DuskSpacing.space3),
+            DropdownButtonFormField<ReasoningEffortDto?>(
+              key: const Key('preset_reasoning_effort_dropdown'),
+              initialValue: _reasoningEffort,
+              decoration: const InputDecoration(labelText: '思考强度'),
+              items: const <DropdownMenuItem<ReasoningEffortDto?>>[
+                DropdownMenuItem(value: null, child: Text('默认')),
+                DropdownMenuItem(
+                  value: ReasoningEffortDto.minimal,
+                  child: Text('极简 (minimal)'),
+                ),
+                DropdownMenuItem(
+                  value: ReasoningEffortDto.low,
+                  child: Text('低 (low)'),
+                ),
+                DropdownMenuItem(
+                  value: ReasoningEffortDto.medium,
+                  child: Text('中 (medium)'),
+                ),
+                DropdownMenuItem(
+                  value: ReasoningEffortDto.high,
+                  child: Text('高 (high)'),
+                ),
+                DropdownMenuItem(
+                  value: ReasoningEffortDto.max,
+                  child: Text('最大 (max)'),
+                ),
+              ],
+              onChanged: (v) => setState(() => _reasoningEffort = v),
+            ),
+            const SizedBox(height: DuskSpacing.space3),
+            TextField(
+              key: const Key('preset_reasoning_budget_input'),
+              controller: _budgetTokensController,
+              keyboardType: TextInputType.number,
+              decoration: const InputDecoration(
+                labelText: '思考预算 Tokens（可选）',
+                hintText: '留空使用模型默认',
+              ),
+            ),
+            const SizedBox(height: DuskSpacing.space3),
+            DropdownButtonFormField<ReasoningDialectDto>(
+              key: const Key('preset_reasoning_dialect_dropdown'),
+              initialValue: _reasoningDialect,
+              decoration: const InputDecoration(labelText: '协议方言'),
+              items: const <DropdownMenuItem<ReasoningDialectDto>>[
+                DropdownMenuItem(
+                  value: ReasoningDialectDto.auto,
+                  child: Text('自动识别'),
+                ),
+                DropdownMenuItem(
+                  value: ReasoningDialectDto.deepSeek,
+                  child: Text('DeepSeek'),
+                ),
+                DropdownMenuItem(
+                  value: ReasoningDialectDto.openAiEffort,
+                  child: Text('OpenAI reasoning_effort'),
+                ),
+                DropdownMenuItem(
+                  value: ReasoningDialectDto.openRouter,
+                  child: Text('OpenRouter'),
+                ),
+                DropdownMenuItem(
+                  value: ReasoningDialectDto.qwenEnableThinking,
+                  child: Text('Qwen enable_thinking'),
+                ),
+                DropdownMenuItem(
+                  value: ReasoningDialectDto.glmThinking,
+                  child: Text('GLM thinking'),
+                ),
+                DropdownMenuItem(
+                  value: ReasoningDialectDto.none,
+                  child: Text('不发送'),
+                ),
+              ],
+              onChanged: (v) {
+                if (v != null) setState(() => _reasoningDialect = v);
+              },
+            ),
+            const SizedBox(height: DuskSpacing.space2),
+            SwitchListTile.adaptive(
+              key: const Key('preset_show_reasoning_switch'),
+              contentPadding: EdgeInsets.zero,
+              title: Text(
+                '显示思考过程折叠块',
+                style: DuskTypography.bodyCompact(colors.textPrimary),
+              ),
+              value: _showReasoning,
+              onChanged: (v) => setState(() => _showReasoning = v),
+            ),
+            SwitchListTile.adaptive(
+              key: const Key('preset_auto_context_switch'),
+              contentPadding: EdgeInsets.zero,
+              title: Text(
+                '按模型目录自动匹配上下文上限',
+                style: DuskTypography.bodyCompact(colors.textPrimary),
+              ),
+              value: _autoContextFromCatalog,
+              onChanged: (v) => setState(() => _autoContextFromCatalog = v),
+            ),
+            const SizedBox(height: DuskSpacing.space2),
+            TextField(
+              key: const Key('preset_max_history_input'),
+              controller: _maxHistoryController,
+              keyboardType: TextInputType.number,
+              decoration: const InputDecoration(
+                labelText: '最大历史消息条数（可选）',
+                hintText: '留空仅按 Token 预算裁剪',
+              ),
+            ),
+            const SizedBox(height: DuskSpacing.space1),
+            SwitchListTile.adaptive(
+              key: const Key('preset_include_reasoning_history_switch'),
+              contentPadding: EdgeInsets.zero,
+              title: Text(
+                '将历史思考内容带入上下文',
+                style: DuskTypography.bodyCompact(colors.textPrimary),
+              ),
+              value: _includeReasoningInHistory,
+              onChanged: (v) => setState(() => _includeReasoningInHistory = v),
+            ),
             const SizedBox(height: DuskSpacing.space2),
             SwitchListTile.adaptive(
               key: const Key('preset_default_switch'),
@@ -831,8 +1024,15 @@ class _PresetEditorDialogState extends State<_PresetEditorDialog> {
 }
 
 String _formatError(Object error) {
-  if (error is DuskError) {
-    return error.detail.isNotEmpty ? error.detail : error.messageKey;
-  }
-  return error.toString();
+  DuskDiagnosticLog.record(
+    DuskDiagnosticEntry(
+      timestamp: DateTime.now(),
+      category: 'preset',
+      action: 'preset_operation',
+      detail: error.toString(),
+      outcome: 'error',
+      errorCode: error is DuskError ? error.code.name : null,
+    ),
+  );
+  return formatUserFriendlyError(error, fallback: '预设操作未能完成，请稍后重试。');
 }

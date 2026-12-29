@@ -1073,6 +1073,8 @@ pub(crate) fn upsert_preset_in(state: &CoreState, dto: PresetDto) -> Result<Pres
         max_response_tokens: dto.max_response_tokens,
         sampling: dto.sampling.into(),
         prompt_order,
+        reasoning: dto.reasoning.map(Into::into),
+        context: dto.context.map(Into::into),
         extensions,
     };
 
@@ -1401,6 +1403,8 @@ fn preset_to_dto(entity: &Preset) -> Result<PresetDto, DuskError> {
             .cloned()
             .map(Into::into)
             .collect(),
+        reasoning: entity.data.reasoning.clone().map(Into::into),
+        context: entity.data.context.clone().map(Into::into),
         extensions_json: serialize_extensions_json(&entity.data.extensions)?,
         updated_at: rfc3339_ms::format_rfc3339_ms(entity.meta.updated_at),
     })

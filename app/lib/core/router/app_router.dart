@@ -1,4 +1,5 @@
 import 'package:dusk_tavern/core/router/adaptive_scaffold.dart';
+import 'package:dusk_tavern/design_system/motion/dusk_page_transitions.dart';
 import 'package:dusk_tavern/features/chat/chat_list_screen.dart';
 import 'package:dusk_tavern/features/chat/chat_screen.dart';
 import 'package:dusk_tavern/features/gallery/character_detail_screen.dart';
@@ -6,11 +7,23 @@ import 'package:dusk_tavern/features/gallery/character_editor_screen.dart';
 import 'package:dusk_tavern/features/gallery/gallery_screen.dart';
 import 'package:dusk_tavern/features/personas/personas_screen.dart';
 import 'package:dusk_tavern/features/settings/about_screen.dart';
+import 'package:dusk_tavern/features/settings/appearance/appearance_hub_screen.dart';
+import 'package:dusk_tavern/features/settings/appearance/background_settings_screen.dart';
+import 'package:dusk_tavern/features/settings/appearance/glass_settings_screen.dart';
+import 'package:dusk_tavern/features/settings/appearance/icon_settings_screen.dart';
+import 'package:dusk_tavern/features/settings/appearance/motion_settings_screen.dart';
+import 'package:dusk_tavern/features/settings/appearance/theme_settings_screen.dart';
+import 'package:dusk_tavern/features/settings/appearance/typography_settings_screen.dart';
 import 'package:dusk_tavern/features/settings/audit_log_screen.dart';
+import 'package:dusk_tavern/features/settings/backup/backup_screen.dart';
 import 'package:dusk_tavern/features/settings/developer_options_screen.dart';
 import 'package:dusk_tavern/features/settings/presets_screen.dart';
 import 'package:dusk_tavern/features/settings/provider_profiles_screen.dart';
 import 'package:dusk_tavern/features/settings/settings_screen.dart';
+import 'package:dusk_tavern/features/settings/storage/storage_screen.dart';
+import 'package:dusk_tavern/features/settings/update/update_screen.dart';
+import 'package:dusk_tavern/features/settings/usage/pricing_rules_screen.dart';
+import 'package:dusk_tavern/features/settings/usage/usage_screen.dart';
 import 'package:dusk_tavern/features/world_info/world_info_editor_screen.dart';
 import 'package:dusk_tavern/features/world_info/world_info_list_screen.dart';
 import 'package:flutter/widgets.dart';
@@ -27,6 +40,18 @@ abstract final class AppRoutes {
   static const settingsPersonas = '/settings/personas';
   static const settingsProviders = '/settings/providers';
   static const settingsPresets = '/settings/presets';
+  static const settingsAppearance = '/settings/appearance';
+  static const appearanceTheme = '/settings/appearance/theme';
+  static const appearanceBackground = '/settings/appearance/background';
+  static const appearanceGlass = '/settings/appearance/glass';
+  static const appearanceTypography = '/settings/appearance/typography';
+  static const appearanceMotion = '/settings/appearance/motion';
+  static const appearanceIcon = '/settings/appearance/icon';
+  static const settingsUsage = '/settings/usage';
+  static const usagePricing = '/settings/usage/pricing';
+  static const settingsBackup = '/settings/backup';
+  static const settingsStorage = '/settings/storage';
+  static const settingsUpdate = '/settings/update';
   static const settingsLogs = '/settings/logs';
   static const settingsAbout = '/settings/about';
   static const settingsDeveloper = '/settings/developer';
@@ -47,6 +72,12 @@ abstract final class AppRoutes {
 /// Builds the root [GoRouter] using a 4-branch indexed shell.
 GoRouter createAppRouter({String initialLocation = AppRoutes.gallery}) {
   final rootNavigatorKey = GlobalKey<NavigatorState>(debugLabel: 'root');
+  final branchNavigatorKeys = <GlobalKey<NavigatorState>>[
+    GlobalKey<NavigatorState>(debugLabel: 'branch_gallery'),
+    GlobalKey<NavigatorState>(debugLabel: 'branch_chat'),
+    GlobalKey<NavigatorState>(debugLabel: 'branch_world_info'),
+    GlobalKey<NavigatorState>(debugLabel: 'branch_settings'),
+  ];
   return GoRouter(
     navigatorKey: rootNavigatorKey,
     initialLocation: initialLocation,
@@ -60,11 +91,14 @@ GoRouter createAppRouter({String initialLocation = AppRoutes.gallery}) {
               segments[1].isNotEmpty;
           return AdaptiveScaffold(
             navigationShell: navigationShell,
+            branchNavigatorKeys: branchNavigatorKeys,
+            currentUriPath: state.uri.path,
             hideMobileBottomNav: isImmersiveChat,
           );
         },
         branches: <StatefulShellBranch>[
           StatefulShellBranch(
+            navigatorKey: branchNavigatorKeys[0],
             routes: <RouteBase>[
               GoRoute(
                 path: AppRoutes.gallery,
@@ -72,7 +106,11 @@ GoRouter createAppRouter({String initialLocation = AppRoutes.gallery}) {
                 routes: <RouteBase>[
                   GoRoute(
                     path: 'new',
-                    builder: (context, state) => const CharacterEditorScreen(),
+                    pageBuilder:
+                        (context, state) => buildDuskModalPage(
+                          key: state.pageKey,
+                          child: const CharacterEditorScreen(),
+                        ),
                   ),
                   GoRoute(
                     path: ':charId',
@@ -86,11 +124,14 @@ GoRouter createAppRouter({String initialLocation = AppRoutes.gallery}) {
                     routes: <RouteBase>[
                       GoRoute(
                         path: 'edit',
-                        builder: (context, state) {
+                        pageBuilder: (context, state) {
                           final charId = state.pathParameters['charId'] ?? '';
-                          return CharacterEditorScreen(
-                            key: ValueKey<String>('edit_$charId'),
-                            characterId: charId,
+                          return buildDuskModalPage(
+                            key: state.pageKey,
+                            child: CharacterEditorScreen(
+                              key: ValueKey<String>('edit_$charId'),
+                              characterId: charId,
+                            ),
                           );
                         },
                       ),
@@ -101,6 +142,7 @@ GoRouter createAppRouter({String initialLocation = AppRoutes.gallery}) {
             ],
           ),
           StatefulShellBranch(
+            navigatorKey: branchNavigatorKeys[1],
             routes: <RouteBase>[
               GoRoute(
                 path: AppRoutes.chat,
@@ -121,6 +163,7 @@ GoRouter createAppRouter({String initialLocation = AppRoutes.gallery}) {
             ],
           ),
           StatefulShellBranch(
+            navigatorKey: branchNavigatorKeys[2],
             routes: <RouteBase>[
               GoRoute(
                 path: AppRoutes.worldInfo,
@@ -141,6 +184,7 @@ GoRouter createAppRouter({String initialLocation = AppRoutes.gallery}) {
             ],
           ),
           StatefulShellBranch(
+            navigatorKey: branchNavigatorKeys[3],
             routes: <RouteBase>[
               GoRoute(
                 path: AppRoutes.settings,
@@ -157,6 +201,65 @@ GoRouter createAppRouter({String initialLocation = AppRoutes.gallery}) {
                   GoRoute(
                     path: 'presets',
                     builder: (context, state) => const PresetsScreen(),
+                  ),
+                  GoRoute(
+                    path: 'appearance',
+                    builder: (context, state) => const AppearanceHubScreen(),
+                    routes: <RouteBase>[
+                      GoRoute(
+                        path: 'theme',
+                        builder:
+                            (context, state) => const ThemeSettingsScreen(),
+                      ),
+                      GoRoute(
+                        path: 'background',
+                        builder:
+                            (context, state) =>
+                                const BackgroundSettingsScreen(),
+                      ),
+                      GoRoute(
+                        path: 'glass',
+                        builder:
+                            (context, state) => const GlassSettingsScreen(),
+                      ),
+                      GoRoute(
+                        path: 'typography',
+                        builder:
+                            (context, state) =>
+                                const TypographySettingsScreen(),
+                      ),
+                      GoRoute(
+                        path: 'motion',
+                        builder:
+                            (context, state) => const MotionSettingsScreen(),
+                      ),
+                      GoRoute(
+                        path: 'icon',
+                        builder: (context, state) => const IconSettingsScreen(),
+                      ),
+                    ],
+                  ),
+                  GoRoute(
+                    path: 'usage',
+                    builder: (context, state) => const UsageScreen(),
+                    routes: <RouteBase>[
+                      GoRoute(
+                        path: 'pricing',
+                        builder: (context, state) => const PricingRulesScreen(),
+                      ),
+                    ],
+                  ),
+                  GoRoute(
+                    path: 'backup',
+                    builder: (context, state) => const BackupScreen(),
+                  ),
+                  GoRoute(
+                    path: 'storage',
+                    builder: (context, state) => const StorageScreen(),
+                  ),
+                  GoRoute(
+                    path: 'update',
+                    builder: (context, state) => const UpdateScreen(),
                   ),
                   GoRoute(
                     path: 'logs',

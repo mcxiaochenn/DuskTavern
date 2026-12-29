@@ -131,6 +131,25 @@ class _StubPlatformBridge implements PlatformBridge {
 
   @override
   Future<bool> openExternalUrl(String url) async => true;
+
+  @override
+  Future<String?> getLauncherIcon() async => 'dark';
+
+  @override
+  Future<bool> setLauncherIcon(String variant) async => true;
+
+  @override
+  Future<bool> canInstallPackages() async => true;
+
+  @override
+  Future<bool> openInstallPermissionSettings() async => true;
+
+  @override
+  Future<bool> installApk(String path) async => true;
+
+  @override
+  Future<NetworkTransportType> getNetworkTransport() async =>
+      NetworkTransportType.wifi;
 }
 
 class _FakeGalleryRepository implements GalleryRepository {
@@ -425,6 +444,17 @@ class _FakeChatRepository implements ChatRepository {
 
   @override
   Future<void> deleteChat(String chatId) async {}
+
+  @override
+  Future<ReasoningOverrideDto?> getChatGenerationOverride(
+    String chatId,
+  ) async => null;
+
+  @override
+  Future<void> setChatGenerationOverride(
+    String chatId,
+    ReasoningOverrideDto? overrideDto,
+  ) async {}
 
   @override
   Future<ChatTreeDto> getChatTree(String chatId) async {
@@ -1173,6 +1203,10 @@ void main() {
           200,
           scrollable: settingsScroll,
         );
+        await tester.ensureVisible(
+          find.byKey(const Key('settings_nav_developer')),
+        );
+        await tester.pumpAndSettle();
         await tester.tap(find.byKey(const Key('settings_nav_developer')));
         await tester.pumpAndSettle();
 
@@ -1198,6 +1232,12 @@ void main() {
         );
         expect(find.textContaining('消息 42'), findsOneWidget);
 
+        await tester.drag(devScroll, const Offset(0, 600));
+        await tester.pumpAndSettle();
+        await tester.ensureVisible(
+          find.byKey(const Key('developer_back_button')),
+        );
+        await tester.pumpAndSettle();
         await tester.tap(find.byKey(const Key('developer_back_button')));
         await tester.pumpAndSettle();
         expect(
@@ -1316,6 +1356,53 @@ void main() {
         );
         await tester.tap(find.text('取消'));
         await tester.pumpAndSettle();
+      },
+    );
+
+    test(
+      'GalleryFilterNotifier persists viewMode across cold starts and handles invalid stored values',
+      () async {
+        SharedPreferences.setMockInitialValues(<String, Object>{});
+        final prefs = await SharedPreferences.getInstance();
+
+        // 1. Fresh launch defaults to grid; switching to list writes SharedPreferences.
+        final c1 = ProviderContainer(
+          overrides: [sharedPreferencesProvider.overrideWithValue(prefs)],
+        );
+        expect(c1.read(galleryFilterProvider).viewMode, GalleryViewMode.grid);
+        c1.read(galleryFilterProvider.notifier).setQuery('Alice');
+        c1.read(galleryFilterProvider.notifier).selectTag('fantasy');
+        await c1.read(galleryFilterProvider.notifier).toggleViewMode();
+        expect(c1.read(galleryFilterProvider).viewMode, GalleryViewMode.list);
+        expect(prefs.getString(kGalleryViewModeKey), 'list');
+        c1.dispose();
+
+        // 2. Cold start restores list view while resetting transient query/tag filters.
+        final c2 = ProviderContainer(
+          overrides: [sharedPreferencesProvider.overrideWithValue(prefs)],
+        );
+        expect(c2.read(galleryFilterProvider).viewMode, GalleryViewMode.list);
+        expect(c2.read(galleryFilterProvider).query, isEmpty);
+        expect(c2.read(galleryFilterProvider).selectedTag, isNull);
+        await c2.read(galleryFilterProvider.notifier).toggleViewMode();
+        expect(c2.read(galleryFilterProvider).viewMode, GalleryViewMode.grid);
+        expect(prefs.getString(kGalleryViewModeKey), 'grid');
+        c2.dispose();
+
+        // 3. Switching back to grid persists cleanly across restart.
+        final c3 = ProviderContainer(
+          overrides: [sharedPreferencesProvider.overrideWithValue(prefs)],
+        );
+        expect(c3.read(galleryFilterProvider).viewMode, GalleryViewMode.grid);
+        c3.dispose();
+
+        // 4. Corrupted / unknown persisted value falls back safely to grid.
+        await prefs.setString(kGalleryViewModeKey, 'unknown_layout');
+        final c4 = ProviderContainer(
+          overrides: [sharedPreferencesProvider.overrideWithValue(prefs)],
+        );
+        expect(c4.read(galleryFilterProvider).viewMode, GalleryViewMode.grid);
+        c4.dispose();
       },
     );
   });
