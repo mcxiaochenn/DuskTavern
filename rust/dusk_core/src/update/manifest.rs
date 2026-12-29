@@ -27,6 +27,20 @@ impl UpdateChannel {
     }
 }
 
+/// Ordered binary chunk belonging to an oversized [`UpdateAsset`] hosted on a Pages mirror
+/// (e.g. EdgeOne Pages with a 25 MB per-file deployment limit).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct UpdateAssetPart {
+    pub index: u32,
+    pub name: String,
+    #[serde(default)]
+    pub size: u64,
+    #[serde(default)]
+    pub sha256: String,
+    #[serde(default)]
+    pub download_url: String,
+}
+
 /// Downloadable binary asset entry inside `update-manifest.json` or `files/updates.json`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct UpdateAsset {
@@ -39,6 +53,8 @@ pub struct UpdateAsset {
     pub sha256: String,
     #[serde(default)]
     pub download_url: String,
+    #[serde(default)]
+    pub parts: Vec<UpdateAssetPart>,
 }
 
 /// Canonical `update-manifest.json` schema v1.

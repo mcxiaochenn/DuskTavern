@@ -2,6 +2,14 @@ export type UpdateChannel = 'stable' | 'dev';
 
 export type PlatformId = 'android' | 'windows' | 'linux';
 
+export interface UpdateAssetPart {
+  index: number;
+  name: string;
+  size: number;
+  sha256: string;
+  download_url: string;
+}
+
 export interface UpdateAsset {
   platform: string;
   arch: string;
@@ -9,6 +17,7 @@ export interface UpdateAsset {
   size: number;
   sha256: string;
   download_url: string;
+  parts?: UpdateAssetPart[];
 }
 
 export interface ChannelManifest {

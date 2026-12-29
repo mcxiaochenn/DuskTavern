@@ -831,7 +831,8 @@ jobs:
               --git-sha "$GIT_SHA" \
               --tag "$TAG_NAME" \
               --notes "DuskTavern ${TAG_NAME}" \
-              --html-url "https://github.com/${GITHUB_REPOSITORY}/releases/tag/${TAG_NAME}"
+              --html-url "https://github.com/${GITHUB_REPOSITORY}/releases/tag/${TAG_NAME}" \
+              --fallback-base-url "https://github.com/${GITHUB_REPOSITORY}/releases/download/${TAG_NAME}"
 
             (
               cd pages-work

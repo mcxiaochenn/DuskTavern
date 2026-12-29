@@ -209,7 +209,8 @@ jobs:
               --git-sha "$GIT_SHA" \
               --tag dev-latest \
               --notes "Rolling preview build from main (${GIT_SHA}, build #${BUILD})." \
-              --html-url "https://github.com/${GITHUB_REPOSITORY}/releases/tag/dev-latest"
+              --html-url "https://github.com/${GITHUB_REPOSITORY}/releases/tag/dev-latest" \
+              --fallback-base-url "https://github.com/${GITHUB_REPOSITORY}/releases/download/dev-latest"
 
             (
               cd pages-work

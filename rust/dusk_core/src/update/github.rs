@@ -18,8 +18,8 @@ use tokio_util::sync::CancellationToken;
 use crate::domain::{new_uuid_v7, DuskError, DuskErrorCode};
 use crate::update::manifest::{
     is_update_available, parse_sha256_sums, resolve_asset_url, select_asset_for_platform,
-    PagesUpdatesIndex, UpdateAsset, UpdateChannel, UpdateManifest, PAGES_UPDATES_SCHEMA,
-    UPDATE_MANIFEST_SCHEMA,
+    PagesUpdatesIndex, UpdateAsset, UpdateAssetPart, UpdateChannel, UpdateManifest,
+    PAGES_UPDATES_SCHEMA, UPDATE_MANIFEST_SCHEMA,
 };
 use crate::update::mirror::{
     is_allowed_mirror_download_url, normalize_mirror_base_url, UpdateSource,
@@ -445,6 +445,9 @@ pub async fn check_update_from_pages_mirror(
 
     for asset in &mut manifest.assets {
         asset.download_url = resolve_asset_url(&base_str, &asset.download_url);
+        for part in &mut asset.parts {
+            part.download_url = resolve_asset_url(&base_str, &part.download_url);
+        }
     }
 
     if manifest.html_url.trim().is_empty()
@@ -668,6 +671,7 @@ pub async fn check_update_with_base(
                     size: size_by_name.get(name).copied().unwrap_or(0),
                     sha256: sha_map.get(name).cloned().unwrap_or_default(),
                     download_url: dl.clone(),
+                    parts: Vec::new(),
                 });
             }
 
@@ -748,20 +752,53 @@ pub async fn download_update(
         None => None,
     };
 
-    let url = if enforce_allowed_hosts {
-        is_allowed_download_host_with_mirror(&asset.download_url, mirror_url.as_ref(), true)?
-    } else {
-        Url::parse(&asset.download_url).map_err(|_| {
-            DuskError::new(
-                DuskErrorCode::InvalidInput,
-                "error.update.invalid_url",
-                "invalid download URL",
-                false,
-            )
-        })?
-    };
-
     let safe_name = validate_asset_filename(&asset.name)?;
+
+    // Build ordered download segments: either multi-part chunks (when `asset.parts` is present)
+    // or a single full-file segment.
+    let mut ordered_parts: Vec<(Url, Option<String>)> = Vec::new();
+    if !asset.parts.is_empty() {
+        let mut sorted_parts: Vec<&UpdateAssetPart> = asset.parts.iter().collect();
+        sorted_parts.sort_by_key(|p| p.index);
+        for part in sorted_parts {
+            let part_sha = part.sha256.trim().to_ascii_lowercase();
+            if !part_sha.is_empty() && !is_valid_sha256_hex(&part_sha) {
+                return Err(DuskError::new(
+                    DuskErrorCode::FormatCorrupted,
+                    "error.update.missing_checksum",
+                    "update asset part has an invalid SHA-256 checksum",
+                    false,
+                ));
+            }
+            let part_url = if enforce_allowed_hosts {
+                is_allowed_download_host_with_mirror(&part.download_url, mirror_url.as_ref(), true)?
+            } else {
+                Url::parse(&part.download_url).map_err(|_| {
+                    DuskError::new(
+                        DuskErrorCode::InvalidInput,
+                        "error.update.invalid_url",
+                        "invalid download part URL",
+                        false,
+                    )
+                })?
+            };
+            ordered_parts.push((part_url, (!part_sha.is_empty()).then_some(part_sha)));
+        }
+    } else {
+        let url = if enforce_allowed_hosts {
+            is_allowed_download_host_with_mirror(&asset.download_url, mirror_url.as_ref(), true)?
+        } else {
+            Url::parse(&asset.download_url).map_err(|_| {
+                DuskError::new(
+                    DuskErrorCode::InvalidInput,
+                    "error.update.invalid_url",
+                    "invalid download URL",
+                    false,
+                )
+            })?
+        };
+        ordered_parts.push((url, None));
+    }
 
     let dir = updates_dir(local_root);
     fs::create_dir_all(&dir).map_err(|err| {
@@ -783,40 +820,7 @@ pub async fn download_update(
         mirror_url.clone(),
         enforce_allowed_hosts,
     )?;
-    let resp = client.get(url).send().await.map_err(|err| {
-        DuskError::new(
-            DuskErrorCode::NetworkUnreachable,
-            "error.update.download_failed",
-            format!("failed to start download: {err}"),
-            true,
-        )
-    })?;
-    if !resp.status().is_success() {
-        return Err(DuskError::new(
-            DuskErrorCode::ProviderError,
-            "error.update.download_http_error",
-            format!("download returned HTTP {}", resp.status().as_u16()),
-            true,
-        ));
-    }
-    if enforce_allowed_hosts {
-        let _ =
-            is_allowed_download_host_with_mirror(resp.url().as_str(), mirror_url.as_ref(), true)?;
-    }
 
-    if resp
-        .content_length()
-        .is_some_and(|n| n > MAX_UPDATE_DOWNLOAD_BYTES)
-    {
-        return Err(DuskError::new(
-            DuskErrorCode::FormatUnsupported,
-            "error.update.download_too_large",
-            "update asset exceeds maximum allowed download size",
-            false,
-        ));
-    }
-
-    let total_bytes = resp.content_length().unwrap_or(asset.size);
     let mut file = File::create(&part_path).map_err(|err| {
         DuskError::new(
             DuskErrorCode::IoFailure,
@@ -826,67 +830,138 @@ pub async fn download_update(
         )
     })?;
 
-    let mut hasher = Sha256::new();
+    let mut full_hasher = Sha256::new();
     let mut received = 0u64;
-    let mut stream = resp.bytes_stream();
+    let total_bytes = if asset.size > 0 {
+        asset.size
+    } else {
+        asset.parts.iter().map(|p| p.size).sum()
+    };
 
-    loop {
-        let next = tokio::select! {
-            biased;
-            _ = cancel.cancelled() => {
-                drop(file);
-                let _ = fs::remove_file(&part_path);
-                return Err(crate::llm::cancelled_error());
-            }
-            item = stream.next() => item,
-        };
-        let Some(chunk_res) = next else {
-            break;
-        };
-        let chunk = chunk_res.map_err(|err| {
+    for (seg_url, expected_part_sha) in ordered_parts {
+        let resp = client.get(seg_url).send().await.map_err(|err| {
             let _ = fs::remove_file(&part_path);
             DuskError::new(
                 DuskErrorCode::NetworkUnreachable,
                 "error.update.download_failed",
-                format!("download stream interrupted: {err}"),
+                format!("failed to start download: {err}"),
                 true,
             )
         })?;
-        received = received.saturating_add(chunk.len() as u64);
-        if received > MAX_UPDATE_DOWNLOAD_BYTES {
-            drop(file);
+        if !resp.status().is_success() {
+            let _ = fs::remove_file(&part_path);
+            return Err(DuskError::new(
+                DuskErrorCode::ProviderError,
+                "error.update.download_http_error",
+                format!("download returned HTTP {}", resp.status().as_u16()),
+                true,
+            ));
+        }
+        if enforce_allowed_hosts {
+            if let Err(err) =
+                is_allowed_download_host_with_mirror(resp.url().as_str(), mirror_url.as_ref(), true)
+            {
+                let _ = fs::remove_file(&part_path);
+                return Err(err);
+            }
+        }
+        if resp
+            .content_length()
+            .is_some_and(|n| received.saturating_add(n) > MAX_UPDATE_DOWNLOAD_BYTES)
+        {
             let _ = fs::remove_file(&part_path);
             return Err(DuskError::new(
                 DuskErrorCode::FormatUnsupported,
                 "error.update.download_too_large",
-                "update asset exceeded maximum allowed download size",
+                "update asset exceeds maximum allowed download size",
                 false,
             ));
         }
-        hasher.update(&chunk);
-        file.write_all(&chunk).map_err(|err| {
-            let _ = fs::remove_file(&part_path);
-            DuskError::new(
-                DuskErrorCode::IoFailure,
-                "error.update.write_failed",
-                format!("failed to write update chunk: {err}"),
-                false,
-            )
-        })?;
-        if let Some(ref tx) = progress_tx {
-            let _ = tx.try_send(UpdateDownloadProgress {
-                received_bytes: received,
-                total_bytes,
-                done: false,
-                file_path: None,
-            });
+
+        let effective_total = if total_bytes > 0 {
+            total_bytes
+        } else {
+            resp.content_length().unwrap_or(0)
+        };
+
+        let mut part_hasher = expected_part_sha.as_ref().map(|_| Sha256::new());
+        let mut stream = resp.bytes_stream();
+
+        loop {
+            let next = tokio::select! {
+                biased;
+                _ = cancel.cancelled() => {
+                    drop(file);
+                    let _ = fs::remove_file(&part_path);
+                    return Err(crate::llm::cancelled_error());
+                }
+                item = stream.next() => item,
+            };
+            let Some(chunk_res) = next else {
+                break;
+            };
+            let chunk = chunk_res.map_err(|err| {
+                let _ = fs::remove_file(&part_path);
+                DuskError::new(
+                    DuskErrorCode::NetworkUnreachable,
+                    "error.update.download_failed",
+                    format!("download stream interrupted: {err}"),
+                    true,
+                )
+            })?;
+            received = received.saturating_add(chunk.len() as u64);
+            if received > MAX_UPDATE_DOWNLOAD_BYTES {
+                drop(file);
+                let _ = fs::remove_file(&part_path);
+                return Err(DuskError::new(
+                    DuskErrorCode::FormatUnsupported,
+                    "error.update.download_too_large",
+                    "update asset exceeded maximum allowed download size",
+                    false,
+                ));
+            }
+            full_hasher.update(&chunk);
+            if let Some(ref mut ph) = part_hasher {
+                ph.update(&chunk);
+            }
+            file.write_all(&chunk).map_err(|err| {
+                let _ = fs::remove_file(&part_path);
+                DuskError::new(
+                    DuskErrorCode::IoFailure,
+                    "error.update.write_failed",
+                    format!("failed to write update chunk: {err}"),
+                    false,
+                )
+            })?;
+            if let Some(ref tx) = progress_tx {
+                let _ = tx.try_send(UpdateDownloadProgress {
+                    received_bytes: received,
+                    total_bytes: effective_total,
+                    done: false,
+                    file_path: None,
+                });
+            }
+        }
+
+        if let (Some(exp_part), Some(ph)) = (expected_part_sha, part_hasher) {
+            let got_part = hex::encode(ph.finalize());
+            if got_part != exp_part {
+                drop(file);
+                let _ = fs::remove_file(&part_path);
+                return Err(DuskError::new(
+                    DuskErrorCode::FormatCorrupted,
+                    "error.update.checksum_mismatch",
+                    format!("part SHA-256 mismatch (expected {exp_part}, got {got_part})"),
+                    false,
+                ));
+            }
         }
     }
 
     let _ = file.sync_all();
     drop(file);
 
-    let actual_sha = hex::encode(hasher.finalize());
+    let actual_sha = hex::encode(full_hasher.finalize());
     if actual_sha != expected_sha {
         let _ = fs::remove_file(&part_path);
         return Err(DuskError::new(

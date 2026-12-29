@@ -1972,6 +1972,39 @@ impl From<UpdateChannelDto> for crate::update::UpdateChannel {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct UpdateAssetPartDto {
+    pub index: u32,
+    pub name: String,
+    pub size: u64,
+    pub sha256: String,
+    pub download_url: String,
+}
+
+impl From<crate::update::UpdateAssetPart> for UpdateAssetPartDto {
+    fn from(v: crate::update::UpdateAssetPart) -> Self {
+        Self {
+            index: v.index,
+            name: v.name,
+            size: v.size,
+            sha256: v.sha256,
+            download_url: v.download_url,
+        }
+    }
+}
+
+impl From<UpdateAssetPartDto> for crate::update::UpdateAssetPart {
+    fn from(v: UpdateAssetPartDto) -> Self {
+        Self {
+            index: v.index,
+            name: v.name,
+            size: v.size,
+            sha256: v.sha256,
+            download_url: v.download_url,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct UpdateAssetDto {
     pub platform: String,
     pub arch: String,
@@ -1979,6 +2012,7 @@ pub struct UpdateAssetDto {
     pub size: u64,
     pub sha256: String,
     pub download_url: String,
+    pub parts: Vec<UpdateAssetPartDto>,
 }
 
 impl From<crate::update::UpdateAsset> for UpdateAssetDto {
@@ -1990,6 +2024,7 @@ impl From<crate::update::UpdateAsset> for UpdateAssetDto {
             size: v.size,
             sha256: v.sha256,
             download_url: v.download_url,
+            parts: v.parts.into_iter().map(Into::into).collect(),
         }
     }
 }
@@ -2003,6 +2038,7 @@ impl From<UpdateAssetDto> for crate::update::UpdateAsset {
             size: v.size,
             sha256: v.sha256,
             download_url: v.download_url,
+            parts: v.parts.into_iter().map(Into::into).collect(),
         }
     }
 }
