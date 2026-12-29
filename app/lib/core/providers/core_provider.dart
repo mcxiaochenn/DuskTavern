@@ -7,7 +7,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:path_provider/path_provider.dart';
 
 /// Semantic application version aligned with `pubspec.yaml` and `dusk_core`.
-const String kAppVersion = '0.2.0';
+const String kAppVersion = '0.2.1';
 
 /// Build number injected by CI via `--dart-define=DUSK_BUILD_NUMBER=<git commit count>`.
 const String kAppBuildNumber = String.fromEnvironment(
