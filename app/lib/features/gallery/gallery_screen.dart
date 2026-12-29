@@ -1,7 +1,10 @@
+import 'dart:async';
+
 import 'package:dusk_tavern/core/providers/appearance_provider.dart';
 import 'package:dusk_tavern/core/providers/gallery_provider.dart';
 import 'package:dusk_tavern/core/router/adaptive_scaffold.dart';
 import 'package:dusk_tavern/core/router/app_router.dart';
+import 'package:dusk_tavern/core/utils/user_error_formatter.dart';
 import 'package:dusk_tavern/design_system/theme/dusk_theme.dart';
 import 'package:dusk_tavern/design_system/tokens/dusk_motion.dart';
 import 'package:dusk_tavern/design_system/tokens/dusk_radius.dart';
@@ -11,7 +14,6 @@ import 'package:dusk_tavern/design_system/widgets/dusk_glass_surface.dart';
 import 'package:dusk_tavern/design_system/widgets/dusk_pill_button.dart';
 import 'package:dusk_tavern/design_system/widgets/squircle_card.dart';
 import 'package:dusk_tavern/src/rust/api/types.dart';
-import 'package:dusk_tavern/src/rust/domain/common.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_animate/flutter_animate.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -71,12 +73,23 @@ class _GalleryScreenState extends ConsumerState<GalleryScreen> {
         await _showImportWarningsDialog(result.character.name, result.warnings);
       }
     } catch (error) {
+      logSilentWidgetError(
+        ref,
+        category: 'character',
+        action: 'import_character',
+        error: error,
+        contextSummary: '导入角色卡失败',
+      );
       if (!mounted) {
         return;
       }
-      ScaffoldMessenger.of(
-        context,
-      ).showSnackBar(SnackBar(content: Text('导入失败：${_formatError(error)}')));
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            formatUserFriendlyError(error, fallback: '导入角色卡失败，请确认文件完整后重试。'),
+          ),
+        ),
+      );
     } finally {
       if (mounted) {
         setState(() => _isImporting = false);
@@ -133,13 +146,6 @@ class _GalleryScreenState extends ConsumerState<GalleryScreen> {
         );
       },
     );
-  }
-
-  String _formatError(Object error) {
-    if (error is DuskError) {
-      return '${error.code.name}: ${error.detail}';
-    }
-    return error.toString();
   }
 
   @override
@@ -240,7 +246,9 @@ class _GalleryScreenState extends ConsumerState<GalleryScreen> {
               minHeight: DuskSpacing.minTouchTarget,
             ),
             onPressed:
-                () => ref.read(galleryFilterProvider.notifier).toggleViewMode(),
+                () => unawaited(
+                  ref.read(galleryFilterProvider.notifier).toggleViewMode(),
+                ),
             icon: Icon(
               viewMode == GalleryViewMode.grid
                   ? Icons.view_list_rounded
@@ -432,8 +440,11 @@ class _GalleryScreenState extends ConsumerState<GalleryScreen> {
                   ),
                   const SizedBox(height: DuskSpacing.space2),
                   Text(
-                    _formatError(allCharactersAsync.error!),
-                    style: DuskTypography.mono(colors.textSecondary),
+                    formatUserFriendlyError(
+                      allCharactersAsync.error!,
+                      fallback: '暂时无法读取角色库，请点击重试。',
+                    ),
+                    style: DuskTypography.bodyCompact(colors.textSecondary),
                   ),
                   const SizedBox(height: DuskSpacing.space4),
                   DuskPillButton(

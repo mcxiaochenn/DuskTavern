@@ -132,6 +132,7 @@ class _BackupScreenState extends ConsumerState<BackupScreen> {
       ref.invalidate(glassSettingsProvider);
       ref.invalidate(typographySettingsProvider);
       ref.invalidate(motionSettingsProvider);
+      ref.invalidate(galleryFilterProvider);
     } catch (_) {
       // Ignore malformed optional settings payload.
     }
