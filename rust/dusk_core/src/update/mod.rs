@@ -12,8 +12,8 @@ pub use github::{
 };
 pub use manifest::{
     is_update_available, parse_sha256_sums, resolve_asset_url, select_asset_for_platform,
-    PagesUpdatesIndex, UpdateAsset, UpdateChannel, UpdateManifest, PAGES_UPDATES_SCHEMA,
-    UPDATE_MANIFEST_SCHEMA,
+    PagesUpdatesIndex, UpdateAsset, UpdateAssetPart, UpdateChannel, UpdateManifest,
+    PAGES_UPDATES_SCHEMA, UPDATE_MANIFEST_SCHEMA,
 };
 pub use mirror::{is_allowed_mirror_download_url, normalize_mirror_base_url, UpdateSource};
 
@@ -216,6 +216,7 @@ mod tests {
             size: 16,
             sha256: String::new(),
             download_url: "http://127.0.0.1:9/test.apk".to_owned(),
+            parts: Vec::new(),
         };
         let err = download_update(
             dir.path(),
@@ -281,6 +282,7 @@ mod tests {
             size: payload.len() as u64,
             sha256: "0".repeat(64),
             download_url: format!("http://{addr}/files/dev/test.apk"),
+            parts: Vec::new(),
         };
         let err = download_update(
             dir.path(),
@@ -311,5 +313,74 @@ mod tests {
         .await
         .expect("valid sha must succeed");
         assert_eq!(std::fs::read(path).unwrap(), payload);
+    }
+
+    #[tokio::test]
+    async fn download_reassembles_multipart_asset_and_verifies_sha256() {
+        use sha2::{Digest, Sha256};
+
+        let p0 = b"first-part-of-dusk-apk-";
+        let p1 = b"second-part-of-dusk-apk!";
+        let mut full = Vec::new();
+        full.extend_from_slice(p0);
+        full.extend_from_slice(p1);
+        let full_sha = hex::encode(Sha256::digest(&full));
+        let p0_sha = hex::encode(Sha256::digest(p0));
+        let p1_sha = hex::encode(Sha256::digest(p1));
+
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        tokio::spawn(async move {
+            for body in [p0.as_slice(), p1.as_slice()] {
+                let (mut sock, _) = listener.accept().await.unwrap();
+                let mut buf = [0u8; 512];
+                let _ = sock.read(&mut buf).await;
+                let resp = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                    body.len()
+                );
+                let _ = sock.write_all(resp.as_bytes()).await;
+                let _ = sock.write_all(body).await;
+            }
+        });
+
+        let dir = tempfile::tempdir().unwrap();
+        let multipart_asset = UpdateAsset {
+            platform: "android".to_owned(),
+            arch: "arm64".to_owned(),
+            name: "DuskTavern-v0.2.1-android-arm64.apk".to_owned(),
+            size: full.len() as u64,
+            sha256: full_sha,
+            download_url: String::new(),
+            parts: vec![
+                UpdateAssetPart {
+                    index: 1,
+                    name: "DuskTavern-v0.2.1-android-arm64.apk.part01".to_owned(),
+                    size: p1.len() as u64,
+                    sha256: p1_sha,
+                    download_url: format!("http://{addr}/files/stable/part01"),
+                },
+                UpdateAssetPart {
+                    index: 0,
+                    name: "DuskTavern-v0.2.1-android-arm64.apk.part00".to_owned(),
+                    size: p0.len() as u64,
+                    sha256: p0_sha,
+                    download_url: format!("http://{addr}/files/stable/part00"),
+                },
+            ],
+        };
+
+        let out_path = download_update(
+            dir.path(),
+            &multipart_asset,
+            "0.2.1",
+            CancellationToken::new(),
+            None,
+            false,
+            Some(&format!("http://{addr}")),
+        )
+        .await
+        .expect("multipart download must reassemble and pass sha256");
+        assert_eq!(std::fs::read(out_path).unwrap(), full);
     }
 }

@@ -3,6 +3,10 @@
  * Publishes the built DuskTavern website and (optionally) channel release assets
  * into a checked-out `pages` branch working directory.
  *
+ * Automatically splits binaries larger than `DEFAULT_MAX_PART_BYTES` (20 MiB) into
+ * ordered `.part00`, `.part01`, ... chunks so every single file on `pages` stays well
+ * below Tencent Cloud EdgeOne Pages' 25 MB per-file deployment limit.
+ *
  * Zero external dependencies — runs on Node 20+.
  */
 
@@ -12,6 +16,8 @@ import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 
 export const PAGES_UPDATES_SCHEMA = 2;
+export const DEFAULT_MAX_PART_BYTES = 20 * 1024 * 1024; // 20 MiB (< 25 MB EdgeOne limit)
+export const HARD_FILE_SIZE_LIMIT_BYTES = 24 * 1024 * 1024; // 24 MiB safety guardrail
 
 export function parseArgs(argv) {
   const args = {};
@@ -30,10 +36,12 @@ export function parseArgs(argv) {
   return args;
 }
 
+export function sha256Buffer(buf) {
+  return crypto.createHash('sha256').update(buf).digest('hex');
+}
+
 export function sha256File(filePath) {
-  const hash = crypto.createHash('sha256');
-  hash.update(fs.readFileSync(filePath));
-  return hash.digest('hex');
+  return sha256Buffer(fs.readFileSync(filePath));
 }
 
 export function detectPlatformArch(filename) {
@@ -48,6 +56,70 @@ export function detectPlatformArch(filename) {
     return { platform: 'linux', arch: 'x64' };
   }
   return null;
+}
+
+/**
+ * Splits `srcFile` into ordered `<filename>.part00`, `<filename>.part01`, ... files
+ * inside `destDir`, each at most `maxPartBytes` bytes.
+ */
+export function splitFileIntoParts(srcFile, destDir, filename, channel, maxPartBytes) {
+  const fullData = fs.readFileSync(srcFile);
+  const parts = [];
+  let offset = 0;
+  let index = 0;
+  while (offset < fullData.length) {
+    const end = Math.min(offset + maxPartBytes, fullData.length);
+    const slice = fullData.subarray(offset, end);
+    const partName = `${filename}.part${String(index).padStart(2, '0')}`;
+    const partPath = path.join(destDir, partName);
+    fs.writeFileSync(partPath, slice);
+    parts.push({
+      index,
+      name: partName,
+      size: slice.length,
+      sha256: sha256Buffer(slice),
+      download_url: `files/${channel}/${partName}`,
+    });
+    offset = end;
+    index += 1;
+  }
+  return parts;
+}
+
+/**
+ * Fails loudly if any file under `pagesDir` (excluding `.git`) exceeds `limitBytes`,
+ * preventing silent EdgeOne Pages deployment rejections.
+ */
+export function assertNoOversizedFiles(pagesDir, limitBytes = HARD_FILE_SIZE_LIMIT_BYTES) {
+  const oversized = [];
+  function walk(dir) {
+    for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+      if (entry.name === '.git') continue;
+      const full = path.join(dir, entry.name);
+      if (entry.isDirectory()) {
+        walk(full);
+      } else if (entry.isFile()) {
+        const { size } = fs.statSync(full);
+        if (size > limitBytes) {
+          oversized.push({
+            path: path.relative(pagesDir, full),
+            size,
+          });
+        }
+      }
+    }
+  }
+  if (fs.existsSync(pagesDir)) {
+    walk(pagesDir);
+  }
+  if (oversized.length > 0) {
+    const detail = oversized
+      .map((item) => `${item.path} (${(item.size / (1024 * 1024)).toFixed(2)} MiB)`)
+      .join(', ');
+    throw new Error(
+      `Refusing to publish oversized files exceeding ${(limitBytes / (1024 * 1024)).toFixed(0)} MiB EdgeOne Pages guardrail: ${detail}`,
+    );
+  }
 }
 
 export function syncWebsiteDist({ websiteDist, pagesDir, siteDomain }) {
@@ -87,6 +159,9 @@ export function syncChannelAssets({
   tag,
   notes = '',
   htmlUrl = '',
+  fallbackBaseUrl = '',
+  maxPartBytes = DEFAULT_MAX_PART_BYTES,
+  hardLimitBytes = HARD_FILE_SIZE_LIMIT_BYTES,
   publishedAt = new Date().toISOString().replace(/\.\d{3}Z$/, 'Z'),
 }) {
   const cleanChannel = String(channel || '').trim().toLowerCase();
@@ -95,6 +170,9 @@ export function syncChannelAssets({
   }
   if (!assetsDir || !fs.existsSync(assetsDir)) {
     throw new Error(`Assets directory not found: ${assetsDir}`);
+  }
+  if (!Number.isFinite(maxPartBytes) || maxPartBytes <= 0) {
+    throw new Error(`Invalid maxPartBytes: ${maxPartBytes}`);
   }
 
   const filesRoot = path.join(pagesDir, 'files');
@@ -113,30 +191,47 @@ export function syncChannelAssets({
     throw new Error(`No supported release binaries found in ${assetsDir}`);
   }
 
-  // Remove stale channel binaries and checksums before copying the new build.
+  // Remove stale channel binaries, parts, and checksums before copying the new build.
   for (const existing of fs.readdirSync(channelDir)) {
     fs.rmSync(path.join(channelDir, existing), { recursive: true, force: true });
   }
 
+  const cleanFallbackBase = String(fallbackBaseUrl || '').trim().replace(/\/+$/, '');
   const checksumLines = [];
   const manifestAssets = [];
 
   for (const filename of sourceEntries) {
     const src = path.join(assetsDir, filename);
-    const dest = path.join(channelDir, filename);
-    fs.copyFileSync(src, dest);
-    const stat = fs.statSync(dest);
-    const digest = sha256File(dest);
+    const stat = fs.statSync(src);
+    const digest = sha256File(src);
     const { platform, arch } = detectPlatformArch(filename);
     checksumLines.push(`${digest}  ${filename}`);
-    manifestAssets.push({
-      platform,
-      arch,
-      name: filename,
-      size: stat.size,
-      sha256: digest,
-      download_url: `files/${cleanChannel}/${filename}`,
-    });
+
+    if (stat.size <= maxPartBytes) {
+      const dest = path.join(channelDir, filename);
+      fs.copyFileSync(src, dest);
+      manifestAssets.push({
+        platform,
+        arch,
+        name: filename,
+        size: stat.size,
+        sha256: digest,
+        download_url: `files/${cleanChannel}/${filename}`,
+        parts: [],
+      });
+    } else {
+      const parts = splitFileIntoParts(src, channelDir, filename, cleanChannel, maxPartBytes);
+      const fallbackUrl = cleanFallbackBase ? `${cleanFallbackBase}/${filename}` : '';
+      manifestAssets.push({
+        platform,
+        arch,
+        name: filename,
+        size: stat.size,
+        sha256: digest,
+        download_url: fallbackUrl,
+        parts,
+      });
+    }
   }
 
   fs.writeFileSync(
@@ -183,6 +278,7 @@ export function syncChannelAssets({
   };
 
   fs.writeFileSync(updatesJsonPath, `${JSON.stringify(index, null, 2)}\n`, 'utf8');
+  assertNoOversizedFiles(pagesDir, hardLimitBytes);
   return index;
 }
 
@@ -201,6 +297,10 @@ function main() {
     });
   }
 
+  const maxPartBytes = args['max-part-bytes']
+    ? Number.parseInt(String(args['max-part-bytes']), 10)
+    : DEFAULT_MAX_PART_BYTES;
+
   if (args['channel']) {
     let notes = args['notes'] || '';
     if (args['notes-file'] && fs.existsSync(args['notes-file'])) {
@@ -216,10 +316,13 @@ function main() {
       tag: args['tag'] || '',
       notes,
       htmlUrl: args['html-url'] || '',
+      fallbackBaseUrl: args['fallback-base-url'] || '',
+      maxPartBytes,
       publishedAt: args['published-at'] || undefined,
     });
     console.log(`Updated ${path.join(pagesDir, 'files', 'updates.json')} for channel "${args['channel']}" (channels: ${Object.keys(index.channels).join(', ')})`);
   } else {
+    assertNoOversizedFiles(pagesDir);
     console.log(`Synced website dist into ${pagesDir} (files/ preserved).`);
   }
 }
