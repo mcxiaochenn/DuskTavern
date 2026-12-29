@@ -9,14 +9,35 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 const String kUpdateChannelKey = 'update.channel';
+const String kUpdateSourceKey = 'update.source';
+const String kUpdateCustomMirrorUrlKey = 'update.custom_mirror_base_url';
 const String kUpdateAutoCheckKey = 'update.auto_check';
 const String kUpdateLastCheckedAtKey = 'update.last_checked_ms';
 const String kUpdateIgnoredTagKey = 'update.ignored_tag';
 const int kUpdateCheckIntervalMs = 12 * 3600 * 1000;
 
+/// Detects the recommended default update route on first launch based on system locale.
+UpdateSourceKindDto detectDefaultUpdateSource() {
+  final locale = PlatformDispatcher.instance.locale;
+  final country = (locale.countryCode ?? '').toUpperCase();
+  final lang = locale.languageCode.toLowerCase();
+  final script = (locale.scriptCode ?? '').toLowerCase();
+  if (country == 'CN' || (lang == 'zh' && script != 'hant')) {
+    return UpdateSourceKindDto.edgeOne;
+  }
+  return UpdateSourceKindDto.github;
+}
+
+String normalizeMirrorUrlInput(String raw) {
+  return raw.trim().replaceAll(RegExp(r'/+$'), '');
+}
+
 abstract class UpdateRepository {
   Future<UpdateCheckResultDto> checkForUpdate(UpdateCheckRequestDto req);
-  Stream<UpdateDownloadProgressDto> streamDownload(UpdateAssetDto asset);
+  Stream<UpdateDownloadProgressDto> streamDownload(
+    UpdateAssetDto asset, {
+    String? allowedMirrorBase,
+  });
 }
 
 class RustUpdateRepository implements UpdateRepository {
@@ -25,8 +46,13 @@ class RustUpdateRepository implements UpdateRepository {
       rust_update.checkForUpdate(req: req);
 
   @override
-  Stream<UpdateDownloadProgressDto> streamDownload(UpdateAssetDto asset) =>
-      rust_update.streamDownloadUpdate(asset: asset);
+  Stream<UpdateDownloadProgressDto> streamDownload(
+    UpdateAssetDto asset, {
+    String? allowedMirrorBase,
+  }) => rust_update.streamDownloadUpdate(
+    asset: asset,
+    allowedMirrorBase: allowedMirrorBase,
+  );
 }
 
 final updateRepositoryProvider = Provider<UpdateRepository>(
@@ -37,22 +63,43 @@ final updateRepositoryProvider = Provider<UpdateRepository>(
 class UpdateSettings {
   const UpdateSettings({
     this.channel = UpdateChannelDto.stable,
+    this.sourceKind = UpdateSourceKindDto.edgeOne,
+    this.customMirrorBaseUrl,
     this.autoCheck = true,
     this.ignoredTag,
   });
 
   final UpdateChannelDto channel;
+  final UpdateSourceKindDto sourceKind;
+  final String? customMirrorBaseUrl;
   final bool autoCheck;
   final String? ignoredTag;
 
+  /// Effective Pages/EdgeOne mirror base URL (developer override -> compile-time default).
+  String get effectiveMirrorBaseUrl {
+    final override = normalizeMirrorUrlInput(customMirrorBaseUrl ?? '');
+    if (override.isNotEmpty) {
+      return override;
+    }
+    return normalizeMirrorUrlInput(kDefaultUpdateMirrorBaseUrl);
+  }
+
   UpdateSettings copyWith({
     UpdateChannelDto? channel,
+    UpdateSourceKindDto? sourceKind,
+    String? customMirrorBaseUrl,
+    bool clearCustomMirrorBaseUrl = false,
     bool? autoCheck,
     String? ignoredTag,
     bool clearIgnored = false,
   }) {
     return UpdateSettings(
       channel: channel ?? this.channel,
+      sourceKind: sourceKind ?? this.sourceKind,
+      customMirrorBaseUrl:
+          clearCustomMirrorBaseUrl
+              ? null
+              : (customMirrorBaseUrl ?? this.customMirrorBaseUrl),
       autoCheck: autoCheck ?? this.autoCheck,
       ignoredTag: clearIgnored ? null : (ignoredTag ?? this.ignoredTag),
     );
@@ -64,12 +111,20 @@ class UpdateSettings {
         other is UpdateSettings &&
             runtimeType == other.runtimeType &&
             channel == other.channel &&
+            sourceKind == other.sourceKind &&
+            customMirrorBaseUrl == other.customMirrorBaseUrl &&
             autoCheck == other.autoCheck &&
             ignoredTag == other.ignoredTag;
   }
 
   @override
-  int get hashCode => Object.hash(channel, autoCheck, ignoredTag);
+  int get hashCode => Object.hash(
+    channel,
+    sourceKind,
+    customMirrorBaseUrl,
+    autoCheck,
+    ignoredTag,
+  );
 }
 
 class UpdateSettingsNotifier extends Notifier<UpdateSettings> {
@@ -80,8 +135,9 @@ class UpdateSettingsNotifier extends Notifier<UpdateSettings> {
         kAppBuildChannel == 'release'
             ? UpdateChannelDto.stable
             : UpdateChannelDto.dev;
+    final defaultSource = detectDefaultUpdateSource();
     if (prefs == null) {
-      return UpdateSettings(channel: defaultChannel);
+      return UpdateSettings(channel: defaultChannel, sourceKind: defaultSource);
     }
     final chRaw = prefs.getString(kUpdateChannelKey);
     final channel =
@@ -90,8 +146,20 @@ class UpdateSettingsNotifier extends Notifier<UpdateSettings> {
             : chRaw == 'stable'
             ? UpdateChannelDto.stable
             : defaultChannel;
+    final srcRaw = prefs.getString(kUpdateSourceKey);
+    final sourceKind =
+        srcRaw == 'github'
+            ? UpdateSourceKindDto.github
+            : srcRaw == 'edgeOne'
+            ? UpdateSourceKindDto.edgeOne
+            : defaultSource;
+    final customMirror = normalizeMirrorUrlInput(
+      prefs.getString(kUpdateCustomMirrorUrlKey) ?? '',
+    );
     return UpdateSettings(
       channel: channel,
+      sourceKind: sourceKind,
+      customMirrorBaseUrl: customMirror.isEmpty ? null : customMirror,
       autoCheck: prefs.getBool(kUpdateAutoCheckKey) ?? true,
       ignoredTag: prefs.getString(kUpdateIgnoredTagKey),
     );
@@ -103,6 +171,33 @@ class UpdateSettingsNotifier extends Notifier<UpdateSettings> {
     await ref
         .read(sharedPreferencesProvider)
         ?.setString(kUpdateChannelKey, channel.name);
+    if (!ref.mounted) return;
+    ref.read(updateCheckProvider.notifier).clearResult();
+  }
+
+  Future<void> setSourceKind(UpdateSourceKindDto sourceKind) async {
+    if (state.sourceKind == sourceKind) return;
+    state = state.copyWith(sourceKind: sourceKind);
+    await ref
+        .read(sharedPreferencesProvider)
+        ?.setString(kUpdateSourceKey, sourceKind.name);
+    if (!ref.mounted) return;
+    ref.read(updateCheckProvider.notifier).clearResult();
+  }
+
+  Future<void> setCustomMirrorBaseUrl(String? rawUrl) async {
+    final cleaned = normalizeMirrorUrlInput(rawUrl ?? '');
+    if (cleaned.isEmpty) {
+      state = state.copyWith(clearCustomMirrorBaseUrl: true);
+      await ref
+          .read(sharedPreferencesProvider)
+          ?.remove(kUpdateCustomMirrorUrlKey);
+    } else {
+      state = state.copyWith(customMirrorBaseUrl: cleaned);
+      await ref
+          .read(sharedPreferencesProvider)
+          ?.setString(kUpdateCustomMirrorUrlKey, cleaned);
+    }
     if (!ref.mounted) return;
     ref.read(updateCheckProvider.notifier).clearResult();
   }
@@ -161,6 +256,11 @@ class UpdateCheckNotifier extends AsyncNotifier<UpdateCheckResultDto?> {
 
     final gen = ++_checkGeneration;
     final requestedChannel = settings.channel;
+    final requestedSource = settings.sourceKind;
+    final mirrorBase =
+        requestedSource == UpdateSourceKindDto.edgeOne
+            ? settings.effectiveMirrorBaseUrl
+            : null;
     if (force) {
       state = const AsyncLoading<UpdateCheckResultDto?>();
     }
@@ -176,11 +276,15 @@ class UpdateCheckNotifier extends AsyncNotifier<UpdateCheckResultDto?> {
               localBuild: BigInt.from(localBuild),
               platform: platform,
               arch: arch,
+              sourceKind: requestedSource,
+              mirrorBaseUrl: mirrorBase,
+              githubRepo: kGithubRepository,
             ),
           );
       if (!ref.mounted ||
           gen != _checkGeneration ||
-          ref.read(updateSettingsProvider).channel != requestedChannel) {
+          ref.read(updateSettingsProvider).channel != requestedChannel ||
+          ref.read(updateSettingsProvider).sourceKind != requestedSource) {
         return null;
       }
       await prefs?.setInt(

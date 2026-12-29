@@ -14,7 +14,16 @@ Future<UpdateCheckResultDto> checkForUpdate({
 
 Stream<UpdateDownloadProgressDto> streamDownloadUpdate({
   required UpdateAssetDto asset,
-}) => RustLib.instance.api.crateApiUpdateStreamDownloadUpdate(asset: asset);
+  String? allowedMirrorBase,
+}) => RustLib.instance.api.crateApiUpdateStreamDownloadUpdate(
+  asset: asset,
+  allowedMirrorBase: allowedMirrorBase,
+);
 
-Future<String> downloadUpdateAsset({required UpdateAssetDto asset}) =>
-    RustLib.instance.api.crateApiUpdateDownloadUpdateAsset(asset: asset);
+Future<String> downloadUpdateAsset({
+  required UpdateAssetDto asset,
+  String? allowedMirrorBase,
+}) => RustLib.instance.api.crateApiUpdateDownloadUpdateAsset(
+  asset: asset,
+  allowedMirrorBase: allowedMirrorBase,
+);

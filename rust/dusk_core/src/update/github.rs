@@ -1,4 +1,5 @@
-//! GitHub Releases update checker & SHA-256 verified downloader.
+//! Dual-route update checker (GitHub Releases & configurable EdgeOne/Pages mirror)
+//! and SHA-256 verified streaming downloader.
 
 use std::fs::{self, File};
 use std::io::Write;
@@ -16,10 +17,13 @@ use tokio_util::sync::CancellationToken;
 
 use crate::domain::{new_uuid_v7, DuskError, DuskErrorCode};
 use crate::update::manifest::{
-    is_update_available, parse_sha256_sums, select_asset_for_platform, UpdateAsset, UpdateChannel,
-    UpdateManifest, UPDATE_MANIFEST_SCHEMA,
+    is_update_available, parse_sha256_sums, resolve_asset_url, select_asset_for_platform,
+    PagesUpdatesIndex, UpdateAsset, UpdateChannel, UpdateManifest, PAGES_UPDATES_SCHEMA,
+    UPDATE_MANIFEST_SCHEMA,
 };
-use crate::update::mirror::{resolve_mirror_download_url, UpdateSource};
+use crate::update::mirror::{
+    is_allowed_mirror_download_url, normalize_mirror_base_url, UpdateSource,
+};
 
 pub const DEFAULT_GITHUB_REPO: &str = "mcxiaochenn/DuskTavern";
 pub const UPDATES_DIR_NAME: &str = "updates";
@@ -35,6 +39,9 @@ pub struct UpdateCheckRequest {
     pub arch: String,
     #[serde(default)]
     pub source: UpdateSource,
+    /// Optional `owner/repo` slug override (defaults to `DEFAULT_GITHUB_REPO`).
+    #[serde(default)]
+    pub github_repo: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -56,6 +63,30 @@ pub struct UpdateDownloadProgress {
 
 pub fn updates_dir(local_root: &Path) -> PathBuf {
     local_root.join(UPDATES_DIR_NAME)
+}
+
+fn resolve_repo_slug(raw: Option<&str>) -> String {
+    let candidate = raw.unwrap_or("").trim();
+    if is_valid_repo_slug(candidate) {
+        candidate.to_owned()
+    } else {
+        DEFAULT_GITHUB_REPO.to_owned()
+    }
+}
+
+fn is_valid_repo_slug(slug: &str) -> bool {
+    let mut parts = slug.split('/');
+    let (Some(owner), Some(repo), None) = (parts.next(), parts.next(), parts.next()) else {
+        return false;
+    };
+    !owner.is_empty()
+        && !repo.is_empty()
+        && owner
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_' || b == b'.')
+        && repo
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_' || b == b'.')
 }
 
 fn is_valid_sha256_hex(raw: &str) -> bool {
@@ -115,7 +146,7 @@ fn validate_asset_filename(raw: &str) -> Result<String, DuskError> {
     Ok(trimmed.to_owned())
 }
 
-fn is_allowed_download_url(url: &Url) -> bool {
+fn is_allowed_github_download_url(url: &Url, repo: &str) -> bool {
     if url.scheme() != "https"
         || url.port().is_some()
         || !url.username().is_empty()
@@ -128,16 +159,30 @@ fn is_allowed_download_url(url: &Url) -> bool {
     };
     if host == "github.com" {
         let lower_path = url.path().to_ascii_lowercase();
-        let expected_prefix = format!(
-            "/{}/releases/download/",
-            DEFAULT_GITHUB_REPO.to_ascii_lowercase()
-        );
+        let expected_prefix = format!("/{}/releases/download/", repo.to_ascii_lowercase());
         return lower_path.starts_with(&expected_prefix);
     }
     host == "objects.githubusercontent.com" || host == "release-assets.githubusercontent.com"
 }
 
-fn is_allowed_release_html_url(raw_url: &str) -> bool {
+fn is_allowed_download_url_for_context(
+    url: &Url,
+    repo: &str,
+    allowed_mirror: Option<&Url>,
+    strict_https: bool,
+) -> bool {
+    if is_allowed_github_download_url(url, repo) {
+        return true;
+    }
+    if let Some(mirror_base) = allowed_mirror {
+        if is_allowed_mirror_download_url(url, mirror_base, strict_https) {
+            return true;
+        }
+    }
+    false
+}
+
+fn is_allowed_release_html_url(raw_url: &str, repo: &str, allowed_mirror: Option<&Url>) -> bool {
     let Ok(url) = Url::parse(raw_url.trim()) else {
         return false;
     };
@@ -151,16 +196,31 @@ fn is_allowed_release_html_url(raw_url: &str) -> bool {
     let Some(host) = url.host_str().map(str::to_ascii_lowercase) else {
         return false;
     };
-    if host != "github.com" {
-        return false;
+    if host == "github.com" {
+        let lower_path = url.path().to_ascii_lowercase();
+        let expected_prefix = format!("/{}/releases/", repo.to_ascii_lowercase());
+        return lower_path.starts_with(&expected_prefix);
     }
-    let lower_path = url.path().to_ascii_lowercase();
-    let expected_prefix = format!("/{}/releases/", DEFAULT_GITHUB_REPO.to_ascii_lowercase());
-    lower_path.starts_with(&expected_prefix)
+    if let Some(mirror_base) = allowed_mirror {
+        if let Some(m_host) = mirror_base.host_str().map(str::to_ascii_lowercase) {
+            return host == m_host;
+        }
+    }
+    false
 }
 
 /// Validates that an update download URL points exclusively to official GitHub release hosts.
 pub fn is_allowed_download_host(raw_url: &str) -> Result<Url, DuskError> {
+    is_allowed_download_host_with_mirror(raw_url, None, true)
+}
+
+/// Validates that an update download URL points either to official GitHub release hosts
+/// or to the authorized `allowed_mirror` origin under `/files/`.
+pub fn is_allowed_download_host_with_mirror(
+    raw_url: &str,
+    allowed_mirror: Option<&Url>,
+    strict_https: bool,
+) -> Result<Url, DuskError> {
     let url = Url::parse(raw_url.trim()).map_err(|_| {
         DuskError::new(
             DuskErrorCode::InvalidInput,
@@ -169,7 +229,8 @@ pub fn is_allowed_download_host(raw_url: &str) -> Result<Url, DuskError> {
             false,
         )
     })?;
-    if !is_allowed_download_url(&url) {
+    if !is_allowed_download_url_for_context(&url, DEFAULT_GITHUB_REPO, allowed_mirror, strict_https)
+    {
         let host = url.host_str().unwrap_or("");
         return Err(DuskError::new(
             DuskErrorCode::InvalidInput,
@@ -181,14 +242,24 @@ pub fn is_allowed_download_host(raw_url: &str) -> Result<Url, DuskError> {
     Ok(url)
 }
 
-fn build_redirect_policy(enforce_github_host: bool) -> Policy {
-    if !enforce_github_host {
+fn build_redirect_policy(
+    enforce_hosts: bool,
+    repo: String,
+    allowed_mirror: Option<Url>,
+    strict_https: bool,
+) -> Policy {
+    if !enforce_hosts {
         return Policy::limited(6);
     }
-    Policy::custom(|attempt| {
+    Policy::custom(move |attempt| {
         if attempt.previous().len() >= 6 {
             attempt.error("too many redirects while contacting update server")
-        } else if !is_allowed_download_url(attempt.url()) {
+        } else if !is_allowed_download_url_for_context(
+            attempt.url(),
+            &repo,
+            allowed_mirror.as_ref(),
+            strict_https,
+        ) {
             attempt.error("blocked redirect to disallowed update host or non-HTTPS scheme")
         } else {
             attempt.follow()
@@ -198,12 +269,20 @@ fn build_redirect_policy(enforce_github_host: bool) -> Policy {
 
 fn build_metadata_client(
     app_version: &str,
-    enforce_github_host: bool,
+    enforce_hosts: bool,
+    repo: String,
+    allowed_mirror: Option<Url>,
+    strict_https: bool,
 ) -> Result<Client, DuskError> {
     Client::builder()
         .connect_timeout(Duration::from_secs(10))
         .timeout(Duration::from_secs(30))
-        .redirect(build_redirect_policy(enforce_github_host))
+        .redirect(build_redirect_policy(
+            enforce_hosts,
+            repo,
+            allowed_mirror,
+            strict_https,
+        ))
         .user_agent(format!("DuskTavern/{app_version}"))
         .build()
         .map_err(|err| {
@@ -218,12 +297,20 @@ fn build_metadata_client(
 
 fn build_download_client(
     app_version: &str,
-    enforce_github_host: bool,
+    enforce_hosts: bool,
+    repo: String,
+    allowed_mirror: Option<Url>,
+    strict_https: bool,
 ) -> Result<Client, DuskError> {
     Client::builder()
         .connect_timeout(Duration::from_secs(15))
         .read_timeout(Duration::from_secs(30))
-        .redirect(build_redirect_policy(enforce_github_host))
+        .redirect(build_redirect_policy(
+            enforce_hosts,
+            repo,
+            allowed_mirror,
+            strict_https,
+        ))
         .user_agent(format!("DuskTavern/{app_version}"))
         .build()
         .map_err(|err| {
@@ -272,26 +359,141 @@ async fn read_bounded_bytes(
     Ok(out)
 }
 
+/// Checks the configured Pages mirror (`<base_url>/files/updates.json`) for updates on the
+/// selected channel.
+pub async fn check_update_from_pages_mirror(
+    base_url: &str,
+    req: &UpdateCheckRequest,
+    strict_https: bool,
+) -> Result<UpdateCheckResult, DuskError> {
+    let repo = resolve_repo_slug(req.github_repo.as_deref());
+    let normalized_base = normalize_mirror_base_url(base_url, strict_https)?;
+    let base_str = normalized_base.as_str().trim_end_matches('/').to_owned();
+    let endpoint = format!("{base_str}/files/updates.json");
+
+    let client = build_metadata_client(
+        &req.local_version,
+        strict_https,
+        repo.clone(),
+        Some(normalized_base.clone()),
+        strict_https,
+    )?;
+
+    let resp = client.get(&endpoint).send().await.map_err(|err| {
+        DuskError::new(
+            DuskErrorCode::NetworkUnreachable,
+            "error.update.network_failed",
+            format!("failed to contact mirror update server: {err}"),
+            true,
+        )
+    })?;
+
+    if resp.status().as_u16() == 403 || resp.status().as_u16() == 429 {
+        return Err(DuskError::new(
+            DuskErrorCode::RateLimited,
+            "error.update.rate_limited",
+            "update mirror rate limit reached; please try again later",
+            true,
+        ));
+    }
+    if resp.status().as_u16() == 404 {
+        return Ok(UpdateCheckResult {
+            has_update: false,
+            channel: req.channel,
+            reason: "no_release_found".to_owned(),
+            latest: None,
+            selected_asset: None,
+        });
+    }
+    if !resp.status().is_success() {
+        return Err(DuskError::new(
+            DuskErrorCode::ProviderError,
+            "error.update.http_error",
+            format!("update mirror returned HTTP {}", resp.status().as_u16()),
+            true,
+        ));
+    }
+
+    let bytes = read_bounded_bytes(resp, MAX_METADATA_BODY_BYTES).await?;
+    let index: PagesUpdatesIndex = serde_json::from_slice(&bytes).map_err(|err| {
+        DuskError::new(
+            DuskErrorCode::FormatCorrupted,
+            "error.update.invalid_json",
+            format!("failed to parse updates.json: {err}"),
+            false,
+        )
+    })?;
+
+    if index.schema < 1 || index.schema > PAGES_UPDATES_SCHEMA {
+        return Err(DuskError::new(
+            DuskErrorCode::FormatUnsupported,
+            "error.update.unsupported_schema",
+            format!("unsupported updates index schema {}", index.schema),
+            false,
+        ));
+    }
+
+    let Some(mut manifest) = index.channels.get(req.channel.as_str()).cloned() else {
+        return Ok(UpdateCheckResult {
+            has_update: false,
+            channel: req.channel,
+            reason: "no_release_found".to_owned(),
+            latest: None,
+            selected_asset: None,
+        });
+    };
+
+    for asset in &mut manifest.assets {
+        asset.download_url = resolve_asset_url(&base_str, &asset.download_url);
+    }
+
+    if manifest.html_url.trim().is_empty()
+        || (strict_https
+            && !is_allowed_release_html_url(&manifest.html_url, &repo, Some(&normalized_base)))
+    {
+        manifest.html_url = format!("{base_str}/");
+    }
+
+    let (has_update, reason) = is_update_available(
+        req.channel,
+        &req.local_version,
+        req.local_build,
+        &manifest.version,
+        manifest.build,
+    );
+    let selected_asset =
+        select_asset_for_platform(&manifest.assets, &req.platform, &req.arch).cloned();
+
+    Ok(UpdateCheckResult {
+        has_update,
+        channel: req.channel,
+        reason,
+        latest: Some(manifest),
+        selected_asset,
+    })
+}
+
 /// Checks GitHub Releases (or a custom mock base URL in tests) for updates on the selected channel.
 pub async fn check_update_with_base(
     api_base: &str,
     req: &UpdateCheckRequest,
 ) -> Result<UpdateCheckResult, DuskError> {
-    if matches!(req.source, UpdateSource::Mirror { .. }) {
-        let _ = resolve_mirror_download_url(&req.source, "", "", "", "", "")?;
+    if let UpdateSource::PagesMirror { ref base_url } = req.source {
+        let strict_https = !api_base.starts_with("http://127.0.0.1");
+        return check_update_from_pages_mirror(base_url, req, strict_https).await;
     }
 
+    let repo = resolve_repo_slug(req.github_repo.as_deref());
     let enforce_github = api_base
         .trim()
         .eq_ignore_ascii_case("https://api.github.com");
     let endpoint = match req.channel {
-        UpdateChannel::Stable => format!("{api_base}/repos/{DEFAULT_GITHUB_REPO}/releases/latest"),
-        UpdateChannel::Dev => {
-            format!("{api_base}/repos/{DEFAULT_GITHUB_REPO}/releases/tags/dev-latest")
-        }
+        UpdateChannel::Stable => format!("{api_base}/repos/{repo}/releases/latest"),
+        UpdateChannel::Dev => format!("{api_base}/repos/{repo}/releases/tags/dev-latest"),
     };
 
-    let client = build_metadata_client(&req.local_version, enforce_github)?;
+    let client =
+        build_metadata_client(&req.local_version, enforce_github, repo.clone(), None, true)?;
     let resp = client.get(&endpoint).send().await.map_err(|err| {
         DuskError::new(
             DuskErrorCode::NetworkUnreachable,
@@ -368,7 +570,10 @@ pub async fn check_update_with_base(
 
     let mut manifest_opt: Option<UpdateManifest> = None;
     if let Some(m_url) = manifest_url {
-        let url_ok = !enforce_github || is_allowed_download_host(&m_url).is_ok();
+        let url_ok = !enforce_github
+            || Url::parse(&m_url)
+                .map(|u| is_allowed_github_download_url(&u, &repo))
+                .unwrap_or(false);
         if url_ok {
             if let Ok(m_resp) = client.get(&m_url).send().await {
                 if m_resp.status().is_success() {
@@ -404,7 +609,12 @@ pub async fn check_update_with_base(
         None => {
             // Fallback synthesis from GitHub release metadata + SHA256SUMS.txt
             let sha_map = match sha_sums_url {
-                Some(s_url) if !enforce_github || is_allowed_download_host(&s_url).is_ok() => {
+                Some(s_url)
+                    if !enforce_github
+                        || Url::parse(&s_url)
+                            .map(|u| is_allowed_github_download_url(&u, &repo))
+                            .unwrap_or(false) =>
+                {
                     match client.get(&s_url).send().await {
                         Ok(r) if r.status().is_success() => {
                             read_bounded_bytes(r, MAX_METADATA_BODY_BYTES)
@@ -479,9 +689,9 @@ pub async fn check_update_with_base(
 
     if enforce_github
         && !manifest.html_url.is_empty()
-        && !is_allowed_release_html_url(&manifest.html_url)
+        && !is_allowed_release_html_url(&manifest.html_url, &repo, None)
     {
-        manifest.html_url = format!("https://github.com/{DEFAULT_GITHUB_REPO}/releases");
+        manifest.html_url = format!("https://github.com/{repo}/releases");
     }
 
     let (has_update, reason) = is_update_available(
@@ -504,7 +714,12 @@ pub async fn check_update_with_base(
 }
 
 pub async fn check_update(req: &UpdateCheckRequest) -> Result<UpdateCheckResult, DuskError> {
-    check_update_with_base("https://api.github.com", req).await
+    match &req.source {
+        UpdateSource::Github => check_update_with_base("https://api.github.com", req).await,
+        UpdateSource::PagesMirror { base_url } => {
+            check_update_from_pages_mirror(base_url, req, true).await
+        }
+    }
 }
 
 /// Downloads an update asset into a unique `.part` file under `local/updates/`, verifies
@@ -515,7 +730,8 @@ pub async fn download_update(
     app_version: &str,
     cancel: CancellationToken,
     progress_tx: Option<mpsc::Sender<UpdateDownloadProgress>>,
-    enforce_github_host: bool,
+    enforce_allowed_hosts: bool,
+    allowed_mirror_base: Option<&str>,
 ) -> Result<String, DuskError> {
     let expected_sha = asset.sha256.trim().to_ascii_lowercase();
     if !is_valid_sha256_hex(&expected_sha) {
@@ -527,8 +743,13 @@ pub async fn download_update(
         ));
     }
 
-    let url = if enforce_github_host {
-        is_allowed_download_host(&asset.download_url)?
+    let mirror_url = match allowed_mirror_base.map(str::trim).filter(|s| !s.is_empty()) {
+        Some(raw) => Some(normalize_mirror_base_url(raw, enforce_allowed_hosts)?),
+        None => None,
+    };
+
+    let url = if enforce_allowed_hosts {
+        is_allowed_download_host_with_mirror(&asset.download_url, mirror_url.as_ref(), true)?
     } else {
         Url::parse(&asset.download_url).map_err(|_| {
             DuskError::new(
@@ -555,7 +776,13 @@ pub async fn download_update(
     let part_path = dir.join(format!("{safe_name}.part.{}", new_uuid_v7()));
     let final_path = dir.join(&safe_name);
 
-    let client = build_download_client(app_version, enforce_github_host)?;
+    let client = build_download_client(
+        app_version,
+        enforce_allowed_hosts,
+        DEFAULT_GITHUB_REPO.to_owned(),
+        mirror_url.clone(),
+        enforce_allowed_hosts,
+    )?;
     let resp = client.get(url).send().await.map_err(|err| {
         DuskError::new(
             DuskErrorCode::NetworkUnreachable,
@@ -572,8 +799,9 @@ pub async fn download_update(
             true,
         ));
     }
-    if enforce_github_host {
-        let _ = is_allowed_download_host(resp.url().as_str())?;
+    if enforce_allowed_hosts {
+        let _ =
+            is_allowed_download_host_with_mirror(resp.url().as_str(), mirror_url.as_ref(), true)?;
     }
 
     if resp

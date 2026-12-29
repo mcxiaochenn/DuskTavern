@@ -135,6 +135,7 @@ abstract class RustLibApi extends BaseApi {
 
   Future<String> crateApiUpdateDownloadUpdateAsset({
     required UpdateAssetDto asset,
+    String? allowedMirrorBase,
   });
 
   Future<ChatMessageDto> crateApiChatEditMessageContent({
@@ -318,6 +319,7 @@ abstract class RustLibApi extends BaseApi {
 
   Stream<UpdateDownloadProgressDto> crateApiUpdateStreamDownloadUpdate({
     required UpdateAssetDto asset,
+    String? allowedMirrorBase,
   });
 
   Stream<ChatStreamEventDto> crateApiChatStreamRegenerateSwipe({
@@ -883,12 +885,14 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   @override
   Future<String> crateApiUpdateDownloadUpdateAsset({
     required UpdateAssetDto asset,
+    String? allowedMirrorBase,
   }) {
     return handler.executeNormal(
       NormalTask(
         callFfi: (port_) {
           final serializer = SseSerializer(generalizedFrbRustBinding);
           sse_encode_box_autoadd_update_asset_dto(asset, serializer);
+          sse_encode_opt_String(allowedMirrorBase, serializer);
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
@@ -901,7 +905,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           decodeErrorData: sse_decode_dusk_error,
         ),
         constMeta: kCrateApiUpdateDownloadUpdateAssetConstMeta,
-        argValues: [asset],
+        argValues: [asset, allowedMirrorBase],
         apiImpl: this,
       ),
     );
@@ -910,7 +914,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   TaskConstMeta get kCrateApiUpdateDownloadUpdateAssetConstMeta =>
       const TaskConstMeta(
         debugName: "download_update_asset",
-        argNames: ["asset"],
+        argNames: ["asset", "allowedMirrorBase"],
       );
 
   @override
@@ -2593,6 +2597,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   @override
   Stream<UpdateDownloadProgressDto> crateApiUpdateStreamDownloadUpdate({
     required UpdateAssetDto asset,
+    String? allowedMirrorBase,
   }) {
     final sink = RustStreamSink<UpdateDownloadProgressDto>();
     unawaited(
@@ -2601,6 +2606,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           callFfi: (port_) {
             final serializer = SseSerializer(generalizedFrbRustBinding);
             sse_encode_box_autoadd_update_asset_dto(asset, serializer);
+            sse_encode_opt_String(allowedMirrorBase, serializer);
             sse_encode_StreamSink_update_download_progress_dto_Sse(
               sink,
               serializer,
@@ -2617,7 +2623,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
             decodeErrorData: sse_decode_dusk_error,
           ),
           constMeta: kCrateApiUpdateStreamDownloadUpdateConstMeta,
-          argValues: [asset, sink],
+          argValues: [asset, allowedMirrorBase, sink],
           apiImpl: this,
         ),
       ),
@@ -2628,7 +2634,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   TaskConstMeta get kCrateApiUpdateStreamDownloadUpdateConstMeta =>
       const TaskConstMeta(
         debugName: "stream_download_update",
-        argNames: ["asset", "sink"],
+        argNames: ["asset", "allowedMirrorBase", "sink"],
       );
 
   @override
@@ -4593,14 +4599,17 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   UpdateCheckRequestDto dco_decode_update_check_request_dto(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 5)
-      throw Exception('unexpected arr length: expect 5 but see ${arr.length}');
+    if (arr.length != 8)
+      throw Exception('unexpected arr length: expect 8 but see ${arr.length}');
     return UpdateCheckRequestDto(
       channel: dco_decode_update_channel_dto(arr[0]),
       localVersion: dco_decode_String(arr[1]),
       localBuild: dco_decode_u_64(arr[2]),
       platform: dco_decode_String(arr[3]),
       arch: dco_decode_String(arr[4]),
+      sourceKind: dco_decode_update_source_kind_dto(arr[5]),
+      mirrorBaseUrl: dco_decode_opt_String(arr[6]),
+      githubRepo: dco_decode_opt_String(arr[7]),
     );
   }
 
@@ -4654,6 +4663,12 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       htmlUrl: dco_decode_String(arr[8]),
       assets: dco_decode_list_update_asset_dto(arr[9]),
     );
+  }
+
+  @protected
+  UpdateSourceKindDto dco_decode_update_source_kind_dto(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return UpdateSourceKindDto.values[raw as int];
   }
 
   @protected
@@ -6945,12 +6960,18 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var var_localBuild = sse_decode_u_64(deserializer);
     var var_platform = sse_decode_String(deserializer);
     var var_arch = sse_decode_String(deserializer);
+    var var_sourceKind = sse_decode_update_source_kind_dto(deserializer);
+    var var_mirrorBaseUrl = sse_decode_opt_String(deserializer);
+    var var_githubRepo = sse_decode_opt_String(deserializer);
     return UpdateCheckRequestDto(
       channel: var_channel,
       localVersion: var_localVersion,
       localBuild: var_localBuild,
       platform: var_platform,
       arch: var_arch,
+      sourceKind: var_sourceKind,
+      mirrorBaseUrl: var_mirrorBaseUrl,
+      githubRepo: var_githubRepo,
     );
   }
 
@@ -7023,6 +7044,15 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       htmlUrl: var_htmlUrl,
       assets: var_assets,
     );
+  }
+
+  @protected
+  UpdateSourceKindDto sse_decode_update_source_kind_dto(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var inner = sse_decode_i_32(deserializer);
+    return UpdateSourceKindDto.values[inner];
   }
 
   @protected
@@ -9049,6 +9079,9 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_u_64(self.localBuild, serializer);
     sse_encode_String(self.platform, serializer);
     sse_encode_String(self.arch, serializer);
+    sse_encode_update_source_kind_dto(self.sourceKind, serializer);
+    sse_encode_opt_String(self.mirrorBaseUrl, serializer);
+    sse_encode_opt_String(self.githubRepo, serializer);
   }
 
   @protected
@@ -9093,6 +9126,15 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_String(self.notes, serializer);
     sse_encode_String(self.htmlUrl, serializer);
     sse_encode_list_update_asset_dto(self.assets, serializer);
+  }
+
+  @protected
+  void sse_encode_update_source_kind_dto(
+    UpdateSourceKindDto self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_i_32(self.index, serializer);
   }
 
   @protected

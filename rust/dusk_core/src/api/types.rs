@@ -1947,6 +1947,12 @@ pub enum UpdateChannelDto {
     Dev,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum UpdateSourceKindDto {
+    Github,
+    EdgeOne,
+}
+
 impl From<crate::update::UpdateChannel> for UpdateChannelDto {
     fn from(v: crate::update::UpdateChannel) -> Self {
         match v {
@@ -2039,17 +2045,27 @@ pub struct UpdateCheckRequestDto {
     pub local_build: u64,
     pub platform: String,
     pub arch: String,
+    pub source_kind: UpdateSourceKindDto,
+    pub mirror_base_url: Option<String>,
+    pub github_repo: Option<String>,
 }
 
 impl From<UpdateCheckRequestDto> for crate::update::UpdateCheckRequest {
     fn from(v: UpdateCheckRequestDto) -> Self {
+        let source = match v.source_kind {
+            UpdateSourceKindDto::Github => crate::update::UpdateSource::Github,
+            UpdateSourceKindDto::EdgeOne => crate::update::UpdateSource::PagesMirror {
+                base_url: v.mirror_base_url.unwrap_or_default(),
+            },
+        };
         Self {
             channel: v.channel.into(),
             local_version: v.local_version,
             local_build: v.local_build,
             platform: v.platform,
             arch: v.arch,
-            source: crate::update::UpdateSource::Github,
+            source,
+            github_repo: v.github_repo,
         }
     }
 }

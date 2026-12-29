@@ -1,4 +1,4 @@
-//! FFI APIs for dual-channel auto-update checking and SHA-256 verified downloads.
+//! FFI APIs for dual-channel, dual-route auto-update checking and SHA-256 verified downloads.
 
 use tokio::sync::mpsc;
 
@@ -18,6 +18,7 @@ pub async fn check_for_update(
 
 pub async fn stream_download_update(
     asset: UpdateAssetDto,
+    allowed_mirror_base: Option<String>,
     sink: StreamSink<UpdateDownloadProgressDto>,
 ) -> Result<(), DuskError> {
     let state = global_state();
@@ -61,6 +62,7 @@ pub async fn stream_download_update(
             cancel_for_task,
             Some(tx),
             true,
+            allowed_mirror_base.as_deref(),
         )
         .await
     });
@@ -124,7 +126,10 @@ pub async fn stream_download_update(
     Ok(())
 }
 
-pub async fn download_update_asset(asset: UpdateAssetDto) -> Result<String, DuskError> {
+pub async fn download_update_asset(
+    asset: UpdateAssetDto,
+    allowed_mirror_base: Option<String>,
+) -> Result<String, DuskError> {
     let state = global_state();
     let runtime = state.runtime()?;
     let (_job_id, cancel, _guard) = state.register_job()?;
@@ -135,6 +140,7 @@ pub async fn download_update_asset(asset: UpdateAssetDto) -> Result<String, Dusk
         cancel,
         None,
         true,
+        allowed_mirror_base.as_deref(),
     )
     .await
 }

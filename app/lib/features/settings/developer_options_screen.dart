@@ -4,6 +4,7 @@ import 'package:dusk_tavern/core/providers/appearance/glass_settings_provider.da
 import 'package:dusk_tavern/core/providers/core_provider.dart';
 import 'package:dusk_tavern/core/providers/developer_mode_provider.dart';
 import 'package:dusk_tavern/core/providers/settings_providers.dart';
+import 'package:dusk_tavern/core/providers/update_provider.dart';
 import 'package:dusk_tavern/core/router/app_router.dart';
 import 'package:dusk_tavern/design_system/theme/dusk_theme.dart';
 import 'package:dusk_tavern/design_system/theme/dusk_ui_style.dart';
@@ -321,6 +322,8 @@ class _DeveloperOptionsScreenState
                   _buildHeartbeatCard(colors: colors),
                   const SizedBox(height: DuskSpacing.space4),
                   const _GlassLabCard(),
+                  const SizedBox(height: DuskSpacing.space4),
+                  const _UpdateMirrorOverrideCard(),
                 ],
               ),
             ),
@@ -730,6 +733,123 @@ class _GlassLabCardState extends ConsumerState<_GlassLabCard> {
           _DiagnosticRow(
             label: '按压水滴 IOR（零模糊）',
             value: lensSettings.refractiveIndex.toStringAsFixed(2),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _UpdateMirrorOverrideCard extends ConsumerStatefulWidget {
+  const _UpdateMirrorOverrideCard();
+
+  @override
+  ConsumerState<_UpdateMirrorOverrideCard> createState() =>
+      _UpdateMirrorOverrideCardState();
+}
+
+class _UpdateMirrorOverrideCardState
+    extends ConsumerState<_UpdateMirrorOverrideCard> {
+  late final TextEditingController _controller;
+
+  @override
+  void initState() {
+    super.initState();
+    final initial = ref.read(updateSettingsProvider).customMirrorBaseUrl ?? '';
+    _controller = TextEditingController(text: initial);
+  }
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  Future<void> _save() async {
+    final trimmed = normalizeMirrorUrlInput(_controller.text);
+    if (trimmed.isNotEmpty) {
+      final parsed = Uri.tryParse(trimmed);
+      if (parsed == null || parsed.scheme != 'https' || parsed.host.isEmpty) {
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(const SnackBar(content: Text('请输入合法的 https:// 域名地址')));
+        return;
+      }
+    }
+    await ref
+        .read(updateSettingsProvider.notifier)
+        .setCustomMirrorBaseUrl(trimmed);
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(
+          trimmed.isEmpty ? '已恢复编译期默认镜像地址' : '已保存自定义更新镜像地址：$trimmed',
+        ),
+      ),
+    );
+  }
+
+  Future<void> _reset() async {
+    _controller.clear();
+    await ref
+        .read(updateSettingsProvider.notifier)
+        .setCustomMirrorBaseUrl(null);
+    if (!mounted) return;
+    ScaffoldMessenger.of(
+      context,
+    ).showSnackBar(const SnackBar(content: Text('已恢复默认更新镜像地址')));
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = DuskThemeColors.of(context);
+    final settings = ref.watch(updateSettingsProvider);
+    return SquircleCard(
+      borderRadius: DuskRadius.lg,
+      padding: const EdgeInsets.all(DuskSpacing.space5),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: <Widget>[
+          Row(
+            children: <Widget>[
+              Expanded(
+                child: Text(
+                  '更新镜像基址覆写（EdgeOne / Pages）',
+                  style: DuskTypography.title(colors.textPrimary),
+                ),
+              ),
+              TextButton.icon(
+                key: const Key('developer_mirror_reset'),
+                onPressed: _reset,
+                icon: const Icon(Icons.restart_alt_rounded, size: 16),
+                label: const Text('恢复默认'),
+              ),
+            ],
+          ),
+          const SizedBox(height: DuskSpacing.space1),
+          Text(
+            '留空时使用编译期注入的默认地址，可用于域名迁移验证或自建镜像节点调试。',
+            style: DuskTypography.bodyCompact(colors.textSecondary),
+          ),
+          const SizedBox(height: DuskSpacing.space3),
+          _DiagnosticRow(label: '编译默认', value: kDefaultUpdateMirrorBaseUrl),
+          _DiagnosticRow(label: '当前生效', value: settings.effectiveMirrorBaseUrl),
+          const SizedBox(height: DuskSpacing.space3),
+          TextField(
+            key: const Key('developer_mirror_url_input'),
+            controller: _controller,
+            keyboardType: TextInputType.url,
+            decoration: InputDecoration(
+              hintText: kDefaultUpdateMirrorBaseUrl,
+              labelText: '自定义 HTTPS 镜像基址（留空恢复默认）',
+            ),
+          ),
+          const SizedBox(height: DuskSpacing.space3),
+          DuskPillButton(
+            key: const Key('developer_mirror_save'),
+            label: '保存镜像基址',
+            icon: Icons.save_rounded,
+            onPressed: _save,
           ),
         ],
       ),

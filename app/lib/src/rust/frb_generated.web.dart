@@ -561,6 +561,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   UpdateManifestDto dco_decode_update_manifest_dto(dynamic raw);
 
   @protected
+  UpdateSourceKindDto dco_decode_update_source_kind_dto(dynamic raw);
+
+  @protected
   UsageBucketDto dco_decode_usage_bucket_dto(dynamic raw);
 
   @protected
@@ -1269,6 +1272,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   UpdateManifestDto sse_decode_update_manifest_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  UpdateSourceKindDto sse_decode_update_source_kind_dto(
     SseDeserializer deserializer,
   );
 
@@ -2181,6 +2189,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_update_manifest_dto(
     UpdateManifestDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_update_source_kind_dto(
+    UpdateSourceKindDto self,
     SseSerializer serializer,
   );
 

@@ -692,12 +692,16 @@ fn wire__crate__api__update__download_update_asset_impl(
             let mut deserializer =
                 flutter_rust_bridge::for_generated::SseDeserializer::new(message);
             let api_asset = <crate::api::types::UpdateAssetDto>::sse_decode(&mut deserializer);
+            let api_allowed_mirror_base = <Option<String>>::sse_decode(&mut deserializer);
             deserializer.end();
             move |context| async move {
                 transform_result_sse::<_, crate::domain::common::DuskError>(
                     (move || async move {
-                        let output_ok =
-                            crate::api::update::download_update_asset(api_asset).await?;
+                        let output_ok = crate::api::update::download_update_asset(
+                            api_asset,
+                            api_allowed_mirror_base,
+                        )
+                        .await?;
                         Ok(output_ok)
                     })()
                     .await,
@@ -2732,6 +2736,7 @@ fn wire__crate__api__update__stream_download_update_impl(
             let mut deserializer =
                 flutter_rust_bridge::for_generated::SseDeserializer::new(message);
             let api_asset = <crate::api::types::UpdateAssetDto>::sse_decode(&mut deserializer);
+            let api_allowed_mirror_base = <Option<String>>::sse_decode(&mut deserializer);
             let api_sink = <StreamSink<
                 crate::api::types::UpdateDownloadProgressDto,
                 flutter_rust_bridge::for_generated::SseCodec,
@@ -2740,8 +2745,12 @@ fn wire__crate__api__update__stream_download_update_impl(
             move |context| async move {
                 transform_result_sse::<_, crate::domain::common::DuskError>(
                     (move || async move {
-                        let output_ok =
-                            crate::api::update::stream_download_update(api_asset, api_sink).await?;
+                        let output_ok = crate::api::update::stream_download_update(
+                            api_asset,
+                            api_allowed_mirror_base,
+                            api_sink,
+                        )
+                        .await?;
                         Ok(output_ok)
                     })()
                     .await,
@@ -5194,12 +5203,18 @@ impl SseDecode for crate::api::types::UpdateCheckRequestDto {
         let mut var_localBuild = <u64>::sse_decode(deserializer);
         let mut var_platform = <String>::sse_decode(deserializer);
         let mut var_arch = <String>::sse_decode(deserializer);
+        let mut var_sourceKind = <crate::api::types::UpdateSourceKindDto>::sse_decode(deserializer);
+        let mut var_mirrorBaseUrl = <Option<String>>::sse_decode(deserializer);
+        let mut var_githubRepo = <Option<String>>::sse_decode(deserializer);
         return crate::api::types::UpdateCheckRequestDto {
             channel: var_channel,
             local_version: var_localVersion,
             local_build: var_localBuild,
             platform: var_platform,
             arch: var_arch,
+            source_kind: var_sourceKind,
+            mirror_base_url: var_mirrorBaseUrl,
+            github_repo: var_githubRepo,
         };
     }
 }
@@ -5266,6 +5281,18 @@ impl SseDecode for crate::api::types::UpdateManifestDto {
             notes: var_notes,
             html_url: var_htmlUrl,
             assets: var_assets,
+        };
+    }
+}
+
+impl SseDecode for crate::api::types::UpdateSourceKindDto {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut inner = <i32>::sse_decode(deserializer);
+        return match inner {
+            0 => crate::api::types::UpdateSourceKindDto::Github,
+            1 => crate::api::types::UpdateSourceKindDto::EdgeOne,
+            _ => unreachable!("Invalid variant for UpdateSourceKindDto: {}", inner),
         };
     }
 }
@@ -7484,6 +7511,9 @@ impl flutter_rust_bridge::IntoDart for crate::api::types::UpdateCheckRequestDto 
             self.local_build.into_into_dart().into_dart(),
             self.platform.into_into_dart().into_dart(),
             self.arch.into_into_dart().into_dart(),
+            self.source_kind.into_into_dart().into_dart(),
+            self.mirror_base_url.into_into_dart().into_dart(),
+            self.github_repo.into_into_dart().into_dart(),
         ]
         .into_dart()
     }
@@ -7573,6 +7603,27 @@ impl flutter_rust_bridge::IntoIntoDart<crate::api::types::UpdateManifestDto>
     for crate::api::types::UpdateManifestDto
 {
     fn into_into_dart(self) -> crate::api::types::UpdateManifestDto {
+        self
+    }
+}
+// Codec=Dco (DartCObject based), see doc to use other codecs
+impl flutter_rust_bridge::IntoDart for crate::api::types::UpdateSourceKindDto {
+    fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
+        match self {
+            Self::Github => 0.into_dart(),
+            Self::EdgeOne => 1.into_dart(),
+            _ => unreachable!(),
+        }
+    }
+}
+impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive
+    for crate::api::types::UpdateSourceKindDto
+{
+}
+impl flutter_rust_bridge::IntoIntoDart<crate::api::types::UpdateSourceKindDto>
+    for crate::api::types::UpdateSourceKindDto
+{
+    fn into_into_dart(self) -> crate::api::types::UpdateSourceKindDto {
         self
     }
 }
@@ -9346,6 +9397,9 @@ impl SseEncode for crate::api::types::UpdateCheckRequestDto {
         <u64>::sse_encode(self.local_build, serializer);
         <String>::sse_encode(self.platform, serializer);
         <String>::sse_encode(self.arch, serializer);
+        <crate::api::types::UpdateSourceKindDto>::sse_encode(self.source_kind, serializer);
+        <Option<String>>::sse_encode(self.mirror_base_url, serializer);
+        <Option<String>>::sse_encode(self.github_repo, serializer);
     }
 }
 
@@ -9384,6 +9438,22 @@ impl SseEncode for crate::api::types::UpdateManifestDto {
         <String>::sse_encode(self.notes, serializer);
         <String>::sse_encode(self.html_url, serializer);
         <Vec<crate::api::types::UpdateAssetDto>>::sse_encode(self.assets, serializer);
+    }
+}
+
+impl SseEncode for crate::api::types::UpdateSourceKindDto {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <i32>::sse_encode(
+            match self {
+                crate::api::types::UpdateSourceKindDto::Github => 0,
+                crate::api::types::UpdateSourceKindDto::EdgeOne => 1,
+                _ => {
+                    unimplemented!("");
+                }
+            },
+            serializer,
+        );
     }
 }
 

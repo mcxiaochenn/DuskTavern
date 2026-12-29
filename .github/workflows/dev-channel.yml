@@ -157,3 +157,75 @@ jobs:
               --notes "Rolling preview build from \`main\` commit \`${GIT_SHA}\` (build \`${BUILD}\`)." \
               "${ASSETS[@]}"
           fi
+
+      - name: Setup Node.js 24
+        uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: 'npm'
+          cache-dependency-path: website/package-lock.json
+
+      - name: Build DuskTavern website
+        working-directory: website
+        env:
+          VITE_SITE_URL: ${{ vars.DUSK_UPDATE_BASE_URL || 'https://dusktavern.mcxiaochen.top' }}
+          VITE_GITHUB_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          npm ci
+          npm run build
+
+      - name: Sync website and dev channel binaries to pages branch
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ steps.assets.outputs.version }}
+          BUILD: ${{ steps.assets.outputs.build }}
+          GIT_SHA: ${{ steps.assets.outputs.git_sha }}
+          DUSK_SITE_DOMAIN: ${{ vars.DUSK_SITE_DOMAIN || 'dusktavern.mcxiaochen.top' }}
+        run: |
+          set -euo pipefail
+          git config --global user.name "github-actions[bot]"
+          git config --global user.email "41898282+github-actions[bot]@users.noreply.github.com"
+
+          REMOTE_URL="https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git"
+          for attempt in 1 2 3; do
+            rm -rf pages-work
+            if git ls-remote --exit-code --heads "$REMOTE_URL" pages >/dev/null 2>&1; then
+              git clone --depth 1 --branch pages --single-branch "$REMOTE_URL" pages-work
+            else
+              mkdir -p pages-work
+              git -C pages-work init -b pages
+              git -C pages-work remote add origin "$REMOTE_URL"
+            fi
+
+            node scripts/publish_pages.mjs \
+              --pages-dir pages-work \
+              --website-dist website/dist \
+              --site-domain "${DUSK_SITE_DOMAIN}" \
+              --channel dev \
+              --assets-dir stage \
+              --version "$VERSION" \
+              --build "$BUILD" \
+              --git-sha "$GIT_SHA" \
+              --tag dev-latest \
+              --notes "Rolling preview build from main (${GIT_SHA}, build #${BUILD})." \
+              --html-url "https://github.com/${GITHUB_REPOSITORY}/releases/tag/dev-latest"
+
+            (
+              cd pages-work
+              git add -A
+              if git diff --cached --quiet; then
+                echo "No changes to publish on pages branch."
+                exit 0
+              fi
+              git commit -m "chore(pages): publish website & dev #${BUILD} (${GIT_SHA})"
+              git push -u origin pages
+            ) && break
+
+            if [ "$attempt" -eq 3 ]; then
+              echo "::error::Failed to push pages branch after 3 attempts."
+              exit 1
+            fi
+            echo "Push to pages conflicted (attempt ${attempt}); retrying with fresh clone..."
+            sleep 3
+          done

@@ -1,9 +1,13 @@
-//! Update manifest schema v1, platform asset matching, and version comparison rules.
+//! Update manifest schemas (v1 per-release & v2 aggregated Pages index), platform asset matching,
+//! relative URL resolution, and version comparison rules.
+
+use std::collections::BTreeMap;
 
 use semver::Version;
 use serde::{Deserialize, Serialize};
 
 pub const UPDATE_MANIFEST_SCHEMA: u32 = 1;
+pub const PAGES_UPDATES_SCHEMA: u32 = 2;
 
 /// Release channel selector.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
@@ -14,7 +18,16 @@ pub enum UpdateChannel {
     Dev,
 }
 
-/// Downloadable binary asset entry inside `update-manifest.json`.
+impl UpdateChannel {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Stable => "stable",
+            Self::Dev => "dev",
+        }
+    }
+}
+
+/// Downloadable binary asset entry inside `update-manifest.json` or `files/updates.json`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct UpdateAsset {
     pub platform: String,
@@ -51,9 +64,37 @@ pub struct UpdateManifest {
     pub signature: Option<String>,
 }
 
+/// Aggregated multi-channel index hosted at `<base_url>/files/updates.json` on the `pages` branch.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PagesUpdatesIndex {
+    pub schema: u32,
+    #[serde(default)]
+    pub updated_at: String,
+    #[serde(default)]
+    pub channels: BTreeMap<String, UpdateManifest>,
+}
+
+/// Resolves an asset download URL that may be either an absolute `http(s)://` URL or a
+/// relative path (e.g. `files/stable/DuskTavern-v0.2.0-android-arm64.apk`) against `base_url`.
+pub fn resolve_asset_url(base_url: &str, raw_url: &str) -> String {
+    let trimmed = raw_url.trim();
+    if trimmed.is_empty() {
+        return String::new();
+    }
+    if trimmed.starts_with("https://") || trimmed.starts_with("http://") {
+        return trimmed.to_owned();
+    }
+    let clean_base = base_url.trim().trim_end_matches('/');
+    let clean_rel = trimmed.trim_start_matches("./").trim_start_matches('/');
+    if clean_base.is_empty() {
+        return clean_rel.to_owned();
+    }
+    format!("{clean_base}/{clean_rel}")
+}
+
 /// Parses a `SHA256SUMS.txt` file into `(filename, lowercase_hex_sha256)` pairs.
-pub fn parse_sha256_sums(text: &str) -> std::collections::BTreeMap<String, String> {
-    let mut map = std::collections::BTreeMap::new();
+pub fn parse_sha256_sums(text: &str) -> BTreeMap<String, String> {
+    let mut map = BTreeMap::new();
     for line in text.lines() {
         let trimmed = line.trim();
         if trimmed.is_empty() {
