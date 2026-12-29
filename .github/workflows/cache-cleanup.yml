@@ -1,0 +1,32 @@
+name: Cache Cleanup on PR Close
+
+on:
+  pull_request:
+    types: [closed]
+
+permissions:
+  actions: write
+
+jobs:
+  cleanup-pr-caches:
+    name: Cleanup Closed PR Caches
+    runs-on: ubuntu-latest
+    steps:
+      - name: Delete GitHub Actions caches for closed PR
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+        run: |
+          set -euo pipefail
+          REF="refs/pull/${PR_NUMBER}/merge"
+          echo "Looking up Actions caches for ${REF}..."
+          CACHE_IDS="$(gh cache list --repo "$GITHUB_REPOSITORY" --ref "$REF" --limit 100 --json id --jq '.[].id')"
+          if [ -z "$CACHE_IDS" ]; then
+            echo "No caches found for ${REF}."
+            exit 0
+          fi
+          while IFS= read -r id; do
+            [ -n "$id" ] || continue
+            echo "Deleting cache ID ${id} (${REF})"
+            gh cache delete "$id" --repo "$GITHUB_REPOSITORY" || true
+          done <<< "$CACHE_IDS"

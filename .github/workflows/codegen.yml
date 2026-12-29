@@ -315,6 +315,12 @@ jobs:
         with:
           components: rustfmt
 
+      - name: Cache Cargo artifacts
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: "rust -> target"
+          shared-key: "codegen"
+
       - name: Install cargo-expand 1.0.118
         uses: taiki-e/install-action@v2
         with:
