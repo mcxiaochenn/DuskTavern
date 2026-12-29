@@ -1,6 +1,6 @@
 {
   "schema": 2,
-  "updated_at": "2026-12-29T06:43:46Z",
+  "updated_at": "2026-12-29T07:19:42Z",
   "channels": {
     "stable": {
       "schema": 1,
@@ -43,35 +43,35 @@
       "schema": 1,
       "channel": "dev",
       "version": "0.2.1",
-      "build": 78,
-      "git_sha": "b889475",
+      "build": 79,
+      "git_sha": "ea2982e",
       "tag": "dev-latest",
-      "published_at": "2026-12-29T06:43:46Z",
-      "notes": "Rolling preview build from main (b889475, build #78).",
+      "published_at": "2026-12-29T07:19:42Z",
+      "notes": "Rolling preview build from main (ea2982e, build #79).",
       "html_url": "https://github.com/mcxiaochenn/DuskTavern/releases/tag/dev-latest",
       "assets": [
         {
           "platform": "android",
           "arch": "arm64",
           "name": "DuskTavern-ci-android-arm64.apk",
-          "size": 35986855,
-          "sha256": "45cec2dea19cc4135e33deac0dd44ffa43a63ef1d9bd52890a38468c072c483b",
+          "size": 35987095,
+          "sha256": "b3297b49f552db01d08e99d6227839915306fd0ac11c8d591293f40287f5783e",
           "download_url": "files/dev/DuskTavern-ci-android-arm64.apk"
         },
         {
           "platform": "linux",
           "arch": "x64",
           "name": "DuskTavern-ci-linux-x64.tar.gz",
-          "size": 18497687,
-          "sha256": "ba87e32301e3e5ddd6d331fb1d257479a5597e4c49b646243cfa01817d3bda64",
+          "size": 18502177,
+          "sha256": "fa1503799482856fef04ffc52d3aad5c4c8bb0e6c1b760993a5c133ace1bb255",
           "download_url": "files/dev/DuskTavern-ci-linux-x64.tar.gz"
         },
         {
           "platform": "windows",
           "arch": "x64",
           "name": "DuskTavern-ci-windows-x64.zip",
-          "size": 20076682,
-          "sha256": "395c40ff07a42a550adcc78869ff550db4245ba5c247c449f489d25519312bad",
+          "size": 20080397,
+          "sha256": "c719b662fb389b52b1696bab7201ee8e6c8431d488a2a3b678ebef6784317a65",
           "download_url": "files/dev/DuskTavern-ci-windows-x64.zip"
         }
       ]
