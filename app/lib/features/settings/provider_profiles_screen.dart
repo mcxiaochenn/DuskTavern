@@ -8,6 +8,7 @@ import 'package:dusk_tavern/design_system/theme/dusk_theme.dart';
 import 'package:dusk_tavern/design_system/tokens/dusk_radius.dart';
 import 'package:dusk_tavern/design_system/tokens/dusk_spacing.dart';
 import 'package:dusk_tavern/design_system/tokens/dusk_typography.dart';
+import 'package:dusk_tavern/design_system/widgets/dusk_floating_top_bar.dart';
 import 'package:dusk_tavern/design_system/widgets/dusk_pill_button.dart';
 import 'package:dusk_tavern/design_system/widgets/squircle_card.dart';
 import 'package:dusk_tavern/src/rust/api/types.dart';
@@ -262,12 +263,26 @@ class _ProviderProfilesScreenState
     final bottomPadding =
         MediaQuery.paddingOf(context).bottom + DuskSpacing.space6;
 
-    return SafeArea(
-      bottom: false,
-      child: ListView(
+    return DuskSubPageScaffold(
+      title: '模型与 API 配置',
+      backButtonKey: const Key('providers_back_button'),
+      backTooltip: '返回设置',
+      onBack: () => context.go(AppRoutes.settings),
+      actions: <Widget>[
+        Padding(
+          padding: const EdgeInsets.only(right: DuskSpacing.space1),
+          child: DuskPillButton(
+            key: const Key('provider_create_button'),
+            label: '新增端点',
+            icon: Icons.add_rounded,
+            onPressed: () => _openProfileEditor(),
+          ),
+        ),
+      ],
+      body: ListView(
         padding: EdgeInsets.fromLTRB(
           DuskSpacing.pagePaddingHorizontal,
-          DuskSpacing.space4,
+          DuskFloatingTopBar.contentTopPadding(context),
           DuskSpacing.pagePaddingHorizontal,
           bottomPadding,
         ),
@@ -280,37 +295,6 @@ class _ProviderProfilesScreenState
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: <Widget>[
-                  Row(
-                    children: <Widget>[
-                      IconButton(
-                        key: const Key('providers_back_button'),
-                        tooltip: '返回设置',
-                        constraints: const BoxConstraints(
-                          minWidth: DuskSpacing.minTouchTarget,
-                          minHeight: DuskSpacing.minTouchTarget,
-                        ),
-                        onPressed: () => context.go(AppRoutes.settings),
-                        icon: Icon(
-                          Icons.arrow_back_rounded,
-                          color: colors.textPrimary,
-                        ),
-                      ),
-                      const SizedBox(width: DuskSpacing.space2),
-                      Expanded(
-                        child: Text(
-                          '模型与 API 配置',
-                          style: DuskTypography.title(colors.textPrimary),
-                        ),
-                      ),
-                      DuskPillButton(
-                        key: const Key('provider_create_button'),
-                        label: '新增端点',
-                        icon: Icons.add_rounded,
-                        onPressed: () => _openProfileEditor(),
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: DuskSpacing.space3),
                   SquircleCard(
                     borderRadius: DuskRadius.md,
                     color: Color.alphaBlend(

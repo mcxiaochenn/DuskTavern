@@ -8,6 +8,7 @@ import 'package:dusk_tavern/design_system/theme/dusk_ui_style.dart';
 import 'package:dusk_tavern/design_system/tokens/dusk_radius.dart';
 import 'package:dusk_tavern/design_system/tokens/dusk_spacing.dart';
 import 'package:dusk_tavern/design_system/tokens/dusk_typography.dart';
+import 'package:dusk_tavern/design_system/widgets/dusk_floating_top_bar.dart';
 import 'package:dusk_tavern/design_system/widgets/dusk_logo.dart';
 import 'package:dusk_tavern/design_system/widgets/dusk_pill_button.dart';
 import 'package:dusk_tavern/design_system/widgets/squircle_card.dart';
@@ -238,243 +239,298 @@ class _AboutScreenState extends ConsumerState<AboutScreen> {
       alpha: isLight ? 0.12 : 0.14,
     );
 
-    final hasBg = DuskUiStyleTheme.of(context).hasBackgroundImage;
+    final uiStyle = DuskUiStyleTheme.of(context);
+    final hasBg = uiStyle.hasBackgroundImage;
     final canvasBg = hasBg ? Colors.transparent : colors.surfaceCanvas;
+    final versionPillBg =
+        hasBg
+            ? uiStyle.resolveCardColor(colors.surfaceElevated1)
+            : Colors.transparent;
 
     return ColoredBox(
       color: canvasBg,
-      child: ListView(
-        padding: EdgeInsets.only(bottom: bottomPadding),
+      child: Stack(
         children: <Widget>[
-          // Atmospheric Dusklight gradient hero inspired by clean modern About layouts.
-          Container(
-            decoration: BoxDecoration(
-              gradient: LinearGradient(
-                begin: Alignment.topCenter,
-                end: Alignment.bottomCenter,
-                colors: <Color>[heroTopGlow, heroMidGlow, canvasBg],
-                stops: const <double>[0.0, 0.55, 1.0],
-              ),
-            ),
-            child: SafeArea(
-              bottom: false,
-              child: Center(
-                child: ConstrainedBox(
-                  constraints: const BoxConstraints(
-                    maxWidth: DuskSpacing.maxReadingWidth,
+          ListView(
+            padding: EdgeInsets.only(bottom: bottomPadding),
+            children: <Widget>[
+              // Atmospheric Dusklight gradient hero inspired by clean modern About layouts.
+              Container(
+                decoration: BoxDecoration(
+                  gradient: LinearGradient(
+                    begin: Alignment.topCenter,
+                    end: Alignment.bottomCenter,
+                    colors: <Color>[heroTopGlow, heroMidGlow, canvasBg],
+                    stops: const <double>[0.0, 0.55, 1.0],
                   ),
-                  child: Padding(
-                    padding: const EdgeInsets.fromLTRB(
-                      DuskSpacing.pagePaddingHorizontal,
-                      DuskSpacing.space3,
-                      DuskSpacing.pagePaddingHorizontal,
-                      DuskSpacing.space6,
+                ),
+                child: SafeArea(
+                  bottom: false,
+                  child: Center(
+                    child: ConstrainedBox(
+                      constraints: const BoxConstraints(
+                        maxWidth: DuskSpacing.maxReadingWidth,
+                      ),
+                      child: Padding(
+                        padding: const EdgeInsets.fromLTRB(
+                          DuskSpacing.pagePaddingHorizontal,
+                          DuskSpacing.space8 + DuskSpacing.space4,
+                          DuskSpacing.pagePaddingHorizontal,
+                          DuskSpacing.space6,
+                        ),
+                        child: Column(
+                          children: <Widget>[
+                            const DuskLogo(size: 84),
+                            const SizedBox(height: DuskSpacing.space4),
+                            Text(
+                              'DuskTavern',
+                              style: DuskTypography.display(
+                                isLight
+                                    ? colors.brandPrimaryDeep
+                                    : colors.brandPrimary,
+                              ).copyWith(fontSize: 28, height: 1.2),
+                            ),
+                            const SizedBox(height: DuskSpacing.space1),
+                            Text(
+                              '暮光酒馆',
+                              style: DuskTypography.bodyCompact(
+                                hasBg
+                                    ? colors.textPrimary.withValues(alpha: 0.85)
+                                    : colors.textSecondary,
+                              ),
+                            ),
+                            const SizedBox(height: DuskSpacing.space2),
+                            DecoratedBox(
+                              decoration:
+                                  hasBg
+                                      ? ShapeDecoration(
+                                        color: versionPillBg,
+                                        shape: DuskRadius.pillShape(
+                                          side: BorderSide(
+                                            color:
+                                                isLight
+                                                    ? Colors.white.withValues(
+                                                      alpha: 0.72,
+                                                    )
+                                                    : colors.glassTopHighlight,
+                                          ),
+                                        ),
+                                      )
+                                      : const BoxDecoration(),
+                              child: Material(
+                                type: MaterialType.transparency,
+                                child: InkWell(
+                                  key: const Key('about_version_tap'),
+                                  borderRadius: BorderRadius.circular(
+                                    DuskRadius.pill,
+                                  ),
+                                  onTap: _handleVersionTap,
+                                  child: Padding(
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: DuskSpacing.space3,
+                                      vertical: DuskSpacing.space1,
+                                    ),
+                                    child: Text(
+                                      formatDisplayAppVersion(),
+                                      key: const Key('about_version_text'),
+                                      style: DuskTypography.mono(
+                                        hasBg
+                                            ? colors.textPrimary.withValues(
+                                              alpha: 0.88,
+                                            )
+                                            : colors.textSecondary,
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+              Padding(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: DuskSpacing.pagePaddingHorizontal,
+                ),
+                child: Center(
+                  child: ConstrainedBox(
+                    constraints: const BoxConstraints(
+                      maxWidth: DuskSpacing.maxReadingWidth,
                     ),
                     child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
                       children: <Widget>[
-                        Align(
-                          alignment: Alignment.centerLeft,
-                          child: IconButton(
-                            key: const Key('about_back_button'),
-                            tooltip: '返回设置',
-                            constraints: const BoxConstraints(
-                              minWidth: DuskSpacing.minTouchTarget,
-                              minHeight: DuskSpacing.minTouchTarget,
-                            ),
-                            onPressed: () {
-                              if (context.canPop()) {
-                                context.pop();
-                              } else {
-                                context.go(AppRoutes.settings);
-                              }
-                            },
-                            icon: Icon(
-                              Icons.arrow_back_rounded,
-                              color: colors.textPrimary,
-                            ),
+                        // Card 1: Live Hitokoto motto + Device & OS info (bold value / muted caption).
+                        _buildMottoAndDeviceCard(
+                          colors: colors,
+                          quoteAsync: quoteAsync,
+                          deviceAsync: deviceAsync,
+                        ),
+                        const SizedBox(height: DuskSpacing.space3),
+                        // Card 2: Developer profile card.
+                        SquircleCard(
+                          key: const Key('about_author_card'),
+                          borderRadius: DuskRadius.lg,
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: DuskSpacing.space4,
+                            vertical: DuskSpacing.space3,
+                          ),
+                          onTap: () => _openLink(_kAuthorGithubUrl),
+                          child: Row(
+                            children: <Widget>[
+                              _AuthorAvatar(colors: colors),
+                              const SizedBox(width: DuskSpacing.space3),
+                              Expanded(
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: <Widget>[
+                                    Text(
+                                      '辰渊尘 | ChenDusk',
+                                      style: DuskTypography.subtitle(
+                                        colors.textPrimary,
+                                      ),
+                                    ),
+                                    const SizedBox(height: 2),
+                                    Text(
+                                      '@mcxiaochenn',
+                                      key: const Key('about_author_handle'),
+                                      style: DuskTypography.caption(
+                                        colors.textSecondary,
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                              Icon(
+                                Icons.chevron_right_rounded,
+                                color: colors.textMuted,
+                              ),
+                            ],
                           ),
                         ),
-                        const SizedBox(height: DuskSpacing.space2),
-                        const DuskLogo(size: 84),
+                        const SizedBox(height: DuskSpacing.space3),
+                        // Card 3: Project & links.
+                        _AboutGroupCard(
+                          items: <_AboutRowItem>[
+                            _AboutRowItem(
+                              key: const Key('about_update_row'),
+                              title: '检查更新',
+                              subtitle:
+                                  kAppBuildChannel == 'release'
+                                      ? '当前通道：稳定版'
+                                      : '当前通道：开发版',
+                              onTap:
+                                  () => context.push(AppRoutes.settingsUpdate),
+                            ),
+                            _AboutRowItem(
+                              key: const Key('about_blog_row'),
+                              title: '官方网站 / 博客',
+                              subtitle: 'blog.mcxiaochen.top',
+                              onTap: () => _openLink(_kAuthorBlogUrl),
+                            ),
+                            _AboutRowItem(
+                              key: const Key('about_feedback_row'),
+                              title: '反馈与建议',
+                              subtitle: '前往 GitHub Issues 提交问题或建议',
+                              onTap: () => _openLink(_kIssuesUrl),
+                            ),
+                            _AboutRowItem(
+                              key: const Key('about_privacy_row'),
+                              title: '隐私说明',
+                              subtitle: '本地优先，不收集聊天记录与密钥',
+                              onTap: _showPrivacyDialog,
+                            ),
+                          ],
+                        ),
                         const SizedBox(height: DuskSpacing.space4),
-                        Text(
-                          'DuskTavern',
-                          style: DuskTypography.display(
-                            isLight
-                                ? colors.brandPrimaryDeep
-                                : colors.brandPrimary,
-                          ).copyWith(fontSize: 28, height: 1.2),
-                        ),
-                        const SizedBox(height: DuskSpacing.space1),
-                        Text(
-                          '暮光酒馆',
-                          style: DuskTypography.bodyCompact(
-                            colors.textSecondary,
+                        Padding(
+                          padding: const EdgeInsets.only(
+                            left: DuskSpacing.space2,
+                            bottom: DuskSpacing.space2,
+                          ),
+                          child: Text(
+                            '其他',
+                            style: DuskTypography.caption(colors.textSecondary),
                           ),
                         ),
-                        const SizedBox(height: DuskSpacing.space2),
-                        InkWell(
-                          key: const Key('about_version_tap'),
-                          borderRadius: BorderRadius.circular(DuskRadius.pill),
-                          onTap: _handleVersionTap,
-                          child: Padding(
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: DuskSpacing.space3,
-                              vertical: DuskSpacing.space1,
+                        // Card 4: Open-source repository, licenses & credits.
+                        _AboutGroupCard(
+                          items: <_AboutRowItem>[
+                            _AboutRowItem(
+                              key: const Key('about_repo_row'),
+                              title: '项目地址',
+                              subtitle: '本项目基于 MIT 协议开源',
+                              onTap: () => _openLink(_kRepoUrl),
                             ),
-                            child: Text(
-                              formatDisplayAppVersion(),
-                              key: const Key('about_version_text'),
-                              style: DuskTypography.mono(colors.textSecondary),
+                            _AboutRowItem(
+                              key: const Key('about_licenses_row'),
+                              title: '引用与开源许可',
+                              onTap:
+                                  () => showLicensePage(
+                                    context: context,
+                                    applicationName: 'DuskTavern（暮光酒馆）',
+                                    applicationVersion:
+                                        formatDisplayAppVersion(),
+                                    applicationLegalese:
+                                        '© 2026 ChenDusk & DuskTavern (MIT License)',
+                                  ),
                             ),
-                          ),
+                            _AboutRowItem(
+                              key: const Key('about_credits_row'),
+                              title: '贡献者与致谢',
+                              onTap: _showCreditsDialog,
+                            ),
+                          ],
+                        ),
+                        const SizedBox(height: DuskSpacing.space6),
+                        Text(
+                          '© 2026 ChenDusk & DuskTavern',
+                          textAlign: TextAlign.center,
+                          style: DuskTypography.caption(colors.textMuted),
                         ),
                       ],
                     ),
                   ),
                 ),
               ),
-            ),
+            ],
           ),
-          Padding(
-            padding: const EdgeInsets.symmetric(
-              horizontal: DuskSpacing.pagePaddingHorizontal,
-            ),
-            child: Center(
-              child: ConstrainedBox(
-                constraints: const BoxConstraints(
-                  maxWidth: DuskSpacing.maxReadingWidth,
+          Positioned(
+            top: 0,
+            left: 0,
+            right: 0,
+            child: SafeArea(
+              bottom: false,
+              child: Padding(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: DuskSpacing.pagePaddingHorizontal,
+                  vertical: DuskSpacing.space2,
                 ),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: <Widget>[
-                    // Card 1: Live Hitokoto motto + Device & OS info (bold value / muted caption).
-                    _buildMottoAndDeviceCard(
-                      colors: colors,
-                      quoteAsync: quoteAsync,
-                      deviceAsync: deviceAsync,
+                child: Center(
+                  child: ConstrainedBox(
+                    constraints: const BoxConstraints(
+                      maxWidth: DuskSpacing.maxReadingWidth,
                     ),
-                    const SizedBox(height: DuskSpacing.space3),
-                    // Card 2: Developer profile card.
-                    SquircleCard(
-                      key: const Key('about_author_card'),
-                      borderRadius: DuskRadius.lg,
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: DuskSpacing.space4,
-                        vertical: DuskSpacing.space3,
-                      ),
-                      onTap: () => _openLink(_kAuthorGithubUrl),
-                      child: Row(
-                        children: <Widget>[
-                          _AuthorAvatar(colors: colors),
-                          const SizedBox(width: DuskSpacing.space3),
-                          Expanded(
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: <Widget>[
-                                Text(
-                                  '辰渊尘 | ChenDusk',
-                                  style: DuskTypography.subtitle(
-                                    colors.textPrimary,
-                                  ),
-                                ),
-                                const SizedBox(height: 2),
-                                Text(
-                                  '@mcxiaochenn',
-                                  key: const Key('about_author_handle'),
-                                  style: DuskTypography.caption(
-                                    colors.textSecondary,
-                                  ),
-                                ),
-                              ],
-                            ),
-                          ),
-                          Icon(
-                            Icons.chevron_right_rounded,
-                            color: colors.textMuted,
-                          ),
-                        ],
+                    child: Align(
+                      alignment: Alignment.centerLeft,
+                      child: DuskFloatingIconButton(
+                        buttonKey: const Key('about_back_button'),
+                        icon: Icons.arrow_back_rounded,
+                        tooltip: '返回设置',
+                        onPressed: () {
+                          if (context.canPop()) {
+                            context.pop();
+                          } else {
+                            context.go(AppRoutes.settings);
+                          }
+                        },
                       ),
                     ),
-                    const SizedBox(height: DuskSpacing.space3),
-                    // Card 3: Project & links.
-                    _AboutGroupCard(
-                      items: <_AboutRowItem>[
-                        _AboutRowItem(
-                          key: const Key('about_update_row'),
-                          title: '检查更新',
-                          subtitle:
-                              kAppBuildChannel == 'release'
-                                  ? '当前通道：稳定版'
-                                  : '当前通道：开发版',
-                          onTap: () => context.push(AppRoutes.settingsUpdate),
-                        ),
-                        _AboutRowItem(
-                          key: const Key('about_blog_row'),
-                          title: '官方网站 / 博客',
-                          subtitle: 'blog.mcxiaochen.top',
-                          onTap: () => _openLink(_kAuthorBlogUrl),
-                        ),
-                        _AboutRowItem(
-                          key: const Key('about_feedback_row'),
-                          title: '反馈与建议',
-                          subtitle: '前往 GitHub Issues 提交问题或建议',
-                          onTap: () => _openLink(_kIssuesUrl),
-                        ),
-                        _AboutRowItem(
-                          key: const Key('about_privacy_row'),
-                          title: '隐私说明',
-                          subtitle: '本地优先，不收集聊天记录与密钥',
-                          onTap: _showPrivacyDialog,
-                        ),
-                      ],
-                    ),
-                    const SizedBox(height: DuskSpacing.space4),
-                    Padding(
-                      padding: const EdgeInsets.only(
-                        left: DuskSpacing.space2,
-                        bottom: DuskSpacing.space2,
-                      ),
-                      child: Text(
-                        '其他',
-                        style: DuskTypography.caption(colors.textSecondary),
-                      ),
-                    ),
-                    // Card 4: Open-source repository, licenses & credits.
-                    _AboutGroupCard(
-                      items: <_AboutRowItem>[
-                        _AboutRowItem(
-                          key: const Key('about_repo_row'),
-                          title: '项目地址',
-                          subtitle: '本项目基于 MIT 协议开源',
-                          onTap: () => _openLink(_kRepoUrl),
-                        ),
-                        _AboutRowItem(
-                          key: const Key('about_licenses_row'),
-                          title: '引用与开源许可',
-                          onTap:
-                              () => showLicensePage(
-                                context: context,
-                                applicationName: 'DuskTavern（暮光酒馆）',
-                                applicationVersion: formatDisplayAppVersion(),
-                                applicationLegalese:
-                                    '© 2026 ChenDusk & DuskTavern (MIT License)',
-                              ),
-                        ),
-                        _AboutRowItem(
-                          key: const Key('about_credits_row'),
-                          title: '贡献者与致谢',
-                          onTap: _showCreditsDialog,
-                        ),
-                      ],
-                    ),
-                    const SizedBox(height: DuskSpacing.space6),
-                    Text(
-                      '© 2026 ChenDusk & DuskTavern',
-                      textAlign: TextAlign.center,
-                      style: DuskTypography.caption(colors.textMuted),
-                    ),
-                  ],
+                  ),
                 ),
               ),
             ),

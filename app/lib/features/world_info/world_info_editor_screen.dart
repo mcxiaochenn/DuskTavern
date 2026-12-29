@@ -5,6 +5,7 @@ import 'package:dusk_tavern/design_system/theme/dusk_theme.dart';
 import 'package:dusk_tavern/design_system/tokens/dusk_radius.dart';
 import 'package:dusk_tavern/design_system/tokens/dusk_spacing.dart';
 import 'package:dusk_tavern/design_system/tokens/dusk_typography.dart';
+import 'package:dusk_tavern/design_system/widgets/dusk_floating_top_bar.dart';
 import 'package:dusk_tavern/design_system/widgets/dusk_pill_button.dart';
 import 'package:dusk_tavern/design_system/widgets/squircle_card.dart';
 import 'package:dusk_tavern/src/rust/api/types.dart';
@@ -302,11 +303,14 @@ class _WorldInfoEditorScreenState extends ConsumerState<WorldInfoEditorScreen> {
         }
         await _handleBackNavigation();
       },
-      child: SafeArea(
-        bottom: false,
-        child: switch (bookAsync) {
-          AsyncLoading() => const Center(child: CircularProgressIndicator()),
-          AsyncError(:final error) => Center(
+      child: switch (bookAsync) {
+        AsyncLoading() => const SafeArea(
+          bottom: false,
+          child: Center(child: CircularProgressIndicator()),
+        ),
+        AsyncError(:final error) => SafeArea(
+          bottom: false,
+          child: Center(
             child: Padding(
               padding: const EdgeInsets.all(DuskSpacing.pagePaddingHorizontal),
               child: SquircleCard(
@@ -336,13 +340,13 @@ class _WorldInfoEditorScreenState extends ConsumerState<WorldInfoEditorScreen> {
               ),
             ),
           ),
-          AsyncData() => _buildEditorBody(
-            context: context,
-            colors: colors,
-            bottomPadding: bottomPadding,
-          ),
-        },
-      ),
+        ),
+        AsyncData() => _buildEditorBody(
+          context: context,
+          colors: colors,
+          bottomPadding: bottomPadding,
+        ),
+      },
     );
   }
 
@@ -351,154 +355,140 @@ class _WorldInfoEditorScreenState extends ConsumerState<WorldInfoEditorScreen> {
     required DuskThemeColors colors,
     required double bottomPadding,
   }) {
-    return ListView(
-      padding: EdgeInsets.fromLTRB(
-        DuskSpacing.pagePaddingHorizontal,
-        DuskSpacing.space4,
-        DuskSpacing.pagePaddingHorizontal,
-        bottomPadding,
-      ),
-      children: <Widget>[
-        Center(
-          child: ConstrainedBox(
-            constraints: const BoxConstraints(
-              maxWidth: DuskSpacing.maxReadingWidth,
-            ),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: <Widget>[
-                Row(
-                  children: <Widget>[
-                    IconButton(
-                      key: const Key('world_info_editor_back'),
-                      tooltip: '返回世界书列表',
-                      constraints: const BoxConstraints(
-                        minWidth: DuskSpacing.minTouchTarget,
-                        minHeight: DuskSpacing.minTouchTarget,
-                      ),
-                      onPressed: _handleBackNavigation,
-                      icon: Icon(
-                        Icons.arrow_back_rounded,
-                        color: colors.textPrimary,
-                      ),
-                    ),
-                    const SizedBox(width: DuskSpacing.space2),
-                    Expanded(
-                      child: Text(
-                        _dirty ? '编辑世界书（未保存）' : '编辑世界书',
-                        style: DuskTypography.title(colors.textPrimary),
-                      ),
-                    ),
-                    DuskPillButton(
-                      key: const Key('world_info_save_button'),
-                      label: '保存',
-                      icon: Icons.save_outlined,
-                      isLoading: _isSaving,
-                      onPressed: _saveBook,
-                    ),
-                  ],
-                ),
-                const SizedBox(height: DuskSpacing.space4),
-                SquircleCard(
-                  borderRadius: DuskRadius.lg,
-                  padding: const EdgeInsets.all(DuskSpacing.space5),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: <Widget>[
-                      Text(
-                        '世界书全局参数',
-                        style: DuskTypography.title(colors.textPrimary),
-                      ),
-                      const SizedBox(height: DuskSpacing.space4),
-                      TextField(
-                        key: const Key('world_info_name_field'),
-                        controller: _nameController,
-                        onChanged: (_) => setState(() => _dirty = true),
-                        style: DuskTypography.bodyCompact(colors.textPrimary),
-                        decoration: _fieldDecoration(colors, '名称'),
-                      ),
-                      const SizedBox(height: DuskSpacing.space3),
-                      TextField(
-                        key: const Key('world_info_desc_field'),
-                        controller: _descController,
-                        maxLines: 2,
-                        onChanged: (_) => setState(() => _dirty = true),
-                        style: DuskTypography.bodyCompact(colors.textPrimary),
-                        decoration: _fieldDecoration(colors, '简介'),
-                      ),
-                      const SizedBox(height: DuskSpacing.space3),
-                      Row(
-                        children: <Widget>[
-                          Expanded(
-                            child: TextField(
-                              key: const Key('world_info_scan_depth_field'),
-                              controller: _scanDepthController,
-                              keyboardType: TextInputType.number,
-                              onChanged: (_) => setState(() => _dirty = true),
-                              style: DuskTypography.mono(colors.textPrimary),
-                              decoration: _fieldDecoration(colors, '扫描最近消息数'),
-                            ),
-                          ),
-                          const SizedBox(width: DuskSpacing.space3),
-                          Expanded(
-                            child: TextField(
-                              key: const Key('world_info_token_budget_field'),
-                              controller: _tokenBudgetController,
-                              keyboardType: TextInputType.number,
-                              onChanged: (_) => setState(() => _dirty = true),
-                              style: DuskTypography.mono(colors.textPrimary),
-                              decoration: _fieldDecoration(colors, '最大字数预算'),
-                            ),
-                          ),
-                        ],
-                      ),
-                    ],
-                  ),
-                ),
-                const SizedBox(height: DuskSpacing.space4),
-                Row(
-                  children: <Widget>[
-                    Expanded(
-                      child: Text(
-                        '条目列表（${_entries.length}）',
-                        style: DuskTypography.title(colors.textPrimary),
-                      ),
-                    ),
-                    DuskPillButton(
-                      key: const Key('world_info_add_entry_button'),
-                      label: '新增条目',
-                      icon: Icons.add_rounded,
-                      variant: DuskPillButtonVariant.secondary,
-                      onPressed: () => _openEntryEditor(),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: DuskSpacing.space3),
-                if (_entries.isEmpty)
-                  SquircleCard(
-                    borderRadius: DuskRadius.md,
-                    padding: const EdgeInsets.all(DuskSpacing.space5),
-                    child: Text(
-                      '暂无条目。点击「新增条目」配置常驻设定或关键词触发词条。',
-                      style: DuskTypography.bodyCompact(colors.textSecondary),
-                    ),
-                  )
-                else
-                  for (var i = 0; i < _entries.length; i++) ...<Widget>[
-                    _WorldInfoEntryCard(
-                      index: i,
-                      entry: _entries[i],
-                      onToggleEnabled: (v) => _toggleEntryEnabled(i, v),
-                      onEdit: () => _openEntryEditor(index: i),
-                      onDelete: () => _deleteEntry(i),
-                    ),
-                    const SizedBox(height: DuskSpacing.space3),
-                  ],
-              ],
-            ),
+    return DuskSubPageScaffold(
+      title: _dirty ? '编辑世界书（未保存）' : '编辑世界书',
+      backButtonKey: const Key('world_info_editor_back'),
+      backTooltip: '返回世界书列表',
+      onBack: _handleBackNavigation,
+      actions: <Widget>[
+        Padding(
+          padding: const EdgeInsets.only(right: DuskSpacing.space1),
+          child: DuskPillButton(
+            key: const Key('world_info_save_button'),
+            label: '保存',
+            icon: Icons.save_outlined,
+            isLoading: _isSaving,
+            onPressed: _saveBook,
           ),
         ),
       ],
+      body: ListView(
+        padding: EdgeInsets.fromLTRB(
+          DuskSpacing.pagePaddingHorizontal,
+          DuskFloatingTopBar.contentTopPadding(context),
+          DuskSpacing.pagePaddingHorizontal,
+          bottomPadding,
+        ),
+        children: <Widget>[
+          Center(
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(
+                maxWidth: DuskSpacing.maxReadingWidth,
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: <Widget>[
+                  SquircleCard(
+                    borderRadius: DuskRadius.lg,
+                    padding: const EdgeInsets.all(DuskSpacing.space5),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: <Widget>[
+                        Text(
+                          '世界书全局参数',
+                          style: DuskTypography.title(colors.textPrimary),
+                        ),
+                        const SizedBox(height: DuskSpacing.space4),
+                        TextField(
+                          key: const Key('world_info_name_field'),
+                          controller: _nameController,
+                          onChanged: (_) => setState(() => _dirty = true),
+                          style: DuskTypography.bodyCompact(colors.textPrimary),
+                          decoration: _fieldDecoration(colors, '名称'),
+                        ),
+                        const SizedBox(height: DuskSpacing.space3),
+                        TextField(
+                          key: const Key('world_info_desc_field'),
+                          controller: _descController,
+                          maxLines: 2,
+                          onChanged: (_) => setState(() => _dirty = true),
+                          style: DuskTypography.bodyCompact(colors.textPrimary),
+                          decoration: _fieldDecoration(colors, '简介'),
+                        ),
+                        const SizedBox(height: DuskSpacing.space3),
+                        Row(
+                          children: <Widget>[
+                            Expanded(
+                              child: TextField(
+                                key: const Key('world_info_scan_depth_field'),
+                                controller: _scanDepthController,
+                                keyboardType: TextInputType.number,
+                                onChanged: (_) => setState(() => _dirty = true),
+                                style: DuskTypography.mono(colors.textPrimary),
+                                decoration: _fieldDecoration(colors, '扫描最近消息数'),
+                              ),
+                            ),
+                            const SizedBox(width: DuskSpacing.space3),
+                            Expanded(
+                              child: TextField(
+                                key: const Key('world_info_token_budget_field'),
+                                controller: _tokenBudgetController,
+                                keyboardType: TextInputType.number,
+                                onChanged: (_) => setState(() => _dirty = true),
+                                style: DuskTypography.mono(colors.textPrimary),
+                                decoration: _fieldDecoration(colors, '最大字数预算'),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(height: DuskSpacing.space4),
+                  Row(
+                    children: <Widget>[
+                      Expanded(
+                        child: Text(
+                          '条目列表（${_entries.length}）',
+                          style: DuskTypography.title(colors.textPrimary),
+                        ),
+                      ),
+                      DuskPillButton(
+                        key: const Key('world_info_add_entry_button'),
+                        label: '新增条目',
+                        icon: Icons.add_rounded,
+                        variant: DuskPillButtonVariant.secondary,
+                        onPressed: () => _openEntryEditor(),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: DuskSpacing.space3),
+                  if (_entries.isEmpty)
+                    SquircleCard(
+                      borderRadius: DuskRadius.md,
+                      padding: const EdgeInsets.all(DuskSpacing.space5),
+                      child: Text(
+                        '暂无条目。点击「新增条目」配置常驻设定或关键词触发词条。',
+                        style: DuskTypography.bodyCompact(colors.textSecondary),
+                      ),
+                    )
+                  else
+                    for (var i = 0; i < _entries.length; i++) ...<Widget>[
+                      _WorldInfoEntryCard(
+                        index: i,
+                        entry: _entries[i],
+                        onToggleEnabled: (v) => _toggleEntryEnabled(i, v),
+                        onEdit: () => _openEntryEditor(index: i),
+                        onDelete: () => _deleteEntry(i),
+                      ),
+                      const SizedBox(height: DuskSpacing.space3),
+                    ],
+                ],
+              ),
+            ),
+          ),
+        ],
+      ),
     );
   }
 }

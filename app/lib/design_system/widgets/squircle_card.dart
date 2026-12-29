@@ -32,11 +32,19 @@ class SquircleCard extends StatelessWidget {
   Widget build(BuildContext context) {
     final colors = DuskThemeColors.of(context);
     final uiStyle = DuskUiStyleTheme.of(context);
+    final isLight = Theme.of(context).brightness == Brightness.light;
     final clipShape = uiStyle.cardShape(borderRadius);
+    final effectiveBorderColor =
+        borderColor ??
+        (uiStyle.hasBackgroundImage
+            ? (isLight
+                ? Colors.white.withValues(alpha: 0.75)
+                : colors.glassTopHighlight)
+            : colors.borderSubtle);
     final borderShape = uiStyle.cardShape(
       borderRadius,
       side: BorderSide(
-        color: borderColor ?? colors.borderSubtle,
+        color: effectiveBorderColor,
         width: 1,
         strokeAlign: BorderSide.strokeAlignInside,
       ),
@@ -49,7 +57,7 @@ class SquircleCard extends StatelessWidget {
             ? padded
             : InkWell(customBorder: clipShape, onTap: onTap, child: padded);
 
-    final card = DecoratedBox(
+    Widget card = DecoratedBox(
       position: DecorationPosition.foreground,
       decoration: ShapeDecoration(shape: borderShape),
       child: ClipPath(
@@ -57,6 +65,24 @@ class SquircleCard extends StatelessWidget {
         child: Material(color: resolvedColor, child: content),
       ),
     );
+
+    if (uiStyle.hasBackgroundImage) {
+      card = DecoratedBox(
+        decoration: ShapeDecoration(
+          shape: clipShape,
+          shadows: <BoxShadow>[
+            BoxShadow(
+              color: colors.glassShadow.withValues(
+                alpha: isLight ? 0.06 : 0.24,
+              ),
+              blurRadius: 16,
+              offset: const Offset(0, 4),
+            ),
+          ],
+        ),
+        child: card,
+      );
+    }
 
     if (onTap != null && uiStyle.isMochi) {
       return MochiElasticTap(onTap: onTap, pressedScale: 0.98, child: card);

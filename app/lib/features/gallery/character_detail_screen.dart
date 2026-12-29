@@ -8,7 +8,9 @@ import 'package:dusk_tavern/design_system/theme/dusk_theme.dart';
 import 'package:dusk_tavern/design_system/tokens/dusk_radius.dart';
 import 'package:dusk_tavern/design_system/tokens/dusk_spacing.dart';
 import 'package:dusk_tavern/design_system/tokens/dusk_typography.dart';
+import 'package:dusk_tavern/design_system/widgets/dusk_floating_top_bar.dart';
 import 'package:dusk_tavern/design_system/widgets/dusk_pill_button.dart';
+import 'package:dusk_tavern/design_system/widgets/dusk_rich_preview.dart';
 import 'package:dusk_tavern/design_system/widgets/squircle_card.dart';
 import 'package:dusk_tavern/features/gallery/gallery_screen.dart';
 import 'package:dusk_tavern/src/rust/api/types.dart';
@@ -16,6 +18,19 @@ import 'package:dusk_tavern/src/rust/domain/common.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
+
+/// Normalizes character card version tags so values already prefixed with
+/// `v`/`V` (e.g. `v1.0`, `V2.0`) never render as `vv1.0`.
+String formatCharacterVersionLabel(String raw) {
+  final trimmed = raw.trim();
+  if (trimmed.isEmpty) {
+    return '';
+  }
+  if (trimmed.startsWith('v') || trimmed.startsWith('V')) {
+    return 'v${trimmed.substring(1)}';
+  }
+  return 'v$trimmed';
+}
 
 /// Character detail screen supporting chat creation, PNG export (with V2
 /// backfill toggle and downgrade warnings), World Info binding, and deletion.
@@ -33,6 +48,15 @@ class _CharacterDetailScreenState extends ConsumerState<CharacterDetailScreen> {
   bool _isStartingChat = false;
   bool _isExporting = false;
   bool _isDeleting = false;
+  int _greetingIndex = 0;
+
+  @override
+  void didUpdateWidget(covariant CharacterDetailScreen oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.characterId != widget.characterId) {
+      _greetingIndex = 0;
+    }
+  }
 
   Future<void> _startNewChat(CharacterDetailDto detail) async {
     if (_isStartingChat) {
@@ -534,11 +558,14 @@ class _CharacterDetailScreenState extends ConsumerState<CharacterDetailScreen> {
     final bottomPadding =
         MediaQuery.paddingOf(context).bottom + DuskSpacing.space6;
 
-    return SafeArea(
-      bottom: false,
-      child: switch (detailAsync) {
-        AsyncLoading() => const Center(child: CircularProgressIndicator()),
-        AsyncError(:final error) => Center(
+    return switch (detailAsync) {
+      AsyncLoading() => const SafeArea(
+        bottom: false,
+        child: Center(child: CircularProgressIndicator()),
+      ),
+      AsyncError(:final error) => SafeArea(
+        bottom: false,
+        child: Center(
           child: Padding(
             padding: const EdgeInsets.all(DuskSpacing.pagePaddingHorizontal),
             child: SquircleCard(
@@ -568,15 +595,15 @@ class _CharacterDetailScreenState extends ConsumerState<CharacterDetailScreen> {
             ),
           ),
         ),
-        AsyncData(:final value) => _buildDetailBody(
-          context: context,
-          colors: colors,
-          detail: value,
-          allBooks: allBooks,
-          bottomPadding: bottomPadding,
-        ),
-      },
-    );
+      ),
+      AsyncData(:final value) => _buildDetailBody(
+        context: context,
+        colors: colors,
+        detail: value,
+        allBooks: allBooks,
+        bottomPadding: bottomPadding,
+      ),
+    };
   }
 
   Widget _buildDetailBody({
@@ -589,260 +616,204 @@ class _CharacterDetailScreenState extends ConsumerState<CharacterDetailScreen> {
     final bookById = <String, WorldInfoSummaryDto>{
       for (final b in allBooks) b.id: b,
     };
+    final greetings = <String>[
+      if (detail.firstMes.trim().isNotEmpty) detail.firstMes,
+      for (final alt in detail.alternateGreetings)
+        if (alt.trim().isNotEmpty) alt,
+    ];
+    final safeGreetingIdx =
+        greetings.isEmpty ? 0 : _greetingIndex.clamp(0, greetings.length - 1);
+    final versionLabel = formatCharacterVersionLabel(detail.characterVersion);
 
-    return ListView(
-      padding: EdgeInsets.fromLTRB(
-        DuskSpacing.pagePaddingHorizontal,
-        DuskSpacing.space4,
-        DuskSpacing.pagePaddingHorizontal,
-        bottomPadding,
-      ),
-      children: <Widget>[
-        Center(
-          child: ConstrainedBox(
-            constraints: const BoxConstraints(
-              maxWidth: DuskSpacing.maxReadingWidth,
-            ),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: <Widget>[
-                Row(
-                  children: <Widget>[
-                    IconButton(
-                      key: const Key('char_detail_back'),
-                      tooltip: '返回角色库',
-                      constraints: const BoxConstraints(
-                        minWidth: DuskSpacing.minTouchTarget,
-                        minHeight: DuskSpacing.minTouchTarget,
-                      ),
-                      onPressed: () => context.go(AppRoutes.gallery),
-                      icon: Icon(
-                        Icons.arrow_back_rounded,
-                        color: colors.textPrimary,
-                      ),
-                    ),
-                    const SizedBox(width: DuskSpacing.space2),
-                    Expanded(
-                      child: Text(
-                        detail.name,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: DuskTypography.title(colors.textPrimary),
-                      ),
-                    ),
-                    IconButton(
-                      key: const Key('char_edit_button'),
-                      tooltip: '编辑角色',
-                      constraints: const BoxConstraints(
-                        minWidth: DuskSpacing.minTouchTarget,
-                        minHeight: DuskSpacing.minTouchTarget,
-                      ),
-                      onPressed:
-                          () => context.go(AppRoutes.galleryEdit(detail.id)),
-                      icon: Icon(
-                        Icons.edit_outlined,
-                        color: colors.textPrimary,
-                      ),
-                    ),
-                    IconButton(
-                      key: const Key('char_delete_button'),
-                      tooltip: '删除角色',
-                      constraints: const BoxConstraints(
-                        minWidth: DuskSpacing.minTouchTarget,
-                        minHeight: DuskSpacing.minTouchTarget,
-                      ),
-                      onPressed:
-                          _isDeleting ? null : () => _confirmDelete(detail),
-                      icon: Icon(
-                        Icons.delete_outline_rounded,
-                        color: colors.semanticDanger,
-                      ),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: DuskSpacing.space3),
-                SquircleCard(
-                  borderRadius: DuskRadius.xl,
-                  padding: const EdgeInsets.all(DuskSpacing.space5),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: <Widget>[
-                      Row(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: <Widget>[
-                          ClipPath(
-                            clipper: DuskRadius.clipper(
-                              DuskRadius.squircle(DuskRadius.md),
-                            ),
-                            child: SizedBox(
-                              width: 96,
-                              height: 112,
-                              child: CharacterAvatarView(
-                                name: detail.name,
-                                avatarBlob: detail.avatarBlob,
+    return DuskSubPageScaffold(
+      title: detail.name,
+      backButtonKey: const Key('char_detail_back'),
+      backTooltip: '返回角色库',
+      onBack: () => context.go(AppRoutes.gallery),
+      actions: <Widget>[
+        IconButton(
+          key: const Key('char_edit_button'),
+          tooltip: '编辑角色',
+          constraints: const BoxConstraints(
+            minWidth: DuskSpacing.minTouchTarget,
+            minHeight: DuskSpacing.minTouchTarget,
+          ),
+          onPressed: () => context.go(AppRoutes.galleryEdit(detail.id)),
+          icon: Icon(Icons.edit_outlined, color: colors.textPrimary),
+        ),
+        IconButton(
+          key: const Key('char_delete_button'),
+          tooltip: '删除角色',
+          constraints: const BoxConstraints(
+            minWidth: DuskSpacing.minTouchTarget,
+            minHeight: DuskSpacing.minTouchTarget,
+          ),
+          onPressed: _isDeleting ? null : () => _confirmDelete(detail),
+          icon: Icon(
+            Icons.delete_outline_rounded,
+            color: colors.semanticDanger,
+          ),
+        ),
+      ],
+      body: ListView(
+        padding: EdgeInsets.fromLTRB(
+          DuskSpacing.pagePaddingHorizontal,
+          DuskFloatingTopBar.contentTopPadding(context),
+          DuskSpacing.pagePaddingHorizontal,
+          bottomPadding,
+        ),
+        children: <Widget>[
+          Center(
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(
+                maxWidth: DuskSpacing.maxReadingWidth,
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: <Widget>[
+                  SquircleCard(
+                    borderRadius: DuskRadius.xl,
+                    padding: const EdgeInsets.all(DuskSpacing.space5),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: <Widget>[
+                        Row(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: <Widget>[
+                            ClipPath(
+                              clipper: DuskRadius.clipper(
+                                DuskRadius.squircle(DuskRadius.md),
+                              ),
+                              child: SizedBox(
+                                width: 96,
+                                height: 112,
+                                child: CharacterAvatarView(
+                                  name: detail.name,
+                                  avatarBlob: detail.avatarBlob,
+                                ),
                               ),
                             ),
-                          ),
-                          const SizedBox(width: DuskSpacing.space4),
-                          Expanded(
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: <Widget>[
-                                Text(
-                                  detail.name,
-                                  style: DuskTypography.display(
-                                    colors.textPrimary,
-                                  ),
-                                ),
-                                if (detail.nickname != null &&
-                                    detail.nickname!
-                                        .trim()
-                                        .isNotEmpty) ...<Widget>[
-                                  const SizedBox(height: DuskSpacing.space1),
+                            const SizedBox(width: DuskSpacing.space4),
+                            Expanded(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: <Widget>[
                                   Text(
-                                    '昵称：${detail.nickname}',
-                                    style: DuskTypography.bodyCompact(
-                                      colors.textSecondary,
+                                    detail.name,
+                                    style: DuskTypography.display(
+                                      colors.textPrimary,
                                     ),
                                   ),
-                                ],
-                                const SizedBox(height: DuskSpacing.space2),
-                                Wrap(
-                                  spacing: DuskSpacing.space2,
-                                  runSpacing: DuskSpacing.space1,
-                                  children: <Widget>[
-                                    _MetaPill(label: detail.sourceSpec),
-                                    if (detail.creator.trim().isNotEmpty)
-                                      _MetaPill(label: '作者 ${detail.creator}'),
-                                    if (detail.characterVersion
-                                        .trim()
-                                        .isNotEmpty)
-                                      _MetaPill(
-                                        label: 'v${detail.characterVersion}',
+                                  if (detail.nickname != null &&
+                                      detail.nickname!
+                                          .trim()
+                                          .isNotEmpty) ...<Widget>[
+                                    const SizedBox(height: DuskSpacing.space1),
+                                    Text(
+                                      '昵称：${detail.nickname}',
+                                      style: DuskTypography.bodyCompact(
+                                        colors.textSecondary,
                                       ),
+                                    ),
                                   ],
-                                ),
-                              ],
+                                  const SizedBox(height: DuskSpacing.space2),
+                                  Wrap(
+                                    spacing: DuskSpacing.space2,
+                                    runSpacing: DuskSpacing.space1,
+                                    children: <Widget>[
+                                      _MetaPill(label: detail.sourceSpec),
+                                      if (detail.creator.trim().isNotEmpty)
+                                        _MetaPill(
+                                          label: '作者 ${detail.creator}',
+                                        ),
+                                      if (versionLabel.isNotEmpty)
+                                        _MetaPill(label: versionLabel),
+                                    ],
+                                  ),
+                                ],
+                              ),
                             ),
+                          ],
+                        ),
+                        if (detail.tags.isNotEmpty) ...<Widget>[
+                          const SizedBox(height: DuskSpacing.space4),
+                          Wrap(
+                            spacing: DuskSpacing.space2,
+                            runSpacing: DuskSpacing.space2,
+                            children: <Widget>[
+                              for (final tag in detail.tags)
+                                _MetaPill(label: '#$tag'),
+                            ],
                           ),
                         ],
-                      ),
-                      if (detail.tags.isNotEmpty) ...<Widget>[
-                        const SizedBox(height: DuskSpacing.space4),
+                        const SizedBox(height: DuskSpacing.space5),
                         Wrap(
-                          spacing: DuskSpacing.space2,
-                          runSpacing: DuskSpacing.space2,
+                          spacing: DuskSpacing.space3,
+                          runSpacing: DuskSpacing.space3,
                           children: <Widget>[
-                            for (final tag in detail.tags)
-                              _MetaPill(label: '#$tag'),
+                            DuskPillButton(
+                              key: const Key('char_start_chat_button'),
+                              label: '开始新对话',
+                              icon: Icons.chat_bubble_outline_rounded,
+                              isLoading: _isStartingChat,
+                              onPressed: () => _startNewChat(detail),
+                            ),
+                            DuskPillButton(
+                              key: const Key('char_export_png_button'),
+                              label: '导出 PNG',
+                              icon: Icons.download_outlined,
+                              variant: DuskPillButtonVariant.secondary,
+                              isLoading: _isExporting,
+                              onPressed: () => _openExportFlow(detail),
+                            ),
                           ],
                         ),
                       ],
-                      const SizedBox(height: DuskSpacing.space5),
-                      Wrap(
-                        spacing: DuskSpacing.space3,
-                        runSpacing: DuskSpacing.space3,
-                        children: <Widget>[
-                          DuskPillButton(
-                            key: const Key('char_start_chat_button'),
-                            label: '开始新对话',
-                            icon: Icons.chat_bubble_outline_rounded,
-                            isLoading: _isStartingChat,
-                            onPressed: () => _startNewChat(detail),
-                          ),
-                          DuskPillButton(
-                            key: const Key('char_export_png_button'),
-                            label: '导出 PNG',
-                            icon: Icons.download_outlined,
-                            variant: DuskPillButtonVariant.secondary,
-                            isLoading: _isExporting,
-                            onPressed: () => _openExportFlow(detail),
-                          ),
-                        ],
-                      ),
-                    ],
+                    ),
                   ),
-                ),
-                const SizedBox(height: DuskSpacing.space4),
-                _SectionCard(
-                  title:
-                      '开场白（共 ${(detail.firstMes.trim().isNotEmpty ? 1 : 0) + detail.alternateGreetings.where((g) => g.trim().isNotEmpty).length} 个候选）',
-                  content:
-                      detail.firstMes.trim().isEmpty
-                          ? '（未设置开场白）'
-                          : detail.firstMes,
-                ),
-                if (detail.description.trim().isNotEmpty) ...<Widget>[
                   const SizedBox(height: DuskSpacing.space4),
-                  _SectionCard(title: '角色描述', content: detail.description),
-                ],
-                if (detail.personality.trim().isNotEmpty) ...<Widget>[
-                  const SizedBox(height: DuskSpacing.space4),
-                  _SectionCard(title: '性格特征', content: detail.personality),
-                ],
-                if (detail.scenario.trim().isNotEmpty) ...<Widget>[
-                  const SizedBox(height: DuskSpacing.space4),
-                  _SectionCard(title: '背景场景', content: detail.scenario),
-                ],
-                const SizedBox(height: DuskSpacing.space4),
-                SquircleCard(
-                  borderRadius: DuskRadius.lg,
-                  padding: const EdgeInsets.all(DuskSpacing.space5),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: <Widget>[
-                      Row(
-                        children: <Widget>[
-                          Expanded(
-                            child: Text(
-                              '绑定世界书',
-                              style: DuskTypography.title(colors.textPrimary),
-                            ),
-                          ),
-                          DuskPillButton(
-                            key: const Key('char_manage_wi_button'),
-                            label: '管理绑定',
-                            icon: Icons.menu_book_outlined,
-                            variant: DuskPillButtonVariant.subtle,
-                            onPressed:
-                                () =>
-                                    _manageWorldInfoBindings(detail, allBooks),
-                          ),
-                        ],
-                      ),
-                      const SizedBox(height: DuskSpacing.space3),
-                      if (detail.boundWorldInfoIds.isEmpty)
-                        Text(
-                          '尚未绑定世界书。',
-                          style: DuskTypography.bodyCompact(colors.textMuted),
-                        )
-                      else
-                        Wrap(
-                          spacing: DuskSpacing.space2,
-                          runSpacing: DuskSpacing.space2,
-                          children: <Widget>[
-                            for (final bookId in detail.boundWorldInfoIds)
-                              ActionChip(
-                                backgroundColor: colors.surfaceElevated2,
-                                side: BorderSide(color: colors.borderSubtle),
-                                label: Text(
-                                  bookById[bookId]?.name ?? bookId,
-                                  style: DuskTypography.bodyCompact(
-                                    colors.textPrimary,
-                                  ),
-                                ),
-                                onPressed:
-                                    () => context.go(
-                                      AppRoutes.worldInfoDetail(bookId),
-                                    ),
-                              ),
-                          ],
-                        ),
-                    ],
+                  _SectionCard(
+                    title: '开场白（共 ${greetings.length} 个候选）',
+                    content:
+                        greetings.isEmpty
+                            ? '（未设置开场白）'
+                            : greetings[safeGreetingIdx],
+                    enableMarkdown: greetings.isNotEmpty,
+                    allowRawToggle: greetings.isNotEmpty,
+                    pagerCount: greetings.length,
+                    pagerIndex: safeGreetingIdx,
+                    onPagerChanged:
+                        greetings.length > 1
+                            ? (next) => setState(() => _greetingIndex = next)
+                            : null,
                   ),
-                ),
-                if (detail.creatorNotes.trim().isNotEmpty ||
-                    detail.assets.isNotEmpty) ...<Widget>[
+                  if (detail.description.trim().isNotEmpty) ...<Widget>[
+                    const SizedBox(height: DuskSpacing.space4),
+                    _SectionCard(
+                      title: '角色描述',
+                      content: detail.description,
+                      enableMarkdown: false,
+                      allowRawToggle: true,
+                    ),
+                  ],
+                  if (detail.personality.trim().isNotEmpty) ...<Widget>[
+                    const SizedBox(height: DuskSpacing.space4),
+                    _SectionCard(
+                      title: '性格特征',
+                      content: detail.personality,
+                      enableMarkdown: false,
+                      allowRawToggle: true,
+                    ),
+                  ],
+                  if (detail.scenario.trim().isNotEmpty) ...<Widget>[
+                    const SizedBox(height: DuskSpacing.space4),
+                    _SectionCard(
+                      title: '背景场景',
+                      content: detail.scenario,
+                      enableMarkdown: false,
+                      allowRawToggle: true,
+                    ),
+                  ],
                   const SizedBox(height: DuskSpacing.space4),
                   SquircleCard(
                     borderRadius: DuskRadius.lg,
@@ -850,35 +821,99 @@ class _CharacterDetailScreenState extends ConsumerState<CharacterDetailScreen> {
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: <Widget>[
-                        Text(
-                          '附加元数据',
-                          style: DuskTypography.title(colors.textPrimary),
-                        ),
-                        if (detail.creatorNotes.trim().isNotEmpty) ...<Widget>[
-                          const SizedBox(height: DuskSpacing.space2),
-                          SelectableText(
-                            detail.creatorNotes,
-                            style: DuskTypography.bodyCompact(
-                              colors.textSecondary,
+                        Row(
+                          children: <Widget>[
+                            Expanded(
+                              child: Text(
+                                '绑定世界书',
+                                style: DuskTypography.title(colors.textPrimary),
+                              ),
                             ),
-                          ),
-                        ],
-                        if (detail.assets.isNotEmpty) ...<Widget>[
-                          const SizedBox(height: DuskSpacing.space3),
+                            DuskPillButton(
+                              key: const Key('char_manage_wi_button'),
+                              label: '管理绑定',
+                              icon: Icons.menu_book_outlined,
+                              variant: DuskPillButtonVariant.subtle,
+                              onPressed:
+                                  () => _manageWorldInfoBindings(
+                                    detail,
+                                    allBooks,
+                                  ),
+                            ),
+                          ],
+                        ),
+                        const SizedBox(height: DuskSpacing.space3),
+                        if (detail.boundWorldInfoIds.isEmpty)
                           Text(
-                            '随卡资源：共 ${detail.assets.length} 项',
-                            style: DuskTypography.caption(colors.textMuted),
+                            '尚未绑定世界书。',
+                            style: DuskTypography.bodyCompact(colors.textMuted),
+                          )
+                        else
+                          Wrap(
+                            spacing: DuskSpacing.space2,
+                            runSpacing: DuskSpacing.space2,
+                            children: <Widget>[
+                              for (final bookId in detail.boundWorldInfoIds)
+                                ActionChip(
+                                  backgroundColor: colors.surfaceElevated2,
+                                  side: BorderSide(color: colors.borderSubtle),
+                                  label: Text(
+                                    bookById[bookId]?.name ?? bookId,
+                                    style: DuskTypography.bodyCompact(
+                                      colors.textPrimary,
+                                    ),
+                                  ),
+                                  onPressed:
+                                      () => context.go(
+                                        AppRoutes.worldInfoDetail(bookId),
+                                      ),
+                                ),
+                            ],
                           ),
-                        ],
                       ],
                     ),
                   ),
+                  if (detail.creatorNotes.trim().isNotEmpty ||
+                      detail.assets.isNotEmpty) ...<Widget>[
+                    const SizedBox(height: DuskSpacing.space4),
+                    SquircleCard(
+                      borderRadius: DuskRadius.lg,
+                      padding: const EdgeInsets.all(DuskSpacing.space5),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: <Widget>[
+                          Text(
+                            '附加元数据',
+                            style: DuskTypography.title(colors.textPrimary),
+                          ),
+                          if (detail.creatorNotes
+                              .trim()
+                              .isNotEmpty) ...<Widget>[
+                            const SizedBox(height: DuskSpacing.space2),
+                            SelectableText(
+                              detail.creatorNotes,
+                              style: DuskTypography.bodyCompact(
+                                colors.textSecondary,
+                              ),
+                            ),
+                          ],
+                          if (detail.assets.isNotEmpty) ...<Widget>[
+                            const SizedBox(height: DuskSpacing.space3),
+                            Text(
+                              '随卡资源：共 ${detail.assets.length} 项',
+                              style: DuskTypography.caption(colors.textMuted),
+                            ),
+                          ],
+                        ],
+                      ),
+                    ),
+                  ],
                 ],
-              ],
+              ),
             ),
           ),
-        ),
-      ],
+        ],
+      ),
     );
   }
 }
@@ -908,27 +943,153 @@ class _MetaPill extends StatelessWidget {
   }
 }
 
-class _SectionCard extends StatelessWidget {
-  const _SectionCard({required this.title, required this.content});
+class _SectionCard extends StatefulWidget {
+  const _SectionCard({
+    required this.title,
+    required this.content,
+    this.enableMarkdown = false,
+    this.allowRawToggle = false,
+    this.pagerCount = 0,
+    this.pagerIndex = 0,
+    this.onPagerChanged,
+  });
 
   final String title;
   final String content;
+  final bool enableMarkdown;
+  final bool allowRawToggle;
+  final int pagerCount;
+  final int pagerIndex;
+  final ValueChanged<int>? onPagerChanged;
+
+  @override
+  State<_SectionCard> createState() => _SectionCardState();
+}
+
+class _SectionCardState extends State<_SectionCard> {
+  bool _showRaw = false;
 
   @override
   Widget build(BuildContext context) {
     final colors = DuskThemeColors.of(context);
+    final hasPager = widget.pagerCount > 1 && widget.onPagerChanged != null;
+
     return SquircleCard(
       borderRadius: DuskRadius.lg,
       padding: const EdgeInsets.all(DuskSpacing.space5),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: <Widget>[
-          Text(title, style: DuskTypography.title(colors.textPrimary)),
-          const SizedBox(height: DuskSpacing.space3),
-          SelectableText(
-            content,
-            style: DuskTypography.body(colors.textPrimary),
+          Row(
+            children: <Widget>[
+              Expanded(
+                child: Text(
+                  widget.title,
+                  style: DuskTypography.title(colors.textPrimary),
+                ),
+              ),
+              if (widget.allowRawToggle)
+                TextButton(
+                  style: TextButton.styleFrom(
+                    visualDensity: VisualDensity.compact,
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: DuskSpacing.space2,
+                      vertical: DuskSpacing.space1,
+                    ),
+                    minimumSize: const Size(0, 32),
+                    tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                  ),
+                  onPressed: () => setState(() => _showRaw = !_showRaw),
+                  child: Text(
+                    _showRaw ? '预览' : '原文',
+                    style: DuskTypography.caption(colors.brandPrimary),
+                  ),
+                ),
+            ],
           ),
+          if (hasPager) ...<Widget>[
+            const SizedBox(height: DuskSpacing.space2),
+            DecoratedBox(
+              decoration: ShapeDecoration(
+                color: colors.surfaceElevated2.withValues(alpha: 0.72),
+                shape: DuskRadius.pillShape(
+                  side: BorderSide(color: colors.borderSubtle),
+                ),
+              ),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: <Widget>[
+                  IconButton(
+                    key: const Key('char_greeting_prev'),
+                    tooltip: '上一个候选开场白',
+                    visualDensity: VisualDensity.compact,
+                    constraints: const BoxConstraints(
+                      minWidth: 32,
+                      minHeight: 30,
+                    ),
+                    padding: EdgeInsets.zero,
+                    onPressed:
+                        widget.pagerIndex > 0
+                            ? () =>
+                                widget.onPagerChanged!(widget.pagerIndex - 1)
+                            : null,
+                    icon: Icon(
+                      Icons.chevron_left_rounded,
+                      size: 18,
+                      color:
+                          widget.pagerIndex > 0
+                              ? colors.textSecondary
+                              : colors.textMuted.withValues(alpha: 0.45),
+                    ),
+                  ),
+                  Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 4),
+                    child: Text(
+                      '${widget.pagerIndex + 1} / ${widget.pagerCount}',
+                      key: const Key('char_greeting_counter'),
+                      style: DuskTypography.mono(
+                        colors.textSecondary,
+                      ).copyWith(fontSize: 12),
+                    ),
+                  ),
+                  IconButton(
+                    key: const Key('char_greeting_next'),
+                    tooltip: '下一个候选开场白',
+                    visualDensity: VisualDensity.compact,
+                    constraints: const BoxConstraints(
+                      minWidth: 32,
+                      minHeight: 30,
+                    ),
+                    padding: EdgeInsets.zero,
+                    onPressed:
+                        widget.pagerIndex < widget.pagerCount - 1
+                            ? () =>
+                                widget.onPagerChanged!(widget.pagerIndex + 1)
+                            : null,
+                    icon: Icon(
+                      Icons.chevron_right_rounded,
+                      size: 18,
+                      color:
+                          widget.pagerIndex < widget.pagerCount - 1
+                              ? colors.textSecondary
+                              : colors.textMuted.withValues(alpha: 0.45),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ],
+          const SizedBox(height: DuskSpacing.space3),
+          if (_showRaw || !widget.allowRawToggle)
+            SelectableText(
+              widget.content,
+              style: DuskTypography.body(colors.textPrimary),
+            )
+          else
+            DuskRichPreview(
+              text: widget.content,
+              enableMarkdown: widget.enableMarkdown,
+            ),
         ],
       ),
     );

@@ -5,6 +5,7 @@ import 'package:dusk_tavern/design_system/theme/dusk_theme.dart';
 import 'package:dusk_tavern/design_system/tokens/dusk_radius.dart';
 import 'package:dusk_tavern/design_system/tokens/dusk_spacing.dart';
 import 'package:dusk_tavern/design_system/tokens/dusk_typography.dart';
+import 'package:dusk_tavern/design_system/widgets/dusk_floating_top_bar.dart';
 import 'package:dusk_tavern/design_system/widgets/dusk_pill_button.dart';
 import 'package:dusk_tavern/design_system/widgets/squircle_card.dart';
 import 'package:dusk_tavern/features/gallery/gallery_screen.dart';
@@ -435,12 +436,26 @@ class _CharacterEditorScreenState extends ConsumerState<CharacterEditorScreen> {
         }
         await _handleBack();
       },
-      child: SafeArea(
-        bottom: false,
-        child: ListView(
+      child: DuskSubPageScaffold(
+        title: widget.isCreating ? '新建角色卡' : '编辑角色卡',
+        backButtonKey: const Key('char_editor_back'),
+        onBack: _handleBack,
+        actions: <Widget>[
+          Padding(
+            padding: const EdgeInsets.only(right: DuskSpacing.space1),
+            child: DuskPillButton(
+              key: const Key('char_editor_save_button'),
+              label: '保存',
+              icon: Icons.check_rounded,
+              isLoading: _isSaving,
+              onPressed: _saveCharacter,
+            ),
+          ),
+        ],
+        body: ListView(
           padding: EdgeInsets.fromLTRB(
             DuskSpacing.pagePaddingHorizontal,
-            DuskSpacing.space4,
+            DuskFloatingTopBar.contentTopPadding(context),
             DuskSpacing.pagePaddingHorizontal,
             bottomPadding,
           ),
@@ -453,38 +468,6 @@ class _CharacterEditorScreenState extends ConsumerState<CharacterEditorScreen> {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: <Widget>[
-                    Row(
-                      children: <Widget>[
-                        IconButton(
-                          key: const Key('char_editor_back'),
-                          tooltip: '返回',
-                          constraints: const BoxConstraints(
-                            minWidth: DuskSpacing.minTouchTarget,
-                            minHeight: DuskSpacing.minTouchTarget,
-                          ),
-                          onPressed: _handleBack,
-                          icon: Icon(
-                            Icons.arrow_back_rounded,
-                            color: colors.textPrimary,
-                          ),
-                        ),
-                        const SizedBox(width: DuskSpacing.space2),
-                        Expanded(
-                          child: Text(
-                            widget.isCreating ? '新建角色卡' : '编辑角色卡',
-                            style: DuskTypography.title(colors.textPrimary),
-                          ),
-                        ),
-                        DuskPillButton(
-                          key: const Key('char_editor_save_button'),
-                          label: '保存',
-                          icon: Icons.check_rounded,
-                          isLoading: _isSaving,
-                          onPressed: _saveCharacter,
-                        ),
-                      ],
-                    ),
-                    const SizedBox(height: DuskSpacing.space4),
                     SquircleCard(
                       borderRadius: DuskRadius.lg,
                       padding: const EdgeInsets.all(DuskSpacing.space5),

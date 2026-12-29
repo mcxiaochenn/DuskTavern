@@ -197,6 +197,11 @@ Flutter 中统一通过自定义封装组件基于 `ContinuousRectangleBorder` �
 - **排版细调与动作/言语分色**：支持气泡/扁平布局、阅读宽度、字号、UI 缩放、行距/字距、系统字体扫描与手动导入 TTF/OTF/TTC（`local/fonts/`）；支持通过 `DialogueQuoteSyntax` 独立着色叙述、动作（`*...*`）、引号言语与思考过程，且严格零逐气泡 `BackdropFilter`。
 - **动效分级与侧滑返回手势**：`DuskMotion` 统一完整/精简/关闭三级动效（尊重系统 `disableAnimations`）；支持边缘（24dp）与宽区（40%）侧滑返回并兼容 `PopScope` 与 Android 预测性返回；角色库前 12 张卡片支持轻量化交错入场（`flutter_animate`）。
 - **原创 SVG 双图标体系**：`app/assets/branding/` 提供深色/浅色/单色矢量标识；Android 提供 Adaptive Icon 与 API 33 单色图层及 `activity-alias` 手动切换；桌面与旧版 Android 图标由开发期脚本 `scripts/gen_icons.mjs` 渲染生成。
+- **全站顶/底栏分层与视觉一体感规范**：
+  - **一级 4 主 Tab**（角色 / 对话 / 世界书 / 设置）：采用沉浸式大标题头部 + 移动端底部悬浮液态玻璃导航栏；开启壁纸时由 `DuskBackgroundCanvas` 自动叠加顶部柔和渐变保护遮罩（Top Scrim），确保状态栏与页面副标题清晰不发灰。
+  - **二级 / 三级内容子页**：移动端自动隐藏底部悬浮导航栏（平板/桌面端保留左侧导航轨），并统一采用吸顶悬浮玻璃顶栏 `DuskFloatingTopBar` / `DuskSubPageScaffold`（关于页等沉浸 Hero 页使用左上角圆形悬浮玻璃返回胶囊 `DuskFloatingIconButton`），确保同屏活跃 `BackdropFilter` 严格 `<= 1`（打开弹层时 `<= 2`）。
+  - **零模糊霜玻卡片与分组设置列表**：开启壁纸时，普通列表 `SquircleCard` 默认不透明度设为 `78%` 并叠加同源高光细边与轻环境阴影（严格零 `BackdropFilter`）；设置与外观中心统一使用 `DuskGroupedCard`（外置分组标题 + 单一大圆角卡片 + 极浅缩进分割线 + 扁平 `DuskNavTile`），杜绝卡片套娃。
+  - **聊天消息气泡减负与防折行**：历史普通消息与用户消息默认隐藏操作栏（点击或长按气泡平滑展开），最新活跃 AI 消息默认常驻超轻单行操作条（多候选切换 + 重新生成 + 复制 + `⋯`），高危删除操作统一收入 `⋯` 菜单，单行横向排布永不折行。
 
 ---
 

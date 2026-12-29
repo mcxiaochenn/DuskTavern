@@ -18,6 +18,7 @@ import 'package:dusk_tavern/design_system/theme/dusk_theme.dart';
 import 'package:dusk_tavern/design_system/tokens/dusk_radius.dart';
 import 'package:dusk_tavern/design_system/tokens/dusk_spacing.dart';
 import 'package:dusk_tavern/design_system/tokens/dusk_typography.dart';
+import 'package:dusk_tavern/design_system/widgets/dusk_floating_top_bar.dart';
 import 'package:dusk_tavern/design_system/widgets/dusk_option_pill.dart';
 import 'package:dusk_tavern/design_system/widgets/dusk_pill_button.dart';
 import 'package:dusk_tavern/design_system/widgets/squircle_card.dart';
@@ -524,19 +525,14 @@ class _BackupScreenState extends ConsumerState<BackupScreen> {
             ? (_progressDone / _progressTotal).clamp(0.0, 1.0)
             : null;
 
-    return Scaffold(
-      appBar: AppBar(
-        leading: IconButton(
-          tooltip: '返回设置',
-          onPressed: () => context.go(AppRoutes.settings),
-          icon: const Icon(Icons.arrow_back_rounded),
-        ),
-        title: const Text('备份与恢复'),
-      ),
+    return DuskSubPageScaffold(
+      title: '备份与恢复',
+      backTooltip: '返回设置',
+      onBack: () => context.go(AppRoutes.settings),
       body: ListView(
         padding: EdgeInsets.fromLTRB(
           DuskSpacing.pagePaddingHorizontal,
-          DuskSpacing.space3,
+          DuskFloatingTopBar.contentTopPadding(context),
           DuskSpacing.pagePaddingHorizontal,
           bottomPadding,
         ),

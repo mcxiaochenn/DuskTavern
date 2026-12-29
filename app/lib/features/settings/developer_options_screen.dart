@@ -6,10 +6,10 @@ import 'package:dusk_tavern/core/providers/developer_mode_provider.dart';
 import 'package:dusk_tavern/core/providers/settings_providers.dart';
 import 'package:dusk_tavern/core/router/app_router.dart';
 import 'package:dusk_tavern/design_system/theme/dusk_theme.dart';
-import 'package:dusk_tavern/design_system/theme/dusk_ui_style.dart';
 import 'package:dusk_tavern/design_system/tokens/dusk_radius.dart';
 import 'package:dusk_tavern/design_system/tokens/dusk_spacing.dart';
 import 'package:dusk_tavern/design_system/tokens/dusk_typography.dart';
+import 'package:dusk_tavern/design_system/widgets/dusk_floating_top_bar.dart';
 import 'package:dusk_tavern/design_system/widgets/dusk_glass_surface.dart';
 import 'package:dusk_tavern/design_system/widgets/dusk_option_pill.dart';
 import 'package:dusk_tavern/design_system/widgets/dusk_pill_button.dart';
@@ -243,35 +243,25 @@ class _DeveloperOptionsScreenState
   @override
   Widget build(BuildContext context) {
     final colors = DuskThemeColors.of(context);
-    final uiStyle = DuskUiStyleTheme.of(context);
     final coreStatus = ref.watch(coreStatusProvider);
     final bottomPadding =
         MediaQuery.paddingOf(context).bottom + DuskSpacing.space6;
 
-    return Scaffold(
-      backgroundColor:
-          uiStyle.hasBackgroundImage
-              ? Colors.transparent
-              : colors.surfaceCanvas,
-      appBar: AppBar(
-        leading: IconButton(
-          key: const Key('developer_back_button'),
-          tooltip: '返回设置',
-          onPressed: () {
-            if (context.canPop()) {
-              context.pop();
-            } else {
-              context.go(AppRoutes.settings);
-            }
-          },
-          icon: const Icon(Icons.arrow_back_rounded),
-        ),
-        title: const Text('开发者选项'),
-      ),
+    return DuskSubPageScaffold(
+      title: '开发者选项',
+      backButtonKey: const Key('developer_back_button'),
+      backTooltip: '返回设置',
+      onBack: () {
+        if (context.canPop()) {
+          context.pop();
+        } else {
+          context.go(AppRoutes.settings);
+        }
+      },
       body: ListView(
         padding: EdgeInsets.fromLTRB(
           DuskSpacing.pagePaddingHorizontal,
-          DuskSpacing.space2,
+          DuskFloatingTopBar.contentTopPadding(context),
           DuskSpacing.pagePaddingHorizontal,
           bottomPadding,
         ),

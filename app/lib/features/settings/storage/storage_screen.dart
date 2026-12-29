@@ -5,6 +5,7 @@ import 'package:dusk_tavern/design_system/theme/dusk_theme.dart';
 import 'package:dusk_tavern/design_system/tokens/dusk_radius.dart';
 import 'package:dusk_tavern/design_system/tokens/dusk_spacing.dart';
 import 'package:dusk_tavern/design_system/tokens/dusk_typography.dart';
+import 'package:dusk_tavern/design_system/widgets/dusk_floating_top_bar.dart';
 import 'package:dusk_tavern/design_system/widgets/dusk_pill_button.dart';
 import 'package:dusk_tavern/design_system/widgets/squircle_card.dart';
 import 'package:dusk_tavern/src/rust/api/types.dart';
@@ -194,30 +195,24 @@ class _StorageScreenState extends ConsumerState<StorageScreen> {
       colors.textSecondary,
     ];
 
-    return Scaffold(
-      appBar: AppBar(
-        leading: IconButton(
-          tooltip: '返回设置',
-          onPressed: () => context.go(AppRoutes.settings),
-          icon: const Icon(Icons.arrow_back_rounded),
+    return DuskSubPageScaffold(
+      title: '存储占用',
+      backTooltip: '返回设置',
+      onBack: () => context.go(AppRoutes.settings),
+      actions: <Widget>[
+        IconButton(
+          tooltip: '重新扫描',
+          onPressed: _busy ? null : () => ref.invalidate(storageReportProvider),
+          icon: const Icon(Icons.refresh_rounded),
         ),
-        title: const Text('存储占用'),
-        actions: <Widget>[
-          IconButton(
-            tooltip: '重新扫描',
-            onPressed:
-                _busy ? null : () => ref.invalidate(storageReportProvider),
-            icon: const Icon(Icons.refresh_rounded),
-          ),
-        ],
-      ),
+      ],
       body: reportAsync.when(
         data: (report) {
           final total = report.totalBytes.toInt();
           return ListView(
             padding: EdgeInsets.fromLTRB(
               DuskSpacing.pagePaddingHorizontal,
-              DuskSpacing.space3,
+              DuskFloatingTopBar.contentTopPadding(context),
               DuskSpacing.pagePaddingHorizontal,
               bottomPadding,
             ),

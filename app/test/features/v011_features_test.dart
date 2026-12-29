@@ -732,7 +732,7 @@ void main() {
         final editorScroll =
             find
                 .ancestor(
-                  of: find.byKey(const Key('char_editor_save_button')),
+                  of: find.byKey(const Key('char_editor_name_field')),
                   matching: find.byType(Scrollable),
                 )
                 .first;
@@ -855,7 +855,10 @@ void main() {
           auditExporter: exporter,
         );
 
-        expect(find.byType(BackdropFilter), findsNothing);
+        expect(
+          find.byType(BackdropFilter).evaluate().length,
+          lessThanOrEqualTo(1),
+        );
         expect(
           tester
               .widget<SwitchListTile>(
