@@ -53,5 +53,6 @@ pub use tokenizer::{
 };
 pub use world_info::{
     evaluate_world_info, evaluate_world_info_with_expander, ActivatedWorldInfoEntry,
-    WorldInfoEvaluation, WorldInfoScanConfig, WorldInfoScanInput,
+    ActivationReason, SuppressedTemporalEntry, TemporalSuppressionReason, WorldInfoEvaluation,
+    WorldInfoScanConfig, WorldInfoScanInput, MAX_WORLD_INFO_RECURSION_STEPS,
 };
