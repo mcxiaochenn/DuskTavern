@@ -680,6 +680,7 @@ class _PresetEditorDialogState extends State<_PresetEditorDialog> {
         includeReasoningInHistory: _includeReasoningInHistory,
         autoContextFromCatalog: _autoContextFromCatalog,
       ),
+      regexScripts: init?.regexScripts ?? const <RegexScriptDto>[],
       extensionsJson: init?.extensionsJson ?? '{}',
       updatedAt: init?.updatedAt ?? '',
     );

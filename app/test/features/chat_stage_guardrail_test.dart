@@ -83,6 +83,7 @@ class _StubGalleryRepo implements GalleryRepository {
       sourceSpec: 'chara_card_v3',
       boundWorldInfoIds: const <String>[],
       assets: const <CharacterAssetDto>[],
+      regexScripts: const <RegexScriptDto>[],
       extensionsJson: '{}',
     );
   }

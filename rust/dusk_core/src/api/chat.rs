@@ -2599,13 +2599,12 @@ fn load_preset_data_or_default(runtime: &CoreRuntime, preset_id: Option<&str>) -
         .unwrap_or_default()
 }
 
-fn load_group_members_map(
-    runtime: &CoreRuntime,
-    members: &[GroupMember],
-) -> (
+type GroupMemberMaps = (
     BTreeMap<String, CharacterData>,
     BTreeMap<String, (String, Option<String>)>,
-) {
+);
+
+fn load_group_members_map(runtime: &CoreRuntime, members: &[GroupMember]) -> GroupMemberMaps {
     let mut chars = BTreeMap::new();
     let mut names = BTreeMap::new();
     for member in members {

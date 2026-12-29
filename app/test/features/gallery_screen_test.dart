@@ -231,6 +231,7 @@ class _FakeGalleryRepository implements GalleryRepository {
       sourceSpec: 'chara_card_v3',
       boundWorldInfoIds: const <String>['wi-1'],
       assets: const <CharacterAssetDto>[],
+      regexScripts: const <RegexScriptDto>[],
       extensionsJson: '{"custom_ext":true}',
     );
     _details[imported.id] = imported;
@@ -573,6 +574,7 @@ CharacterDetailDto _sampleChar(
     sourceSpec: 'chara_card_v3',
     boundWorldInfoIds: boundWorldInfoIds,
     assets: const <CharacterAssetDto>[],
+    regexScripts: const <RegexScriptDto>[],
     extensionsJson: extensionsJson,
   );
 }

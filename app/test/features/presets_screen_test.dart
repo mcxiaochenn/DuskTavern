@@ -56,6 +56,7 @@ class _InMemoryPresetRepo implements PresetRepository {
       maxResponseTokens: dto.maxResponseTokens,
       sampling: dto.sampling,
       promptOrder: dto.promptOrder,
+      regexScripts: dto.regexScripts,
       extensionsJson: dto.extensionsJson.isEmpty ? '{}' : dto.extensionsJson,
       updatedAt: '2026-12-24T00:00:00.000Z',
     );
@@ -109,6 +110,7 @@ class _RecordingGalleryRepo implements GalleryRepository {
         groupOnlyGreetings: const <String>[],
         boundWorldInfoIds: const <String>[],
         assets: const <CharacterAssetDto>[],
+        regexScripts: const <RegexScriptDto>[],
         extensionsJson: '{}',
         updatedAt: '2026-12-24T00:00:00.000Z',
       );
@@ -462,6 +464,7 @@ void main() {
               content: 'Keep custom tail.',
             ),
           ],
+          regexScripts: const <RegexScriptDto>[],
           extensionsJson: '{"custom_preset_ext":true}',
           updatedAt: created.updatedAt,
         );
@@ -497,6 +500,7 @@ void main() {
             stopSequences: <String>[],
           ),
           promptOrder: presetRepo.items[0].promptOrder,
+          regexScripts: const <RegexScriptDto>[],
           extensionsJson: '{"custom_preset_ext":true}',
           updatedAt: created.updatedAt,
         );
@@ -573,6 +577,7 @@ void main() {
                     stopSequences: <String>[],
                   ),
                   promptOrder: buildDefaultPromptOrder(),
+                  regexScripts: const <RegexScriptDto>[],
                   extensionsJson: '{}',
                   updatedAt: '2026-12-24T00:00:00.000Z',
                 ),
