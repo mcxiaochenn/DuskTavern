@@ -18,10 +18,11 @@ use dusk_core::formats::png_chunk::{
     CHUNK_KEYWORD_CHARA, PNG_SIGNATURE,
 };
 use dusk_core::formats::{
-    export_character_to_png, export_character_to_v2_json, export_character_to_v3_json,
-    export_lorebook_to_json, import_character_from_bytes, import_character_from_json_str,
-    import_charx_bytes, import_charx_bytes_with_limits, import_lorebook_from_json_str,
-    CharxImportLimits, ExportWarningCode, PngExportOptions, DUSK_CCV3_META_EXT_KEY,
+    export_character_to_charx, export_character_to_png, export_character_to_v2_json,
+    export_character_to_v3_json, export_lorebook_to_json, import_character_from_bytes,
+    import_character_from_json_str, import_charx_bytes, import_charx_bytes_with_limits,
+    import_lorebook_from_json_str, CharxImportLimits, ExportWarningCode, PngExportOptions,
+    DUSK_CCV3_META_EXT_KEY,
 };
 use dusk_core::storage::StorageEngine;
 use flate2::write::ZlibEncoder;
@@ -1448,4 +1449,353 @@ fn standalone_lorebook_json_import_export_supports_map_and_array_round_trip() {
     let reimported = import_lorebook_from_json_str(&exported_json)
         .unwrap_or_else(|e| panic!("reimport lorebook failed: {e}"));
     assert_eq!(reimported, imported);
+}
+
+#[test]
+fn charx_round_trip_preserves_multi_assets_world_info_and_extensions() {
+    use std::collections::HashMap;
+    use std::io::Read as _;
+    use zip::ZipArchive;
+
+    let icon_bytes = make_sample_png([12, 180, 165, 255]);
+    let bg_bytes = make_sample_png([30, 50, 80, 255]);
+    let emotion_bytes = make_sample_png([245, 200, 50, 255]);
+
+    let initial_card = json!({
+        "spec": "chara_card_v3",
+        "spec_version": "3.0",
+        "data": {
+            "name": "Celeste",
+            "nickname": "Starlight",
+            "description": "Original description",
+            "personality": "Warm and inquisitive",
+            "scenario": "Rooftop observatory",
+            "first_mes": "Welcome!",
+            "group_only_greetings": ["Gather round!"],
+            "tags": ["charx", "roundtrip"],
+            "creator": "DuskTeam",
+            "character_version": "3.1.0",
+            "assets": [
+                { "type": "icon", "uri": "embeded://assets/icon/main.png", "name": "main", "ext": "png" },
+                { "type": "background", "uri": "embeded://assets/background/observatory.png", "name": "observatory", "ext": "png" },
+                { "type": "emotion", "uri": "embeded://assets/emotion/joy.png", "name": "joy", "ext": "png" }
+            ],
+            "character_book": {
+                "name": "Celestial Codex",
+                "description": "Embedded lorebook",
+                "scan_depth": 6,
+                "token_budget": 1200,
+                "recursive_scanning": true,
+                "extensions": { "book_custom": { "tier": 2 } },
+                "entries": [
+                    {
+                        "id": 11,
+                        "keys": ["comet"],
+                        "content": "A silver comet crosses every winter.",
+                        "enabled": true,
+                        "constant": false,
+                        "insertion_order": 40,
+                        "position": "before_char",
+                        "extensions": { "entry_custom": "keep" }
+                    }
+                ]
+            },
+            "extensions": {
+                "community_plugin": { "enabled": true, "nested": [1, "暮光", null] }
+            }
+        }
+    });
+    let initial_card_bytes = serde_json::to_vec(&initial_card).expect("serialize initial card");
+    let initial_zip = build_zip_bytes(&[
+        ("card.json", &initial_card_bytes, None),
+        ("assets/icon/main.png", &icon_bytes, None),
+        ("assets/background/observatory.png", &bg_bytes, None),
+        ("assets/emotion/joy.png", &emotion_bytes, None),
+    ]);
+
+    let mut imported = import_charx_bytes(&initial_zip).expect("initial charx import");
+    let mut blob_store: HashMap<String, Vec<u8>> = imported
+        .raw_blobs
+        .iter()
+        .map(|b| (b.blob_path.clone(), b.bytes.clone()))
+        .collect();
+
+    // Edit description and re-export.
+    imported.character.description = "Edited description after import".to_string();
+    let exported = export_character_to_charx(
+        &imported.character,
+        imported.embedded_world_info.as_ref(),
+        |path| {
+            blob_store.get(path).cloned().ok_or_else(|| {
+                dusk_core::domain::DuskError::new(
+                    DuskErrorCode::NotFound,
+                    "error.storage.blob_not_found",
+                    format!("missing blob {path}"),
+                    false,
+                )
+            })
+        },
+    )
+    .expect("export charx");
+
+    assert_eq!(exported.asset_count, 3);
+    assert!(exported.warnings.is_empty());
+
+    // Inspect raw ZIP entries and verify exact `embeded://assets/...` URI parity.
+    let mut archive = ZipArchive::new(Cursor::new(&exported.bytes)).expect("open exported zip");
+    let mut card_str = String::new();
+    archive
+        .by_name("card.json")
+        .expect("card.json entry")
+        .read_to_string(&mut card_str)
+        .expect("read card.json");
+    let exported_card: Value = serde_json::from_str(&card_str).expect("parse exported card.json");
+    assert_eq!(exported_card["spec"], json!("chara_card_v3"));
+    assert_eq!(exported_card["spec_version"], json!("3.0"));
+    assert_eq!(
+        exported_card["data"]["description"],
+        json!("Edited description after import")
+    );
+    let assets_arr = exported_card["data"]["assets"]
+        .as_array()
+        .expect("assets array");
+    assert_eq!(assets_arr.len(), 3);
+    for asset_entry in assets_arr {
+        let uri = asset_entry["uri"].as_str().expect("uri string");
+        let zip_path = uri
+            .strip_prefix("embeded://")
+            .expect("uri must use embeded:// scheme");
+        assert!(
+            archive.by_name(zip_path).is_ok(),
+            "ZIP must contain exact entry matching URI: {zip_path}"
+        );
+    }
+
+    // Re-import exported `.charx` and assert lossless round-trip.
+    let reimported = import_charx_bytes(&exported.bytes).expect("reimport exported charx");
+    assert_eq!(
+        reimported.character.description,
+        "Edited description after import"
+    );
+    assert_eq!(reimported.character.nickname.as_deref(), Some("Starlight"));
+    assert_eq!(
+        reimported.character.group_only_greetings,
+        vec!["Gather round!"]
+    );
+    assert_eq!(
+        reimported.character.extensions,
+        imported.character.extensions
+    );
+    assert_eq!(reimported.embedded_world_info, imported.embedded_world_info);
+    assert_eq!(reimported.character.assets, imported.character.assets);
+
+    let reimported_blobs: HashMap<String, Vec<u8>> = reimported
+        .raw_blobs
+        .into_iter()
+        .map(|b| (b.blob_path, b.bytes))
+        .collect();
+    for (path, orig_bytes) in &blob_store {
+        assert_eq!(reimported_blobs.get(path), Some(orig_bytes));
+    }
+
+    // Re-exporting identical data must stay byte-identical (deterministic ZIP metadata).
+    blob_store.extend(reimported_blobs);
+    let exported_again = export_character_to_charx(
+        &reimported.character,
+        reimported.embedded_world_info.as_ref(),
+        |path| {
+            blob_store.get(path).cloned().ok_or_else(|| {
+                dusk_core::domain::DuskError::new(
+                    DuskErrorCode::NotFound,
+                    "error.storage.blob_not_found",
+                    path,
+                    false,
+                )
+            })
+        },
+    )
+    .expect("second export charx");
+    assert_eq!(exported_again.bytes, exported.bytes);
+}
+
+#[test]
+fn charx_export_synthesizes_main_icon_from_avatar_blob_when_assets_empty() {
+    use std::io::Read as _;
+    use zip::ZipArchive;
+
+    let avatar = make_sample_png([5, 195, 175, 255]);
+    let avatar_path = "blobs/aa/sample_avatar.png";
+    let character = CharacterData {
+        name: "AvatarOnly".to_string(),
+        avatar_blob: Some(avatar_path.to_string()),
+        assets: Vec::new(),
+        ..CharacterData::default()
+    };
+
+    let exported = export_character_to_charx(&character, None, |path| {
+        if path == avatar_path {
+            Ok(avatar.clone())
+        } else {
+            Err(dusk_core::domain::DuskError::new(
+                DuskErrorCode::NotFound,
+                "error.storage.blob_not_found",
+                path,
+                false,
+            ))
+        }
+    })
+    .expect("export avatar-only charx");
+
+    assert_eq!(exported.asset_count, 1);
+    let mut archive = ZipArchive::new(Cursor::new(&exported.bytes)).expect("open zip");
+    let mut card_str = String::new();
+    archive
+        .by_name("card.json")
+        .expect("card.json")
+        .read_to_string(&mut card_str)
+        .expect("read card.json");
+    let val: Value = serde_json::from_str(&card_str).expect("parse card.json");
+    assert_eq!(
+        val["data"]["assets"][0]["uri"],
+        json!("embeded://assets/icon/main.png")
+    );
+    let mut icon_out = Vec::new();
+    archive
+        .by_name("assets/icon/main.png")
+        .expect("icon entry")
+        .read_to_end(&mut icon_out)
+        .expect("read icon");
+    assert_eq!(icon_out, avatar);
+
+    let reimported = import_charx_bytes(&exported.bytes).expect("reimport avatar-only charx");
+    assert_eq!(reimported.character.name, "AvatarOnly");
+    assert!(reimported.character.avatar_blob.is_some());
+    assert_eq!(reimported.raw_blobs[0].bytes, avatar);
+}
+
+#[test]
+fn charx_export_sanitizes_hostile_and_reserved_names_and_deduplicates_collisions() {
+    use std::io::Read as _;
+    use zip::ZipArchive;
+
+    let img_a = make_sample_png([10, 20, 30, 255]);
+    let img_b = make_sample_png([40, 50, 60, 255]);
+    let img_c = make_sample_png([70, 80, 90, 255]);
+
+    let character = CharacterData {
+        name: "EdgeAssets".to_string(),
+        assets: vec![
+            CharacterAsset {
+                asset_type: "../../evil".to_string(),
+                name: "../bad\\name".to_string(),
+                blob_path: "b1".to_string(),
+                ext: "png".to_string(),
+            },
+            CharacterAsset {
+                asset_type: "../../evil".to_string(),
+                name: "../bad\\name".to_string(),
+                blob_path: "b2".to_string(),
+                ext: "png".to_string(),
+            },
+            CharacterAsset {
+                asset_type: "CON".to_string(),
+                name: "..".to_string(),
+                blob_path: "b3".to_string(),
+                ext: "png".to_string(),
+            },
+            CharacterAsset {
+                asset_type: "emotion".to_string(),
+                name: "Happy".to_string(),
+                blob_path: "b1".to_string(),
+                ext: "png".to_string(),
+            },
+            CharacterAsset {
+                asset_type: "emotion".to_string(),
+                name: "happy".to_string(),
+                blob_path: "b1".to_string(),
+                ext: "png".to_string(),
+            },
+        ],
+        ..CharacterData::default()
+    };
+
+    let mut load_count = 0usize;
+    let exported = export_character_to_charx(&character, None, |path| {
+        load_count += 1;
+        match path {
+            "b1" => Ok(img_a.clone()),
+            "b2" => Ok(img_b.clone()),
+            "b3" => Ok(img_c.clone()),
+            other => Err(dusk_core::domain::DuskError::new(
+                DuskErrorCode::NotFound,
+                "error.storage.blob_not_found",
+                other,
+                false,
+            )),
+        }
+    })
+    .expect("export sanitized charx");
+
+    assert_eq!(exported.asset_count, 5);
+    // `b1` is reused across 3 entries but must only be loaded once.
+    assert_eq!(load_count, 3);
+
+    let mut archive = ZipArchive::new(Cursor::new(&exported.bytes)).expect("open zip");
+    let mut card_str = String::new();
+    archive
+        .by_name("card.json")
+        .expect("card.json")
+        .read_to_string(&mut card_str)
+        .expect("read card.json");
+    let val: Value = serde_json::from_str(&card_str).expect("parse card.json");
+    let uris: Vec<&str> = val["data"]["assets"]
+        .as_array()
+        .expect("assets")
+        .iter()
+        .map(|v| v["uri"].as_str().expect("uri"))
+        .collect();
+    assert_eq!(
+        uris,
+        vec![
+            "embeded://assets/evil/bad_name.png",
+            "embeded://assets/evil/bad_name_2.png",
+            "embeded://assets/CON_asset/asset.png",
+            "embeded://assets/emotion/Happy.png",
+            "embeded://assets/emotion/happy_2.png",
+        ]
+    );
+    for uri in uris {
+        assert!(!uri.contains(".."));
+        assert!(!uri.contains('\\'));
+    }
+
+    // Must pass strict importer validation.
+    let reimported = import_charx_bytes(&exported.bytes).expect("reimport sanitized charx");
+    assert_eq!(reimported.character.assets.len(), 5);
+    assert_eq!(reimported.raw_blobs.len(), 3);
+}
+
+#[test]
+fn charx_export_returns_not_found_error_when_blob_missing() {
+    let character = CharacterData {
+        name: "MissingBlob".to_string(),
+        assets: vec![CharacterAsset {
+            asset_type: "icon".to_string(),
+            name: "main".to_string(),
+            blob_path: "blobs/ff/missing.png".to_string(),
+            ext: "png".to_string(),
+        }],
+        ..CharacterData::default()
+    };
+
+    let err = export_character_to_charx(&character, None, |path| {
+        Err(dusk_core::domain::DuskError::new(
+            DuskErrorCode::NotFound,
+            "error.storage.blob_not_found",
+            format!("missing {path}"),
+            false,
+        ))
+    })
+    .expect_err("missing blob must return DuskError");
+    assert_eq!(err.code, DuskErrorCode::NotFound);
 }
