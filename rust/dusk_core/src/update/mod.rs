@@ -1,18 +1,21 @@
-//! Dual-channel auto-update engine (`stable` SemVer, `dev` rolling `dev-latest`, reserved CDN spec).
+//! Dual-channel, dual-route auto-update engine (`stable` SemVer, `dev` rolling builds;
+//! `github` official releases & configurable `pages_mirror` such as EdgeOne Pages).
 
 pub mod github;
 pub mod manifest;
 pub mod mirror;
 
 pub use github::{
-    check_update, check_update_with_base, download_update, is_allowed_download_host, updates_dir,
+    check_update, check_update_from_pages_mirror, check_update_with_base, download_update,
+    is_allowed_download_host, is_allowed_download_host_with_mirror, updates_dir,
     UpdateCheckRequest, UpdateCheckResult, UpdateDownloadProgress, DEFAULT_GITHUB_REPO,
 };
 pub use manifest::{
-    is_update_available, parse_sha256_sums, select_asset_for_platform, UpdateAsset, UpdateChannel,
-    UpdateManifest, UPDATE_MANIFEST_SCHEMA,
+    is_update_available, parse_sha256_sums, resolve_asset_url, select_asset_for_platform,
+    PagesUpdatesIndex, UpdateAsset, UpdateChannel, UpdateManifest, PAGES_UPDATES_SCHEMA,
+    UPDATE_MANIFEST_SCHEMA,
 };
-pub use mirror::{resolve_mirror_download_url, UpdateSource};
+pub use mirror::{is_allowed_mirror_download_url, normalize_mirror_base_url, UpdateSource};
 
 #[cfg(test)]
 mod tests {
@@ -55,7 +58,7 @@ mod tests {
     }
 
     #[test]
-    fn download_host_whitelist_blocks_untrusted_origins() {
+    fn download_host_whitelist_blocks_untrusted_origins_and_allows_configured_mirror() {
         assert!(is_allowed_download_host(
             "https://github.com/mcxiaochenn/DuskTavern/releases/download/v0.2.0/app.apk"
         )
@@ -71,6 +74,133 @@ mod tests {
         assert!(is_allowed_download_host("https://raw.githubusercontent.com/a/b/c.apk").is_err());
         assert!(is_allowed_download_host("https://evil.example.com/app.apk").is_err());
         assert!(is_allowed_download_host("http://github.com/insecure.apk").is_err());
+
+        let mirror = normalize_mirror_base_url("https://dusktavern.mcxiaochen.top/", true).unwrap();
+        assert!(is_allowed_download_host_with_mirror(
+            "https://dusktavern.mcxiaochen.top/files/stable/DuskTavern-v0.2.0-android-arm64.apk",
+            Some(&mirror),
+            true,
+        )
+        .is_ok());
+        // Must reject paths outside `/files/` or on a different domain
+        assert!(is_allowed_download_host_with_mirror(
+            "https://dusktavern.mcxiaochen.top/other/app.apk",
+            Some(&mirror),
+            true,
+        )
+        .is_err());
+        assert!(is_allowed_download_host_with_mirror(
+            "https://evil.mcxiaochen.top/files/stable/app.apk",
+            Some(&mirror),
+            true,
+        )
+        .is_err());
+    }
+
+    #[test]
+    fn mirror_base_url_validation_rejects_insecure_and_private_hosts() {
+        assert!(normalize_mirror_base_url("https://dusktavern.mcxiaochen.top/", true).is_ok());
+        assert!(normalize_mirror_base_url("https://example.org/dusk", true).is_ok());
+        assert!(normalize_mirror_base_url("http://dusktavern.mcxiaochen.top", true).is_err());
+        assert!(normalize_mirror_base_url("https://127.0.0.1", true).is_err());
+        assert!(normalize_mirror_base_url("https://localhost", true).is_err());
+        assert!(normalize_mirror_base_url("https://user:pass@example.org", true).is_err());
+        assert!(normalize_mirror_base_url("https://example.org:8443", true).is_err());
+        assert!(normalize_mirror_base_url("", true).is_err());
+    }
+
+    #[test]
+    fn relative_asset_url_resolves_against_configurable_domain() {
+        assert_eq!(
+            resolve_asset_url(
+                "https://dusktavern.mcxiaochen.top/",
+                "files/stable/DuskTavern-v0.2.0-android-arm64.apk"
+            ),
+            "https://dusktavern.mcxiaochen.top/files/stable/DuskTavern-v0.2.0-android-arm64.apk"
+        );
+        assert_eq!(
+            resolve_asset_url(
+                "https://alt.example.net/dusk",
+                "./files/dev/DuskTavern-ci-android-arm64.apk"
+            ),
+            "https://alt.example.net/dusk/files/dev/DuskTavern-ci-android-arm64.apk"
+        );
+        assert_eq!(
+            resolve_asset_url(
+                "https://dusktavern.mcxiaochen.top",
+                "https://github.com/mcxiaochenn/DuskTavern/releases/download/v0.2.0/app.apk"
+            ),
+            "https://github.com/mcxiaochenn/DuskTavern/releases/download/v0.2.0/app.apk"
+        );
+    }
+
+    #[tokio::test]
+    async fn pages_mirror_check_parses_updates_json_and_resolves_urls() {
+        let payload_body = serde_json::json!({
+            "schema": 2,
+            "updated_at": "2026-12-29T06:00:00Z",
+            "channels": {
+                "stable": {
+                    "schema": 1,
+                    "channel": "stable",
+                    "version": "0.3.0",
+                    "build": 120,
+                    "git_sha": "abc1234",
+                    "tag": "v0.3.0",
+                    "published_at": "2026-12-29T06:00:00Z",
+                    "notes": "New release",
+                    "html_url": "",
+                    "assets": [
+                        {
+                            "platform": "android",
+                            "arch": "arm64",
+                            "name": "DuskTavern-v0.3.0-android-arm64.apk",
+                            "size": 1024,
+                            "sha256": "a".repeat(64),
+                            "download_url": "files/stable/DuskTavern-v0.3.0-android-arm64.apk"
+                        }
+                    ]
+                }
+            }
+        })
+        .to_string();
+
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        tokio::spawn(async move {
+            let (mut sock, _) = listener.accept().await.unwrap();
+            let mut buf = [0u8; 1024];
+            let _ = sock.read(&mut buf).await;
+            let resp = format!(
+                "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                payload_body.len()
+            );
+            let _ = sock.write_all(resp.as_bytes()).await;
+            let _ = sock.write_all(payload_body.as_bytes()).await;
+        });
+
+        let base = format!("http://{addr}");
+        let req = UpdateCheckRequest {
+            channel: UpdateChannel::Stable,
+            local_version: "0.2.0".to_owned(),
+            local_build: 80,
+            platform: "android".to_owned(),
+            arch: "arm64".to_owned(),
+            source: UpdateSource::PagesMirror {
+                base_url: base.clone(),
+            },
+            github_repo: None,
+        };
+        let res = check_update_from_pages_mirror(&base, &req, false)
+            .await
+            .expect("pages mirror check must succeed");
+        assert!(res.has_update);
+        let asset = res.selected_asset.expect("android asset must match");
+        assert_eq!(
+            asset.download_url,
+            format!("{base}/files/stable/DuskTavern-v0.3.0-android-arm64.apk")
+        );
+        assert_eq!(res.latest.unwrap().html_url, format!("{base}/"));
     }
 
     #[tokio::test]
@@ -91,6 +221,7 @@ mod tests {
             CancellationToken::new(),
             None,
             false,
+            None,
         )
         .await
         .expect_err("empty sha256 must fail immediately");
@@ -108,21 +239,11 @@ mod tests {
             CancellationToken::new(),
             None,
             false,
+            None,
         )
         .await
         .expect_err("path traversal asset name must fail");
         assert_eq!(err2.code, crate::domain::DuskErrorCode::InvalidInput);
-    }
-
-    #[test]
-    fn mirror_source_returns_unsupported() {
-        let mirror = UpdateSource::Mirror {
-            id: "test".to_owned(),
-            name: "Test Mirror".to_owned(),
-            api_base: None,
-            download_url_template: "https://cdn.example.com/{origin_url}".to_owned(),
-        };
-        assert!(resolve_mirror_download_url(&mirror, "o", "r", "t", "a", "u").is_err());
     }
 
     #[tokio::test]
@@ -156,7 +277,7 @@ mod tests {
             name: "test.apk".to_owned(),
             size: payload.len() as u64,
             sha256: "0".repeat(64),
-            download_url: format!("http://{addr}/test.apk"),
+            download_url: format!("http://{addr}/files/dev/test.apk"),
         };
         let err = download_update(
             dir.path(),
@@ -165,6 +286,7 @@ mod tests {
             CancellationToken::new(),
             None,
             false,
+            Some(&format!("http://{addr}")),
         )
         .await
         .expect_err("bad sha must fail");
@@ -181,6 +303,7 @@ mod tests {
             CancellationToken::new(),
             None,
             false,
+            Some(&format!("http://{addr}")),
         )
         .await
         .expect("valid sha must succeed");

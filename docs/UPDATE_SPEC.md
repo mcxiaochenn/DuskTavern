@@ -1,26 +1,71 @@
-# DuskTavern 更新通道与 CDN 镜像规范（v1）
+# DuskTavern 更新通道与双源分流规范（v2）
 
-本规范定义 **DuskTavern（暮光酒馆）** v0.2.0 起启用的双通道自动更新协议，以及**预留但暂未实现**的第三方 CDN 下载加速接口设计。
+本规范定义 **DuskTavern（暮光酒馆）** 的多通道自动更新协议、**中国大陆（EdgeOne Pages）+ 全球（GitHub 官方源）** 双线路分流机制、长期固定 `pages` 产物托管分支拓扑，以及零域名硬编码的配置约定。
 
 ---
 
-## 1. 更新通道
+## 1. 版本通道（Release Channel）
 
-| 通道标识 (`channel`) | 说明 | GitHub 来源 | 发布策略 |
+| 通道标识 (`channel`) | 说明 | 发布触发来源 | 发布策略 |
 | --- | --- | --- | --- |
-| `stable` | 稳定版（正式发布用户默认） | Latest GitHub Release（`v*.*.*` 非预发布 tag） | 仅由维护者推送 `v*.*.*` Tag 后经 `.github/workflows/release.yml` 发布 |
-| `dev` | 预览版（跟踪 `main` 最新构建） | 滚动 prerelease Release（tag `dev-latest`） | 当 `main` 分支 `CI` 工作流全部通过（`push` 事件）后，由 `.github/workflows/dev-channel.yml` 校验签名并覆写 |
+| `stable` | 稳定版（正式版构建默认） | 正式 Tag `v*.*.*`（无 prerelease 后缀） | 经 `.github/workflows/release.yml` 发布至 GitHub Releases，并同步写入 `pages` 分支 `files/stable/` |
+| `dev` | 预览版（CI / 预发布构建默认） | `main` 分支 CI 通过，或预发布 Tag `v*.*.*-*` | 经 `.github/workflows/dev-channel.yml`（滚动覆写 `dev-latest`）或 `release.yml` 同步写入 `pages` 分支 `files/dev/` |
 
 ### 安全约束（强制）
-1. `dev-latest` **禁止**发布 Debug 签名 APK：`.github/workflows/dev-channel.yml` 必须通过 `apksigner verify --print-certs` 拒绝 `CN=Android Debug`。
-2. 客户端安装前强制校验安装包 **SHA256**，与 `update-manifest.json` 不一致时立即删除临时文件并报错。
-3. 桌面端（Windows / Linux）仅提示更新与更新日志，点击「前往下载页」后打开官方 Release `html_url`（仅允许 `https://`）。
+1. `dev` / `stable` 通道**禁止**发布 Debug 签名 APK：工作流必须通过 `apksigner verify --print-certs` 拒绝 `CN=Android Debug`。
+2. 客户端下载任意线路的安装包时，Rust 核心层强制执行流式 **SHA-256** 校验，不匹配时立即删除临时文件并返回错误。
+3. 所有网络请求（清单拉取与产物下载）强制使用 `https://`，并校验最终跳转主机属于本次请求的授权白名单（官方 GitHub Release 主机或当前生效的加速基址同源主机 + `/files/` 前缀），禁止跨站重定向与凭据注入。
+4. 桌面端（Windows / Linux）仅提示更新与更新日志，点击「前往下载页」后在系统浏览器打开校验过的 `https://` 页面。
 
 ---
 
-## 2. 清单格式 `update-manifest.json`（Schema v1）
+## 2. 双更新线路（Update Source）
 
-每个 Release 必须同时附带 `SHA256SUMS.txt` 与 `update-manifest.json`：
+| 线路标识 (`source_kind`) | 展示名称 | 清单来源 | 产物下载来源 | 适用人群 |
+| --- | --- | --- | --- | --- |
+| `edge_one` | 中国大陆（加速） | `<DUSK_UPDATE_BASE_URL>/files/updates.json` | `<DUSK_UPDATE_BASE_URL>/files/<channel>/<asset>` | 中国大陆网络环境（由 EdgeOne Pages 托管 `pages` 分支） |
+| `github` | 全球（GitHub） | GitHub Releases API (`releases/latest` / `releases/tags/dev-latest`) | GitHub Releases 官方下载链接 | 全球网络环境，并与 EdgeOne 线路物理隔离互为备份 |
+
+### 首启自动识别
+- 首次启动且用户尚未手动选择线路时，客户端根据系统语言/地区（如 `CN` 地区或简体中文环境）自动默认选择 `edge_one`，其余环境默认选择 `github`。
+- 用户可随时在「设置 → 应用更新」中手动切换线路，切换结果持久化保留，并在弱网失败时提供一键切换另一线路重试。
+
+---
+
+## 3. 长期固定 `pages` 分支拓扑
+
+仓库维护长期固定分支 `pages`（独立孤立历史），同时服务于 **EdgeOne Pages**（绑定自定义域名）与 **GitHub Pages**：
+
+```text
+pages/
+├── .nojekyll
+├── CNAME                           # 当配置了 DUSK_SITE_DOMAIN 时由发布脚本自动维护
+├── index.html                      # Dusklight Glass 风格官网入口
+├── logo-dark.svg
+├── logo-light.svg
+├── assets/                         # Vite 构建静态资源
+└── files/
+    ├── updates.json                # 聚合双通道最新元数据的统一清单（Schema v2）
+    ├── stable/
+    │   ├── DuskTavern-vX.Y.Z-android-arm64.apk
+    │   ├── DuskTavern-vX.Y.Z-windows-x64.zip
+    │   ├── DuskTavern-vX.Y.Z-linux-x64.tar.gz
+    │   └── SHA256SUMS.txt
+    └── dev/
+        ├── DuskTavern-ci-android-arm64.apk
+        ├── DuskTavern-ci-windows-x64.zip
+        ├── DuskTavern-ci-linux-x64.tar.gz
+        └── SHA256SUMS.txt
+```
+
+- 每个通道目录（`files/stable/`、`files/dev/`）仅保留**最新一次构建**的三端产物与 `SHA256SUMS.txt`，旧包在同步时自动清理以控制仓库体积。
+- `files/updates.json` 中所有 `download_url` 均采用**相对路径**（如 `files/stable/DuskTavern-v0.2.0-android-arm64.apk`），官网和客户端根据当前域名/加速基址动态拼接，实现零域名耦合。
+
+---
+
+## 4. 清单格式
+
+### 4.1 单通道清单 `update-manifest.json`（Schema v1，随 GitHub Release 附带）
 
 ```json
 {
@@ -46,37 +91,61 @@
 }
 ```
 
-### 字段语义
-- `schema`：清单格式版本，当前固定为 `1`。
-- `channel`：`stable` | `dev`。
-- `version`：语义化版本字符串（不含前导 `v`）。
-- `build`：递增构建号（取自 `git rev-list --count HEAD`）。
-- `git_sha`：短提交哈希。
-- `tag`：Release Tag（稳定版为 `v*.*.*`，预览版为 `dev-latest`）。
-- `assets[]`：各平台可下载产物列表；Android 使用 `platform="android", arch="arm64"`，Windows 使用 `windows/x64`，Linux 使用 `linux/x64`。
+### 4.2 Pages 聚合清单 `files/updates.json`（Schema v2）
+
+```json
+{
+  "schema": 2,
+  "updated_at": "2026-12-29T06:00:00Z",
+  "channels": {
+    "stable": {
+      "schema": 1,
+      "channel": "stable",
+      "version": "0.2.0",
+      "build": 75,
+      "git_sha": "a1b2c3d",
+      "tag": "v0.2.0",
+      "published_at": "2026-12-28T00:00:00Z",
+      "notes": "DuskTavern v0.2.0",
+      "html_url": "https://github.com/mcxiaochenn/DuskTavern/releases/tag/v0.2.0",
+      "assets": [
+        {
+          "platform": "android",
+          "arch": "arm64",
+          "name": "DuskTavern-v0.2.0-android-arm64.apk",
+          "size": 52428800,
+          "sha256": "<64-char-lowercase-hex>",
+          "download_url": "files/stable/DuskTavern-v0.2.0-android-arm64.apk"
+        }
+      ]
+    },
+    "dev": { "...": "同上结构，download_url 指向 files/dev/..." }
+  }
+}
+```
 
 ---
 
-## 3. 版本比较与请求节流
+## 5. 域名可配置约定（零硬编码）
+
+未来更换域名时，**无需修改业务源码**，仅调整仓库 Variables 并重新触发部署即可：
+
+| 作用域 | 变量名 | 默认值 | 用途 |
+| --- | --- | --- | --- |
+| GitHub Repository Variables | `DUSK_UPDATE_BASE_URL` | `https://dusktavern.mcxiaochen.top` | 注入客户端构建参数与官网站点元信息 |
+| GitHub Repository Variables | `DUSK_SITE_DOMAIN` | `dusktavern.mcxiaochen.top` | 自动写入 `pages` 分支 `CNAME` 文件 |
+| Flutter `--dart-define` | `DUSK_UPDATE_BASE_URL` | `https://dusktavern.mcxiaochen.top` | 客户端默认 EdgeOne 加速基址 |
+| Flutter `--dart-define` | `DUSK_GITHUB_REPO` | `mcxiaochenn/DuskTavern` | 客户端 GitHub 官方源仓库标识 |
+| Vite 环境变量 | `VITE_SITE_URL` / `VITE_GITHUB_REPO` | 同上 | 官网链接与元信息（资源请求一律用 `./files/...` 相对路径） |
+| 客户端开发者选项 | `update.custom_mirror_base_url` | 空（使用构建默认值） | 运行时临时覆写加速基址，用于域名迁移验证与自建镜像调试 |
+
+---
+
+## 6. 版本比较与请求节流
 
 1. **自动检查节流**：客户端开启「启动时自动检查更新」时，距上次检查未满 **12 小时**（`43,200,000 ms`）跳过联网请求；用户手动点击「立即检查更新」不受限。
 2. **版本比较规则**：
+   - 严格防降级：当远端 `build > 0` 且 `local_build > 0` 且 `remote_build <= local_build` 时绝不提示更新。
    - `stable` 通道：先比较 SemVer（major.minor.patch），相等时比较 `build`；忽略 prerelease。
-   - `dev` 通道：当远端 `build > local_build` 或远端 `git_sha != local_git_sha`（且版本不低于本地）时提示更新。
+   - `dev` 通道：当远端 `build > local_build`（且版本不低于本地）时提示更新。
 3. **下载路径与清理**：Android 下载包存放于 `local/updates/`，可在「设置 → 存储占用」中一键清理。
-
----
-
-## 4. 第三方 CDN / 镜像加速规范（预留 — v0.2 暂未实现）
-
-> **状态声明**：v0.2.0 仅在 Rust（`rust/dusk_core/src/update/mirror.rs`）与 UI 中保留禁用占位与规范接口，**默认且仅直连 GitHub Releases**，不内置任何第三方代理地址。
-
-未来版本（v0.3+）若接入镜像加速，必须满足以下**零信任**约束：
-
-1. **仅加速二进制流**：`update-manifest.json` 与 `SHA256SUMS.txt` 仍优先从可信源获取，或由后续引入的发布签名密钥（如 Ed25519 / Cosign）校验清单完整性。
-2. **严格协议与域名白名单**：仅允许 `https://` 镜像模板，禁止 `http://`、禁止将任何用户凭据或 API Key 附带在镜像请求中。
-3. **强制端到端哈希校验**：经任意镜像下载的安装包，仍必须通过官方 `sha256` 校验后才允许交给 Android 系统安装器。
-4. **模板占位符约定**：
-   - `{url}`：原始 GitHub 下载 URL（原样拼接或经 URL 编码，由策略显式声明 `encode_url`）
-   - `{tag}` / `{asset}`：对应 Release Tag 与文件名
-5. **优雅回退**：镜像超时（默认 15s）或返回非 2xx / 哈希不匹配时，自动回退至直连 GitHub Releases 并在审计日志中脱敏记录。
