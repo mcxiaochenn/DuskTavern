@@ -8,8 +8,9 @@ use std::fmt;
 use serde::{Deserialize, Serialize};
 
 use crate::domain::{
-    AuthorNote, CharacterAsset, DuskError, MessageRole, PersonaInjectionPosition, PromptBlockKind,
-    PromptOrderItem, SamplingParams, SelectiveLogic, WorldInfoPosition,
+    AuthorNote, CharacterAsset, DuskError, GroupActivationStrategy, GroupGenerationMode,
+    GroupMember, MessageRole, PersonaInjectionPosition, PromptBlockKind, PromptOrderItem,
+    RegexPlacement, SamplingParams, SelectiveLogic, WorldInfoPosition,
 };
 use crate::llm::{
     HitokotoQuote, LlmProviderKind, ProviderModelInfo, ProviderVerifyMode, ProviderVerifyResult,
@@ -300,6 +301,7 @@ pub struct CharacterDetailDto {
     pub source_spec: String,
     pub bound_world_info_ids: Vec<String>,
     pub assets: Vec<CharacterAssetDto>,
+    pub regex_scripts: Vec<RegexScriptDto>,
     /// Compact JSON object string preserving unrecognized community `extensions`.
     pub extensions_json: String,
 }
@@ -475,6 +477,7 @@ pub struct PresetDto {
     pub prompt_order: Vec<PromptOrderItemDto>,
     pub reasoning: Option<ReasoningParamsDto>,
     pub context: Option<ContextParamsDto>,
+    pub regex_scripts: Vec<RegexScriptDto>,
     pub extensions_json: String,
     pub updated_at: String,
 }
@@ -564,6 +567,7 @@ pub struct MessageSwipeDto {
     pub model: Option<String>,
     pub token_count: Option<u32>,
     pub created_at: String,
+    pub conflict_origin: Option<String>,
 }
 
 /// Single message node in a chat tree.
@@ -685,6 +689,8 @@ pub struct ChatStreamEventDto {
     pub activated_world_info_uids: Vec<String>,
     pub trimmed_history_count: Option<u32>,
     pub budget_alert_level: Option<String>,
+    pub speaker_id: Option<String>,
+    pub speaker_name: Option<String>,
     pub error: Option<DuskError>,
 }
 
@@ -716,8 +722,20 @@ impl ChatStreamEventDto {
             activated_world_info_uids,
             trimmed_history_count: Some(trimmed_history_count),
             budget_alert_level: None,
+            speaker_id: None,
+            speaker_name: None,
             error: None,
         }
+    }
+
+    pub(crate) fn with_speaker(
+        mut self,
+        speaker_id: Option<String>,
+        speaker_name: Option<String>,
+    ) -> Self {
+        self.speaker_id = speaker_id;
+        self.speaker_name = speaker_name;
+        self
     }
 
     pub(crate) fn reasoning_delta(
@@ -743,6 +761,8 @@ impl ChatStreamEventDto {
             activated_world_info_uids: Vec::new(),
             trimmed_history_count: None,
             budget_alert_level: None,
+            speaker_id: None,
+            speaker_name: None,
             error: None,
         }
     }
@@ -770,6 +790,8 @@ impl ChatStreamEventDto {
             activated_world_info_uids: Vec::new(),
             trimmed_history_count: None,
             budget_alert_level: None,
+            speaker_id: None,
+            speaker_name: None,
             error: None,
         }
     }
@@ -801,6 +823,8 @@ impl ChatStreamEventDto {
             activated_world_info_uids: Vec::new(),
             trimmed_history_count: None,
             budget_alert_level: None,
+            speaker_id: None,
+            speaker_name: None,
             error: None,
         }
     }
@@ -828,6 +852,8 @@ impl ChatStreamEventDto {
             activated_world_info_uids: Vec::new(),
             trimmed_history_count: None,
             budget_alert_level: None,
+            speaker_id: None,
+            speaker_name: None,
             error: None,
         }
     }
@@ -854,6 +880,8 @@ impl ChatStreamEventDto {
             activated_world_info_uids: Vec::new(),
             trimmed_history_count: None,
             budget_alert_level: None,
+            speaker_id: None,
+            speaker_name: None,
             error: Some(error),
         }
     }
@@ -2094,4 +2122,600 @@ impl From<crate::update::UpdateDownloadProgress> for UpdateDownloadProgressDto {
             error: None,
         }
     }
+}
+
+// ============================================================================
+// v0.3.0 Regex, Deep Compatibility, Group Chat, Prompt Inspector & Sync DTOs
+// ============================================================================
+
+/// Execution placement scope for regex scripts mirrored across FFI.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum RegexPlacementDto {
+    UserInput,
+    AiOutput,
+    WorldInfo,
+}
+
+impl From<RegexPlacement> for RegexPlacementDto {
+    fn from(v: RegexPlacement) -> Self {
+        match v {
+            RegexPlacement::UserInput => Self::UserInput,
+            RegexPlacement::AiOutput => Self::AiOutput,
+            RegexPlacement::WorldInfo => Self::WorldInfo,
+        }
+    }
+}
+
+impl From<RegexPlacementDto> for RegexPlacement {
+    fn from(v: RegexPlacementDto) -> Self {
+        match v {
+            RegexPlacementDto::UserInput => Self::UserInput,
+            RegexPlacementDto::AiOutput => Self::AiOutput,
+            RegexPlacementDto::WorldInfo => Self::WorldInfo,
+        }
+    }
+}
+
+/// Scoped regex script DTO attached to characters or presets.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RegexScriptDto {
+    pub id: String,
+    pub script_name: String,
+    pub find_regex: String,
+    pub replace_string: String,
+    pub placement: Vec<RegexPlacementDto>,
+    pub disabled: bool,
+    pub display_only: bool,
+    pub prompt_only: bool,
+    pub min_depth: Option<u32>,
+    pub max_depth: Option<u32>,
+    pub extensions_json: String,
+}
+
+/// Structured non-fatal engine diagnostic mirrored across FFI.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct EngineDiagnosticDto {
+    pub code: String,
+    pub source_id: String,
+    pub detail: String,
+}
+
+impl From<crate::engine::EngineDiagnostic> for EngineDiagnosticDto {
+    fn from(v: crate::engine::EngineDiagnostic) -> Self {
+        Self {
+            code: format!("{:?}", v.code),
+            source_id: v.source_id,
+            detail: v.detail,
+        }
+    }
+}
+
+/// Result returned by `export_character_charx`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ExportCharxResultDto {
+    pub charx_bytes: Vec<u8>,
+    pub warnings: Vec<String>,
+    pub asset_count: u32,
+}
+
+/// Result returned by `import_external_preset_json`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ImportPresetResultDto {
+    pub preset: PresetDto,
+    pub warnings: Vec<String>,
+    pub scrubbed_secret_keys: Vec<String>,
+}
+
+/// Result returned by `test_regex_script` sandbox testing.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RegexTestResultDto {
+    pub output_text: String,
+    pub matched: bool,
+    pub elapsed_us: u64,
+    pub diagnostics: Vec<EngineDiagnosticDto>,
+}
+
+/// Single text entry passed to `apply_display_regex_batch`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DisplayRegexItemDto {
+    pub id: String,
+    pub text: String,
+    pub placement: RegexPlacementDto,
+    pub depth: u32,
+}
+
+/// Batch request for UI-only display regex projection (never persists to `vault/`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DisplayRegexBatchRequestDto {
+    pub preset_id: Option<String>,
+    pub character_id: Option<String>,
+    pub items: Vec<DisplayRegexItemDto>,
+}
+
+/// Transformed item returned by `apply_display_regex_batch`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DisplayRegexOutputItemDto {
+    pub id: String,
+    pub text: String,
+}
+
+/// Batch response returned by `apply_display_regex_batch`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DisplayRegexBatchResultDto {
+    pub items: Vec<DisplayRegexOutputItemDto>,
+    pub diagnostics: Vec<EngineDiagnosticDto>,
+}
+
+/// Group chat turn scheduling mode mirrored across FFI.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub enum GroupActivationStrategyDto {
+    #[default]
+    Natural,
+    List,
+    Manual,
+}
+
+impl From<GroupActivationStrategy> for GroupActivationStrategyDto {
+    fn from(v: GroupActivationStrategy) -> Self {
+        match v {
+            GroupActivationStrategy::Natural => Self::Natural,
+            GroupActivationStrategy::List => Self::List,
+            GroupActivationStrategy::Manual => Self::Manual,
+        }
+    }
+}
+
+impl From<GroupActivationStrategyDto> for GroupActivationStrategy {
+    fn from(v: GroupActivationStrategyDto) -> Self {
+        match v {
+            GroupActivationStrategyDto::Natural => Self::Natural,
+            GroupActivationStrategyDto::List => Self::List,
+            GroupActivationStrategyDto::Manual => Self::Manual,
+        }
+    }
+}
+
+/// Group chat context assembly strategy mirrored across FFI.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub enum GroupGenerationModeDto {
+    #[default]
+    Swap,
+    Join,
+}
+
+impl From<GroupGenerationMode> for GroupGenerationModeDto {
+    fn from(v: GroupGenerationMode) -> Self {
+        match v {
+            GroupGenerationMode::Swap => Self::Swap,
+            GroupGenerationMode::Join => Self::Join,
+        }
+    }
+}
+
+impl From<GroupGenerationModeDto> for GroupGenerationMode {
+    fn from(v: GroupGenerationModeDto) -> Self {
+        match v {
+            GroupGenerationModeDto::Swap => Self::Swap,
+            GroupGenerationModeDto::Join => Self::Join,
+        }
+    }
+}
+
+/// Single member entry inside a group chat DTO.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct GroupMemberDto {
+    pub character_id: String,
+    pub enabled: bool,
+    pub muted: bool,
+    pub talkativeness: f64,
+    pub order: u32,
+}
+
+impl From<GroupMember> for GroupMemberDto {
+    fn from(v: GroupMember) -> Self {
+        Self {
+            character_id: v.character_id,
+            enabled: v.enabled,
+            muted: v.muted,
+            talkativeness: v.talkativeness,
+            order: v.order,
+        }
+    }
+}
+
+impl From<GroupMemberDto> for GroupMember {
+    fn from(v: GroupMemberDto) -> Self {
+        Self {
+            character_id: v.character_id,
+            enabled: v.enabled,
+            muted: v.muted,
+            talkativeness: if v.talkativeness.is_finite() {
+                v.talkativeness.clamp(0.0, 1.0)
+            } else {
+                0.0
+            },
+            order: v.order,
+        }
+    }
+}
+
+/// Lightweight group chat summary for list views.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct GroupChatSummaryDto {
+    pub id: String,
+    pub title: String,
+    pub member_character_ids: Vec<String>,
+    pub primary_char_id: Option<String>,
+    pub message_count: u64,
+    pub last_message_preview: String,
+    pub updated_hlc: String,
+}
+
+/// Full group chat metadata DTO.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct GroupChatMetaDto {
+    pub id: String,
+    pub title: String,
+    pub persona_id: Option<String>,
+    pub preset_id: Option<String>,
+    pub extra_world_info_ids: Vec<String>,
+    pub members: Vec<GroupMemberDto>,
+    pub activation_strategy: GroupActivationStrategyDto,
+    pub allow_self_response: bool,
+    pub generation_mode: GroupGenerationModeDto,
+    pub active_leaf_msg_id: Option<String>,
+    pub author_note: AuthorNoteDto,
+    pub message_count: u64,
+    pub last_message_preview: String,
+    pub updated_at: String,
+}
+
+/// Full group chat metadata, non-deleted message nodes, and resolved active branch path.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct GroupChatTreeDto {
+    pub meta: GroupChatMetaDto,
+    pub messages: Vec<ChatMessageDto>,
+    pub active_leaf_msg_id: Option<String>,
+    pub active_path_ids: Vec<String>,
+}
+
+/// Request payload for `create_group_chat`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CreateGroupChatRequestDto {
+    pub title: String,
+    pub member_character_ids: Vec<String>,
+    pub persona_id: Option<String>,
+    pub preset_id: Option<String>,
+    pub extra_world_info_ids: Vec<String>,
+    pub activation_strategy: GroupActivationStrategyDto,
+    pub allow_self_response: bool,
+    pub generation_mode: GroupGenerationModeDto,
+}
+
+/// Request payload for `update_group_chat_meta`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct UpdateGroupChatMetaRequestDto {
+    pub group_id: String,
+    pub title: String,
+    pub persona_id: Option<String>,
+    pub preset_id: Option<String>,
+    pub extra_world_info_ids: Vec<String>,
+    pub members: Vec<GroupMemberDto>,
+    pub activation_strategy: GroupActivationStrategyDto,
+    pub allow_self_response: bool,
+    pub generation_mode: GroupGenerationModeDto,
+    pub author_note: AuthorNoteDto,
+}
+
+/// Request payload for `stream_group_chat_turn`.
+///
+/// `api_key` is redacted in `Debug`, never serialized via Serde, and wiped via `SecretApiKey`.
+#[derive(Clone, PartialEq, Eq)]
+pub struct GroupGenerateRequestDto {
+    pub group_id: String,
+    pub manual_character_id: Option<String>,
+    pub provider: LlmProviderKindDto,
+    pub base_url: String,
+    pub api_key: String,
+    pub model_id: String,
+    pub utc_offset_seconds: Option<i32>,
+    pub provider_profile_id: Option<String>,
+    pub reasoning_override: Option<ReasoningOverrideDto>,
+}
+
+impl fmt::Debug for GroupGenerateRequestDto {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("GroupGenerateRequestDto")
+            .field("group_id", &self.group_id)
+            .field("manual_character_id", &self.manual_character_id)
+            .field("provider", &self.provider)
+            .field("base_url", &self.base_url)
+            .field("api_key", &"[REDACTED]")
+            .field("model_id", &self.model_id)
+            .field("utc_offset_seconds", &self.utc_offset_seconds)
+            .field("provider_profile_id", &self.provider_profile_id)
+            .field("reasoning_override", &self.reasoning_override)
+            .finish()
+    }
+}
+
+/// Request payload for side-effect-free `preview_chat_prompt`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PromptPreviewRequestDto {
+    pub chat_id: String,
+    pub is_group: bool,
+    pub pending_user_input: Option<String>,
+    pub speaker_character_id: Option<String>,
+    pub utc_offset_seconds: Option<i32>,
+    pub reasoning_override: Option<ReasoningOverrideDto>,
+}
+
+/// Single assembled prompt message returned by the inspector.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AssembledMessageDto {
+    pub role: MessageRoleDto,
+    pub source_tag: String,
+    pub content: String,
+    pub estimated_tokens: u32,
+}
+
+/// Categorized prompt token budget breakdown returned by the inspector.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PromptTokenBreakdownDto {
+    pub system: u32,
+    pub character: u32,
+    pub persona: u32,
+    pub world_info: u32,
+    pub author_note: u32,
+    pub history: u32,
+    pub reserved_response: u32,
+    pub max_context: u32,
+    pub total_prompt: u32,
+    pub trimmed_history_count: u32,
+}
+
+/// Activated World Info entry summary returned by the inspector.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ActivatedWorldInfoDto {
+    pub uid: String,
+    pub activation_reason: String,
+    pub remaining_turns: Option<u32>,
+    pub step: Option<u32>,
+    pub estimated_tokens: u32,
+}
+
+/// Temporally suppressed World Info entry returned by the inspector.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SuppressedTemporalDto {
+    pub uid: String,
+    pub reason: String,
+    pub remaining_turns: u32,
+}
+
+/// Complete side-effect-free prompt inspection payload.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PromptInspectionDto {
+    pub assembled_messages: Vec<AssembledMessageDto>,
+    pub token_breakdown: PromptTokenBreakdownDto,
+    pub world_info_activated: Vec<ActivatedWorldInfoDto>,
+    pub world_info_skipped_budget: Vec<String>,
+    pub world_info_suppressed_temporal: Vec<SuppressedTemporalDto>,
+    pub diagnostics: Vec<EngineDiagnosticDto>,
+    pub resolved_speaker_id: Option<String>,
+    pub resolved_speaker_name: Option<String>,
+}
+
+/// Remote sync protocol selector mirrored across FFI.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum SyncProtocolDto {
+    WebDav,
+    S3,
+}
+
+/// WebDAV HTTP auth scheme mirrored across FFI.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub enum WebDavAuthSchemeDto {
+    #[default]
+    Basic,
+    Bearer,
+}
+
+/// Sync backend concurrency mode mirrored across FFI.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum SyncConcurrencyModeDto {
+    NativeCas,
+    ImmutableManifestLog,
+    SingleWriterReadOnly,
+}
+
+impl From<crate::sync::SyncConcurrencyMode> for SyncConcurrencyModeDto {
+    fn from(v: crate::sync::SyncConcurrencyMode) -> Self {
+        match v {
+            crate::sync::SyncConcurrencyMode::NativeCas => Self::NativeCas,
+            crate::sync::SyncConcurrencyMode::ImmutableManifestLog => Self::ImmutableManifestLog,
+            crate::sync::SyncConcurrencyMode::SingleWriterReadOnly => Self::SingleWriterReadOnly,
+        }
+    }
+}
+
+impl From<SyncConcurrencyModeDto> for crate::sync::SyncConcurrencyMode {
+    fn from(v: SyncConcurrencyModeDto) -> Self {
+        match v {
+            SyncConcurrencyModeDto::NativeCas => Self::NativeCas,
+            SyncConcurrencyModeDto::ImmutableManifestLog => Self::ImmutableManifestLog,
+            SyncConcurrencyModeDto::SingleWriterReadOnly => Self::SingleWriterReadOnly,
+        }
+    }
+}
+
+/// Non-secret remote sync endpoint configuration.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SyncEndpointDto {
+    pub protocol: SyncProtocolDto,
+    pub endpoint: String,
+    pub root_prefix: String,
+    pub username_or_access_key_id: String,
+    pub auth_scheme: WebDavAuthSchemeDto,
+    pub max_concurrency: Option<u32>,
+    pub region: Option<String>,
+    pub bucket: Option<String>,
+    pub path_style: bool,
+    pub timeout_secs: Option<u64>,
+}
+
+/// Live CAS capability probe result mirrored across FFI.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BackendCapabilityDto {
+    pub supports_strong_etag: bool,
+    pub supports_if_none_match: bool,
+    pub supports_if_match: bool,
+    pub recommended_mode: SyncConcurrencyModeDto,
+    pub detail: String,
+}
+
+impl From<crate::sync::BackendCapabilityReport> for BackendCapabilityDto {
+    fn from(v: crate::sync::BackendCapabilityReport) -> Self {
+        Self {
+            supports_strong_etag: v.supports_strong_etag,
+            supports_if_none_match: v.supports_if_none_match,
+            supports_if_match: v.supports_if_match,
+            recommended_mode: v.recommended_mode.into(),
+            detail: v.detail,
+        }
+    }
+}
+
+/// Request payload for `start_sync`.
+///
+/// `secret` is redacted in `Debug`, never serialized via Serde, and wiped via `Zeroizing`.
+#[derive(Clone, PartialEq, Eq)]
+pub struct SyncRunRequestDto {
+    pub endpoint: SyncEndpointDto,
+    pub secret: String,
+    pub device_name: String,
+    pub concurrency_mode: Option<SyncConcurrencyModeDto>,
+    pub max_cas_retries: Option<u32>,
+}
+
+impl fmt::Debug for SyncRunRequestDto {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("SyncRunRequestDto")
+            .field("endpoint", &self.endpoint)
+            .field("secret", &"[REDACTED]")
+            .field("device_name", &self.device_name)
+            .field("concurrency_mode", &self.concurrency_mode)
+            .field("max_cas_retries", &self.max_cas_retries)
+            .finish()
+    }
+}
+
+/// Discriminator for flat [`SyncProgressEventDto`] frames streamed over FRB `StreamSink`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum SyncProgressKindDto {
+    Scanning,
+    Pulling,
+    Pushing,
+    ConflictDetected,
+    Reindexing,
+    Finished,
+    Cancelled,
+    Error,
+}
+
+/// Summary statistics emitted when a sync run completes.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SyncRunSummaryDto {
+    pub pulled_blobs: u32,
+    pub pushed_blobs: u32,
+    pub skipped_blobs: u32,
+    pub pulled_entities: u32,
+    pub pushed_entities: u32,
+    pub merged_chats: u32,
+    pub conflicts_created: u32,
+    pub cas_retries: u32,
+    pub gc_deleted: u32,
+    pub full_reconcile_triggered: bool,
+    pub read_only_mode: bool,
+    pub remote_gc_epoch: u64,
+    pub vault_id: String,
+    pub changed_paths: Vec<String>,
+}
+
+impl From<crate::sync::SyncRunSummary> for SyncRunSummaryDto {
+    fn from(v: crate::sync::SyncRunSummary) -> Self {
+        Self {
+            pulled_blobs: v.pulled_blobs,
+            pushed_blobs: v.pushed_blobs,
+            skipped_blobs: v.skipped_blobs,
+            pulled_entities: v.pulled_entities,
+            pushed_entities: v.pushed_entities,
+            merged_chats: v.merged_chats,
+            conflicts_created: v.conflicts_created,
+            cas_retries: v.cas_retries,
+            gc_deleted: v.gc_deleted,
+            full_reconcile_triggered: v.full_reconcile_triggered,
+            read_only_mode: v.read_only_mode,
+            remote_gc_epoch: v.remote_gc_epoch,
+            vault_id: v.vault_id,
+            changed_paths: v.changed_paths,
+        }
+    }
+}
+
+/// Live progress event emitted by `start_sync`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SyncProgressEventDto {
+    pub kind: SyncProgressKindDto,
+    pub job_id: String,
+    pub done: u32,
+    pub total: u32,
+    pub path: Option<String>,
+    pub conflict_file: Option<String>,
+    pub summary: Option<SyncRunSummaryDto>,
+    pub error: Option<DuskError>,
+}
+
+/// Known synced device record surfaced in sync settings.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SyncDeviceDto {
+    pub device_id: String,
+    pub device_name: String,
+    pub gc_epoch: u64,
+    pub last_seen_at: String,
+    pub revoked: bool,
+    pub is_local: bool,
+}
+
+/// Summary row for an archived conflict file in `vault/conflicts/`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ConflictSummaryDto {
+    pub file_name: String,
+    pub entity_type: String,
+    pub entity_id: String,
+    pub rel_path: String,
+    pub detected_at: String,
+}
+
+/// Side-by-side detail payload for resolving a conflict in the Conflict Center.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ConflictDetailDto {
+    pub file_name: String,
+    pub entity_type: String,
+    pub entity_id: String,
+    pub current_json: String,
+    pub incoming_json: String,
+    pub current_name: Option<String>,
+    pub incoming_name: Option<String>,
+    pub current_updated_at: Option<String>,
+    pub incoming_updated_at: Option<String>,
+    pub incoming_device_short: Option<String>,
+    pub detected_at: String,
+}
+
+/// Resolution choice executed by `resolve_conflict`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum ConflictResolutionDto {
+    KeepCurrent,
+    AcceptIncoming,
+    DuplicateAsNew,
 }

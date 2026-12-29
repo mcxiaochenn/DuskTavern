@@ -23,8 +23,8 @@ use crate::engine::regex_pipe::{
 };
 use crate::engine::tokenizer::estimate_chat_message_tokens;
 use crate::engine::world_info::{
-    evaluate_world_info_with_expander, ActivatedWorldInfoEntry, WorldInfoScanConfig,
-    WorldInfoScanInput,
+    evaluate_world_info_with_expander, ActivatedWorldInfoEntry, SuppressedTemporalEntry,
+    WorldInfoScanConfig, WorldInfoScanInput,
 };
 use crate::engine::EngineDiagnostic;
 
@@ -170,7 +170,9 @@ pub struct PromptAssemblyOutput {
     pub messages: Vec<AssembledMessage>,
     pub estimated_prompt_tokens: u32,
     pub activated_world_info_uids: Vec<String>,
+    pub activated_world_info: Vec<ActivatedWorldInfoEntry>,
     pub skipped_budget_uids: Vec<String>,
+    pub suppressed_temporal: Vec<SuppressedTemporalEntry>,
     pub trimmed_history_count: usize,
     pub diagnostics: Vec<EngineDiagnostic>,
 }
@@ -1066,7 +1068,7 @@ fn build_prompt_internal(
         acc.saturating_add(estimate_chat_message_tokens(&msg.content))
     });
 
-    let activated_world_info_uids = wi_eval
+    let activated_world_info: Vec<ActivatedWorldInfoEntry> = wi_eval
         .activated
         .into_iter()
         .filter(|entry| match entry.position {
@@ -1075,14 +1077,19 @@ fn build_prompt_internal(
             WorldInfoPosition::BeforeAn | WorldInfoPosition::AfterAn => wi_an_emitted,
             WorldInfoPosition::AtDepth => true,
         })
-        .map(|entry| entry.uid)
+        .collect();
+    let activated_world_info_uids = activated_world_info
+        .iter()
+        .map(|entry| entry.uid.clone())
         .collect();
 
     Ok(PromptAssemblyOutput {
         messages: final_messages,
         estimated_prompt_tokens,
         activated_world_info_uids,
+        activated_world_info,
         skipped_budget_uids: wi_eval.skipped_budget_uids,
+        suppressed_temporal: wi_eval.suppressed_temporal,
         trimmed_history_count,
         diagnostics,
     })

@@ -12,18 +12,25 @@ use std::time::Duration;
 
 use dusk_core::api::chat::{stream_regenerate_swipe_to_channel, stream_send_message_to_channel};
 use dusk_core::api::{
-    append_client_audit_log, cancel_job, clear_audit_logs, create_chat, delete_character,
-    delete_chat, delete_message_soft, delete_persona, delete_preset, delete_world_info,
-    edit_message_content, export_audit_logs_jsonl, export_character_png, get_audit_log_policy,
-    get_blob_bytes, get_character, get_chat_tree, get_core_status, get_world_info,
-    import_character_bytes, init_core, list_audit_logs, list_characters, list_chats, list_personas,
-    list_presets, list_world_infos, put_blob_bytes, rebuild_local_index, set_active_branch,
-    set_active_swipe, update_audit_log_policy, update_author_note, upsert_character,
+    append_client_audit_log, append_group_user_message, apply_display_regex_batch, cancel_job,
+    clear_audit_logs, create_chat, create_group_chat, delete_character, delete_chat,
+    delete_group_chat, delete_message_soft, delete_persona, delete_preset, delete_world_info,
+    edit_message_content, export_audit_logs_jsonl, export_character_charx, export_character_png,
+    export_external_preset_json, get_audit_log_policy, get_blob_bytes, get_character,
+    get_chat_tree, get_conflict_detail, get_core_status, get_group_chat, get_world_info,
+    import_character_bytes, import_external_preset_json, init_core, list_audit_logs,
+    list_characters, list_chats, list_conflicts, list_group_chats, list_personas, list_presets,
+    list_sync_devices, list_world_infos, preview_chat_prompt, put_blob_bytes, rebuild_local_index,
+    resolve_conflict, set_active_branch, set_active_swipe, test_regex_script,
+    update_audit_log_policy, update_author_note, update_group_chat_meta, upsert_character,
     upsert_persona, upsert_preset, upsert_world_info, AuditLogPolicyDto, AuthorNoteDto,
     CharacterAssetDto, ChatStreamEventDto, ChatStreamEventKindDto, ClientAuditLogInputDto,
-    CoreInitConfig, LlmProviderKindDto, MessageRoleDto, PersonaDto, PersonaInjectionPositionDto,
-    PresetDto, PromptBlockKindDto, PromptOrderItemDto, RegenerateRequestDto, SamplingParamsDto,
-    SelectiveLogicDto, SendMessageRequestDto, WorldInfoEntryDto, WorldInfoPositionDto,
+    ConflictResolutionDto, CoreInitConfig, CreateGroupChatRequestDto, DisplayRegexBatchRequestDto,
+    DisplayRegexItemDto, GroupActivationStrategyDto, GroupGenerationModeDto, LlmProviderKindDto,
+    MessageRoleDto, PersonaDto, PersonaInjectionPositionDto, PresetDto, PromptBlockKindDto,
+    PromptOrderItemDto, PromptPreviewRequestDto, RegenerateRequestDto, RegexPlacementDto,
+    RegexScriptDto, SamplingParamsDto, SelectiveLogicDto, SendMessageRequestDto,
+    UpdateGroupChatMetaRequestDto, WorldInfoEntryDto, WorldInfoPositionDto,
 };
 use dusk_core::domain::{CharacterData, DuskErrorCode, WorldInfoData, WorldInfoEntry};
 use dusk_core::formats::{export_character_to_png, PngExportOptions};
@@ -381,6 +388,7 @@ async fn full_v01_ffi_business_flow_end_to_end() {
         ],
         reasoning: None,
         context: None,
+        regex_scripts: Vec::new(),
         extensions_json: "{}".to_owned(),
         updated_at: String::new(),
     })
@@ -1487,4 +1495,238 @@ async fn full_v01_ffi_business_flow_end_to_end() {
             .total_count,
         0
     );
+
+    // ========================================================================
+    // 9. v0.3 FFI extensions: Regex sandbox & batch display, CharX export,
+    //    External preset JSON IO, Group Chat CRUD, Prompt Inspector,
+    //    Conflict Center, Sync device listing, and sanitized audit logs.
+    // ========================================================================
+    let v03_script = RegexScriptDto {
+        id: "rx-display-1".to_owned(),
+        script_name: "Mask secret tag".to_owned(),
+        find_regex: "/<secret>([\\s\\S]*?)<\\/secret>/gi".to_owned(),
+        replace_string: "[REDACTED:$1]".to_owned(),
+        placement: vec![RegexPlacementDto::AiOutput],
+        disabled: false,
+        display_only: true,
+        prompt_only: false,
+        min_depth: None,
+        max_depth: None,
+        extensions_json: "{}".to_owned(),
+    };
+    let rx_ok = test_regex_script(
+        v03_script.clone(),
+        "Hi <secret>key</secret>!".to_owned(),
+        RegexPlacementDto::AiOutput,
+        0,
+    )
+    .await
+    .expect("test_regex_script ok");
+    assert!(rx_ok.matched);
+    assert_eq!(rx_ok.output_text, "Hi [REDACTED:key]!");
+    assert!(rx_ok.diagnostics.is_empty());
+
+    let rx_bad = test_regex_script(
+        RegexScriptDto {
+            find_regex: "/abc/xyz".to_owned(),
+            ..v03_script.clone()
+        },
+        "abc".to_owned(),
+        RegexPlacementDto::AiOutput,
+        0,
+    )
+    .await
+    .expect("test_regex_script unsupported returns diagnostic");
+    assert!(!rx_bad.matched);
+    assert_eq!(rx_bad.diagnostics[0].code, "RegexUnsupported");
+
+    // External preset JSON import (scrubbing secret keys) + export round-trip.
+    let imported_preset = import_external_preset_json(
+        json!({
+            "name": "Community RP v0.3",
+            "openai_max_context": 8192,
+            "openai_max_tokens": 1024,
+            "temperature": 0.9,
+            "api_key": "sk-must-be-scrubbed-12345",
+            "custom_vendor_flag": true
+        })
+        .to_string(),
+        None,
+    )
+    .await
+    .expect("import_external_preset_json");
+    assert!(imported_preset
+        .scrubbed_secret_keys
+        .iter()
+        .any(|k| k == "api_key"));
+    let exported_preset_json = export_external_preset_json(imported_preset.preset.id.clone())
+        .await
+        .expect("export_external_preset_json");
+    assert!(!exported_preset_json.contains("sk-must-be-scrubbed-12345"));
+    assert!(exported_preset_json.contains("custom_vendor_flag"));
+
+    // Attach regex_scripts to preset & character, verify display-only batch projection.
+    let mut preset_with_rx = imported_preset.preset.clone();
+    preset_with_rx.regex_scripts = vec![v03_script.clone()];
+    let preset_with_rx = upsert_preset(preset_with_rx)
+        .await
+        .expect("upsert preset with regex_scripts");
+    assert_eq!(preset_with_rx.regex_scripts.len(), 1);
+
+    let batch = apply_display_regex_batch(DisplayRegexBatchRequestDto {
+        preset_id: Some(preset_with_rx.id.clone()),
+        character_id: None,
+        items: vec![DisplayRegexItemDto {
+            id: "m1".to_owned(),
+            text: "Reply <secret>moon</secret>".to_owned(),
+            placement: RegexPlacementDto::AiOutput,
+            depth: 0,
+        }],
+    })
+    .await
+    .expect("apply_display_regex_batch");
+    assert_eq!(batch.items[0].text, "Reply [REDACTED:moon]");
+
+    // Export character as `.charx` and re-import round-trip.
+    let member_a = upsert_character(get_character(char_id.clone()).await.expect("get member_a"))
+        .await
+        .expect("save member_a");
+    let charx_export = export_character_charx(member_a.id.clone())
+        .await
+        .expect("export_character_charx");
+    assert!(!charx_export.charx_bytes.is_empty());
+    let reimported = import_character_bytes("roundtrip.charx".to_owned(), charx_export.charx_bytes)
+        .await
+        .expect("reimport charx");
+    assert_eq!(reimported.character.name, member_a.name);
+
+    // Group chat CRUD + prompt inspector (single & group).
+    let member_b_id = reimported.character.id.clone();
+    let group_meta = create_group_chat(CreateGroupChatRequestDto {
+        title: "Council Chamber".to_owned(),
+        member_character_ids: vec![member_a.id.clone(), member_b_id.clone()],
+        persona_id: None,
+        preset_id: Some(preset_with_rx.id.clone()),
+        extra_world_info_ids: Vec::new(),
+        activation_strategy: GroupActivationStrategyDto::List,
+        allow_self_response: false,
+        generation_mode: GroupGenerationModeDto::Join,
+    })
+    .await
+    .expect("create_group_chat");
+    assert_eq!(group_meta.members.len(), 2);
+    assert_eq!(list_group_chats().await.expect("list_group_chats").len(), 1);
+
+    let g_user = append_group_user_message(
+        group_meta.id.clone(),
+        "Private group message body".to_owned(),
+        None,
+    )
+    .await
+    .expect("append_group_user_message");
+    assert_eq!(g_user.role, MessageRoleDto::User);
+
+    let g_tree = get_group_chat(group_meta.id.clone())
+        .await
+        .expect("get_group_chat");
+    assert_eq!(g_tree.messages.len(), 1);
+
+    let preview = preview_chat_prompt(PromptPreviewRequestDto {
+        chat_id: group_meta.id.clone(),
+        is_group: true,
+        pending_user_input: Some("Inspecting now".to_owned()),
+        speaker_character_id: Some(member_a.id.clone()),
+        utc_offset_seconds: Some(0),
+        reasoning_override: None,
+    })
+    .await
+    .expect("preview_chat_prompt (group)");
+    assert_eq!(
+        preview.resolved_speaker_id.as_deref(),
+        Some(member_a.id.as_str())
+    );
+    assert!(preview.token_breakdown.total_prompt > 0);
+    assert!(preview
+        .diagnostics
+        .iter()
+        .any(|d| d.code == "FormatUnsupported" && d.source_id == "group_generation_mode"));
+
+    let mut upd_members = group_meta.members.clone();
+    upd_members[1].muted = true;
+    let upd_meta = update_group_chat_meta(UpdateGroupChatMetaRequestDto {
+        group_id: group_meta.id.clone(),
+        title: "Council Updated".to_owned(),
+        persona_id: None,
+        preset_id: Some(preset_with_rx.id.clone()),
+        extra_world_info_ids: Vec::new(),
+        members: upd_members,
+        activation_strategy: GroupActivationStrategyDto::Manual,
+        allow_self_response: true,
+        generation_mode: GroupGenerationModeDto::Swap,
+        author_note: AuthorNoteDto {
+            content: String::new(),
+            depth: 4,
+            role: MessageRoleDto::System,
+            enabled: false,
+        },
+    })
+    .await
+    .expect("update_group_chat_meta");
+    assert_eq!(upd_meta.title, "Council Updated");
+
+    // Conflict Center: synthesize a character conflict archive, inspect, reject traversal, resolve.
+    let conflict_fname = format!(
+        "character_{}.conflict.devb.20261229T000000000Z.json",
+        member_a.id
+    );
+    let current_path = vault_dir
+        .join("characters")
+        .join(format!("{}.json", member_a.id));
+    let mut incoming_val: Value =
+        serde_json::from_slice(&fs::read(&current_path).expect("read current char"))
+            .expect("parse char json");
+    incoming_val["data"]["name"] = json!("Lyra Conflict Copy");
+    fs::write(
+        vault_dir.join("conflicts").join(&conflict_fname),
+        serde_json::to_vec(&incoming_val).expect("serialize incoming"),
+    )
+    .expect("write conflict file");
+    rebuild_local_index().await.expect("rebuild for conflict");
+
+    let conflicts = list_conflicts().await.expect("list_conflicts");
+    assert_eq!(conflicts.len(), 1);
+    let bad_detail = get_conflict_detail("../evil.json".to_owned())
+        .await
+        .expect_err("path traversal must fail");
+    assert_eq!(bad_detail.code, DuskErrorCode::InvalidInput);
+    let detail = get_conflict_detail(conflict_fname.clone())
+        .await
+        .expect("get_conflict_detail");
+    assert_eq!(detail.incoming_name.as_deref(), Some("Lyra Conflict Copy"));
+    resolve_conflict(conflict_fname, ConflictResolutionDto::DuplicateAsNew)
+        .await
+        .expect("resolve_conflict duplicate");
+    assert!(list_conflicts().await.expect("conflicts empty").is_empty());
+
+    // Local sync devices list works cleanly without remote endpoint.
+    let _devices = list_sync_devices(None, None)
+        .await
+        .expect("list_sync_devices local");
+
+    delete_group_chat(group_meta.id.clone())
+        .await
+        .expect("delete_group_chat");
+    assert!(list_group_chats()
+        .await
+        .expect("groups empty after delete")
+        .is_empty());
+
+    // Audit log captured v0.3 actions without leaking scrubbed secret or group message body.
+    let v03_logs = export_audit_logs_jsonl().await.expect("export v03 logs");
+    assert!(v03_logs.contains("import_external"));
+    assert!(v03_logs.contains("export_charx"));
+    assert!(v03_logs.contains("group_chat"));
+    assert!(v03_logs.contains("resolve_conflict"));
+    assert!(!v03_logs.contains("sk-must-be-scrubbed-12345"));
+    assert!(!v03_logs.contains("Private group message body"));
 }

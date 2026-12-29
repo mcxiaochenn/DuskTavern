@@ -776,6 +776,26 @@ impl StorageEngine {
         index_db::list_conflicts(&conn)
     }
 
+    /// Removes a resolved conflict archive from `vault/conflicts/` and deletes its `idx_conflicts` row.
+    pub fn delete_conflict_file_and_index(&self, file_name: &str) -> Result<(), DuskError> {
+        let _write = self.write_vault()?;
+        let conn = self.lock_index()?;
+        let path = self.vault_root.join(vault::DIR_CONFLICTS).join(file_name);
+        match std::fs::remove_file(&path) {
+            Ok(()) => {}
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => {}
+            Err(err) => {
+                return Err(DuskError::new(
+                    DuskErrorCode::IoFailure,
+                    "error.storage.delete_conflict_failed",
+                    format!("failed to remove conflict file '{file_name}': {err}"),
+                    false,
+                ));
+            }
+        }
+        index_db::delete_conflict(&conn, file_name)
+    }
+
     /// Returns the maximum valid persisted [`Hlc`] across all indexed entities and messages.
     pub fn max_persisted_hlc(&self) -> Result<Option<Hlc>, DuskError> {
         let conn = self.lock_index()?;
