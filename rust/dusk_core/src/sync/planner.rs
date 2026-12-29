@@ -1531,6 +1531,7 @@ async fn run_sync_inner(
             }
         } else {
             let max_retries = options.max_cas_retries.max(1);
+            let entity_push_total = entity_push_queue.len();
 
             for (idx, mut task) in entity_push_queue.into_iter().enumerate() {
                 check_cancelled(&cancel)?;
@@ -1538,7 +1539,7 @@ async fn run_sync_inner(
                     progress,
                     SyncProgressEvent::Pushing {
                         done: idx + 1,
-                        total: idx + 1,
+                        total: entity_push_total,
                         path: task.rel_path.clone(),
                     },
                 )
@@ -1802,10 +1803,12 @@ async fn run_sync_inner(
     if !read_only {
         check_cancelled(&cancel)?;
         let ack_path = device_ack_object_path(&options.device_id)?;
-        let mut my_ack = match backend.head(&ack_path).await? {
+        let ack_head = backend.head(&ack_path).await?;
+        let mut my_ack = match ack_head.as_ref() {
             Some(_) => {
                 let raw = backend.get(&ack_path).await?;
-                serde_json::from_slice::<DeviceAckRecord>(&raw).unwrap_or(DeviceAckRecord {
+                let decoded = decode_payload(0, &raw)?;
+                serde_json::from_slice::<DeviceAckRecord>(&decoded).unwrap_or(DeviceAckRecord {
                     device_id: options.device_id.clone(),
                     device_name: options.device_name.clone(),
                     gc_epoch: remote_vault_meta.gc_epoch,
@@ -1840,10 +1843,16 @@ async fn run_sync_inner(
                 false,
             )
         })?;
-        let _ = backend
-            .put(&ack_path, ack_bytes, PutCondition::Unconditional)
-            .await?;
-        let _ = save_local_device_ack(vault_root, &my_ack);
+        let ack_cond = if options.concurrency_mode == SyncConcurrencyMode::NativeCas {
+            match ack_head.and_then(|h| h.etag) {
+                Some(etag) if !etag.trim().is_empty() => PutCondition::IfMatch(etag),
+                _ => PutCondition::IfNoneMatchAny,
+            }
+        } else {
+            PutCondition::Unconditional
+        };
+        let _ = backend.put(&ack_path, ack_bytes, ack_cond).await?;
+        save_local_device_ack(vault_root, &my_ack)?;
 
         if let Some(policy) = options.gc_policy {
             if !options.pending_tombstones.is_empty() {
