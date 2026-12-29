@@ -29,11 +29,29 @@ mod tests {
         let (has2, _) = is_update_available(UpdateChannel::Stable, "0.2.0", 80, "0.2.1", 90);
         assert!(has2);
 
+        let (has_same_ver_newer_build, _) =
+            is_update_available(UpdateChannel::Stable, "0.2.0", 80, "0.2.0", 85);
+        assert!(
+            has_same_ver_newer_build,
+            "stable must compare build when semver equal"
+        );
+
+        let (has_pre, _) =
+            is_update_available(UpdateChannel::Stable, "0.2.0", 80, "0.3.0-rc.1", 95);
+        assert!(!has_pre, "stable must ignore remote prereleases");
+
         let (has3, _) = is_update_available(UpdateChannel::Dev, "0.2.0", 80, "0.2.0-dev", 85);
         assert!(has3);
 
         let (has4, _) = is_update_available(UpdateChannel::Dev, "0.2.0", 85, "0.2.0-dev", 85);
         assert!(!has4);
+
+        let (has_dev_downgrade, _) =
+            is_update_available(UpdateChannel::Dev, "0.3.0", 0, "0.2.0", 90);
+        assert!(
+            !has_dev_downgrade,
+            "dev channel must not offer lower semver even when local_build is 0"
+        );
     }
 
     #[test]
@@ -43,8 +61,57 @@ mod tests {
         )
         .is_ok());
         assert!(is_allowed_download_host("https://objects.githubusercontent.com/foo").is_ok());
+        assert!(
+            is_allowed_download_host("https://release-assets.githubusercontent.com/foo").is_ok()
+        );
+        assert!(is_allowed_download_host(
+            "https://github.com/attacker/evil/releases/download/v1.0.0/app.apk"
+        )
+        .is_err());
+        assert!(is_allowed_download_host("https://raw.githubusercontent.com/a/b/c.apk").is_err());
         assert!(is_allowed_download_host("https://evil.example.com/app.apk").is_err());
         assert!(is_allowed_download_host("http://github.com/insecure.apk").is_err());
+    }
+
+    #[tokio::test]
+    async fn download_rejects_empty_checksum_and_traversal_asset_name() {
+        let dir = tempfile::tempdir().unwrap();
+        let missing_sha = UpdateAsset {
+            platform: "android".to_owned(),
+            arch: "arm64".to_owned(),
+            name: "test.apk".to_owned(),
+            size: 16,
+            sha256: String::new(),
+            download_url: "http://127.0.0.1:9/test.apk".to_owned(),
+        };
+        let err = download_update(
+            dir.path(),
+            &missing_sha,
+            "0.2.0",
+            CancellationToken::new(),
+            None,
+            false,
+        )
+        .await
+        .expect_err("empty sha256 must fail immediately");
+        assert_eq!(err.code, crate::domain::DuskErrorCode::FormatCorrupted);
+
+        let traversal_name = UpdateAsset {
+            name: "../../evil.apk".to_owned(),
+            sha256: "a".repeat(64),
+            ..missing_sha
+        };
+        let err2 = download_update(
+            dir.path(),
+            &traversal_name,
+            "0.2.0",
+            CancellationToken::new(),
+            None,
+            false,
+        )
+        .await
+        .expect_err("path traversal asset name must fail");
+        assert_eq!(err2.code, crate::domain::DuskErrorCode::InvalidInput);
     }
 
     #[test]

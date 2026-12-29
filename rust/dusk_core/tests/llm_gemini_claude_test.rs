@@ -342,15 +342,21 @@ async fn claude_sse_normalizes_roles_streams_thinking_text_and_usage() {
             LlmStreamChunk::Usage {
                 prompt_tokens,
                 completion_tokens,
-                ..
-            } => usages.push((prompt_tokens, completion_tokens)),
+                cached_prompt_tokens,
+                reasoning_tokens,
+            } => usages.push((
+                prompt_tokens,
+                completion_tokens,
+                cached_prompt_tokens,
+                reasoning_tokens,
+            )),
             LlmStreamChunk::Done => done_count += 1,
         }
     }
 
     assert_eq!(reasoning, "Init plan.");
     assert_eq!(content, "暮光酒馆欢迎你！");
-    assert_eq!(usages, vec![(150, 28)]);
+    assert_eq!(usages, vec![(150, 28, Some(30), None)]);
     assert_eq!(done_count, 1);
 }
 
@@ -603,15 +609,21 @@ async fn gemini_sse_maps_roles_uses_header_key_separates_thought_parts_and_usage
             LlmStreamChunk::Usage {
                 prompt_tokens,
                 completion_tokens,
-                ..
-            } => usages.push((prompt_tokens, completion_tokens)),
+                cached_prompt_tokens,
+                reasoning_tokens,
+            } => usages.push((
+                prompt_tokens,
+                completion_tokens,
+                cached_prompt_tokens,
+                reasoning_tokens,
+            )),
             LlmStreamChunk::Done => done_count += 1,
         }
     }
 
     assert_eq!(reasoning, "Thinking step 1 + step 2");
     assert_eq!(content, "星光酒馆！");
-    assert_eq!(usages, vec![(64, 33)]);
+    assert_eq!(usages, vec![(64, 33, None, Some(18))]);
     assert_eq!(done_count, 1);
 }
 

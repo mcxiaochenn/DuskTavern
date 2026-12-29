@@ -44,6 +44,36 @@ impl CoreRuntime {
         Ok((hlc, now))
     }
 
+    /// Re-seeds the in-memory HLC after a backup restore so subsequent local edits stay
+    /// strictly newer than any restored entities within the allowed future drift window.
+    pub(crate) fn reseed_hlc_from_storage(&self) -> Result<(), DuskError> {
+        let Some(max_hlc) = self.storage.max_persisted_hlc()? else {
+            return Ok(());
+        };
+        let now_ms = current_timestamp_ms();
+        let max_allowed = now_ms.saturating_add(MAX_CLOCK_DRIFT_MS);
+        let exceeds_drift = max_hlc.wall_ms() > max_allowed
+            || (max_hlc.wall_ms() == max_allowed && max_hlc.counter() >= MAX_HLC_COUNTER);
+        if exceeds_drift {
+            warn!(
+                persisted_wall_ms = max_hlc.wall_ms(),
+                persisted_counter = max_hlc.counter(),
+                local_now_ms = now_ms,
+                max_drift_ms = MAX_CLOCK_DRIFT_MS,
+                "restored HLC exceeds allowed future drift; keeping existing local HLC"
+            );
+            return Ok(());
+        }
+        let mut clock = self.hlc.lock().map_err(|_| lock_error("hlc"))?;
+        let current_pair = (clock.last_wall_ms(), clock.last_counter());
+        let restored_pair = (max_hlc.wall_ms(), max_hlc.counter());
+        if restored_pair > current_pair {
+            *clock =
+                HlcClock::from_state(self.device_id.clone(), max_hlc.wall_ms(), max_hlc.counter())?;
+        }
+        Ok(())
+    }
+
     /// Best-effort sanitized audit log write that never interrupts the primary operation.
     pub(crate) fn record_audit(&self, input: AuditRecordInput) {
         if let Err(err) = self.audit_log.record(input) {

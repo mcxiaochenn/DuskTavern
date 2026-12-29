@@ -56,21 +56,38 @@ pub struct GcReport {
 }
 
 fn dir_stats(path: &Path) -> (u64, u64) {
-    if !path.exists() {
+    let Ok(meta) = fs::symlink_metadata(path) else {
+        return (0, 0);
+    };
+    if meta.file_type().is_symlink() {
         return (0, 0);
     }
-    if path.is_file() {
-        let len = fs::metadata(path).map(|m| m.len()).unwrap_or(0);
-        return (len, 1);
+    if meta.is_file() {
+        return (meta.len(), 1);
+    }
+    if !meta.is_dir() {
+        return (0, 0);
     }
     let mut bytes = 0u64;
     let mut count = 0u64;
     if let Ok(rd) = fs::read_dir(path) {
         for entry in rd.flatten() {
+            let Ok(ft) = entry.file_type() else {
+                continue;
+            };
+            if ft.is_symlink() {
+                continue;
+            }
             let p = entry.path();
-            let (b, c) = dir_stats(&p);
-            bytes = bytes.saturating_add(b);
-            count = count.saturating_add(c);
+            if ft.is_file() {
+                let len = fs::symlink_metadata(&p).map(|m| m.len()).unwrap_or(0);
+                bytes = bytes.saturating_add(len);
+                count = count.saturating_add(1);
+            } else if ft.is_dir() {
+                let (b, c) = dir_stats(&p);
+                bytes = bytes.saturating_add(b);
+                count = count.saturating_add(c);
+            }
         }
     }
     (bytes, count)
@@ -81,10 +98,16 @@ fn scan_blob_refs_in_dir(dir: &Path, out: &mut BTreeSet<String>) {
         return;
     };
     for entry in rd.flatten() {
+        let Ok(ft) = entry.file_type() else {
+            continue;
+        };
+        if ft.is_symlink() {
+            continue;
+        }
         let p = entry.path();
-        if p.is_dir() {
+        if ft.is_dir() {
             scan_blob_refs_in_dir(&p, out);
-        } else if p.is_file() {
+        } else if ft.is_file() {
             let Ok(text) = fs::read_to_string(&p) else {
                 continue;
             };
@@ -109,6 +132,17 @@ fn scan_blob_refs_in_dir(dir: &Path, out: &mut BTreeSet<String>) {
             }
         }
     }
+}
+
+fn index_db_total_stats(local_root: &Path) -> (u64, u64) {
+    let mut bytes = 0u64;
+    let mut count = 0u64;
+    for name in ["index.db", "index.db-wal", "index.db-shm"] {
+        let (b, c) = dir_stats(&local_root.join(name));
+        bytes = bytes.saturating_add(b);
+        count = count.saturating_add(c);
+    }
+    (bytes, count)
 }
 
 fn find_orphan_blobs(vault_root: &Path) -> Vec<(String, std::path::PathBuf, u64)> {
@@ -155,18 +189,21 @@ fn find_orphan_blobs(vault_root: &Path) -> Vec<(String, std::path::PathBuf, u64)
 
 /// Computes categorized storage usage, largest 20 chats, and orphan blob statistics.
 pub fn get_storage_report(storage: &StorageEngine) -> Result<StorageReport, DuskError> {
+    let _vault_read = storage.read_vault()?;
     let vault = storage.vault_root();
     let local = storage.local_root();
 
+    let (chats_bytes, chats_count) = dir_stats(&vault.join("chats"));
+    let (group_chats_bytes, group_chats_count) = dir_stats(&vault.join("group_chats"));
+    let (index_bytes, index_count) = index_db_total_stats(local);
+
     let defs = [
         ("characters", "角色卡", vault.join("characters"), false),
-        ("chats", "对话记录", vault.join("chats"), false),
         ("world_info", "世界书", vault.join("world_info"), false),
         ("presets", "模型预设", vault.join("presets"), false),
         ("personas", "用户人设", vault.join("personas"), false),
         ("blobs", "图片与资源", vault.join(DIR_BLOBS), false),
         ("conflicts", "冲突副本", vault.join(DIR_CONFLICTS), false),
-        ("index_db", "本地索引", local.join("index.db"), false),
         ("thumbnails", "缩略图缓存", local.join("thumbnails"), true),
         ("logs", "变更日志", local.join("logs"), false),
         ("usage", "用量统计", local.join("usage"), false),
@@ -181,9 +218,11 @@ pub fn get_storage_report(storage: &StorageEngine) -> Result<StorageReport, Dusk
         ),
     ];
 
-    let mut total_bytes = 0u64;
-    let mut categories = Vec::with_capacity(defs.len());
-    for (key, label, path, clearable) in defs {
+    let mut total_bytes = chats_bytes
+        .saturating_add(group_chats_bytes)
+        .saturating_add(index_bytes);
+    let mut categories = Vec::with_capacity(defs.len() + 2);
+    for (idx, (key, label, path, clearable)) in defs.into_iter().enumerate() {
         let (size_bytes, file_count) = dir_stats(&path);
         total_bytes = total_bytes.saturating_add(size_bytes);
         categories.push(StorageCategoryItem {
@@ -193,6 +232,23 @@ pub fn get_storage_report(storage: &StorageEngine) -> Result<StorageReport, Dusk
             file_count,
             clearable,
         });
+        if idx == 0 {
+            categories.push(StorageCategoryItem {
+                key: "chats".to_owned(),
+                label: "对话记录".to_owned(),
+                size_bytes: chats_bytes.saturating_add(group_chats_bytes),
+                file_count: chats_count.saturating_add(group_chats_count),
+                clearable: false,
+            });
+        } else if idx == 5 {
+            categories.push(StorageCategoryItem {
+                key: "index_db".to_owned(),
+                label: "本地索引".to_owned(),
+                size_bytes: index_bytes,
+                file_count: index_count,
+                clearable: false,
+            });
+        }
     }
 
     let mut largest_chats = Vec::new();
@@ -261,26 +317,39 @@ pub fn clear_cache(local_root: &Path, kind: CacheKind) -> Result<u64, DuskError>
 
 /// Runs `VACUUM` on the rebuildable `local/index.db` SQLite index.
 pub fn vacuum_index(storage: &StorageEngine) -> Result<u64, DuskError> {
-    let db_path = storage.local_root().join("index.db");
-    let before = fs::metadata(&db_path).map(|m| m.len()).unwrap_or(0);
+    let (before, _) = index_db_total_stats(storage.local_root());
     storage.vacuum_index_db()?;
-    let after = fs::metadata(&db_path).map(|m| m.len()).unwrap_or(0);
+    let (after, _) = index_db_total_stats(storage.local_root());
     Ok(before.saturating_sub(after))
 }
 
 /// Dry-runs or executes garbage collection of unreferenced blobs under `vault/blobs/`.
 pub fn gc_orphan_blobs(storage: &StorageEngine, dry_run: bool) -> Result<GcReport, DuskError> {
+    if dry_run {
+        let _vault_read = storage.read_vault()?;
+        let orphans = find_orphan_blobs(storage.vault_root());
+        let orphan_count = orphans.len() as u64;
+        let freed_bytes = orphans.iter().map(|(_, _, s)| *s).sum();
+        return Ok(GcReport {
+            dry_run: true,
+            orphan_count,
+            freed_bytes,
+        });
+    }
+
+    let _vault_write = storage.write_vault()?;
     let orphans = find_orphan_blobs(storage.vault_root());
-    let orphan_count = orphans.len() as u64;
-    let freed_bytes = orphans.iter().map(|(_, _, s)| *s).sum();
-    if !dry_run {
-        for (_, path, _) in orphans {
-            let _ = fs::remove_file(path);
+    let mut removed_count = 0u64;
+    let mut freed_bytes = 0u64;
+    for (_, path, size) in orphans {
+        if fs::remove_file(&path).is_ok() {
+            removed_count = removed_count.saturating_add(1);
+            freed_bytes = freed_bytes.saturating_add(size);
         }
     }
     Ok(GcReport {
-        dry_run,
-        orphan_count,
+        dry_run: false,
+        orphan_count: removed_count,
         freed_bytes,
     })
 }

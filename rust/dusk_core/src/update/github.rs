@@ -14,15 +14,17 @@ use sha2::{Digest, Sha256};
 use tokio::sync::mpsc;
 use tokio_util::sync::CancellationToken;
 
-use crate::domain::{DuskError, DuskErrorCode};
+use crate::domain::{new_uuid_v7, DuskError, DuskErrorCode};
 use crate::update::manifest::{
     is_update_available, parse_sha256_sums, select_asset_for_platform, UpdateAsset, UpdateChannel,
-    UpdateManifest,
+    UpdateManifest, UPDATE_MANIFEST_SCHEMA,
 };
 use crate::update::mirror::{resolve_mirror_download_url, UpdateSource};
 
 pub const DEFAULT_GITHUB_REPO: &str = "mcxiaochenn/DuskTavern";
 pub const UPDATES_DIR_NAME: &str = "updates";
+pub const MAX_UPDATE_DOWNLOAD_BYTES: u64 = 512 * 1024 * 1024;
+const MAX_METADATA_BODY_BYTES: usize = 2 * 1024 * 1024;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct UpdateCheckRequest {
@@ -56,6 +58,107 @@ pub fn updates_dir(local_root: &Path) -> PathBuf {
     local_root.join(UPDATES_DIR_NAME)
 }
 
+fn is_valid_sha256_hex(raw: &str) -> bool {
+    raw.len() == 64 && raw.bytes().all(|b| b.is_ascii_hexdigit())
+}
+
+fn is_windows_reserved_stem(name: &str) -> bool {
+    let stem = name.split('.').next().unwrap_or(name).to_ascii_uppercase();
+    matches!(
+        stem.as_str(),
+        "CON"
+            | "PRN"
+            | "AUX"
+            | "NUL"
+            | "COM1"
+            | "COM2"
+            | "COM3"
+            | "COM4"
+            | "COM5"
+            | "COM6"
+            | "COM7"
+            | "COM8"
+            | "COM9"
+            | "LPT1"
+            | "LPT2"
+            | "LPT3"
+            | "LPT4"
+            | "LPT5"
+            | "LPT6"
+            | "LPT7"
+            | "LPT8"
+            | "LPT9"
+    )
+}
+
+fn validate_asset_filename(raw: &str) -> Result<String, DuskError> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty()
+        || trimmed.len() > 128
+        || trimmed == "."
+        || trimmed == ".."
+        || trimmed.contains("..")
+        || trimmed.contains('/')
+        || trimmed.contains('\\')
+        || trimmed.contains('\0')
+        || trimmed.ends_with('.')
+        || trimmed.ends_with(' ')
+        || is_windows_reserved_stem(trimmed)
+    {
+        return Err(DuskError::new(
+            DuskErrorCode::InvalidInput,
+            "error.update.invalid_asset_name",
+            "asset filename is invalid",
+            false,
+        ));
+    }
+    Ok(trimmed.to_owned())
+}
+
+fn is_allowed_download_url(url: &Url) -> bool {
+    if url.scheme() != "https"
+        || url.port().is_some()
+        || !url.username().is_empty()
+        || url.password().is_some()
+    {
+        return false;
+    }
+    let Some(host) = url.host_str().map(str::to_ascii_lowercase) else {
+        return false;
+    };
+    if host == "github.com" {
+        let lower_path = url.path().to_ascii_lowercase();
+        let expected_prefix = format!(
+            "/{}/releases/download/",
+            DEFAULT_GITHUB_REPO.to_ascii_lowercase()
+        );
+        return lower_path.starts_with(&expected_prefix);
+    }
+    host == "objects.githubusercontent.com" || host == "release-assets.githubusercontent.com"
+}
+
+fn is_allowed_release_html_url(raw_url: &str) -> bool {
+    let Ok(url) = Url::parse(raw_url.trim()) else {
+        return false;
+    };
+    if url.scheme() != "https"
+        || url.port().is_some()
+        || !url.username().is_empty()
+        || url.password().is_some()
+    {
+        return false;
+    }
+    let Some(host) = url.host_str().map(str::to_ascii_lowercase) else {
+        return false;
+    };
+    if host != "github.com" {
+        return false;
+    }
+    let lower_path = url.path().to_ascii_lowercase();
+    let expected_prefix = format!("/{}/releases/", DEFAULT_GITHUB_REPO.to_ascii_lowercase());
+    lower_path.starts_with(&expected_prefix)
+}
+
 /// Validates that an update download URL points exclusively to official GitHub release hosts.
 pub fn is_allowed_download_host(raw_url: &str) -> Result<Url, DuskError> {
     let url = Url::parse(raw_url.trim()).map_err(|_| {
@@ -66,13 +169,8 @@ pub fn is_allowed_download_host(raw_url: &str) -> Result<Url, DuskError> {
             false,
         )
     })?;
-    let host = url.host_str().unwrap_or("").to_ascii_lowercase();
-    let is_https = url.scheme() == "https";
-    let is_github = host == "github.com"
-        || host == "objects.githubusercontent.com"
-        || host == "release-assets.githubusercontent.com"
-        || host.ends_with(".githubusercontent.com");
-    if !is_https || !is_github {
+    if !is_allowed_download_url(&url) {
+        let host = url.host_str().unwrap_or("");
         return Err(DuskError::new(
             DuskErrorCode::InvalidInput,
             "error.update.disallowed_host",
@@ -83,11 +181,29 @@ pub fn is_allowed_download_host(raw_url: &str) -> Result<Url, DuskError> {
     Ok(url)
 }
 
-fn build_update_client(app_version: &str) -> Result<Client, DuskError> {
+fn build_redirect_policy(enforce_github_host: bool) -> Policy {
+    if !enforce_github_host {
+        return Policy::limited(6);
+    }
+    Policy::custom(|attempt| {
+        if attempt.previous().len() >= 6 {
+            attempt.error("too many redirects while contacting update server")
+        } else if !is_allowed_download_url(attempt.url()) {
+            attempt.error("blocked redirect to disallowed update host or non-HTTPS scheme")
+        } else {
+            attempt.follow()
+        }
+    })
+}
+
+fn build_metadata_client(
+    app_version: &str,
+    enforce_github_host: bool,
+) -> Result<Client, DuskError> {
     Client::builder()
         .connect_timeout(Duration::from_secs(10))
-        .timeout(Duration::from_secs(60))
-        .redirect(Policy::limited(6))
+        .timeout(Duration::from_secs(30))
+        .redirect(build_redirect_policy(enforce_github_host))
         .user_agent(format!("DuskTavern/{app_version}"))
         .build()
         .map_err(|err| {
@@ -100,6 +216,62 @@ fn build_update_client(app_version: &str) -> Result<Client, DuskError> {
         })
 }
 
+fn build_download_client(
+    app_version: &str,
+    enforce_github_host: bool,
+) -> Result<Client, DuskError> {
+    Client::builder()
+        .connect_timeout(Duration::from_secs(15))
+        .read_timeout(Duration::from_secs(30))
+        .redirect(build_redirect_policy(enforce_github_host))
+        .user_agent(format!("DuskTavern/{app_version}"))
+        .build()
+        .map_err(|err| {
+            DuskError::new(
+                DuskErrorCode::InternalError,
+                "error.update.client_init_failed",
+                format!("failed to create update download HTTP client: {err}"),
+                false,
+            )
+        })
+}
+
+async fn read_bounded_bytes(
+    resp: reqwest::Response,
+    max_bytes: usize,
+) -> Result<Vec<u8>, DuskError> {
+    if resp.content_length().is_some_and(|n| n > max_bytes as u64) {
+        return Err(DuskError::new(
+            DuskErrorCode::FormatCorrupted,
+            "error.update.metadata_too_large",
+            "update metadata response exceeds size limit",
+            false,
+        ));
+    }
+    let mut out = Vec::new();
+    let mut stream = resp.bytes_stream();
+    while let Some(chunk_res) = stream.next().await {
+        let chunk = chunk_res.map_err(|err| {
+            DuskError::new(
+                DuskErrorCode::NetworkUnreachable,
+                "error.update.network_failed",
+                format!("failed to read update metadata: {err}"),
+                true,
+            )
+        })?;
+        if out.len().saturating_add(chunk.len()) > max_bytes {
+            return Err(DuskError::new(
+                DuskErrorCode::FormatCorrupted,
+                "error.update.metadata_too_large",
+                "update metadata response exceeds size limit",
+                false,
+            ));
+        }
+        out.extend_from_slice(&chunk);
+    }
+    Ok(out)
+}
+
 /// Checks GitHub Releases (or a custom mock base URL in tests) for updates on the selected channel.
 pub async fn check_update_with_base(
     api_base: &str,
@@ -109,6 +281,9 @@ pub async fn check_update_with_base(
         let _ = resolve_mirror_download_url(&req.source, "", "", "", "", "")?;
     }
 
+    let enforce_github = api_base
+        .trim()
+        .eq_ignore_ascii_case("https://api.github.com");
     let endpoint = match req.channel {
         UpdateChannel::Stable => format!("{api_base}/repos/{DEFAULT_GITHUB_REPO}/releases/latest"),
         UpdateChannel::Dev => {
@@ -116,7 +291,7 @@ pub async fn check_update_with_base(
         }
     };
 
-    let client = build_update_client(&req.local_version)?;
+    let client = build_metadata_client(&req.local_version, enforce_github)?;
     let resp = client.get(&endpoint).send().await.map_err(|err| {
         DuskError::new(
             DuskErrorCode::NetworkUnreachable,
@@ -152,7 +327,8 @@ pub async fn check_update_with_base(
         ));
     }
 
-    let release_json: Value = resp.json().await.map_err(|err| {
+    let release_bytes = read_bounded_bytes(resp, MAX_METADATA_BODY_BYTES).await?;
+    let release_json: Value = serde_json::from_slice(&release_bytes).map_err(|err| {
         DuskError::new(
             DuskErrorCode::FormatCorrupted,
             "error.update.invalid_json",
@@ -192,41 +368,56 @@ pub async fn check_update_with_base(
 
     let mut manifest_opt: Option<UpdateManifest> = None;
     if let Some(m_url) = manifest_url {
-        if let Ok(m_resp) = client.get(&m_url).send().await {
-            if m_resp.status().is_success() {
-                if let Ok(mut parsed) = m_resp.json::<UpdateManifest>().await {
-                    for asset in &mut parsed.assets {
-                        if asset.download_url.is_empty() {
-                            if let Some(dl) = url_by_name.get(&asset.name) {
-                                asset.download_url = dl.clone();
-                            }
-                        }
-                        if asset.size == 0 {
-                            if let Some(sz) = size_by_name.get(&asset.name) {
-                                asset.size = *sz;
+        let url_ok = !enforce_github || is_allowed_download_host(&m_url).is_ok();
+        if url_ok {
+            if let Ok(m_resp) = client.get(&m_url).send().await {
+                if m_resp.status().is_success() {
+                    if let Ok(m_bytes) = read_bounded_bytes(m_resp, MAX_METADATA_BODY_BYTES).await {
+                        if let Ok(mut parsed) = serde_json::from_slice::<UpdateManifest>(&m_bytes) {
+                            if parsed.schema >= 1
+                                && parsed.schema <= UPDATE_MANIFEST_SCHEMA
+                                && parsed.channel == req.channel
+                            {
+                                for asset in &mut parsed.assets {
+                                    if asset.download_url.is_empty() {
+                                        if let Some(dl) = url_by_name.get(&asset.name) {
+                                            asset.download_url = dl.clone();
+                                        }
+                                    }
+                                    if asset.size == 0 {
+                                        if let Some(sz) = size_by_name.get(&asset.name) {
+                                            asset.size = *sz;
+                                        }
+                                    }
+                                }
+                                manifest_opt = Some(parsed);
                             }
                         }
                     }
-                    manifest_opt = Some(parsed);
                 }
             }
         }
     }
 
-    let manifest = match manifest_opt {
+    let mut manifest = match manifest_opt {
         Some(m) => m,
         None => {
             // Fallback synthesis from GitHub release metadata + SHA256SUMS.txt
             let sha_map = match sha_sums_url {
-                Some(s_url) => match client.get(&s_url).send().await {
-                    Ok(r) if r.status().is_success() => r
-                        .text()
-                        .await
-                        .map(|t| parse_sha256_sums(&t))
-                        .unwrap_or_default(),
-                    _ => std::collections::BTreeMap::new(),
-                },
-                None => std::collections::BTreeMap::new(),
+                Some(s_url) if !enforce_github || is_allowed_download_host(&s_url).is_ok() => {
+                    match client.get(&s_url).send().await {
+                        Ok(r) if r.status().is_success() => {
+                            read_bounded_bytes(r, MAX_METADATA_BODY_BYTES)
+                                .await
+                                .ok()
+                                .and_then(|b| String::from_utf8(b).ok())
+                                .map(|t| parse_sha256_sums(&t))
+                                .unwrap_or_default()
+                        }
+                        _ => std::collections::BTreeMap::new(),
+                    }
+                }
+                _ => std::collections::BTreeMap::new(),
             };
             let tag = release_json
                 .get("tag_name")
@@ -273,7 +464,7 @@ pub async fn check_update_with_base(
             UpdateManifest {
                 schema: 1,
                 channel: req.channel,
-                version: tag.trim_start_matches('v').to_owned(),
+                version: tag.trim_start_matches(['v', 'V']).to_owned(),
                 build: 0,
                 git_sha: String::new(),
                 tag,
@@ -285,6 +476,13 @@ pub async fn check_update_with_base(
             }
         }
     };
+
+    if enforce_github
+        && !manifest.html_url.is_empty()
+        && !is_allowed_release_html_url(&manifest.html_url)
+    {
+        manifest.html_url = format!("https://github.com/{DEFAULT_GITHUB_REPO}/releases");
+    }
 
     let (has_update, reason) = is_update_available(
         req.channel,
@@ -309,8 +507,8 @@ pub async fn check_update(req: &UpdateCheckRequest) -> Result<UpdateCheckResult,
     check_update_with_base("https://api.github.com", req).await
 }
 
-/// Downloads an update asset into `local/updates/<name>.part`, verifies SHA-256 while streaming,
-/// and atomically renames it to its final filename.
+/// Downloads an update asset into a unique `.part` file under `local/updates/`, verifies
+/// mandatory SHA-256 while streaming, and atomically renames it to its final filename.
 pub async fn download_update(
     local_root: &Path,
     asset: &UpdateAsset,
@@ -319,6 +517,16 @@ pub async fn download_update(
     progress_tx: Option<mpsc::Sender<UpdateDownloadProgress>>,
     enforce_github_host: bool,
 ) -> Result<String, DuskError> {
+    let expected_sha = asset.sha256.trim().to_ascii_lowercase();
+    if !is_valid_sha256_hex(&expected_sha) {
+        return Err(DuskError::new(
+            DuskErrorCode::FormatCorrupted,
+            "error.update.missing_checksum",
+            "update asset is missing a valid 64-character SHA-256 checksum",
+            false,
+        ));
+    }
+
     let url = if enforce_github_host {
         is_allowed_download_host(&asset.download_url)?
     } else {
@@ -332,18 +540,7 @@ pub async fn download_update(
         })?
     };
 
-    let safe_name = Path::new(&asset.name)
-        .file_name()
-        .map(|n| n.to_string_lossy().into_owned())
-        .filter(|n| !n.is_empty())
-        .ok_or_else(|| {
-            DuskError::new(
-                DuskErrorCode::InvalidInput,
-                "error.update.invalid_asset_name",
-                "asset filename is invalid",
-                false,
-            )
-        })?;
+    let safe_name = validate_asset_filename(&asset.name)?;
 
     let dir = updates_dir(local_root);
     fs::create_dir_all(&dir).map_err(|err| {
@@ -355,10 +552,10 @@ pub async fn download_update(
         )
     })?;
 
-    let part_path = dir.join(format!("{safe_name}.part"));
+    let part_path = dir.join(format!("{safe_name}.part.{}", new_uuid_v7()));
     let final_path = dir.join(&safe_name);
 
-    let client = build_update_client(app_version)?;
+    let client = build_download_client(app_version, enforce_github_host)?;
     let resp = client.get(url).send().await.map_err(|err| {
         DuskError::new(
             DuskErrorCode::NetworkUnreachable,
@@ -377,6 +574,18 @@ pub async fn download_update(
     }
     if enforce_github_host {
         let _ = is_allowed_download_host(resp.url().as_str())?;
+    }
+
+    if resp
+        .content_length()
+        .is_some_and(|n| n > MAX_UPDATE_DOWNLOAD_BYTES)
+    {
+        return Err(DuskError::new(
+            DuskErrorCode::FormatUnsupported,
+            "error.update.download_too_large",
+            "update asset exceeds maximum allowed download size",
+            false,
+        ));
     }
 
     let total_bytes = resp.content_length().unwrap_or(asset.size);
@@ -415,6 +624,17 @@ pub async fn download_update(
                 true,
             )
         })?;
+        received = received.saturating_add(chunk.len() as u64);
+        if received > MAX_UPDATE_DOWNLOAD_BYTES {
+            drop(file);
+            let _ = fs::remove_file(&part_path);
+            return Err(DuskError::new(
+                DuskErrorCode::FormatUnsupported,
+                "error.update.download_too_large",
+                "update asset exceeded maximum allowed download size",
+                false,
+            ));
+        }
         hasher.update(&chunk);
         file.write_all(&chunk).map_err(|err| {
             let _ = fs::remove_file(&part_path);
@@ -425,7 +645,6 @@ pub async fn download_update(
                 false,
             )
         })?;
-        received = received.saturating_add(chunk.len() as u64);
         if let Some(ref tx) = progress_tx {
             let _ = tx.try_send(UpdateDownloadProgress {
                 received_bytes: received,
@@ -440,8 +659,7 @@ pub async fn download_update(
     drop(file);
 
     let actual_sha = hex::encode(hasher.finalize());
-    let expected_sha = asset.sha256.trim().to_ascii_lowercase();
-    if !expected_sha.is_empty() && actual_sha != expected_sha {
+    if actual_sha != expected_sha {
         let _ = fs::remove_file(&part_path);
         return Err(DuskError::new(
             DuskErrorCode::FormatCorrupted,
@@ -449,6 +667,11 @@ pub async fn download_update(
             format!("SHA-256 mismatch (expected {expected_sha}, got {actual_sha})"),
             false,
         ));
+    }
+
+    #[cfg(windows)]
+    if final_path.exists() {
+        let _ = fs::remove_file(&final_path);
     }
 
     fs::rename(&part_path, &final_path).map_err(|err| {
@@ -461,14 +684,5 @@ pub async fn download_update(
         )
     })?;
 
-    let final_str = final_path.to_string_lossy().into_owned();
-    if let Some(ref tx) = progress_tx {
-        let _ = tx.try_send(UpdateDownloadProgress {
-            received_bytes: received,
-            total_bytes: received.max(total_bytes),
-            done: true,
-            file_path: Some(final_str.clone()),
-        });
-    }
-    Ok(final_str)
+    Ok(final_path.to_string_lossy().into_owned())
 }

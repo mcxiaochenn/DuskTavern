@@ -1,11 +1,12 @@
 //! Cross-platform system font scanning and user font import (`local/fonts/`).
 //!
-//! Uses `ttf-parser` (MIT/Apache-2.0) to inspect SFNT name tables safely without executing
+//! Uses `skrifa` (MIT/Apache-2.0) to inspect SFNT name tables safely without executing
 //! any native font APIs or risking arbitrary filesystem reads.
 
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::{Mutex, OnceLock};
 
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -13,6 +14,27 @@ use skrifa::{string::StringId, FontRef, MetadataProvider};
 
 use crate::domain::{DuskError, DuskErrorCode};
 use crate::storage::vault::atomic_write_json;
+
+static FONTS_IO_LOCK: OnceLock<Mutex<()>> = OnceLock::new();
+
+fn lock_fonts_io() -> std::sync::MutexGuard<'static, ()> {
+    FONTS_IO_LOCK
+        .get_or_init(|| Mutex::new(()))
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
+fn is_valid_stored_font_name(name: &str) -> bool {
+    if name.contains('/') || name.contains('\\') || name.contains("..") {
+        return false;
+    }
+    let Some((stem, ext)) = name.split_once('.') else {
+        return false;
+    };
+    stem.len() == 64
+        && stem.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+        && matches!(ext, "ttf" | "otf" | "ttc")
+}
 
 pub const FONTS_DIR_NAME: &str = "fonts";
 pub const FONTS_INDEX_FILE: &str = "fonts.json";
@@ -114,10 +136,16 @@ fn collect_font_files(dir: &Path, depth: u32, out: &mut Vec<PathBuf>) {
         return;
     };
     for entry in rd.flatten() {
+        let Ok(ft) = entry.file_type() else {
+            continue;
+        };
+        if ft.is_symlink() {
+            continue;
+        }
         let path = entry.path();
-        if path.is_dir() {
+        if ft.is_dir() {
             collect_font_files(&path, depth + 1, out);
-        } else if is_font_extension(&path) {
+        } else if ft.is_file() && is_font_extension(&path) {
             out.push(path);
         }
     }
@@ -138,6 +166,7 @@ fn parse_face_names(bytes: &[u8], fallback_name: &str) -> (String, Option<String
     };
 
     let mut family: Option<String> = None;
+    let mut family_is_en = false;
     let mut localized_zh: Option<String> = None;
     let mut style: Option<String> = None;
 
@@ -148,14 +177,22 @@ fn parse_face_names(bytes: &[u8], fallback_name: &str) -> (String, Option<String
             if trimmed.is_empty() {
                 continue;
             }
-            let is_zh = s
-                .language()
-                .is_some_and(|lang| lang.to_ascii_lowercase().starts_with("zh"));
-            if is_zh && localized_zh.is_none() {
-                localized_zh = Some(trimmed.to_owned());
-            } else if id == StringId::TYPOGRAPHIC_FAMILY_NAME || family.is_none() {
+            let lang = s.language().map(|l| l.to_ascii_lowercase());
+            let is_zh = lang.as_deref().is_some_and(|l| l.starts_with("zh"));
+            let is_en = lang.as_deref().is_some_and(|l| l.starts_with("en"));
+            if is_zh {
+                if localized_zh.is_none() {
+                    localized_zh = Some(trimmed.to_owned());
+                }
+            } else if (is_en && !family_is_en) || family.is_none() {
                 family = Some(trimmed.to_owned());
+                if is_en {
+                    family_is_en = true;
+                }
             }
+        }
+        if family_is_en && localized_zh.is_some() {
+            break;
         }
     }
 
@@ -283,6 +320,7 @@ fn save_user_font_index(local_root: &Path, index: &UserFontIndex) -> Result<(), 
 
 /// Lists user-imported fonts stored in `local/fonts/`.
 pub fn list_user_fonts(local_root: &Path) -> Result<Vec<FontFaceInfo>, DuskError> {
+    let _guard = lock_fonts_io();
     Ok(load_user_font_index(local_root)?.fonts)
 }
 
@@ -319,7 +357,16 @@ pub fn import_font(
             false,
         )
     })?;
+    if FontRef::from_index(bytes, 0).is_err() {
+        return Err(DuskError::new(
+            DuskErrorCode::FormatCorrupted,
+            "error.fonts.invalid_sfnt",
+            "font file header or SFNT tables are corrupted",
+            false,
+        ));
+    }
 
+    let _guard = lock_fonts_io();
     let sha_hex = hex::encode(Sha256::digest(bytes));
     let dir = fonts_dir(local_root);
     fs::create_dir_all(&dir).map_err(|err| {
@@ -378,15 +425,18 @@ pub fn delete_user_font(local_root: &Path, id: &str) -> Result<bool, DuskError> 
             false,
         ));
     }
+    let _guard = lock_fonts_io();
     let mut index = load_user_font_index(local_root)?;
     let Some(pos) = index.fonts.iter().position(|f| f.id == id) else {
         return Ok(false);
     };
     let removed = index.fonts.remove(pos);
     save_user_font_index(local_root, &index)?;
-    let file_path = fonts_dir(local_root).join(&removed.file_name);
-    if file_path.exists() {
-        let _ = fs::remove_file(&file_path);
+    if is_valid_stored_font_name(&removed.file_name) {
+        let file_path = fonts_dir(local_root).join(&removed.file_name);
+        if file_path.exists() {
+            let _ = fs::remove_file(&file_path);
+        }
     }
     Ok(true)
 }
@@ -394,6 +444,7 @@ pub fn delete_user_font(local_root: &Path, id: &str) -> Result<bool, DuskError> 
 /// Reads raw font bytes by ID (`"user:<sha>"` or `"sys:<hash>"`), preventing arbitrary path reads.
 pub fn get_font_bytes(local_root: &Path, id: &str) -> Result<Vec<u8>, DuskError> {
     if id.starts_with("user:") {
+        let _guard = lock_fonts_io();
         let index = load_user_font_index(local_root)?;
         let info = index.fonts.iter().find(|f| f.id == id).ok_or_else(|| {
             DuskError::new(
@@ -403,7 +454,31 @@ pub fn get_font_bytes(local_root: &Path, id: &str) -> Result<Vec<u8>, DuskError>
                 false,
             )
         })?;
+        if !is_valid_stored_font_name(&info.file_name) {
+            return Err(DuskError::new(
+                DuskErrorCode::FormatCorrupted,
+                "error.fonts.invalid_file_name",
+                "stored font filename in fonts.json is invalid",
+                false,
+            ));
+        }
         let path = fonts_dir(local_root).join(&info.file_name);
+        let meta = fs::metadata(&path).map_err(|err| {
+            DuskError::new(
+                DuskErrorCode::IoFailure,
+                "error.fonts.read_failed",
+                format!("failed to stat font file: {err}"),
+                false,
+            )
+        })?;
+        if meta.len() > MAX_FONT_BYTES as u64 {
+            return Err(DuskError::new(
+                DuskErrorCode::FormatCorrupted,
+                "error.fonts.too_large",
+                "stored font file exceeds maximum size",
+                false,
+            ));
+        }
         return fs::read(&path).map_err(|err| {
             DuskError::new(
                 DuskErrorCode::IoFailure,
@@ -421,14 +496,39 @@ pub fn get_font_bytes(local_root: &Path, id: &str) -> Result<Vec<u8>, DuskError>
         }
         for path in files {
             if system_font_id(&path) == id {
-                return fs::read(&path).map_err(|err| {
+                let meta = fs::metadata(&path).map_err(|err| {
+                    DuskError::new(
+                        DuskErrorCode::IoFailure,
+                        "error.fonts.read_failed",
+                        format!("failed to stat system font file: {err}"),
+                        false,
+                    )
+                })?;
+                if meta.len() == 0 || meta.len() > MAX_FONT_BYTES as u64 {
+                    return Err(DuskError::new(
+                        DuskErrorCode::FormatUnsupported,
+                        "error.fonts.too_large",
+                        "system font file exceeds maximum allowed size",
+                        false,
+                    ));
+                }
+                let bytes = fs::read(&path).map_err(|err| {
                     DuskError::new(
                         DuskErrorCode::IoFailure,
                         "error.fonts.read_failed",
                         format!("failed to read system font file: {err}"),
                         false,
                     )
-                });
+                })?;
+                if has_supported_font_magic(&bytes).is_none() {
+                    return Err(DuskError::new(
+                        DuskErrorCode::FormatUnsupported,
+                        "error.fonts.unsupported_format",
+                        "system font file is not a valid TTF/OTF/TTC font",
+                        false,
+                    ));
+                }
+                return Ok(bytes);
             }
         }
         return Err(DuskError::new(
@@ -456,17 +556,27 @@ mod tests {
         let dir = tempfile::tempdir().expect("tempdir");
         assert!(import_font(dir.path(), b"", "empty.ttf").is_err());
         assert!(import_font(dir.path(), b"not a font file", "bad.ttf").is_err());
+        // Truncated magic-only garbage must now also be rejected by SFNT parser.
+        let truncated_ttf = [0x00, 0x01, 0x00, 0x00, 0x00, 0x01, 0x00, 0x10];
+        assert!(import_font(dir.path(), &truncated_ttf, "truncated.ttf").is_err());
         assert!(get_font_bytes(dir.path(), "../../etc/passwd").is_err());
     }
 
     #[test]
-    fn imports_and_deletes_valid_magic_font() {
+    fn imports_and_deletes_valid_sfnt_font() {
         let dir = tempfile::tempdir().expect("tempdir");
-        let fake_ttf = [0x00, 0x01, 0x00, 0x00, 0x00, 0x01, 0x00, 0x10];
-        let info = import_font(dir.path(), &fake_ttf, "TestFont.ttf").expect("import succeeds");
+        // Minimal valid 12-byte TrueType SFNT offset table with 0 tables.
+        let minimal_sfnt: [u8; 12] = [
+            0x00, 0x01, 0x00, 0x00, // sfntVersion (TrueType)
+            0x00, 0x00, // numTables = 0
+            0x00, 0x00, // searchRange
+            0x00, 0x00, // entrySelector
+            0x00, 0x00, // rangeShift
+        ];
+        let info = import_font(dir.path(), &minimal_sfnt, "TestFont.ttf").expect("import succeeds");
         assert!(info.id.starts_with("user:"));
         assert!(info.is_user);
-        assert_eq!(get_font_bytes(dir.path(), &info.id).unwrap(), fake_ttf);
+        assert_eq!(get_font_bytes(dir.path(), &info.id).unwrap(), minimal_sfnt);
         assert!(delete_user_font(dir.path(), &info.id).unwrap());
         assert!(get_font_bytes(dir.path(), &info.id).is_err());
     }

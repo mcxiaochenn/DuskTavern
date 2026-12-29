@@ -621,14 +621,18 @@ async fn handle_claude_sse_event(
         Some("message_delta") => {
             if let Some(usage) = parsed.get("usage").and_then(Value::as_object) {
                 if let Some(input) = extract_claude_input_tokens(usage) {
-                    state.prompt_tokens = Some(input);
+                    if input > 0 || state.prompt_tokens.is_none() {
+                        state.prompt_tokens = Some(input);
+                    }
                 }
                 if let Some(cached) = usage
                     .get("cache_read_input_tokens")
                     .and_then(Value::as_u64)
                     .and_then(|v| u32::try_from(v).ok())
                 {
-                    state.cached_prompt_tokens = Some(cached);
+                    if cached > 0 || state.cached_prompt_tokens.is_none() {
+                        state.cached_prompt_tokens = Some(cached);
+                    }
                 }
                 if let Some(out) = usage
                     .get("output_tokens")

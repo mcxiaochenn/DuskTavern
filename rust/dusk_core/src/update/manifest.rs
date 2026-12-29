@@ -97,33 +97,47 @@ pub fn is_update_available(
         return (false, "up_to_date_or_newer_local_build".to_owned());
     }
 
+    let clean_local = local_version.trim().trim_start_matches(['v', 'V']);
+    let clean_remote = remote_version.trim().trim_start_matches(['v', 'V']);
+    let parsed_versions = (Version::parse(clean_local), Version::parse(clean_remote));
+
     match channel {
         UpdateChannel::Dev => {
+            if let (Ok(lv), Ok(rv)) = &parsed_versions {
+                let l_core = (lv.major, lv.minor, lv.patch);
+                let r_core = (rv.major, rv.minor, rv.patch);
+                if r_core < l_core {
+                    return (false, "dev_version_downgrade_blocked".to_owned());
+                }
+            }
             if remote_build > local_build {
                 (true, "newer_dev_build".to_owned())
             } else {
                 (false, "up_to_date".to_owned())
             }
         }
-        UpdateChannel::Stable => {
-            let clean_local = local_version.trim().trim_start_matches('v');
-            let clean_remote = remote_version.trim().trim_start_matches('v');
-            match (Version::parse(clean_local), Version::parse(clean_remote)) {
-                (Ok(lv), Ok(rv)) => {
-                    if rv > lv {
-                        (true, "newer_stable_version".to_owned())
-                    } else {
-                        (false, "up_to_date".to_owned())
-                    }
+        UpdateChannel::Stable => match parsed_versions {
+            (Ok(lv), Ok(rv)) => {
+                if !rv.pre.is_empty() {
+                    return (false, "stable_ignores_prerelease".to_owned());
                 }
-                _ => {
-                    if remote_build > local_build {
-                        (true, "newer_build_fallback".to_owned())
-                    } else {
-                        (false, "version_parse_fallback_equal".to_owned())
-                    }
+                let l_core = (lv.major, lv.minor, lv.patch);
+                let r_core = (rv.major, rv.minor, rv.patch);
+                if r_core > l_core {
+                    (true, "newer_stable_version".to_owned())
+                } else if r_core == l_core && remote_build > local_build {
+                    (true, "newer_stable_build".to_owned())
+                } else {
+                    (false, "up_to_date".to_owned())
                 }
             }
-        }
+            _ => {
+                if remote_build > local_build {
+                    (true, "newer_build_fallback".to_owned())
+                } else {
+                    (false, "version_parse_fallback_equal".to_owned())
+                }
+            }
+        },
     }
 }

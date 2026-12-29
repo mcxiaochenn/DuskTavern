@@ -5,8 +5,9 @@
 
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
 
-use regex::Regex;
+use regex::{Regex, RegexBuilder};
 use serde::{Deserialize, Serialize};
 
 use crate::domain::{DuskError, DuskErrorCode, ReasoningDialect};
@@ -106,25 +107,34 @@ pub fn validate_model_regex(pattern: &str) -> Result<Regex, DuskError> {
             false,
         ));
     }
-    Regex::new(trimmed).map_err(|err| {
-        DuskError::new(
-            DuskErrorCode::InvalidInput,
-            "error.catalog.invalid_regex",
-            format!("invalid model regex '{trimmed}': {err}"),
-            false,
-        )
-    })
+    RegexBuilder::new(trimmed)
+        .size_limit(256 * 1024)
+        .build()
+        .map_err(|err| {
+            DuskError::new(
+                DuskErrorCode::InvalidInput,
+                "error.catalog.invalid_regex",
+                format!("invalid model regex '{trimmed}': {err}"),
+                false,
+            )
+        })
 }
 
-/// Returns the embedded built-in catalog entries.
+static BUILTIN_CATALOG_CACHE: OnceLock<Vec<ModelCatalogEntry>> = OnceLock::new();
+
+/// Returns the embedded built-in catalog entries (parsed once and cached).
 pub fn builtin_model_catalog() -> Vec<ModelCatalogEntry> {
-    let mut entries: Vec<ModelCatalogEntry> =
-        serde_json::from_str(BUILTIN_CATALOG_JSON).unwrap_or_default();
-    for entry in &mut entries {
-        entry.is_builtin = true;
-        entry.enabled = true;
-    }
-    entries
+    BUILTIN_CATALOG_CACHE
+        .get_or_init(|| {
+            let mut entries: Vec<ModelCatalogEntry> =
+                serde_json::from_str(BUILTIN_CATALOG_JSON).unwrap_or_default();
+            for entry in &mut entries {
+                entry.is_builtin = true;
+                entry.enabled = true;
+            }
+            entries
+        })
+        .clone()
 }
 
 /// Returns the path to `local/usage/pricing_rules.json`.
@@ -212,65 +222,110 @@ pub fn extract_host_lowercase(base_url_or_host: &str) -> String {
     if trimmed.is_empty() {
         return String::new();
     }
-    if let Ok(url) = reqwest::Url::parse(trimmed) {
-        return url.host_str().unwrap_or("").to_ascii_lowercase();
+    if trimmed.contains("://") {
+        if let Ok(url) = reqwest::Url::parse(trimmed) {
+            if let Some(host) = url.host_str() {
+                return host.to_ascii_lowercase();
+            }
+        }
+    } else if let Ok(url) = reqwest::Url::parse(&format!("https://{trimmed}")) {
+        if let Some(host) = url.host_str() {
+            return host.to_ascii_lowercase();
+        }
     }
-    trimmed
-        .trim_start_matches("http://")
-        .trim_start_matches("https://")
-        .split(['/', '?', '#', ':'])
+
+    let without_scheme = trimmed
+        .strip_prefix("http://")
+        .or_else(|| trimmed.strip_prefix("https://"))
+        .unwrap_or(trimmed);
+    let authority = without_scheme.split(['/', '?', '#']).next().unwrap_or("");
+    let host_port = authority.rsplit('@').next().unwrap_or("");
+    if let Some(rest) = host_port.strip_prefix('[') {
+        if let Some(end) = rest.find(']') {
+            return format!("[{}]", &rest[..end]).to_ascii_lowercase();
+        }
+    }
+    host_port
+        .split(':')
         .next()
         .unwrap_or("")
         .to_ascii_lowercase()
 }
 
+fn entry_matches_host(entry: &ModelCatalogEntry, host: &str) -> bool {
+    entry
+        .host_hint
+        .as_deref()
+        .map(str::trim)
+        .filter(|h| !h.is_empty())
+        .is_some_and(|hint| {
+            let h = hint.to_ascii_lowercase();
+            !host.is_empty() && (host == h || host.ends_with(&format!(".{h}")))
+        })
+}
+
+/// Pre-compiled view of a merged model catalog to avoid recompiling regexes in tight loops.
+pub struct CompiledModelCatalog<'a> {
+    entries: Vec<(&'a ModelCatalogEntry, Regex)>,
+}
+
+impl<'a> CompiledModelCatalog<'a> {
+    pub fn compile(catalog: &'a [ModelCatalogEntry]) -> Self {
+        let mut entries = Vec::with_capacity(catalog.len());
+        for entry in catalog {
+            if !entry.enabled {
+                continue;
+            }
+            if let Ok(re) = validate_model_regex(&entry.model_regex) {
+                entries.push((entry, re));
+            }
+        }
+        Self { entries }
+    }
+
+    pub fn match_profile(
+        &self,
+        model_id: &str,
+        base_url_or_host: &str,
+    ) -> Option<&'a ModelCatalogEntry> {
+        let model = model_id.trim().to_ascii_lowercase();
+        if model.is_empty() {
+            return None;
+        }
+        let host = extract_host_lowercase(base_url_or_host);
+
+        let mut best: Option<(bool, bool, i32, &'a ModelCatalogEntry)> = None;
+        for (entry, re) in &self.entries {
+            if !re.is_match(&model) {
+                continue;
+            }
+            let host_matched = entry_matches_host(entry, &host);
+            let rank = (!entry.is_builtin, host_matched, entry.priority);
+            let replace = match best {
+                None => true,
+                Some((prev_user, prev_host, prev_prio, _)) => {
+                    rank > (prev_user, prev_host, prev_prio)
+                }
+            };
+            if replace {
+                best = Some((rank.0, rank.1, rank.2, *entry));
+            }
+        }
+
+        best.map(|(_, _, _, entry)| entry)
+    }
+}
+
 /// Matches a `model_id` (and optional `base_url`/host) against the merged catalog.
 ///
-/// Order: enabled user rules first, then enabled built-in rules; within each tier sorted by
-/// `priority` DESC, with `host_hint` match breaking ties in favor of the hinted rule.
+/// Order: enabled user rules first, then enabled built-in rules; within each tier explicit
+/// `host_hint` match wins first, then `priority` DESC.
 pub fn match_model_profile<'a>(
     catalog: &'a [ModelCatalogEntry],
     model_id: &str,
     base_url_or_host: &str,
 ) -> Option<&'a ModelCatalogEntry> {
-    let model = model_id.trim().to_ascii_lowercase();
-    if model.is_empty() {
-        return None;
-    }
-    let host = extract_host_lowercase(base_url_or_host);
-
-    let mut best: Option<(bool, i32, bool, &ModelCatalogEntry)> = None;
-    for entry in catalog {
-        if !entry.enabled {
-            continue;
-        }
-        let Ok(re) = validate_model_regex(&entry.model_regex) else {
-            continue;
-        };
-        if !re.is_match(&model) {
-            continue;
-        }
-        let host_matched = entry
-            .host_hint
-            .as_deref()
-            .map(str::trim)
-            .filter(|h| !h.is_empty())
-            .is_some_and(|hint| {
-                let h = hint.to_ascii_lowercase();
-                !host.is_empty() && (host == h || host.ends_with(&format!(".{h}")))
-            });
-
-        let rank = (!entry.is_builtin, entry.priority, host_matched);
-        let replace = match best {
-            None => true,
-            Some((prev_user, prev_prio, prev_host, _)) => rank > (prev_user, prev_prio, prev_host),
-        };
-        if replace {
-            best = Some((rank.0, rank.1, rank.2, entry));
-        }
-    }
-
-    best.map(|(_, _, _, entry)| entry)
+    CompiledModelCatalog::compile(catalog).match_profile(model_id, base_url_or_host)
 }
 
 /// Upserts a custom pricing/catalog rule in `overrides`.
@@ -288,7 +343,17 @@ pub fn upsert_pricing_rule(
         ));
     }
     let _ = validate_model_regex(&rule.model_regex)?;
-    if let Some(ref pricing) = rule.pricing {
+    if let Some(ref mut pricing) = rule.pricing {
+        let normalized_currency = pricing.currency.trim().to_ascii_uppercase();
+        if normalized_currency.is_empty() {
+            return Err(DuskError::new(
+                DuskErrorCode::InvalidInput,
+                "error.catalog.invalid_pricing",
+                "pricing currency must not be empty",
+                false,
+            ));
+        }
+        pricing.currency = normalized_currency;
         if !pricing.input_per_mtok.is_finite()
             || !pricing.cached_input_per_mtok.is_finite()
             || !pricing.output_per_mtok.is_finite()
@@ -372,6 +437,31 @@ mod tests {
             .expect("deepseek-flash should match");
         assert_eq!(ds.id, "deepseek-flash");
 
+        let ds_chat = match_model_profile(&catalog, "deepseek-chat", "https://api.deepseek.com/v1")
+            .expect("deepseek-chat should match official legacy rule");
+        assert_eq!(ds_chat.id, "deepseek-chat-legacy");
+
+        let ds_reasoner =
+            match_model_profile(&catalog, "deepseek-reasoner", "https://api.deepseek.com/v1")
+                .expect("deepseek-reasoner should match official legacy rule");
+        assert_eq!(ds_reasoner.id, "deepseek-reasoner-legacy");
+
+        let or_ds = match_model_profile(
+            &catalog,
+            "deepseek/deepseek-chat",
+            "https://openrouter.ai/api/v1",
+        )
+        .expect("openrouter deepseek should match official USD rule rather than siliconflow CNY");
+        assert_eq!(or_ds.id, "deepseek-chat-legacy");
+
+        let or_gpt6 = match_model_profile(
+            &catalog,
+            "openai/gpt-6-astra",
+            "https://openrouter.ai/api/v1",
+        )
+        .expect("provider-prefixed gpt-6-astra should match");
+        assert_eq!(or_gpt6.id, "openai-gpt-6-astra");
+
         let sf = match_model_profile(
             &catalog,
             "deepseek-ai/DeepSeek-V3",
@@ -379,6 +469,13 @@ mod tests {
         )
         .expect("siliconflow deepseek should match");
         assert_eq!(sf.id, "siliconflow-deepseek");
+
+        assert_eq!(
+            extract_host_lowercase("api.deepseek.com:443/v1"),
+            "api.deepseek.com"
+        );
+        assert_eq!(extract_host_lowercase("localhost:11434/v1"), "localhost");
+        assert_eq!(extract_host_lowercase("secret@bad host/v1"), "bad host");
 
         upsert_pricing_rule(
             &mut overrides,

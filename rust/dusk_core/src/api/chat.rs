@@ -1172,8 +1172,12 @@ where
             } => {
                 prompt_tokens_seen = Some(prompt_tokens);
                 completion_tokens = Some(out_tokens);
-                cached_tokens_seen = cached_prompt_tokens;
-                reasoning_tokens_seen = reasoning_tokens;
+                if let Some(cached) = cached_prompt_tokens {
+                    cached_tokens_seen = Some(cached);
+                }
+                if let Some(reasoning) = reasoning_tokens {
+                    reasoning_tokens_seen = Some(reasoning);
+                }
                 emit(ChatStreamEventDto::usage(
                     job_id.clone(),
                     req.chat_id.clone(),
@@ -1181,8 +1185,8 @@ where
                     0,
                     prompt_tokens,
                     out_tokens,
-                    cached_prompt_tokens,
-                    reasoning_tokens,
+                    cached_tokens_seen,
+                    reasoning_tokens_seen,
                 ))
             }
             LlmStreamChunk::Done => true,
@@ -1586,8 +1590,12 @@ where
             } => {
                 prompt_tokens_seen = Some(prompt_tokens);
                 completion_tokens = Some(out_tokens);
-                cached_tokens_seen = cached_prompt_tokens;
-                reasoning_tokens_seen = reasoning_tokens;
+                if let Some(cached) = cached_prompt_tokens {
+                    cached_tokens_seen = Some(cached);
+                }
+                if let Some(reasoning) = reasoning_tokens {
+                    reasoning_tokens_seen = Some(reasoning);
+                }
                 emit(ChatStreamEventDto::usage(
                     job_id.clone(),
                     req.chat_id.clone(),
@@ -1595,8 +1603,8 @@ where
                     predicted_swipe_index,
                     prompt_tokens,
                     out_tokens,
-                    cached_prompt_tokens,
-                    reasoning_tokens,
+                    cached_tokens_seen,
+                    reasoning_tokens_seen,
                 ))
             }
             LlmStreamChunk::Done => true,

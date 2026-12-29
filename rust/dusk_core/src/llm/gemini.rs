@@ -471,7 +471,7 @@ fn build_gemini_request_body(req: &LlmRequest) -> Value {
 #[derive(Debug, Default)]
 struct GeminiStreamState {
     prompt_tokens: Option<u32>,
-    completion_tokens: Option<u32>,
+    latest_candidates_tokens: Option<u32>,
     cached_prompt_tokens: Option<u32>,
     reasoning_tokens: Option<u32>,
     emitted_any_output: bool,
@@ -486,13 +486,24 @@ async fn flush_gemini_usage(
     if state.usage_emitted {
         return Ok(());
     }
-    if state.prompt_tokens.is_some() || state.completion_tokens.is_some() {
+    let total_completion =
+        if state.latest_candidates_tokens.is_some() || state.reasoning_tokens.is_some() {
+            Some(
+                state
+                    .latest_candidates_tokens
+                    .unwrap_or(0)
+                    .saturating_add(state.reasoning_tokens.unwrap_or(0)),
+            )
+        } else {
+            None
+        };
+    if state.prompt_tokens.is_some() || total_completion.is_some() {
         state.usage_emitted = true;
         send_chunk(
             tx,
             LlmStreamChunk::Usage {
                 prompt_tokens: state.prompt_tokens.unwrap_or(0),
-                completion_tokens: state.completion_tokens.unwrap_or(0),
+                completion_tokens: total_completion.unwrap_or(0),
                 cached_prompt_tokens: state.cached_prompt_tokens,
                 reasoning_tokens: state.reasoning_tokens,
             },
@@ -574,18 +585,19 @@ async fn handle_gemini_sse_event(
             state.cached_prompt_tokens = Some(cached);
         }
 
-        let candidates_tokens = usage.get("candidatesTokenCount").and_then(Value::as_u64);
-        let thoughts_tokens = usage.get("thoughtsTokenCount").and_then(Value::as_u64);
-        if let Some(thoughts) = thoughts_tokens.and_then(|v| u32::try_from(v).ok()) {
-            state.reasoning_tokens = Some(thoughts);
+        if let Some(candidates) = usage
+            .get("candidatesTokenCount")
+            .and_then(Value::as_u64)
+            .and_then(|v| u32::try_from(v).ok())
+        {
+            state.latest_candidates_tokens = Some(candidates);
         }
-        if candidates_tokens.is_some() || thoughts_tokens.is_some() {
-            let total_out = candidates_tokens
-                .unwrap_or(0)
-                .saturating_add(thoughts_tokens.unwrap_or(0));
-            if let Ok(out) = u32::try_from(total_out) {
-                state.completion_tokens = Some(out);
-            }
+        if let Some(thoughts) = usage
+            .get("thoughtsTokenCount")
+            .and_then(Value::as_u64)
+            .and_then(|v| u32::try_from(v).ok())
+        {
+            state.reasoning_tokens = Some(thoughts);
         }
     }
 

@@ -6,16 +6,26 @@ use std::collections::BTreeMap;
 use std::fs::{self, OpenOptions};
 use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
+use std::sync::{Mutex, OnceLock};
 
 use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 
 use crate::domain::{new_uuid_v7, DuskError, DuskErrorCode};
 use crate::engine::model_catalog::{
-    extract_host_lowercase, load_user_catalog_overrides, match_model_profile, merged_model_catalog,
-    ModelCatalogEntry,
+    extract_host_lowercase, load_user_catalog_overrides, merged_model_catalog,
+    CompiledModelCatalog, ModelCatalogEntry,
 };
-use crate::storage::vault::atomic_write_json;
+use crate::storage::vault::{atomic_write_bytes, atomic_write_json};
+
+static USAGE_IO_LOCK: OnceLock<Mutex<()>> = OnceLock::new();
+
+fn lock_usage_io() -> std::sync::MutexGuard<'static, ()> {
+    USAGE_IO_LOCK
+        .get_or_init(|| Mutex::new(()))
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+}
 
 pub const USAGE_DIR_NAME: &str = "usage";
 pub const BUDGET_FILE_NAME: &str = "budget.json";
@@ -169,21 +179,73 @@ fn ledger_file_for_month(local_root: &Path, year_month: &str) -> PathBuf {
     usage_dir(local_root).join(format!("ledger-{year_month}.jsonl"))
 }
 
-fn month_key_from_ts(ts: &str) -> String {
-    if ts.len() >= 7 && ts.as_bytes()[4] == b'-' {
-        ts[..7].to_owned()
+fn extract_ascii_year_month(ts: &str) -> Option<String> {
+    let b = ts.as_bytes();
+    if b.len() >= 7
+        && b[0..4].iter().all(u8::is_ascii_digit)
+        && b[4] == b'-'
+        && b[5..7].iter().all(u8::is_ascii_digit)
+        && ts.is_char_boundary(7)
+    {
+        Some(ts[..7].to_owned())
     } else {
-        let now = Timestamp::now().to_string();
-        now[..7].to_owned()
+        None
     }
 }
 
-fn day_key_from_ts(ts: &str) -> String {
-    if ts.len() >= 10 {
-        ts[..10].to_owned()
-    } else {
-        ts.to_owned()
+fn month_key_from_ts(ts: &str) -> String {
+    if let Some(ym) = extract_ascii_year_month(ts) {
+        return ym;
     }
+    if let Ok(parsed) = ts.trim().parse::<Timestamp>() {
+        let formatted = crate::domain::rfc3339_ms::format_rfc3339_ms(parsed);
+        if let Some(ym) = extract_ascii_year_month(&formatted) {
+            return ym;
+        }
+    }
+    let now = crate::domain::rfc3339_ms::format_rfc3339_ms(Timestamp::now());
+    extract_ascii_year_month(&now).unwrap_or_else(|| "1970-01".to_owned())
+}
+
+fn day_key_from_ts(ts: &str) -> String {
+    let b = ts.as_bytes();
+    if b.len() >= 10
+        && b[0..4].iter().all(u8::is_ascii_digit)
+        && b[4] == b'-'
+        && b[5..7].iter().all(u8::is_ascii_digit)
+        && b[7] == b'-'
+        && b[8..10].iter().all(u8::is_ascii_digit)
+        && ts.is_char_boundary(10)
+    {
+        return ts[..10].to_owned();
+    }
+    if let Ok(parsed) = ts.trim().parse::<Timestamp>() {
+        let formatted = crate::domain::rfc3339_ms::format_rfc3339_ms(parsed);
+        if formatted.len() >= 10 && formatted.is_char_boundary(10) {
+            return formatted[..10].to_owned();
+        }
+    }
+    ts.chars().take(10).collect()
+}
+
+fn parse_optional_ts_bound(
+    raw: Option<&str>,
+    field: &str,
+) -> Result<Option<(Timestamp, String)>, DuskError> {
+    let Some(s) = raw.map(str::trim).filter(|s| !s.is_empty()) else {
+        return Ok(None);
+    };
+    let parsed = s.parse::<Timestamp>().map_err(|_| {
+        DuskError::new(
+            DuskErrorCode::InvalidInput,
+            "error.usage.invalid_timestamp",
+            format!("{field} must be a valid RFC 3339 timestamp"),
+            false,
+        )
+    })?;
+    let utc_str = crate::domain::rfc3339_ms::format_rfc3339_ms(parsed);
+    let ym = extract_ascii_year_month(&utc_str).unwrap_or_else(|| month_key_from_ts(&utc_str));
+    Ok(Some((parsed, ym)))
 }
 
 /// Computes the estimated monetary cost of one usage entry using a matched catalog rule.
@@ -192,6 +254,17 @@ pub fn compute_entry_cost(
     rule: Option<&ModelCatalogEntry>,
 ) -> Option<(String, f64)> {
     let pricing = rule?.pricing.as_ref()?;
+    let currency = pricing.currency.trim().to_ascii_uppercase();
+    if currency.is_empty()
+        || !pricing.input_per_mtok.is_finite()
+        || !pricing.cached_input_per_mtok.is_finite()
+        || !pricing.output_per_mtok.is_finite()
+        || pricing.input_per_mtok < 0.0
+        || pricing.cached_input_per_mtok < 0.0
+        || pricing.output_per_mtok < 0.0
+    {
+        return None;
+    }
     let cached = entry.cached_prompt_tokens.min(entry.prompt_tokens) as f64;
     let non_cached = (entry
         .prompt_tokens
@@ -202,14 +275,18 @@ pub fn compute_entry_cost(
         + cached * pricing.cached_input_per_mtok
         + output * pricing.output_per_mtok)
         / 1_000_000.0;
-    if cost.is_finite() {
-        Some((pricing.currency.clone(), cost))
+    if cost.is_finite() && cost >= 0.0 {
+        Some((currency, cost))
     } else {
         None
     }
 }
 
-fn accumulate_entry(totals: &mut UsageTotals, entry: &UsageEntry, catalog: &[ModelCatalogEntry]) {
+fn accumulate_entry_with_cost(
+    totals: &mut UsageTotals,
+    entry: &UsageEntry,
+    cost: Option<&(String, f64)>,
+) {
     totals.request_count = totals.request_count.saturating_add(1);
     totals.prompt_tokens = totals
         .prompt_tokens
@@ -227,14 +304,17 @@ fn accumulate_entry(totals: &mut UsageTotals, entry: &UsageEntry, catalog: &[Mod
         totals.estimated_count = totals.estimated_count.saturating_add(1);
     }
 
-    let matched = match_model_profile(catalog, &entry.model_id, &entry.base_host);
-    if let Some((currency, cost)) = compute_entry_cost(entry, matched) {
-        *totals.cost_by_currency.entry(currency).or_insert(0.0) += cost;
+    if let Some((currency, amount)) = cost {
+        *totals
+            .cost_by_currency
+            .entry(currency.clone())
+            .or_insert(0.0) += *amount;
     }
 }
 
 /// Appends one metadata-only usage entry to the current month's shard.
 pub fn record_usage(local_root: &Path, input: UsageRecordInput) -> Result<UsageEntry, DuskError> {
+    let _guard = lock_usage_io();
     let dir = usage_dir(local_root);
     fs::create_dir_all(&dir).map_err(|err| {
         DuskError::new(
@@ -309,6 +389,9 @@ pub fn load_usage_entries(
     start_ts: Option<&str>,
     end_ts: Option<&str>,
 ) -> Result<Vec<UsageEntry>, DuskError> {
+    let start_bound = parse_optional_ts_bound(start_ts, "start_ts")?;
+    let end_bound = parse_optional_ts_bound(end_ts, "end_ts")?;
+
     let dir = usage_dir(local_root);
     let read_dir = match fs::read_dir(&dir) {
         Ok(rd) => rd,
@@ -323,8 +406,8 @@ pub fn load_usage_entries(
         }
     };
 
-    let start_month = start_ts.map(month_key_from_ts);
-    let end_month = end_ts.map(month_key_from_ts);
+    let start_month = start_bound.as_ref().map(|(_, ym)| ym.as_str());
+    let end_month = end_bound.as_ref().map(|(_, ym)| ym.as_str());
     let mut files = Vec::new();
     for item in read_dir.flatten() {
         let name = item.file_name().to_string_lossy().into_owned();
@@ -332,13 +415,13 @@ pub fn load_usage_entries(
             .strip_prefix("ledger-")
             .and_then(|s| s.strip_suffix(".jsonl"))
         {
-            if let Some(ref sm) = start_month {
-                if month < sm.as_str() {
+            if let Some(sm) = start_month {
+                if month < sm {
                     continue;
                 }
             }
-            if let Some(ref em) = end_month {
-                if month > em.as_str() {
+            if let Some(em) = end_month {
+                if month > em {
                     continue;
                 }
             }
@@ -361,13 +444,22 @@ pub fn load_usage_entries(
             let Ok(entry) = serde_json::from_str::<UsageEntry>(trimmed) else {
                 continue;
             };
-            if let Some(s) = start_ts {
-                if entry.ts.as_str() < s {
+            let entry_ts = entry.ts.trim().parse::<Timestamp>().ok();
+            if let Some((sb, _)) = start_bound.as_ref() {
+                let before_start = match entry_ts {
+                    Some(et) => et < *sb,
+                    None => entry.ts.as_str() < start_ts.unwrap_or(""),
+                };
+                if before_start {
                     continue;
                 }
             }
-            if let Some(e) = end_ts {
-                if entry.ts.as_str() > e {
+            if let Some((eb, _)) = end_bound.as_ref() {
+                let after_end = match entry_ts {
+                    Some(et) => et > *eb,
+                    None => entry.ts.as_str() > end_ts.unwrap_or(""),
+                };
+                if after_end {
                     continue;
                 }
             }
@@ -408,6 +500,7 @@ pub fn save_usage_budget(
     local_root: &Path,
     config: &UsageBudgetConfig,
 ) -> Result<UsageBudgetConfig, DuskError> {
+    let _guard = lock_usage_io();
     if !config.monthly_limit.is_finite() || config.monthly_limit < 0.0 {
         return Err(DuskError::new(
             DuskErrorCode::InvalidInput,
@@ -416,14 +509,21 @@ pub fn save_usage_budget(
             false,
         ));
     }
+    let mut normalized = config.clone();
+    let cur = normalized.currency.trim().to_ascii_uppercase();
+    normalized.currency = if cur.is_empty() {
+        default_currency()
+    } else {
+        cur
+    };
     let path = budget_path(local_root);
-    atomic_write_json(&path, config, "local/usage/budget.json")?;
-    Ok(config.clone())
+    atomic_write_json(&path, &normalized, "local/usage/budget.json")?;
+    Ok(normalized)
 }
 
-pub fn compute_current_month_budget_status(
+fn compute_current_month_budget_status_compiled(
     local_root: &Path,
-    catalog: &[ModelCatalogEntry],
+    compiled: &CompiledModelCatalog<'_>,
 ) -> Result<UsageBudgetStatus, DuskError> {
     let config = load_usage_budget(local_root)?;
     let now_str = crate::domain::rfc3339_ms::format_rfc3339_ms(Timestamp::now());
@@ -433,12 +533,15 @@ pub fn compute_current_month_budget_status(
 
     let mut totals = UsageTotals::default();
     for entry in &entries {
-        accumulate_entry(&mut totals, entry, catalog);
+        let matched = compiled.match_profile(&entry.model_id, &entry.base_host);
+        let cost = compute_entry_cost(entry, matched);
+        accumulate_entry_with_cost(&mut totals, entry, cost.as_ref());
     }
 
+    let currency_key = config.currency.trim().to_ascii_uppercase();
     let spent = totals
         .cost_by_currency
-        .get(&config.currency)
+        .get(&currency_key)
         .copied()
         .unwrap_or(0.0);
     let ratio = if config.enabled && config.monthly_limit > 0.0 {
@@ -458,12 +561,24 @@ pub fn compute_current_month_budget_status(
 
     Ok(UsageBudgetStatus {
         enabled: config.enabled,
-        currency: config.currency,
+        currency: if currency_key.is_empty() {
+            default_currency()
+        } else {
+            currency_key
+        },
         monthly_limit: config.monthly_limit,
         spent,
         ratio,
         alert_level: alert_level.to_owned(),
     })
+}
+
+pub fn compute_current_month_budget_status(
+    local_root: &Path,
+    catalog: &[ModelCatalogEntry],
+) -> Result<UsageBudgetStatus, DuskError> {
+    let compiled = CompiledModelCatalog::compile(catalog);
+    compute_current_month_budget_status_compiled(local_root, &compiled)
 }
 
 /// Queries aggregated usage over `[start_ts, end_ts]` grouped by `group_by`.
@@ -475,13 +590,16 @@ pub fn query_usage_summary(
 ) -> Result<UsageSummaryReport, DuskError> {
     let overrides = load_user_catalog_overrides(local_root)?;
     let catalog = merged_model_catalog(&overrides);
+    let compiled = CompiledModelCatalog::compile(&catalog);
     let entries = load_usage_entries(local_root, start_ts, end_ts)?;
 
     let mut totals = UsageTotals::default();
     let mut map: BTreeMap<String, (String, UsageTotals)> = BTreeMap::new();
 
     for entry in &entries {
-        accumulate_entry(&mut totals, entry, &catalog);
+        let matched = compiled.match_profile(&entry.model_id, &entry.base_host);
+        let cost = compute_entry_cost(entry, matched);
+        accumulate_entry_with_cost(&mut totals, entry, cost.as_ref());
         let (key, label) = match group_by {
             UsageGroupBy::Day => {
                 let day = day_key_from_ts(&entry.ts);
@@ -509,7 +627,7 @@ pub fn query_usage_summary(
         let slot = map
             .entry(key)
             .or_insert_with(|| (label, UsageTotals::default()));
-        accumulate_entry(&mut slot.1, entry, &catalog);
+        accumulate_entry_with_cost(&mut slot.1, entry, cost.as_ref());
     }
 
     let mut buckets: Vec<UsageBucket> = map
@@ -525,13 +643,19 @@ pub fn query_usage_summary(
         buckets.sort_by(|a, b| a.key.cmp(&b.key));
     } else {
         buckets.sort_by(|a, b| {
-            let ta = a.totals.prompt_tokens + a.totals.completion_tokens;
-            let tb = b.totals.prompt_tokens + b.totals.completion_tokens;
+            let ta = a
+                .totals
+                .prompt_tokens
+                .saturating_add(a.totals.completion_tokens);
+            let tb = b
+                .totals
+                .prompt_tokens
+                .saturating_add(b.totals.completion_tokens);
             tb.cmp(&ta)
         });
     }
 
-    let budget = compute_current_month_budget_status(local_root, &catalog)?;
+    let budget = compute_current_month_budget_status_compiled(local_root, &compiled)?;
     Ok(UsageSummaryReport {
         totals,
         buckets,
@@ -547,6 +671,7 @@ pub fn get_chat_usage(
 ) -> Result<ChatUsageReport, DuskError> {
     let overrides = load_user_catalog_overrides(local_root)?;
     let catalog = merged_model_catalog(&overrides);
+    let compiled = CompiledModelCatalog::compile(&catalog);
     let entries = load_usage_entries(local_root, None, None)?;
 
     let mut totals = UsageTotals::default();
@@ -555,7 +680,9 @@ pub fn get_chat_usage(
         if entry.chat_id != chat_id {
             continue;
         }
-        accumulate_entry(&mut totals, &entry, &catalog);
+        let rule = compiled.match_profile(&entry.model_id, &entry.base_host);
+        let cost = compute_entry_cost(&entry, rule);
+        accumulate_entry_with_cost(&mut totals, &entry, cost.as_ref());
         matched.push(entry);
     }
     matched.reverse();
@@ -570,6 +697,8 @@ pub fn get_chat_usage(
 
 /// Clears usage entries strictly older than `before_ts` (or all entries when `None`).
 pub fn clear_usage(local_root: &Path, before_ts: Option<&str>) -> Result<u64, DuskError> {
+    let _guard = lock_usage_io();
+    let cutoff_bound = parse_optional_ts_bound(before_ts, "before_ts")?;
     let dir = usage_dir(local_root);
     let read_dir = match fs::read_dir(&dir) {
         Ok(rd) => rd,
@@ -591,18 +720,33 @@ pub fn clear_usage(local_root: &Path, before_ts: Option<&str>) -> Result<u64, Du
             continue;
         }
         let path = item.path();
-        if before_ts.is_none() {
+        let Some((cutoff_ts, _)) = cutoff_bound.as_ref() else {
             if let Ok(content) = fs::read_to_string(&path) {
-                removed += content.lines().filter(|l| !l.trim().is_empty()).count() as u64;
+                removed =
+                    removed.saturating_add(
+                        content.lines().filter(|l| !l.trim().is_empty()).count() as u64,
+                    );
             }
-            let _ = fs::remove_file(&path);
-            continue;
-        }
-
-        let cutoff = before_ts.unwrap_or("");
-        let Ok(content) = fs::read_to_string(&path) else {
+            fs::remove_file(&path).map_err(|err| {
+                DuskError::new(
+                    DuskErrorCode::IoFailure,
+                    "error.usage.clear_failed",
+                    format!("failed to remove usage shard {name}: {err}"),
+                    false,
+                )
+            })?;
             continue;
         };
+
+        let cutoff_raw = before_ts.unwrap_or("");
+        let content = fs::read_to_string(&path).map_err(|err| {
+            DuskError::new(
+                DuskErrorCode::IoFailure,
+                "error.usage.read_failed",
+                format!("failed to read usage shard {name}: {err}"),
+                false,
+            )
+        })?;
         let mut kept = Vec::new();
         for line in content.lines() {
             let trimmed = line.trim();
@@ -610,20 +754,30 @@ pub fn clear_usage(local_root: &Path, before_ts: Option<&str>) -> Result<u64, Du
                 continue;
             }
             let drop_it = serde_json::from_str::<UsageEntry>(trimmed)
-                .map(|e| e.ts.as_str() < cutoff)
+                .map(|e| match e.ts.trim().parse::<Timestamp>() {
+                    Ok(et) => et < *cutoff_ts,
+                    Err(_) => e.ts.as_str() < cutoff_raw,
+                })
                 .unwrap_or(false);
             if drop_it {
-                removed += 1;
+                removed = removed.saturating_add(1);
             } else {
                 kept.push(trimmed.to_owned());
             }
         }
         if kept.is_empty() {
-            let _ = fs::remove_file(&path);
+            fs::remove_file(&path).map_err(|err| {
+                DuskError::new(
+                    DuskErrorCode::IoFailure,
+                    "error.usage.clear_failed",
+                    format!("failed to remove empty usage shard {name}: {err}"),
+                    false,
+                )
+            })?;
         } else {
             let mut body = kept.join("\n");
             body.push('\n');
-            let _ = fs::write(&path, body);
+            atomic_write_bytes(&path, body.as_bytes(), &format!("local/usage/{name}"))?;
         }
     }
 
@@ -727,5 +881,22 @@ mod tests {
                 .request_count,
             0
         );
+    }
+
+    #[test]
+    fn non_ascii_timestamps_never_panic_and_invalid_bounds_return_error() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        // Must return InvalidInput error instead of panicking on multi-byte UTF-8 slice boundaries.
+        let err = query_usage_summary(
+            dir.path(),
+            Some("2026-一月"),
+            Some("2026-十二月"),
+            UsageGroupBy::Day,
+        )
+        .expect_err("non-ASCII start_ts should return error");
+        assert_eq!(err.code, DuskErrorCode::InvalidInput);
+
+        assert_eq!(day_key_from_ts("2026-01-中文测试"), "2026-01-中文");
+        assert!(!month_key_from_ts("2026-一月").is_empty());
     }
 }

@@ -38,6 +38,10 @@ pub fn default_budget_for_effort(effort: ReasoningEffort) -> u32 {
     }
 }
 
+fn host_matches_domain(host: &str, domain: &str) -> bool {
+    !host.is_empty() && (host == domain || host.ends_with(&format!(".{domain}")))
+}
+
 /// Resolves the effective [`ReasoningDialect`] from explicit config, host hint, catalog, and model ID.
 pub fn resolve_dialect(
     explicit: ReasoningDialect,
@@ -50,17 +54,35 @@ pub fn resolve_dialect(
         return explicit;
     }
 
+    if matches!(provider, LlmProviderKind::Gemini | LlmProviderKind::Claude) {
+        if let Some(entry) = catalog_match {
+            if entry.reasoning.dialect == ReasoningDialect::None {
+                return ReasoningDialect::None;
+            }
+        }
+        return ReasoningDialect::Auto;
+    }
+
+    // Respect user-defined custom catalog rules before built-in host heuristics.
+    if let Some(entry) = catalog_match.filter(|e| !e.is_builtin) {
+        if entry.reasoning.dialect != ReasoningDialect::Auto {
+            return entry.reasoning.dialect;
+        }
+    }
+
     let host = extract_host_lowercase(base_url);
-    if host.contains("openrouter.ai") {
+    if host_matches_domain(&host, "openrouter.ai") {
         return ReasoningDialect::OpenRouter;
     }
-    if host.contains("deepseek.com") {
+    if host_matches_domain(&host, "deepseek.com") {
         return ReasoningDialect::DeepSeek;
     }
-    if host.contains("dashscope.aliyuncs.com") || host.contains("siliconflow.cn") {
+    if host_matches_domain(&host, "dashscope.aliyuncs.com")
+        || host_matches_domain(&host, "siliconflow.cn")
+    {
         return ReasoningDialect::QwenEnableThinking;
     }
-    if host.contains("bigmodel.cn") {
+    if host_matches_domain(&host, "bigmodel.cn") {
         return ReasoningDialect::GlmThinking;
     }
 
@@ -71,22 +93,20 @@ pub fn resolve_dialect(
     }
 
     let lower_model = model_id.trim().to_ascii_lowercase();
-    match provider {
-        LlmProviderKind::OpenAiCompatible => {
-            if lower_model.contains("deepseek") {
-                ReasoningDialect::DeepSeek
-            } else if lower_model.contains("qwen3") || lower_model.contains("qwq") {
-                ReasoningDialect::QwenEnableThinking
-            } else if lower_model.contains("glm-4.5")
-                || lower_model.contains("glm-4.6")
-                || lower_model.contains("glm-5")
-            {
-                ReasoningDialect::GlmThinking
-            } else {
-                ReasoningDialect::OpenAiEffort
-            }
-        }
-        LlmProviderKind::Gemini | LlmProviderKind::Claude => ReasoningDialect::Auto,
+    if lower_model.contains("deepseek") {
+        ReasoningDialect::DeepSeek
+    } else if lower_model.contains("qwen3") || lower_model.contains("qwq") {
+        ReasoningDialect::QwenEnableThinking
+    } else if lower_model.contains("glm-4.5")
+        || lower_model.contains("glm-4.6")
+        || lower_model.contains("glm-4.7")
+        || lower_model.contains("glm-4.8")
+        || lower_model.contains("glm-4.9")
+        || lower_model.contains("glm-5")
+    {
+        ReasoningDialect::GlmThinking
+    } else {
+        ReasoningDialect::OpenAiEffort
     }
 }
 
@@ -112,11 +132,19 @@ pub fn resolve_reasoning(
         .filter(|&v| v > 0)
         .unwrap_or(65_536);
 
+    // Claude requires `max_tokens > budget_tokens`, so leave headroom within model max_output.
+    let effective_budget_cap = if provider == LlmProviderKind::Claude && max_out_cap > 2_048 {
+        max_out_cap.saturating_sub(1_024)
+    } else {
+        max_out_cap
+    };
+
     let budget_tokens = override_params
         .and_then(|o| o.budget_tokens)
-        .or(base.budget_tokens)
+        .filter(|&b| b > 0)
+        .or_else(|| base.budget_tokens.filter(|&b| b > 0))
         .or_else(|| effort.map(default_budget_for_effort))
-        .map(|b| b.min(max_out_cap));
+        .map(|b| b.min(effective_budget_cap));
 
     let dialect = resolve_dialect(base.dialect, provider, base_url, model_id, catalog_match);
 
@@ -134,18 +162,17 @@ pub fn apply_openai_reasoning(body: &mut Map<String, Value>, reasoning: &Resolve
         ReasoningDialect::None | ReasoningDialect::Auto => {}
         ReasoningDialect::OpenAiEffort => {
             if reasoning.mode == ReasoningMode::Enabled {
-                if let Some(effort) = reasoning.effort {
-                    let label = match effort {
-                        ReasoningEffort::Minimal => "minimal",
-                        ReasoningEffort::Low => "low",
-                        ReasoningEffort::Medium => "medium",
-                        ReasoningEffort::High | ReasoningEffort::Max => "high",
-                    };
-                    body.insert(
-                        "reasoning_effort".to_owned(),
-                        Value::String(label.to_owned()),
-                    );
-                }
+                let effort = reasoning.effort.unwrap_or(ReasoningEffort::Medium);
+                let label = match effort {
+                    ReasoningEffort::Minimal => "minimal",
+                    ReasoningEffort::Low => "low",
+                    ReasoningEffort::Medium => "medium",
+                    ReasoningEffort::High | ReasoningEffort::Max => "high",
+                };
+                body.insert(
+                    "reasoning_effort".to_owned(),
+                    Value::String(label.to_owned()),
+                );
             }
         }
         ReasoningDialect::OpenRouter => match reasoning.mode {
@@ -225,6 +252,9 @@ pub fn apply_gemini_reasoning(
     model_id: &str,
     reasoning: &ResolvedReasoning,
 ) {
+    if reasoning.dialect == ReasoningDialect::None {
+        return;
+    }
     let lower = model_id.trim().to_ascii_lowercase();
     let uses_level = lower.contains("gemini-3") || lower.contains("gemini-4");
 
@@ -253,9 +283,14 @@ pub fn apply_gemini_reasoning(
                     json!({ "thinkingLevel": level, "includeThoughts": true }),
                 );
             } else {
-                let budget = reasoning.budget_tokens.unwrap_or_else(|| {
-                    default_budget_for_effort(reasoning.effort.unwrap_or(ReasoningEffort::Medium))
-                });
+                let budget = reasoning
+                    .budget_tokens
+                    .filter(|&b| b > 0)
+                    .unwrap_or_else(|| {
+                        default_budget_for_effort(
+                            reasoning.effort.unwrap_or(ReasoningEffort::Medium),
+                        )
+                    });
                 generation_config.insert(
                     "thinkingConfig".to_owned(),
                     json!({ "thinkingBudget": budget, "includeThoughts": true }),
@@ -271,17 +306,26 @@ pub fn apply_gemini_reasoning(
 /// Enforces Claude API invariants:
 /// - `budget_tokens >= 1024`
 /// - `max_tokens > budget_tokens` (automatically raised when needed)
-/// - Removes incompatible `temperature` and `top_k` fields when extended thinking is enabled.
+/// - Removes incompatible `temperature`, `top_p`, and `top_k` fields when extended thinking is enabled.
 pub fn apply_claude_reasoning(
     body: &mut Map<String, Value>,
     max_response_tokens: u32,
     reasoning: &ResolvedReasoning,
 ) {
-    if reasoning.mode != ReasoningMode::Enabled {
+    if reasoning.dialect == ReasoningDialect::None {
         return;
+    }
+    match reasoning.mode {
+        ReasoningMode::Auto => return,
+        ReasoningMode::Disabled => {
+            body.insert("thinking".to_owned(), json!({ "type": "disabled" }));
+            return;
+        }
+        ReasoningMode::Enabled => {}
     }
     let budget = reasoning
         .budget_tokens
+        .filter(|&b| b > 0)
         .unwrap_or_else(|| {
             default_budget_for_effort(reasoning.effort.unwrap_or(ReasoningEffort::Medium))
         })
@@ -290,6 +334,7 @@ pub fn apply_claude_reasoning(
     let effective_max = max_response_tokens.max(min_max_tokens);
 
     body.remove("temperature");
+    body.remove("top_p");
     body.remove("top_k");
     body.insert("max_tokens".to_owned(), Value::from(effective_max));
     body.insert(

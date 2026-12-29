@@ -3,12 +3,27 @@
 use serde::{Deserialize, Serialize};
 
 use crate::api::lifecycle::global_state;
-use crate::domain::DuskError;
+use crate::domain::{DuskError, DuskErrorCode};
 use crate::storage::fonts::{
     delete_user_font as storage_delete_user_font, get_font_bytes as storage_get_font_bytes,
     import_font as storage_import_font, list_system_fonts as storage_list_system_fonts,
     list_user_fonts as storage_list_user_fonts, FontFaceInfo,
 };
+
+async fn run_blocking_fonts<T, F>(f: F) -> Result<T, DuskError>
+where
+    T: Send + 'static,
+    F: FnOnce() -> Result<T, DuskError> + Send + 'static,
+{
+    tokio::task::spawn_blocking(f).await.map_err(|err| {
+        DuskError::new(
+            DuskErrorCode::InternalError,
+            "error.fonts.task_join_failed",
+            format!("fonts worker task failed: {err}"),
+            false,
+        )
+    })?
+}
 
 /// Font face metadata exposed across FFI.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -39,31 +54,42 @@ impl From<FontFaceInfo> for FontFaceDto {
 }
 
 pub async fn list_system_fonts() -> Result<Vec<FontFaceDto>, DuskError> {
-    Ok(storage_list_system_fonts()
-        .into_iter()
-        .map(Into::into)
-        .collect())
+    run_blocking_fonts(|| {
+        Ok(storage_list_system_fonts()
+            .into_iter()
+            .map(Into::into)
+            .collect())
+    })
+    .await
 }
 
 pub async fn list_user_fonts() -> Result<Vec<FontFaceDto>, DuskError> {
     let runtime = global_state().runtime()?;
-    Ok(storage_list_user_fonts(runtime.storage.local_root())?
-        .into_iter()
-        .map(Into::into)
-        .collect())
+    let local_root = runtime.storage.local_root().to_path_buf();
+    run_blocking_fonts(move || {
+        Ok(storage_list_user_fonts(&local_root)?
+            .into_iter()
+            .map(Into::into)
+            .collect())
+    })
+    .await
 }
 
 pub async fn import_font(bytes: Vec<u8>, file_name: String) -> Result<FontFaceDto, DuskError> {
     let runtime = global_state().runtime()?;
-    storage_import_font(runtime.storage.local_root(), &bytes, &file_name).map(Into::into)
+    let local_root = runtime.storage.local_root().to_path_buf();
+    run_blocking_fonts(move || storage_import_font(&local_root, &bytes, &file_name).map(Into::into))
+        .await
 }
 
 pub async fn delete_user_font(id: String) -> Result<bool, DuskError> {
     let runtime = global_state().runtime()?;
-    storage_delete_user_font(runtime.storage.local_root(), &id)
+    let local_root = runtime.storage.local_root().to_path_buf();
+    run_blocking_fonts(move || storage_delete_user_font(&local_root, &id)).await
 }
 
 pub async fn get_font_bytes(id: String) -> Result<Vec<u8>, DuskError> {
     let runtime = global_state().runtime()?;
-    storage_get_font_bytes(runtime.storage.local_root(), &id)
+    let local_root = runtime.storage.local_root().to_path_buf();
+    run_blocking_fonts(move || storage_get_font_bytes(&local_root, &id)).await
 }

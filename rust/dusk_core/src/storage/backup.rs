@@ -11,6 +11,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fs::{self, File};
 use std::io::{Read, Write};
 use std::path::{Component, Path, PathBuf};
+use std::sync::{Mutex, OnceLock};
 
 use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
@@ -25,8 +26,23 @@ use crate::domain::{
     Hlc, MessageRole,
 };
 use crate::storage::blobs::validate_blob_rel_path;
-use crate::storage::vault::{atomic_write_bytes, atomic_write_json, DIR_BLOBS, DIR_CONFLICTS};
+use crate::storage::vault::{
+    atomic_write_bytes, atomic_write_json, validate_safe_id, DIR_BLOBS, DIR_CONFLICTS,
+};
 use crate::storage::StorageEngine;
+
+static AUTO_BACKUP_LOCK: OnceLock<Mutex<()>> = OnceLock::new();
+
+const MAX_SETTINGS_JSON_BYTES: u64 = 4 * 1024 * 1024; // 4 MB
+const EXTRACT_BUF_SIZE: usize = 64 * 1024;
+
+struct TempDirGuard(PathBuf);
+
+impl Drop for TempDirGuard {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
 
 pub const BACKUP_FORMAT_NAME: &str = "dusktavern-backup";
 pub const BACKUP_FORMAT_VERSION: u32 = 1;
@@ -266,24 +282,157 @@ fn sha256_hex(bytes: &[u8]) -> String {
     hex::encode(Sha256::digest(bytes))
 }
 
+fn is_forbidden_secret_key(key: &str) -> bool {
+    let lower = key.trim().to_ascii_lowercase();
+    let compact: String = lower
+        .chars()
+        .filter(|c| *c != '_' && *c != '-' && *c != ' ')
+        .collect();
+    matches!(
+        compact.as_str(),
+        "apikey"
+            | "secretkey"
+            | "secretaccesskey"
+            | "s3secretkey"
+            | "clientsecret"
+            | "password"
+            | "passwd"
+            | "webdavpassword"
+            | "accesstoken"
+            | "refreshtoken"
+            | "authtoken"
+            | "bearertoken"
+            | "authorization"
+            | "privatekey"
+            | "credential"
+            | "credentials"
+    ) || compact.ends_with("apikey")
+        || compact.ends_with("secretkey")
+        || compact.ends_with("password")
+        || compact.ends_with("passwd")
+        || compact.ends_with("privatekey")
+        || compact.ends_with("clientsecret")
+}
+
+fn contains_secret_in_json_value(val: &serde_json::Value) -> bool {
+    match val {
+        serde_json::Value::Object(map) => map
+            .iter()
+            .any(|(k, v)| is_forbidden_secret_key(k) || contains_secret_in_json_value(v)),
+        serde_json::Value::Array(arr) => arr.iter().any(contains_secret_in_json_value),
+        serde_json::Value::String(s) => {
+            let trimmed = s.trim();
+            trimmed.starts_with("Bearer ")
+                || trimmed.starts_with("sk-")
+                || trimmed.starts_with("sk_live_")
+                || trimmed.starts_with("AIza")
+        }
+        _ => false,
+    }
+}
+
 fn assert_no_secret_keys(json_str: &str) -> Result<(), DuskError> {
-    let lower = json_str.to_ascii_lowercase();
-    for forbidden in [
-        "\"api_key\"",
-        "\"apikey\"",
-        "\"secret_key\"",
-        "\"password\"",
-    ] {
-        if lower.contains(forbidden) {
+    let parsed: serde_json::Value = serde_json::from_str(json_str).map_err(|err| {
+        DuskError::new(
+            DuskErrorCode::InvalidInput,
+            "error.backup.invalid_settings_json",
+            format!("backup settings payload is not valid JSON: {err}"),
+            false,
+        )
+    })?;
+    if contains_secret_in_json_value(&parsed) {
+        return Err(DuskError::new(
+            DuskErrorCode::InvalidInput,
+            "error.backup.secret_detected",
+            "backup settings payload must not contain credentials or API keys",
+            false,
+        ));
+    }
+    Ok(())
+}
+
+fn is_valid_usage_ledger_file(name: &str) -> bool {
+    let b = name.as_bytes();
+    b.len() == 20
+        && name.starts_with("ledger-")
+        && name.ends_with(".jsonl")
+        && b[7..11].iter().all(u8::is_ascii_digit)
+        && b[11] == b'-'
+        && b[12..14].iter().all(u8::is_ascii_digit)
+}
+
+fn validate_allowed_backup_path(rel: &str) -> Result<(), DuskError> {
+    if rel == "settings/app_settings.json" || rel == "settings/provider_profiles.json" {
+        return Ok(());
+    }
+    if let Some(usage_rel) = rel.strip_prefix("local/usage/") {
+        if usage_rel == "budget.json"
+            || usage_rel == "pricing_rules.json"
+            || is_valid_usage_ledger_file(usage_rel)
+        {
+            return Ok(());
+        }
+        return Err(DuskError::new(
+            DuskErrorCode::InvalidInput,
+            "error.backup.unsafe_path",
+            format!("disallowed usage path '{rel}' in backup archive"),
+            false,
+        ));
+    }
+    let Some(vault_rel) = rel.strip_prefix("vault/") else {
+        return Err(DuskError::new(
+            DuskErrorCode::InvalidInput,
+            "error.backup.unsafe_path",
+            format!("disallowed archive entry path '{rel}'"),
+            false,
+        ));
+    };
+    if vault_rel == "meta/vault.json" {
+        return Ok(());
+    }
+    if vault_rel.starts_with("blobs/") {
+        validate_blob_rel_path(vault_rel)?;
+        return Ok(());
+    }
+    for single_dir in ["characters/", "personas/", "world_info/", "presets/"] {
+        if let Some(file) = vault_rel.strip_prefix(single_dir) {
+            if !file.contains('/') {
+                if let Some(id) = file.strip_suffix(".json") {
+                    validate_safe_id(id, "entity_id")?;
+                    return Ok(());
+                }
+            }
             return Err(DuskError::new(
                 DuskErrorCode::InvalidInput,
-                "error.backup.secret_detected",
-                "backup settings payload must not contain credentials or API keys",
+                "error.backup.unsafe_path",
+                format!("disallowed vault entity path '{rel}'"),
                 false,
             ));
         }
     }
-    Ok(())
+    for chat_dir in ["chats/", "group_chats/"] {
+        if let Some(rest) = vault_rel.strip_prefix(chat_dir) {
+            let mut parts = rest.split('/');
+            if let (Some(chat_id), Some(file), None) = (parts.next(), parts.next(), parts.next()) {
+                if matches!(file, "meta.json" | "messages.jsonl") {
+                    validate_safe_id(chat_id, "chat_id")?;
+                    return Ok(());
+                }
+            }
+            return Err(DuskError::new(
+                DuskErrorCode::InvalidInput,
+                "error.backup.unsafe_path",
+                format!("disallowed vault chat path '{rel}'"),
+                false,
+            ));
+        }
+    }
+    Err(DuskError::new(
+        DuskErrorCode::InvalidInput,
+        "error.backup.unsafe_path",
+        format!("disallowed vault path '{rel}' in backup archive"),
+        false,
+    ))
 }
 
 fn collect_files_recursive(root: &Path, base: &Path, out: &mut Vec<(String, PathBuf)>) {
@@ -291,10 +440,20 @@ fn collect_files_recursive(root: &Path, base: &Path, out: &mut Vec<(String, Path
         return;
     };
     for entry in rd.flatten() {
+        let Ok(ft) = entry.file_type() else {
+            continue;
+        };
+        if ft.is_symlink() {
+            continue;
+        }
+        let name = entry.file_name();
+        if name.to_string_lossy().starts_with('.') {
+            continue;
+        }
         let path = entry.path();
-        if path.is_dir() {
+        if ft.is_dir() {
             collect_files_recursive(&path, base, out);
-        } else if path.is_file() {
+        } else if ft.is_file() {
             if let Ok(rel) = path.strip_prefix(base) {
                 let rel_str = rel
                     .components()
@@ -305,6 +464,27 @@ fn collect_files_recursive(root: &Path, base: &Path, out: &mut Vec<(String, Path
             }
         }
     }
+}
+
+fn ensure_dest_outside_vault(dest_dir: &Path, vault_root: &Path) -> Result<(), DuskError> {
+    let canon_vault = fs::canonicalize(vault_root).unwrap_or_else(|_| vault_root.to_path_buf());
+    let mut probe = dest_dir;
+    while !probe.exists() {
+        let Some(parent) = probe.parent() else {
+            break;
+        };
+        probe = parent;
+    }
+    let canon_dest = fs::canonicalize(probe).unwrap_or_else(|_| dest_dir.to_path_buf());
+    if canon_dest.starts_with(&canon_vault) {
+        return Err(DuskError::new(
+            DuskErrorCode::InvalidInput,
+            "error.backup.dest_inside_vault",
+            "backup destination directory must not reside inside vault/",
+            false,
+        ));
+    }
+    Ok(())
 }
 
 fn extract_blob_refs_from_text(text: &str, out: &mut BTreeSet<String>) {
@@ -345,6 +525,13 @@ pub fn create_backup(
 
     let vault_root = storage.vault_root();
     let local_root = storage.local_root();
+    let out_dir = opts
+        .dest_dir
+        .map(PathBuf::from)
+        .unwrap_or_else(|| backups_dir(local_root));
+    ensure_dest_outside_vault(&out_dir, vault_root)?;
+
+    let _vault_read = storage.read_vault()?;
     let selected_chars: Option<BTreeSet<String>> = opts
         .character_ids
         .as_ref()
@@ -415,12 +602,12 @@ pub fn create_backup(
         }
     }
 
-    // 3. World Info (all or linked to selected characters)
-    if opts.scope.world_info || selected_chars.is_some() {
+    // 3. World Info (all when full backup, or only linked ones when selective character export)
+    if opts.scope.world_info {
         let mut wi_files = Vec::new();
         collect_files_recursive(&vault_root.join("world_info"), vault_root, &mut wi_files);
         for (rel, path) in wi_files {
-            if selected_chars.is_some() && !opts.scope.world_info {
+            if selected_chars.is_some() {
                 let stem = path
                     .file_stem()
                     .map(|s| s.to_string_lossy().into_owned())
@@ -521,10 +708,6 @@ pub fn create_backup(
         }
     }
 
-    let out_dir = opts
-        .dest_dir
-        .map(PathBuf::from)
-        .unwrap_or_else(|| backups_dir(local_root));
     fs::create_dir_all(&out_dir).map_err(|err| {
         DuskError::new(
             DuskErrorCode::IoFailure,
@@ -540,7 +723,7 @@ pub fn create_backup(
     let final_path = out_dir.join(&file_name);
     let tmp_path = out_dir.join(format!("{file_name}.tmp.{}", new_uuid_v7()));
 
-    let total_items = (files.len() + virtual_files.len()) as u32;
+    let total_items = u32::try_from(files.len() + virtual_files.len()).unwrap_or(u32::MAX);
     let file_handle = File::create(&tmp_path).map_err(|err| {
         DuskError::new(
             DuskErrorCode::IoFailure,
@@ -687,13 +870,6 @@ pub fn create_backup(
 
     let size_bytes = fs::metadata(&final_path).map(|m| m.len()).unwrap_or(0);
     let path_str = final_path.to_string_lossy().into_owned();
-    emit_progress(
-        "done",
-        total_items,
-        total_items,
-        true,
-        Some(path_str.clone()),
-    );
 
     Ok(BackupCreateResult {
         path: path_str,
@@ -703,11 +879,19 @@ pub fn create_backup(
     })
 }
 
-fn read_zip_entry_bounded(
+struct ExtractedEntry {
+    rel_path: String,
+    staged_path: PathBuf,
+    size: u64,
+    sha256: String,
+}
+
+fn extract_zip_entry_to_disk(
     archive: &mut ZipArchive<File>,
     index: usize,
+    extract_root: &Path,
     total_uncompressed: &mut u64,
-) -> Result<(String, Vec<u8>), DuskError> {
+) -> Result<Option<ExtractedEntry>, DuskError> {
     let mut entry = archive.by_index(index).map_err(|err| {
         DuskError::new(
             DuskErrorCode::FormatCorrupted,
@@ -728,9 +912,12 @@ fn read_zip_entry_bounded(
         })?
         .into_owned();
     let name = validate_archive_rel_path(&raw_name)?;
-    if entry.is_dir() {
-        return Ok((name, Vec::new()));
+    if entry.is_dir() || name == "manifest.json" {
+        return Ok(None);
     }
+
+    validate_allowed_backup_path(&name)?;
+
     let declared = entry.size();
     let compressed = entry.compressed_size().max(1);
     if declared > MAX_ZIP_ENTRY_BYTES {
@@ -750,25 +937,77 @@ fn read_zip_entry_bounded(
         ));
     }
 
-    let mut bytes = Vec::new();
-    let mut limited = (&mut entry).take(MAX_ZIP_ENTRY_BYTES + 1);
-    limited.read_to_end(&mut bytes).map_err(|err| {
+    let remaining_total = MAX_ZIP_TOTAL_BYTES.saturating_sub(*total_uncompressed);
+    let entry_limit = remaining_total.min(MAX_ZIP_ENTRY_BYTES);
+
+    let dest_path = extract_root.join(&name);
+    if let Some(parent) = dest_path.parent() {
+        fs::create_dir_all(parent).map_err(|err| {
+            DuskError::new(
+                DuskErrorCode::IoFailure,
+                "error.backup.stage_failed",
+                format!("failed to create staging parent dir: {err}"),
+                false,
+            )
+        })?;
+    }
+    let mut out_file = File::create(&dest_path).map_err(|err| {
         DuskError::new(
-            DuskErrorCode::FormatCorrupted,
-            "error.backup.zip_read_failed",
-            format!("failed to decompress '{name}': {err}"),
+            DuskErrorCode::IoFailure,
+            "error.backup.stage_failed",
+            format!("failed to create staged entry '{name}': {err}"),
             false,
         )
     })?;
-    if bytes.len() as u64 > MAX_ZIP_ENTRY_BYTES {
+
+    let mut hasher = Sha256::new();
+    let mut actual_len = 0u64;
+    let mut buf = [0u8; EXTRACT_BUF_SIZE];
+    let mut limited = (&mut entry).take(entry_limit.saturating_add(1));
+    loop {
+        let n = limited.read(&mut buf).map_err(|err| {
+            DuskError::new(
+                DuskErrorCode::FormatCorrupted,
+                "error.backup.zip_read_failed",
+                format!("failed to decompress '{name}': {err}"),
+                false,
+            )
+        })?;
+        if n == 0 {
+            break;
+        }
+        actual_len = actual_len.saturating_add(n as u64);
+        if actual_len > entry_limit {
+            return Err(DuskError::new(
+                DuskErrorCode::InvalidInput,
+                "error.backup.zip_bomb",
+                format!("decompressed entry '{name}' exceeds size limit"),
+                false,
+            ));
+        }
+        hasher.update(&buf[..n]);
+        out_file.write_all(&buf[..n]).map_err(|err| {
+            DuskError::new(
+                DuskErrorCode::IoFailure,
+                "error.backup.stage_failed",
+                format!("failed to write staged entry '{name}': {err}"),
+                false,
+            )
+        })?;
+    }
+    drop(out_file);
+
+    // Enforce compression ratio on ACTUAL decompressed bytes (cannot be bypassed by header spoofing).
+    if actual_len > 1024 * 1024 && actual_len / compressed > MAX_ZIP_COMPRESSION_RATIO {
         return Err(DuskError::new(
             DuskErrorCode::InvalidInput,
             "error.backup.zip_bomb",
-            format!("decompressed entry '{name}' exceeds limit"),
+            format!("decompressed entry '{name}' exceeds max compression ratio"),
             false,
         ));
     }
-    *total_uncompressed = total_uncompressed.saturating_add(bytes.len() as u64);
+
+    *total_uncompressed = total_uncompressed.saturating_add(actual_len);
     if *total_uncompressed > MAX_ZIP_TOTAL_BYTES {
         return Err(DuskError::new(
             DuskErrorCode::InvalidInput,
@@ -777,7 +1016,33 @@ fn read_zip_entry_bounded(
             false,
         ));
     }
-    Ok((name, bytes))
+
+    let digest = hex::encode(hasher.finalize());
+
+    // For content-addressed blobs, ensure payload digest matches the filename hash.
+    if let Some(blob_rel) = name.strip_prefix("vault/blobs/") {
+        let expected_stem = Path::new(blob_rel)
+            .file_stem()
+            .and_then(|s| s.to_str())
+            .unwrap_or("");
+        if expected_stem != digest {
+            return Err(DuskError::new(
+                DuskErrorCode::FormatCorrupted,
+                "error.backup.blob_hash_mismatch",
+                format!(
+                    "blob '{name}' content SHA-256 does not match its content-addressed filename"
+                ),
+                false,
+            ));
+        }
+    }
+
+    Ok(Some(ExtractedEntry {
+        rel_path: name,
+        staged_path: dest_path,
+        size: actual_len,
+        sha256: digest,
+    }))
 }
 
 fn open_and_validate_manifest(
@@ -847,12 +1112,12 @@ fn open_and_validate_manifest(
             false,
         ));
     }
-    if manifest.format_version > BACKUP_FORMAT_VERSION {
+    if manifest.format_version == 0 || manifest.format_version > BACKUP_FORMAT_VERSION {
         return Err(DuskError::new(
             DuskErrorCode::FormatUnsupported,
             "error.backup.unsupported_version",
             format!(
-                "backup format_version {} is newer than supported version {}",
+                "backup format_version {} is unsupported (supported: 1..={})",
                 manifest.format_version, BACKUP_FORMAT_VERSION
             ),
             false,
@@ -867,6 +1132,56 @@ pub fn inspect_backup(path: &str) -> Result<BackupManifest, DuskError> {
     Ok(manifest)
 }
 
+fn read_small_staged_utf8(path: &Path, size: u64, label: &str) -> Result<String, DuskError> {
+    if size > MAX_SETTINGS_JSON_BYTES {
+        return Err(DuskError::new(
+            DuskErrorCode::InvalidInput,
+            "error.backup.settings_too_large",
+            format!("{label} exceeds maximum settings JSON size"),
+            false,
+        ));
+    }
+    let bytes = fs::read(path).map_err(|err| {
+        DuskError::new(
+            DuskErrorCode::IoFailure,
+            "error.backup.read_failed",
+            format!("failed to read staged {label}: {err}"),
+            false,
+        )
+    })?;
+    String::from_utf8(bytes).map_err(|err| {
+        DuskError::new(
+            DuskErrorCode::FormatCorrupted,
+            "error.backup.invalid_utf8",
+            format!("{label} is not valid UTF-8: {err}"),
+            false,
+        )
+    })
+}
+
+fn singular_conflict_stem(vault_rel: &str) -> String {
+    let trimmed = vault_rel.trim_end_matches(".json");
+    if let Some(id) = trimmed.strip_prefix("characters/") {
+        return format!("character_{id}");
+    }
+    if let Some(id) = trimmed.strip_prefix("personas/") {
+        return format!("persona_{id}");
+    }
+    if let Some(id) = trimmed.strip_prefix("world_info/") {
+        return format!("world_info_{id}");
+    }
+    if let Some(id) = trimmed.strip_prefix("presets/") {
+        return format!("preset_{id}");
+    }
+    if let Some(rest) = trimmed.strip_prefix("chats/") {
+        return format!("chat_{}", rest.replace('/', "_"));
+    }
+    if let Some(rest) = trimmed.strip_prefix("group_chats/") {
+        return format!("group_chat_{}", rest.replace('/', "_"));
+    }
+    trimmed.replace('/', "_")
+}
+
 /// Restores a `.dtbak` archive using non-destructive `Merge` or snapshot-protected `Replace`.
 pub fn restore_backup(
     storage: &StorageEngine,
@@ -875,38 +1190,100 @@ pub fn restore_backup(
     app_version: &str,
 ) -> Result<RestoreReport, DuskError> {
     let (mut archive, manifest) = open_and_validate_manifest(Path::new(path))?;
-    let expected_hashes: BTreeMap<String, String> = manifest
-        .entries
-        .iter()
-        .map(|e| (e.path.clone(), e.sha256.clone()))
-        .collect();
+
+    // Require strict 1:1 manifest parity (no duplicate, unlisted, or missing entries).
+    let mut expected_entries: BTreeMap<String, &BackupEntryMeta> = BTreeMap::new();
+    for entry in &manifest.entries {
+        validate_archive_rel_path(&entry.path)?;
+        validate_allowed_backup_path(&entry.path)?;
+        if expected_entries.insert(entry.path.clone(), entry).is_some() {
+            return Err(DuskError::new(
+                DuskErrorCode::FormatCorrupted,
+                "error.backup.duplicate_manifest_entry",
+                format!("duplicate entry '{}' in manifest.json", entry.path),
+                false,
+            ));
+        }
+    }
+
+    let vault_root = storage.vault_root();
+    let local_root = storage.local_root();
+    let extract_dir = local_root.join(format!(".restore.extract.tmp.{}", new_uuid_v7()));
+    fs::create_dir_all(&extract_dir).map_err(|err| {
+        DuskError::new(
+            DuskErrorCode::IoFailure,
+            "error.backup.stage_failed",
+            format!("failed to create extraction staging dir: {err}"),
+            false,
+        )
+    })?;
+    let _extract_cleanup = TempDirGuard(extract_dir.clone());
 
     let mut total_uncompressed = 0u64;
-    let mut extracted: Vec<(String, Vec<u8>)> = Vec::new();
+    let mut extracted: Vec<ExtractedEntry> = Vec::new();
+    let mut seen_paths: BTreeSet<String> = BTreeSet::new();
+
     for i in 0..archive.len() {
-        let (name, bytes) = read_zip_entry_bounded(&mut archive, i, &mut total_uncompressed)?;
-        if name == "manifest.json" || (bytes.is_empty() && name.ends_with('/')) {
+        let Some(item) =
+            extract_zip_entry_to_disk(&mut archive, i, &extract_dir, &mut total_uncompressed)?
+        else {
             continue;
+        };
+        if !seen_paths.insert(item.rel_path.clone()) {
+            return Err(DuskError::new(
+                DuskErrorCode::FormatCorrupted,
+                "error.backup.duplicate_zip_entry",
+                format!("duplicate archive entry '{}'", item.rel_path),
+                false,
+            ));
         }
-        if let Some(expected) = expected_hashes.get(&name) {
-            let actual = sha256_hex(&bytes);
-            if &actual != expected {
-                return Err(DuskError::new(
-                    DuskErrorCode::FormatCorrupted,
-                    "error.backup.checksum_mismatch",
-                    format!("SHA-256 mismatch for archive entry '{name}'"),
-                    false,
-                ));
-            }
+        let Some(expected) = expected_entries.get(&item.rel_path) else {
+            return Err(DuskError::new(
+                DuskErrorCode::FormatCorrupted,
+                "error.backup.unlisted_entry",
+                format!(
+                    "archive contains unlisted entry '{}' absent from manifest.json",
+                    item.rel_path
+                ),
+                false,
+            ));
+        };
+        if item.size != expected.size || !item.sha256.eq_ignore_ascii_case(&expected.sha256) {
+            return Err(DuskError::new(
+                DuskErrorCode::FormatCorrupted,
+                "error.backup.checksum_mismatch",
+                format!(
+                    "SHA-256 or size mismatch for archive entry '{}'",
+                    item.rel_path
+                ),
+                false,
+            ));
         }
-        extracted.push((name, bytes));
+        extracted.push(item);
+    }
+
+    if seen_paths.len() != expected_entries.len() {
+        return Err(DuskError::new(
+            DuskErrorCode::FormatCorrupted,
+            "error.backup.missing_entry",
+            "archive is missing one or more entries declared in manifest.json",
+            false,
+        ));
     }
 
     let mut report = RestoreReport::default();
-    let vault_root = storage.vault_root();
-    let local_root = storage.local_root();
 
     if mode == RestoreMode::Replace {
+        let has_vault_entries = extracted.iter().any(|e| e.rel_path.starts_with("vault/"));
+        if !has_vault_entries {
+            return Err(DuskError::new(
+                DuskErrorCode::InvalidInput,
+                "error.backup.empty_vault_replace",
+                "cannot run Replace restore from an archive containing no vault data",
+                false,
+            ));
+        }
+
         let snap = create_backup(
             storage,
             BackupCreateOptions {
@@ -941,21 +1318,45 @@ pub fn restore_backup(
             )
         })?;
 
-        for (rel, bytes) in &extracted {
-            if let Some(vault_rel) = rel.strip_prefix("vault/") {
+        let mut pending_usage_files: Vec<(&str, &Path)> = Vec::new();
+        for item in &extracted {
+            if let Some(vault_rel) = item.rel_path.strip_prefix("vault/") {
                 let target = stage_dir.join(vault_rel);
-                if let Err(err) = atomic_write_bytes(&target, bytes, "restore stage file") {
+                if let Some(parent) = target.parent() {
+                    if let Err(err) = fs::create_dir_all(parent) {
+                        let _ = fs::remove_dir_all(&stage_dir);
+                        return Err(DuskError::new(
+                            DuskErrorCode::IoFailure,
+                            "error.backup.stage_failed",
+                            format!("failed to create restore parent dir: {err}"),
+                            false,
+                        ));
+                    }
+                }
+                if let Err(err) = fs::copy(&item.staged_path, &target) {
                     let _ = fs::remove_dir_all(&stage_dir);
-                    return Err(err);
+                    return Err(DuskError::new(
+                        DuskErrorCode::IoFailure,
+                        "error.backup.stage_failed",
+                        format!("failed to stage '{vault_rel}': {err}"),
+                        false,
+                    ));
                 }
                 report.added += 1;
-            } else if let Some(local_rel) = rel.strip_prefix("local/usage/") {
-                let target = local_root.join("usage").join(local_rel);
-                let _ = atomic_write_bytes(&target, bytes, "local/usage/");
-            } else if rel == "settings/app_settings.json" {
-                report.app_settings_json = String::from_utf8(bytes.clone()).ok();
-            } else if rel == "settings/provider_profiles.json" {
-                report.provider_profiles_json = String::from_utf8(bytes.clone()).ok();
+            } else if let Some(local_rel) = item.rel_path.strip_prefix("local/usage/") {
+                pending_usage_files.push((local_rel, &item.staged_path));
+            } else if item.rel_path == "settings/app_settings.json" {
+                report.app_settings_json = Some(read_small_staged_utf8(
+                    &item.staged_path,
+                    item.size,
+                    "settings/app_settings.json",
+                )?);
+            } else if item.rel_path == "settings/provider_profiles.json" {
+                report.provider_profiles_json = Some(read_small_staged_utf8(
+                    &item.staged_path,
+                    item.size,
+                    "settings/provider_profiles.json",
+                )?);
             }
         }
 
@@ -964,35 +1365,75 @@ pub fn restore_backup(
             && vault_root.join("meta/vault.json").exists()
         {
             if let Ok(meta_bytes) = fs::read(vault_root.join("meta/vault.json")) {
-                let _ = atomic_write_bytes(
+                atomic_write_bytes(
                     &stage_dir.join("meta/vault.json"),
                     &meta_bytes,
                     "vault.json",
-                );
+                )?;
             }
         }
 
-        storage.swap_vault_dir(&stage_dir, &backup_old_dir)?;
+        // Atomically swap vault AND validate/rebuild index before deleting old vault.
+        storage.swap_vault_dir_and_rebuild(&stage_dir, &backup_old_dir)?;
+
+        // Only mutate local/usage/ after vault replacement & index rebuild succeed.
+        for (local_rel, staged) in pending_usage_files {
+            let bytes = fs::read(staged).map_err(|err| {
+                DuskError::new(
+                    DuskErrorCode::IoFailure,
+                    "error.backup.read_failed",
+                    format!("failed to read staged usage file '{local_rel}': {err}"),
+                    false,
+                )
+            })?;
+            let target = local_root.join("usage").join(local_rel);
+            atomic_write_bytes(&target, &bytes, "local/usage/")?;
+        }
     } else {
-        // Non-destructive Merge mode
+        // Non-destructive Merge mode under exclusive vault write lock.
+        let _vault_write = storage.write_vault()?;
         let ts_slug =
             crate::domain::rfc3339_ms::format_rfc3339_ms(Timestamp::now()).replace([':', '.'], "-");
         let conflicts_dir = vault_root.join(DIR_CONFLICTS);
-        let _ = fs::create_dir_all(&conflicts_dir);
+        fs::create_dir_all(&conflicts_dir).map_err(|err| {
+            DuskError::new(
+                DuskErrorCode::IoFailure,
+                "error.backup.conflicts_dir_failed",
+                format!("failed to create vault/conflicts/: {err}"),
+                false,
+            )
+        })?;
 
-        for (rel, bytes) in &extracted {
+        for item in &extracted {
+            let rel = item.rel_path.as_str();
             if rel == "settings/app_settings.json" {
-                report.app_settings_json = String::from_utf8(bytes.clone()).ok();
+                report.app_settings_json = Some(read_small_staged_utf8(
+                    &item.staged_path,
+                    item.size,
+                    "settings/app_settings.json",
+                )?);
                 continue;
             }
             if rel == "settings/provider_profiles.json" {
-                report.provider_profiles_json = String::from_utf8(bytes.clone()).ok();
+                report.provider_profiles_json = Some(read_small_staged_utf8(
+                    &item.staged_path,
+                    item.size,
+                    "settings/provider_profiles.json",
+                )?);
                 continue;
             }
             if let Some(local_rel) = rel.strip_prefix("local/usage/") {
                 let target = local_root.join("usage").join(local_rel);
                 if !target.exists() {
-                    let _ = atomic_write_bytes(&target, bytes, "local/usage/");
+                    let bytes = fs::read(&item.staged_path).map_err(|err| {
+                        DuskError::new(
+                            DuskErrorCode::IoFailure,
+                            "error.backup.read_failed",
+                            format!("failed to read staged usage file '{local_rel}': {err}"),
+                            false,
+                        )
+                    })?;
+                    atomic_write_bytes(&target, &bytes, "local/usage/")?;
                     report.added += 1;
                 } else {
                     report.skipped += 1;
@@ -1002,11 +1443,23 @@ pub fn restore_backup(
             let Some(vault_rel) = rel.strip_prefix("vault/") else {
                 continue;
             };
+            if vault_rel == "meta/vault.json" {
+                report.skipped += 1;
+                continue;
+            }
             let target = vault_root.join(vault_rel);
 
             if vault_rel.starts_with("blobs/") {
                 if !target.exists() {
-                    atomic_write_bytes(&target, bytes, "vault/blobs")?;
+                    let bytes = fs::read(&item.staged_path).map_err(|err| {
+                        DuskError::new(
+                            DuskErrorCode::IoFailure,
+                            "error.backup.read_failed",
+                            format!("failed to read staged blob '{vault_rel}': {err}"),
+                            false,
+                        )
+                    })?;
+                    atomic_write_bytes(&target, &bytes, "vault/blobs")?;
                     report.added += 1;
                 } else {
                     report.skipped += 1;
@@ -1014,49 +1467,78 @@ pub fn restore_backup(
                 continue;
             }
 
+            let bytes = fs::read(&item.staged_path).map_err(|err| {
+                DuskError::new(
+                    DuskErrorCode::IoFailure,
+                    "error.backup.read_failed",
+                    format!("failed to read staged entry '{vault_rel}': {err}"),
+                    false,
+                )
+            })?;
+
             if vault_rel.ends_with("/messages.jsonl") {
-                merge_jsonl_messages(&target, bytes, &conflicts_dir, &ts_slug, &mut report)?;
+                merge_jsonl_messages(&target, &bytes, &conflicts_dir, &ts_slug, &mut report)?;
                 continue;
             }
 
             if !target.exists() {
-                atomic_write_bytes(&target, bytes, vault_rel)?;
+                atomic_write_bytes(&target, &bytes, vault_rel)?;
                 report.added += 1;
                 continue;
             }
 
-            let existing = fs::read(&target).unwrap_or_default();
-            if existing == *bytes {
+            let existing = match fs::read(&target) {
+                Ok(b) => b,
+                Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
+                    atomic_write_bytes(&target, &bytes, vault_rel)?;
+                    report.added += 1;
+                    continue;
+                }
+                Err(err) => {
+                    return Err(DuskError::new(
+                        DuskErrorCode::IoFailure,
+                        "error.backup.read_failed",
+                        format!("failed to read existing vault file '{vault_rel}': {err}"),
+                        false,
+                    ));
+                }
+            };
+            if existing == bytes {
                 report.skipped += 1;
                 continue;
             }
 
             let existing_val = serde_json::from_slice::<serde_json::Value>(&existing).ok();
-            let incoming_val = serde_json::from_slice::<serde_json::Value>(bytes).ok();
+            let incoming_val = serde_json::from_slice::<serde_json::Value>(&bytes).ok();
             let (same_hash, incoming_wins) = compare_entity_json(&existing_val, &incoming_val);
             if same_hash {
                 report.skipped += 1;
                 continue;
             }
 
-            let safe_stem = vault_rel
-                .replace('/', "_")
-                .trim_end_matches(".json")
-                .to_owned();
-            let conflict_path =
+            let safe_stem = singular_conflict_stem(vault_rel);
+            let mut conflict_path =
                 conflicts_dir.join(format!("{safe_stem}.conflict.import.{ts_slug}.json"));
+            if conflict_path.exists() {
+                conflict_path = conflicts_dir.join(format!(
+                    "{safe_stem}.conflict.import.{ts_slug}.{}.json",
+                    new_uuid_v7()
+                ));
+            }
             if incoming_wins {
-                let _ = atomic_write_bytes(&conflict_path, &existing, "conflict copy");
-                atomic_write_bytes(&target, bytes, vault_rel)?;
+                // Preserve losing existing copy FIRST; abort before mutating target if write fails.
+                atomic_write_bytes(&conflict_path, &existing, "conflict copy")?;
+                atomic_write_bytes(&target, &bytes, vault_rel)?;
                 report.updated += 1;
             } else {
-                let _ = atomic_write_bytes(&conflict_path, bytes, "conflict copy");
+                atomic_write_bytes(&conflict_path, &bytes, "conflict copy")?;
             }
             report.conflicts += 1;
         }
+
+        let _ = storage.rebuild_index_under_write_lock()?;
     }
 
-    let _ = storage.rebuild_index()?;
     Ok(report)
 }
 
@@ -1107,23 +1589,55 @@ fn merge_jsonl_messages(
     let mut by_id: BTreeMap<String, ChatMessage> = BTreeMap::new();
     let mut order: Vec<String> = Vec::new();
 
-    if target.exists() {
-        let existing_text = fs::read_to_string(target).unwrap_or_default();
-        for line in existing_text.lines() {
-            if let Ok(msg) = serde_json::from_str::<ChatMessage>(line.trim()) {
-                if !by_id.contains_key(&msg.id) {
-                    order.push(msg.id.clone());
+    match fs::read_to_string(target) {
+        Ok(existing_text) => {
+            for line in existing_text.lines() {
+                let trimmed = line.trim();
+                if trimmed.is_empty() {
+                    continue;
                 }
-                by_id.insert(msg.id.clone(), msg);
+                if let Ok(msg) = serde_json::from_str::<ChatMessage>(trimmed) {
+                    validate_safe_id(&msg.id, "message_id")?;
+                    if !by_id.contains_key(&msg.id) {
+                        order.push(msg.id.clone());
+                    }
+                    by_id.insert(msg.id.clone(), msg);
+                }
             }
+        }
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => {}
+        Err(err) => {
+            return Err(DuskError::new(
+                DuskErrorCode::IoFailure,
+                "error.backup.read_failed",
+                format!("failed to read existing chat messages.jsonl: {err}"),
+                false,
+            ));
         }
     }
 
-    let incoming_text = String::from_utf8_lossy(incoming_bytes);
+    let incoming_text = std::str::from_utf8(incoming_bytes).map_err(|err| {
+        DuskError::new(
+            DuskErrorCode::FormatCorrupted,
+            "error.backup.invalid_utf8",
+            format!("incoming messages.jsonl is not valid UTF-8: {err}"),
+            false,
+        )
+    })?;
     for line in incoming_text.lines() {
-        let Ok(inc) = serde_json::from_str::<ChatMessage>(line.trim()) else {
+        let trimmed = line.trim();
+        if trimmed.is_empty() {
             continue;
-        };
+        }
+        let inc = serde_json::from_str::<ChatMessage>(trimmed).map_err(|err| {
+            DuskError::new(
+                DuskErrorCode::FormatCorrupted,
+                "error.backup.corrupted_message",
+                format!("invalid chat message JSON in backup archive: {err}"),
+                false,
+            )
+        })?;
+        validate_safe_id(&inc.id, "message_id")?;
         if let Some(ex) = by_id.get(&inc.id) {
             if ex.content_hash == inc.content_hash {
                 report.skipped += 1;
@@ -1145,14 +1659,22 @@ fn merge_jsonl_messages(
                 .is_gt(),
                 _ => false,
             };
-            let conflict_path =
+            let mut conflict_path =
                 conflicts_dir.join(format!("msg_{}.conflict.import.{ts_slug}.json", inc.id));
+            if conflict_path.exists() {
+                conflict_path = conflicts_dir.join(format!(
+                    "msg_{}.conflict.import.{ts_slug}.{}.json",
+                    inc.id,
+                    new_uuid_v7()
+                ));
+            }
             if inc_wins {
-                let _ = atomic_write_json(&conflict_path, ex, "conflict msg");
+                // Propagate conflict archive write failure before mutating target.
+                atomic_write_json(&conflict_path, ex, "conflict msg")?;
                 by_id.insert(inc.id.clone(), inc);
                 report.updated += 1;
             } else {
-                let _ = atomic_write_json(&conflict_path, &inc, "conflict msg");
+                atomic_write_json(&conflict_path, &inc, "conflict msg")?;
             }
             report.conflicts += 1;
         } else {
@@ -1165,10 +1687,16 @@ fn merge_jsonl_messages(
     let mut out = String::new();
     for id in order {
         if let Some(msg) = by_id.get(&id) {
-            if let Ok(line) = serde_json::to_string(msg) {
-                out.push_str(&line);
-                out.push('\n');
-            }
+            let line = serde_json::to_string(msg).map_err(|err| {
+                DuskError::new(
+                    DuskErrorCode::InternalError,
+                    "error.backup.serialize_failed",
+                    format!("failed to serialize merged chat message: {err}"),
+                    false,
+                )
+            })?;
+            out.push_str(&line);
+            out.push('\n');
         }
     }
     atomic_write_bytes(target, out.as_bytes(), "vault/chats/*/messages.jsonl")
@@ -1222,6 +1750,10 @@ pub fn run_auto_backup_if_due(
     storage: &StorageEngine,
     app_version: &str,
 ) -> Result<Option<BackupCreateResult>, DuskError> {
+    let _auto_guard = AUTO_BACKUP_LOCK
+        .get_or_init(|| Mutex::new(()))
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
     let local_root = storage.local_root();
     let mut policy = load_auto_backup_policy(local_root)?;
     if !policy.enabled {
@@ -1319,7 +1851,7 @@ pub fn list_local_backups(local_root: &Path) -> Vec<LocalBackupItem> {
     out
 }
 
-/// Deletes specified backup files only if they reside inside `local/backups/`.
+/// Deletes specified `.dtbak` backup files only if they reside inside `local/backups/`.
 pub fn delete_local_backups(local_root: &Path, paths: &[String]) -> u32 {
     let base = match fs::canonicalize(backups_dir(local_root)) {
         Ok(p) => p,
@@ -1331,7 +1863,15 @@ pub fn delete_local_backups(local_root: &Path, paths: &[String]) -> u32 {
         let Ok(canon) = fs::canonicalize(p) else {
             continue;
         };
-        if canon.starts_with(&base) && canon.is_file() && fs::remove_file(&canon).is_ok() {
+        let is_dtbak = canon
+            .extension()
+            .and_then(|e| e.to_str())
+            .is_some_and(|e| e.eq_ignore_ascii_case("dtbak"));
+        if is_dtbak
+            && canon.starts_with(&base)
+            && canon.is_file()
+            && fs::remove_file(&canon).is_ok()
+        {
             removed += 1;
         }
     }
@@ -1347,20 +1887,27 @@ pub fn export_chat_branch(
     let meta = storage.load_chat_meta(chat_id)?;
     let messages = storage.load_chat_messages(chat_id)?;
     let view_state = storage.load_view_state().ok();
-    let leaf_id = view_state
-        .as_ref()
-        .and_then(|vs| vs.chat(chat_id))
+    let chat_view = view_state.as_ref().and_then(|vs| vs.chat(chat_id));
+
+    // Keep deleted nodes in the map so ancestor walks do not break across soft-deleted interior messages.
+    let by_id: BTreeMap<&str, &ChatMessage> = messages.iter().map(|m| (m.id.as_str(), m)).collect();
+
+    let requested_leaf = chat_view
         .and_then(|c| c.active_leaf_msg_id.as_deref())
         .or(meta.data.active_leaf_msg_id.as_deref());
 
-    let by_id: BTreeMap<&str, &ChatMessage> = messages
-        .iter()
-        .filter(|m| !m.deleted)
-        .map(|m| (m.id.as_str(), m))
-        .collect();
+    let effective_leaf = requested_leaf
+        .filter(|id| by_id.get(id).is_some_and(|m| !m.deleted))
+        .or_else(|| {
+            messages
+                .iter()
+                .rev()
+                .find(|m| !m.deleted)
+                .map(|m| m.id.as_str())
+        });
 
     let mut path_nodes: Vec<&ChatMessage> = Vec::new();
-    let mut cursor = leaf_id;
+    let mut cursor = effective_leaf;
     let mut seen: BTreeSet<&str> = BTreeSet::new();
     while let Some(id) = cursor {
         if !seen.insert(id) {
@@ -1369,7 +1916,9 @@ pub fn export_chat_branch(
         let Some(node) = by_id.get(id).copied() else {
             break;
         };
-        path_nodes.push(node);
+        if !node.deleted {
+            path_nodes.push(node);
+        }
         cursor = node.parent_id.as_deref();
     }
     path_nodes.reverse();
@@ -1405,7 +1954,11 @@ pub fn export_chat_branch(
                         }
                     }
                 };
-                if let Some(swipe) = msg.active_swipe_ref() {
+                let effective_swipe = chat_view
+                    .and_then(|cv| cv.active_swipes.get(&msg.id))
+                    .and_then(|&idx| msg.swipes.get(idx as usize))
+                    .or_else(|| msg.active_swipe_ref());
+                if let Some(swipe) = effective_swipe {
                     out.push_str(&format!("## {role_label}\n\n{}\n\n", swipe.content));
                 }
             }
@@ -1545,5 +2098,63 @@ mod tests {
             zip.finish().unwrap();
         }
         assert!(inspect_backup(&zip_path.to_string_lossy()).is_err());
+    }
+
+    #[test]
+    fn rejects_unlisted_entry_malicious_msg_id_and_secret_variants() {
+        // 1. Secret detection catches broader key variants without false-positiving show_token_badge.
+        assert!(assert_no_secret_keys(r#"{"typography.show_token_badge":true}"#).is_ok());
+        assert!(assert_no_secret_keys(r#"{"webdav_password":"secret"}"#).is_err());
+        assert!(assert_no_secret_keys(r#"{"s3_secret_key":"abc"}"#).is_err());
+        assert!(assert_no_secret_keys(r#"{"access_token":"xyz"}"#).is_err());
+        assert!(assert_no_secret_keys(r#"{"note":"sk-live-secret"}"#).is_err());
+
+        // 2. Unlisted archive entry absent from manifest.entries must be rejected.
+        let dir = tempfile::tempdir().expect("tempdir");
+        let unlisted_zip = dir.path().join("unlisted.dtbak");
+        {
+            let file = File::create(&unlisted_zip).unwrap();
+            let mut zip = ZipWriter::new(file);
+            let opts = SimpleFileOptions::default();
+            zip.start_file("vault/characters/c1.json", opts).unwrap();
+            zip.write_all(b"{}").unwrap();
+            let manifest = BackupManifest {
+                format: BACKUP_FORMAT_NAME.to_owned(),
+                format_version: 1,
+                app_version: "0.2.0".to_owned(),
+                build: "1".to_owned(),
+                created_at: "2026-12-28T00:00:00.000Z".to_owned(),
+                scope: BackupScope::default(),
+                counts: BackupCounts::default(),
+                entries: vec![],
+            };
+            zip.start_file("manifest.json", opts).unwrap();
+            zip.write_all(&serde_json::to_vec(&manifest).unwrap())
+                .unwrap();
+            zip.finish().unwrap();
+        }
+        let storage =
+            StorageEngine::open(dir.path().join("vault"), dir.path().join("local")).unwrap();
+        let err = restore_backup(
+            &storage,
+            &unlisted_zip.to_string_lossy(),
+            RestoreMode::Merge,
+            "0.2.0",
+        )
+        .expect_err("unlisted entry must fail");
+        assert_eq!(err.code, DuskErrorCode::FormatCorrupted);
+
+        // 3. Malicious message ID traversal in messages.jsonl merge must be rejected.
+        let bad_msg_bytes = br#"{"schema_version":1,"id":"../../evil","parent_id":null,"rev":1,"role":"user","speaker_name":"U","swipes":[{"swipe_id":"s1","content":"hi","created_at":"2026-12-28T00:00:00.000Z"}],"active_swipe":0,"hlc":"1000000000000-0000-00000000","created_at":"2026-12-28T00:00:00.000Z","updated_at":"2026-12-28T00:00:00.000Z","deleted":false,"content_hash":"sha256:0000"}"#;
+        let mut rep = RestoreReport::default();
+        let err2 = merge_jsonl_messages(
+            &dir.path().join("vault/chats/chat1/messages.jsonl"),
+            bad_msg_bytes,
+            &dir.path().join("vault/conflicts"),
+            "2026-12-28",
+            &mut rep,
+        )
+        .expect_err("traversal inc.id must fail");
+        assert_eq!(err2.code, DuskErrorCode::InvalidInput);
     }
 }
