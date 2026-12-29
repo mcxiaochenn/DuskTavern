@@ -345,8 +345,18 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
             newContent: edited,
           );
     } catch (error) {
+      logSilentWidgetError(
+        ref,
+        category: 'chat',
+        action: 'edit_message',
+        error: error,
+        contextSummary: '编辑消息失败',
+      );
       if (mounted) {
-        final detail = error is DuskError ? formatChatError(error) : '$error';
+        final detail =
+            error is DuskError
+                ? formatChatError(error)
+                : formatUserFriendlyError(error, fallback: '编辑消息失败，请稍后重试。');
         ScaffoldMessenger.of(
           context,
         ).showSnackBar(SnackBar(content: Text('编辑消息失败：$detail')));
@@ -395,8 +405,18 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
           .read(chatSessionProvider(widget.chatId).notifier)
           .deleteMessage(msg.id);
     } catch (error) {
+      logSilentWidgetError(
+        ref,
+        category: 'chat',
+        action: 'delete_message',
+        error: error,
+        contextSummary: '删除消息失败',
+      );
       if (mounted) {
-        final detail = error is DuskError ? formatChatError(error) : '$error';
+        final detail =
+            error is DuskError
+                ? formatChatError(error)
+                : formatUserFriendlyError(error, fallback: '删除消息失败，请稍后重试。');
         ScaffoldMessenger.of(
           context,
         ).showSnackBar(SnackBar(content: Text('删除消息失败：$detail')));
@@ -1095,7 +1115,10 @@ class _ChatErrorFallback extends StatelessWidget {
   Widget build(BuildContext context) {
     final colors = DuskThemeColors.of(context);
     final err = error;
-    final detail = err is DuskError ? formatChatError(err) : '$err';
+    final detail =
+        err is DuskError
+            ? formatChatError(err)
+            : formatUserFriendlyError(err, fallback: '暂时无法打开此会话，请返回重试。');
 
     return Center(
       child: Padding(
@@ -1228,34 +1251,30 @@ class _ChatUsageSheet extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final colors = DuskThemeColors.of(context);
-    final usageFuture = ref.read(usageRepositoryProvider).getChatUsage(chatId);
+    final usageAsync = ref.watch(chatUsageProvider(chatId));
     return SafeArea(
       child: Padding(
         padding: const EdgeInsets.all(DuskSpacing.space5),
-        child: FutureBuilder<ChatUsageReportDto>(
-          future: usageFuture,
-          builder: (context, snapshot) {
-            if (snapshot.connectionState == ConnectionState.waiting) {
-              return const SizedBox(
+        child: usageAsync.when(
+          loading:
+              () => const SizedBox(
                 height: 120,
                 child: Center(child: CircularProgressIndicator()),
-              );
-            }
-            if (snapshot.hasError) {
-              return Column(
+              ),
+          error:
+              (err, _) => Column(
                 mainAxisSize: MainAxisSize.min,
                 children: <Widget>[
                   Text(
-                    '读取对话用量失败：${snapshot.error}',
+                    formatUserFriendlyError(
+                      err,
+                      fallback: '暂时无法读取本次对话用量，请稍后重试。',
+                    ),
                     style: DuskTypography.bodyCompact(colors.semanticDanger),
                   ),
                 ],
-              );
-            }
-            final report = snapshot.data;
-            if (report == null) {
-              return const SizedBox.shrink();
-            }
+              ),
+          data: (report) {
             final t = report.totals;
             return Column(
               mainAxisSize: MainAxisSize.min,

@@ -1,3 +1,4 @@
+import 'package:dusk_tavern/core/providers/core_provider.dart';
 import 'package:dusk_tavern/src/rust/api/types.dart';
 import 'package:dusk_tavern/src/rust/api/usage.dart' as rust_usage;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -91,7 +92,10 @@ final usageRepositoryProvider = Provider<UsageRepository>(
   (ref) => RustUsageRepository(),
 );
 
-final modelCatalogProvider = FutureProvider<List<ModelCatalogEntryDto>>((ref) {
+final modelCatalogProvider = FutureProvider<List<ModelCatalogEntryDto>>((
+  ref,
+) async {
+  await ref.watch(coreStatusProvider.future);
   return ref.watch(usageRepositoryProvider).listModelCatalog();
 });
 
@@ -117,18 +121,25 @@ final usageGroupProvider =
       UsageGroupNotifier.new,
     );
 
-String? startIsoForUsageRange(UsageRangePreset preset) {
-  final now = DateTime.now().toUtc();
-  final DateTime start = switch (preset) {
-    UsageRangePreset.today => DateTime.utc(now.year, now.month, now.day),
-    UsageRangePreset.days7 => now.subtract(const Duration(days: 7)),
-    UsageRangePreset.days30 => now.subtract(const Duration(days: 30)),
-    UsageRangePreset.thisMonth => DateTime.utc(now.year, now.month, 1),
+String? startIsoForUsageRange(UsageRangePreset preset, {DateTime? now}) {
+  final localNow = (now ?? DateTime.now()).toLocal();
+  final DateTime startUtc = switch (preset) {
+    UsageRangePreset.today =>
+      DateTime(localNow.year, localNow.month, localNow.day).toUtc(),
+    UsageRangePreset.days7 => localNow.toUtc().subtract(
+      const Duration(days: 7),
+    ),
+    UsageRangePreset.days30 => localNow.toUtc().subtract(
+      const Duration(days: 30),
+    ),
+    UsageRangePreset.thisMonth =>
+      DateTime(localNow.year, localNow.month, 1).toUtc(),
   };
-  return start.toIso8601String();
+  return startUtc.toIso8601String();
 }
 
-final usageSummaryProvider = FutureProvider<UsageSummaryReportDto>((ref) {
+final usageSummaryProvider = FutureProvider<UsageSummaryReportDto>((ref) async {
+  await ref.watch(coreStatusProvider.future);
   final repo = ref.watch(usageRepositoryProvider);
   final range = ref.watch(usageRangeProvider);
   final group = ref.watch(usageGroupProvider);
@@ -138,9 +149,8 @@ final usageSummaryProvider = FutureProvider<UsageSummaryReportDto>((ref) {
   );
 });
 
-final chatUsageProvider = FutureProvider.family<ChatUsageReportDto, String>((
-  ref,
-  chatId,
-) {
-  return ref.watch(usageRepositoryProvider).getChatUsage(chatId);
-});
+final chatUsageProvider = FutureProvider.autoDispose
+    .family<ChatUsageReportDto, String>((ref, chatId) async {
+      await ref.watch(coreStatusProvider.future);
+      return ref.watch(usageRepositoryProvider).getChatUsage(chatId);
+    });

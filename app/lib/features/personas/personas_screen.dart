@@ -1,5 +1,6 @@
 import 'package:dusk_tavern/core/providers/settings_providers.dart';
 import 'package:dusk_tavern/core/router/app_router.dart';
+import 'package:dusk_tavern/core/utils/user_error_formatter.dart';
 import 'package:dusk_tavern/design_system/theme/dusk_theme.dart';
 import 'package:dusk_tavern/design_system/tokens/dusk_radius.dart';
 import 'package:dusk_tavern/design_system/tokens/dusk_spacing.dart';
@@ -121,10 +122,17 @@ class _PersonasScreenState extends ConsumerState<PersonasScreen> {
   }
 
   String _formatError(Object error) {
-    if (error is DuskError) {
-      return '${error.code.name}: ${error.detail}';
-    }
-    return error.toString();
+    DuskDiagnosticLog.record(
+      DuskDiagnosticEntry(
+        timestamp: DateTime.now(),
+        category: 'ui',
+        action: 'personas_error',
+        outcome: 'error',
+        detail: error.toString(),
+        errorCode: error is DuskError ? error.code.name : null,
+      ),
+    );
+    return formatUserFriendlyError(error, fallback: '操作失败，请稍后重试。');
   }
 
   @override

@@ -382,18 +382,17 @@ class _BackgroundSettingsScreenState
                             ],
                           ),
                         ],
-                        if (bg.hasActiveImage &&
-                            File(bg.activeImagePath!).existsSync()) ...<Widget>[
+                        if (bg.hasActiveImage) ...<Widget>[
                           const SizedBox(height: DuskSpacing.space4),
                           ClipRRect(
                             borderRadius: BorderRadius.circular(DuskRadius.md),
-                            child: SizedBox(
+                            child: Image.file(
+                              File(bg.activeImagePath!),
                               height: 120,
                               width: double.infinity,
-                              child: Image.file(
-                                File(bg.activeImagePath!),
-                                fit: BoxFit.cover,
-                              ),
+                              fit: BoxFit.cover,
+                              errorBuilder:
+                                  (_, __, ___) => const SizedBox.shrink(),
                             ),
                           ),
                         ],

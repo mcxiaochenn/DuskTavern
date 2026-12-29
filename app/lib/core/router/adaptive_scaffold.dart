@@ -249,7 +249,7 @@ class _AdaptiveScaffoldState extends ConsumerState<AdaptiveScaffold>
       final hideNav = isKeyboardOpen || widget.hideMobileBottomNav;
       final mediaQuery = MediaQuery.of(context);
       final adjustedPadding =
-          isKeyboardOpen
+          hideNav
               ? mediaQuery.padding
               : mediaQuery.padding.copyWith(
                 bottom:

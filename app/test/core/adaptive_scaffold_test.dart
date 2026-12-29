@@ -19,6 +19,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:go_router/go_router.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 class _StubPresetRepo implements PresetRepository {
@@ -579,6 +580,54 @@ void main() {
         greaterThanOrEqualTo(DuskBreakpoints.mobileNavClearance),
       );
     });
+
+    testWidgets(
+      'hideMobileBottomNav avoids adding phantom bottom nav clearance',
+      (tester) async {
+        tester.view.physicalSize = const Size(390, 844);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(tester.view.reset);
+
+        double? observedBottomPadding;
+        final router = GoRouter(
+          initialLocation: '/chat',
+          routes: <RouteBase>[
+            StatefulShellRoute.indexedStack(
+              builder: (context, state, navigationShell) {
+                return AdaptiveScaffold(
+                  navigationShell: navigationShell,
+                  currentUriPath: state.uri.path,
+                  hideMobileBottomNav: true,
+                );
+              },
+              branches: <StatefulShellBranch>[
+                StatefulShellBranch(
+                  routes: <RouteBase>[
+                    GoRoute(
+                      path: '/chat',
+                      builder: (context, state) {
+                        observedBottomPadding =
+                            MediaQuery.paddingOf(context).bottom;
+                        return const SizedBox.expand();
+                      },
+                    ),
+                  ],
+                ),
+              ],
+            ),
+          ],
+        );
+        addTearDown(router.dispose);
+
+        await tester.pumpWidget(
+          ProviderScope(child: MaterialApp.router(routerConfig: router)),
+        );
+        await tester.pumpAndSettle();
+
+        expect(find.byKey(const Key('mobile_bottom_nav')), findsNothing);
+        expect(observedBottomPadding, equals(0.0));
+      },
+    );
 
     testWidgets('nav item and option pill avoid duplicated semantic labels', (
       tester,

@@ -619,7 +619,8 @@ void main() {
             find.byKey(const Key('provider_dialog_verify_result')),
             findsOneWidget,
           );
-          expect(find.textContaining('95ms'), findsOneWidget);
+          expect(find.textContaining('响应迅速'), findsOneWidget);
+          expect(find.textContaining('ms'), findsNothing);
           expect(
             find.descendant(
               of: find.byKey(const Key('provider_dialog_verify_result')),
@@ -645,7 +646,8 @@ void main() {
           await tester.pumpAndSettle();
 
           expect(probeGateway.verifyCalls.length, 2);
-          expect(find.textContaining('95ms'), findsOneWidget);
+          expect(find.textContaining('响应迅速'), findsOneWidget);
+          expect(find.textContaining('ms'), findsNothing);
           expect(find.textContaining(secretKey), findsNothing);
         },
       );

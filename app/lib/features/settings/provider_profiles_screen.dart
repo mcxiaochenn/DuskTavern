@@ -143,7 +143,7 @@ class _ProviderProfilesScreenState
       setState(() {
         _cardVerifyResults[profile.id] = _VerifyFeedback(
           ok: res.ok,
-          message: '${res.message}（${res.latencyMs}ms）',
+          message: '${res.message}（${_formatLatencyLabel(res.latencyMs)}）',
         );
       });
     } catch (error) {
@@ -377,8 +377,11 @@ class _ProviderProfilesScreenState
               ),
               const SizedBox(height: DuskSpacing.space2),
               Text(
-                '${profilesAsync.error}',
-                style: DuskTypography.mono(colors.textSecondary),
+                formatUserFriendlyError(
+                  profilesAsync.error!,
+                  fallback: '加载端点配置失败，请稍后重试。',
+                ),
+                style: DuskTypography.bodyCompact(colors.textSecondary),
               ),
               const SizedBox(height: DuskSpacing.space4),
               DuskPillButton(
@@ -823,7 +826,7 @@ class _ProviderProfileDialogState extends State<_ProviderProfileDialog> {
         _isVerifying = false;
         _verifyFeedback = _VerifyFeedback(
           ok: res.ok,
-          message: '${res.message}（${res.latencyMs}ms）',
+          message: '${res.message}（${_formatLatencyLabel(res.latencyMs)}）',
         );
       });
     } catch (error) {
@@ -1179,7 +1182,7 @@ class _ModelPickerDialogState extends State<_ModelPickerDialog> {
         side: BorderSide(color: colors.borderStrong),
       ),
       title: Text(
-        '选择模型（共 ${widget.models.length} 个 · ${widget.latencyMs}ms）',
+        '选择模型（共 ${widget.models.length} 个）',
         style: DuskTypography.title(colors.textPrimary),
       ),
       content: SizedBox(
@@ -1274,9 +1277,26 @@ class _ModelPickerDialogState extends State<_ModelPickerDialog> {
   }
 }
 
+String _formatLatencyLabel(int latencyMs) {
+  if (latencyMs < 1000) {
+    return '响应迅速';
+  }
+  return '${(latencyMs / 1000).toStringAsFixed(1)} 秒';
+}
+
 String _formatProbeError(Object error) {
+  DuskDiagnosticLog.record(
+    DuskDiagnosticEntry(
+      timestamp: DateTime.now(),
+      category: 'provider',
+      action: 'probe_provider',
+      detail: error.toString(),
+      outcome: 'error',
+      errorCode: error is DuskError ? error.code.name : null,
+    ),
+  );
   if (error is DuskError) {
     return formatChatError(error);
   }
-  return error.toString();
+  return formatUserFriendlyError(error, fallback: '连接检测失败，请检查地址和密钥后重试。');
 }

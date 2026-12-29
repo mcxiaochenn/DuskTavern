@@ -736,4 +736,100 @@ void main() {
       expect(find.byKey(const Key('tab_bar_liquid_lens')), findsNothing);
     },
   );
+
+  test(
+    'WallpaperFetcher enforces HTTPS, blocks loopback/private SSRF hosts, and checks image magic bytes',
+    () {
+      expect(
+        () => WallpaperFetcher.validateSafeWallpaperUri(
+          Uri.parse('https://cdn.example.com/acg/wallpaper.webp'),
+        ),
+        returnsNormally,
+      );
+      for (final unsafe in const <String>[
+        'http://cdn.example.com/wp.jpg',
+        'https://localhost/wp.png',
+        'https://127.0.0.1/wp.png',
+        'https://169.254.169.254/latest/meta-data/',
+        'https://192.168.1.1/admin',
+        'https://10.0.0.5/internal.png',
+        'https://172.16.0.2/internal.png',
+        'https://[::1]/wp.png',
+      ]) {
+        expect(
+          () => WallpaperFetcher.validateSafeWallpaperUri(Uri.parse(unsafe)),
+          throwsFormatException,
+          reason: 'Should reject unsafe wallpaper URI: $unsafe',
+        );
+      }
+
+      // Valid PNG, JPEG, WebP magic headers.
+      expect(
+        WallpaperFetcher.hasValidImageMagic(
+          Uint8List.fromList(<int>[
+            0x89,
+            0x50,
+            0x4E,
+            0x47,
+            0x0D,
+            0x0A,
+            0x1A,
+            0x0A,
+            0,
+            0,
+            0,
+            0,
+          ]),
+        ),
+        isTrue,
+      );
+      expect(
+        WallpaperFetcher.hasValidImageMagic(
+          Uint8List.fromList(<int>[
+            0xFF,
+            0xD8,
+            0xFF,
+            0xE0,
+            0,
+            16,
+            0x4A,
+            0x46,
+            0x49,
+            0x46,
+            0,
+            1,
+          ]),
+        ),
+        isTrue,
+      );
+      expect(
+        WallpaperFetcher.hasValidImageMagic(
+          Uint8List.fromList(<int>[
+            0x52,
+            0x49,
+            0x46,
+            0x46,
+            0,
+            0,
+            0,
+            0,
+            0x57,
+            0x45,
+            0x42,
+            0x50,
+          ]),
+        ),
+        isTrue,
+      );
+      // Reject HTML / arbitrary text payloads.
+      expect(
+        WallpaperFetcher.hasValidImageMagic(
+          Uint8List.fromList(
+            '<html><body>not an image</body></html>'.codeUnits,
+          ),
+        ),
+        isFalse,
+      );
+    },
+  );
 }

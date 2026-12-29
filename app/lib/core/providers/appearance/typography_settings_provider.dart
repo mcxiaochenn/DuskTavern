@@ -170,6 +170,49 @@ class TypographySettings {
       thoughtColor: parseColor(json['thought_color']),
     );
   }
+
+  @override
+  bool operator ==(Object other) {
+    return identical(this, other) ||
+        other is TypographySettings &&
+            runtimeType == other.runtimeType &&
+            fontId == other.fontId &&
+            fontFamilyOverride == other.fontFamilyOverride &&
+            fontScope == other.fontScope &&
+            chatFontSize == other.chatFontSize &&
+            uiTextScale == other.uiTextScale &&
+            lineHeight == other.lineHeight &&
+            paragraphSpacing == other.paragraphSpacing &&
+            letterSpacing == other.letterSpacing &&
+            layout == other.layout &&
+            width == other.width &&
+            showAvatars == other.showAvatars &&
+            showTokenBadges == other.showTokenBadges &&
+            narrationColor == other.narrationColor &&
+            actionColor == other.actionColor &&
+            speechColor == other.speechColor &&
+            thoughtColor == other.thoughtColor;
+  }
+
+  @override
+  int get hashCode => Object.hash(
+    fontId,
+    fontFamilyOverride,
+    fontScope,
+    chatFontSize,
+    uiTextScale,
+    lineHeight,
+    paragraphSpacing,
+    letterSpacing,
+    layout,
+    width,
+    showAvatars,
+    showTokenBadges,
+    narrationColor,
+    actionColor,
+    speechColor,
+    thoughtColor,
+  );
 }
 
 class TypographySettingsNotifier extends Notifier<TypographySettings> {

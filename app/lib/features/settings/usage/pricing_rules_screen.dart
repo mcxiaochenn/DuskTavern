@@ -33,184 +33,88 @@ class _PricingRulesScreenState extends ConsumerState<PricingRulesScreen> {
   Future<void> _testMatch() async {
     final model = _testModelCtrl.text.trim();
     if (model.isEmpty) return;
-    final hit = await ref
-        .read(usageRepositoryProvider)
-        .matchModelProfile(model, '');
-    if (!mounted) return;
-    setState(() {
-      _matched = hit;
-      _matchTested = model;
-    });
+    try {
+      final hit = await ref
+          .read(usageRepositoryProvider)
+          .matchModelProfile(model, '');
+      if (!mounted) return;
+      setState(() {
+        _matched = hit;
+        _matchTested = model;
+      });
+    } catch (err) {
+      logSilentWidgetError(
+        ref,
+        category: 'system',
+        action: 'match_pricing_rule',
+        error: err,
+        contextSummary: '测试计费规则匹配失败',
+      );
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            formatUserFriendlyError(err, fallback: '规则匹配测试失败，请稍后重试。'),
+          ),
+        ),
+      );
+    }
   }
 
   Future<void> _toggleRule(ModelCatalogEntryDto entry, bool enabled) async {
-    if (entry.isBuiltin) {
-      await ref
-          .read(usageRepositoryProvider)
-          .setBuiltinRuleEnabled(entry.id, enabled);
-    } else {
-      await ref
-          .read(usageRepositoryProvider)
-          .upsertPricingRule(
-            ModelCatalogEntryDto(
-              id: entry.id,
-              vendor: entry.vendor,
-              displayName: entry.displayName,
-              modelRegex: entry.modelRegex,
-              hostHint: entry.hostHint,
-              priority: entry.priority,
-              contextWindow: entry.contextWindow,
-              maxOutput: entry.maxOutput,
-              reasoning: entry.reasoning,
-              pricing: entry.pricing,
-              enabled: enabled,
-              isBuiltin: false,
-            ),
-          );
+    try {
+      if (entry.isBuiltin) {
+        await ref
+            .read(usageRepositoryProvider)
+            .setBuiltinRuleEnabled(entry.id, enabled);
+      } else {
+        await ref
+            .read(usageRepositoryProvider)
+            .upsertPricingRule(
+              ModelCatalogEntryDto(
+                id: entry.id,
+                vendor: entry.vendor,
+                displayName: entry.displayName,
+                modelRegex: entry.modelRegex,
+                hostHint: entry.hostHint,
+                priority: entry.priority,
+                contextWindow: entry.contextWindow,
+                maxOutput: entry.maxOutput,
+                reasoning: entry.reasoning,
+                pricing: entry.pricing,
+                enabled: enabled,
+                isBuiltin: false,
+              ),
+            );
+      }
+      if (!mounted) return;
+      ref.invalidate(modelCatalogProvider);
+      ref.invalidate(usageSummaryProvider);
+    } catch (err) {
+      logSilentWidgetError(
+        ref,
+        category: 'system',
+        action: 'toggle_pricing_rule',
+        error: err,
+        contextSummary: '切换计费规则失败',
+      );
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            formatUserFriendlyError(err, fallback: '更新计费规则失败，请稍后重试。'),
+          ),
+        ),
+      );
     }
-    ref.invalidate(modelCatalogProvider);
-    ref.invalidate(usageSummaryProvider);
   }
 
   Future<void> _showAddRuleDialog() async {
-    final idCtrl = TextEditingController();
-    final regexCtrl = TextEditingController();
-    final inputCtrl = TextEditingController(text: '1.0');
-    final cachedCtrl = TextEditingController(text: '0.2');
-    final outputCtrl = TextEditingController(text: '4.0');
-    String currency = 'CNY';
-
     final saved = await showDialog<bool>(
       context: context,
-      builder:
-          (ctx) => StatefulBuilder(
-            builder:
-                (ctx, setDlg) => AlertDialog(
-                  title: const Text('新增自定义计费规则'),
-                  content: SingleChildScrollView(
-                    child: Column(
-                      mainAxisSize: MainAxisSize.min,
-                      children: <Widget>[
-                        TextField(
-                          controller: idCtrl,
-                          decoration: const InputDecoration(labelText: '规则 ID'),
-                        ),
-                        TextField(
-                          controller: regexCtrl,
-                          decoration: const InputDecoration(
-                            labelText: '模型 ID 正则',
-                          ),
-                        ),
-                        DropdownButton<String>(
-                          value: currency,
-                          items: const <DropdownMenuItem<String>>[
-                            DropdownMenuItem(value: 'CNY', child: Text('CNY')),
-                            DropdownMenuItem(value: 'USD', child: Text('USD')),
-                          ],
-                          onChanged: (v) {
-                            if (v != null) setDlg(() => currency = v);
-                          },
-                        ),
-                        TextField(
-                          controller: inputCtrl,
-                          keyboardType: TextInputType.number,
-                          decoration: const InputDecoration(
-                            labelText: '输入单价 (/1M)',
-                          ),
-                        ),
-                        TextField(
-                          controller: cachedCtrl,
-                          keyboardType: TextInputType.number,
-                          decoration: const InputDecoration(
-                            labelText: '缓存命中 (/1M)',
-                          ),
-                        ),
-                        TextField(
-                          controller: outputCtrl,
-                          keyboardType: TextInputType.number,
-                          decoration: const InputDecoration(
-                            labelText: '输出单价 (/1M)',
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                  actions: <Widget>[
-                    TextButton(
-                      onPressed: () => Navigator.of(ctx).pop(false),
-                      child: const Text('取消'),
-                    ),
-                    DuskPillButton(
-                      label: '保存',
-                      onPressed: () async {
-                        try {
-                          await ref
-                              .read(usageRepositoryProvider)
-                              .validateRegex(regexCtrl.text.trim());
-                          await ref
-                              .read(usageRepositoryProvider)
-                              .upsertPricingRule(
-                                ModelCatalogEntryDto(
-                                  id: idCtrl.text.trim(),
-                                  vendor: 'Custom',
-                                  displayName: idCtrl.text.trim(),
-                                  modelRegex: regexCtrl.text.trim(),
-                                  priority: 200,
-                                  contextWindow: 131072,
-                                  maxOutput: 16384,
-                                  reasoning: const ModelReasoningSpecDto(
-                                    supported: false,
-                                    dialect: ReasoningDialectDto.auto,
-                                    toggleable: false,
-                                  ),
-                                  pricing: ModelPricingSpecDto(
-                                    currency: currency,
-                                    inputPerMtok:
-                                        double.tryParse(inputCtrl.text) ?? 0,
-                                    cachedInputPerMtok:
-                                        double.tryParse(cachedCtrl.text) ?? 0,
-                                    outputPerMtok:
-                                        double.tryParse(outputCtrl.text) ?? 0,
-                                    effectiveDate: '2026-12-28',
-                                    sourceUrl: '',
-                                  ),
-                                  enabled: true,
-                                  isBuiltin: false,
-                                ),
-                              );
-                          if (ctx.mounted) Navigator.of(ctx).pop(true);
-                        } catch (e) {
-                          logSilentWidgetError(
-                            ref,
-                            category: 'system',
-                            action: 'save_pricing_rule',
-                            error: e,
-                            contextSummary: '保存定价规则失败',
-                          );
-                          if (!ctx.mounted) return;
-                          ScaffoldMessenger.of(ctx).showSnackBar(
-                            SnackBar(
-                              content: Text(
-                                formatUserFriendlyError(
-                                  e,
-                                  fallback: '规则格式有误，请检查填写内容后重试。',
-                                ),
-                              ),
-                            ),
-                          );
-                        }
-                      },
-                    ),
-                  ],
-                ),
-          ),
+      builder: (_) => const _AddPricingRuleDialog(),
     );
-    idCtrl.dispose();
-    regexCtrl.dispose();
-    inputCtrl.dispose();
-    cachedCtrl.dispose();
-    outputCtrl.dispose();
-
+    if (!mounted) return;
     if (saved == true) {
       ref.invalidate(modelCatalogProvider);
       ref.invalidate(usageSummaryProvider);
@@ -353,6 +257,163 @@ class _PricingRulesScreenState extends ConsumerState<PricingRulesScreen> {
           ),
         ],
       ),
+    );
+  }
+}
+
+class _AddPricingRuleDialog extends ConsumerStatefulWidget {
+  const _AddPricingRuleDialog();
+
+  @override
+  ConsumerState<_AddPricingRuleDialog> createState() =>
+      _AddPricingRuleDialogState();
+}
+
+class _AddPricingRuleDialogState extends ConsumerState<_AddPricingRuleDialog> {
+  final TextEditingController _idCtrl = TextEditingController();
+  final TextEditingController _regexCtrl = TextEditingController();
+  final TextEditingController _inputCtrl = TextEditingController(text: '1.0');
+  final TextEditingController _cachedCtrl = TextEditingController(text: '0.2');
+  final TextEditingController _outputCtrl = TextEditingController(text: '4.0');
+  String _currency = 'CNY';
+  String? _validationError;
+  bool _saving = false;
+
+  @override
+  void dispose() {
+    _idCtrl.dispose();
+    _regexCtrl.dispose();
+    _inputCtrl.dispose();
+    _cachedCtrl.dispose();
+    _outputCtrl.dispose();
+    super.dispose();
+  }
+
+  Future<void> _submit() async {
+    final ruleId = _idCtrl.text.trim();
+    final pattern = _regexCtrl.text.trim();
+    if (ruleId.isEmpty) {
+      setState(() => _validationError = '请输入规则标识。');
+      return;
+    }
+    if (pattern.isEmpty) {
+      setState(() => _validationError = '请输入模型匹配规则。');
+      return;
+    }
+    setState(() {
+      _validationError = null;
+      _saving = true;
+    });
+    try {
+      await ref.read(usageRepositoryProvider).validateRegex(pattern);
+      await ref
+          .read(usageRepositoryProvider)
+          .upsertPricingRule(
+            ModelCatalogEntryDto(
+              id: ruleId,
+              vendor: 'Custom',
+              displayName: ruleId,
+              modelRegex: pattern,
+              priority: 200,
+              contextWindow: 131072,
+              maxOutput: 16384,
+              reasoning: const ModelReasoningSpecDto(
+                supported: false,
+                dialect: ReasoningDialectDto.auto,
+                toggleable: false,
+              ),
+              pricing: ModelPricingSpecDto(
+                currency: _currency,
+                inputPerMtok: double.tryParse(_inputCtrl.text) ?? 0,
+                cachedInputPerMtok: double.tryParse(_cachedCtrl.text) ?? 0,
+                outputPerMtok: double.tryParse(_outputCtrl.text) ?? 0,
+                effectiveDate: '2026-12-28',
+                sourceUrl: '',
+              ),
+              enabled: true,
+              isBuiltin: false,
+            ),
+          );
+      if (mounted) Navigator.of(context).pop(true);
+    } catch (e) {
+      logSilentWidgetError(
+        ref,
+        category: 'system',
+        action: 'save_pricing_rule',
+        error: e,
+        contextSummary: '保存定价规则失败',
+      );
+      if (!mounted) return;
+      setState(() {
+        _saving = false;
+        _validationError = formatUserFriendlyError(
+          e,
+          fallback: '规则格式有误，请检查填写内容后重试。',
+        );
+      });
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = DuskThemeColors.of(context);
+    return AlertDialog(
+      title: const Text('新增自定义计费规则'),
+      content: SingleChildScrollView(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: <Widget>[
+            TextField(
+              controller: _idCtrl,
+              decoration: const InputDecoration(labelText: '规则 ID'),
+            ),
+            TextField(
+              controller: _regexCtrl,
+              decoration: const InputDecoration(labelText: '模型 ID 正则'),
+            ),
+            DropdownButton<String>(
+              value: _currency,
+              items: const <DropdownMenuItem<String>>[
+                DropdownMenuItem(value: 'CNY', child: Text('CNY')),
+                DropdownMenuItem(value: 'USD', child: Text('USD')),
+              ],
+              onChanged: (v) {
+                if (v != null) setState(() => _currency = v);
+              },
+            ),
+            TextField(
+              controller: _inputCtrl,
+              keyboardType: TextInputType.number,
+              decoration: const InputDecoration(labelText: '输入单价 (/1M)'),
+            ),
+            TextField(
+              controller: _cachedCtrl,
+              keyboardType: TextInputType.number,
+              decoration: const InputDecoration(labelText: '缓存命中 (/1M)'),
+            ),
+            TextField(
+              controller: _outputCtrl,
+              keyboardType: TextInputType.number,
+              decoration: const InputDecoration(labelText: '输出单价 (/1M)'),
+            ),
+            if (_validationError != null) ...<Widget>[
+              const SizedBox(height: DuskSpacing.space2),
+              Text(
+                _validationError!,
+                style: DuskTypography.caption(colors.semanticDanger),
+              ),
+            ],
+          ],
+        ),
+      ),
+      actions: <Widget>[
+        TextButton(
+          onPressed: _saving ? null : () => Navigator.of(context).pop(false),
+          child: const Text('取消'),
+        ),
+        DuskPillButton(label: '保存', onPressed: _saving ? null : _submit),
+      ],
     );
   }
 }

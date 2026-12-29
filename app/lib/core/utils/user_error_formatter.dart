@@ -43,11 +43,13 @@ abstract final class DuskDiagnosticLog {
       _entries.removeAt(0);
     }
     _entries.add(entry);
-    debugPrint(
-      '[DuskDiag/${entry.category}/${entry.action}] '
-      '(${entry.outcome}${entry.errorCode != null ? ':${entry.errorCode}' : ''}) '
-      '${entry.detail}',
-    );
+    if (kDebugMode) {
+      debugPrint(
+        '[DuskDiag/${entry.category}/${entry.action}] '
+        '(${entry.outcome}${entry.errorCode != null ? ':${entry.errorCode}' : ''}) '
+        '${entry.detail}',
+      );
+    }
   }
 
   @visibleForTesting
@@ -110,7 +112,10 @@ void logSilentWidgetError(
       errorCode: code,
     ),
   );
-  // Best-effort forward to local audit log if native core is initialized.
+  // Best-effort forward to local audit log if widget & native core are alive.
+  if (!ref.context.mounted) {
+    return;
+  }
   final coreState = ref.read(coreStatusProvider);
   if (coreState case AsyncData(:final value) when value.initialized) {
     final repo = ref.read(auditLogRepositoryProvider);
@@ -195,7 +200,7 @@ String formatUserFriendlyError(
 bool _isPlainChineseHint(String text) {
   final hasChinese = RegExp(r'[\u4e00-\u9fff]').hasMatch(text);
   final hasTechNoise = RegExp(
-    r'Exception|Error:|StackTrace|0x[0-9a-fA-F]+|HTTP \d{3}|SQLite|Impeller|BackdropFilter',
+    r'Exception|Error:|StackTrace|0x[0-9a-fA-F]+|HTTP \d{3}|SQLite|Impeller|Skia|BackdropFilter|FragmentShader|SHA256|dusk_core|panic|\b(?:px|dp|sp|ms|Hz|IOR|sigma|alpha)\b',
   ).hasMatch(text);
   return hasChinese && !hasTechNoise && text.length <= 60;
 }

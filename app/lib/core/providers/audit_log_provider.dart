@@ -243,6 +243,9 @@ void recordClientAuditLog(
   String outcome = 'success',
   String? errorCode,
 }) {
+  if (!ref.mounted) {
+    return;
+  }
   final coreState = ref.read(coreStatusProvider);
   if (coreState case AsyncData(:final value) when value.initialized) {
     final repo = ref.read(auditLogRepositoryProvider);

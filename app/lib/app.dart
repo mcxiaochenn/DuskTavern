@@ -5,6 +5,7 @@ import 'package:dusk_tavern/core/providers/appearance/background_settings_provid
 import 'package:dusk_tavern/core/providers/appearance_provider.dart';
 import 'package:dusk_tavern/core/providers/backup_storage_provider.dart';
 import 'package:dusk_tavern/core/providers/core_provider.dart';
+import 'package:dusk_tavern/core/providers/font_loader_provider.dart';
 import 'package:dusk_tavern/core/providers/update_provider.dart';
 import 'package:dusk_tavern/core/router/app_router.dart';
 import 'package:dusk_tavern/design_system/motion/dusk_page_transitions.dart';
@@ -33,19 +34,23 @@ class DuskTavernApp extends ConsumerStatefulWidget {
 class _DuskTavernAppState extends ConsumerState<DuskTavernApp> {
   Timer? _startupBackupTimer;
   Timer? _startupUpdateTimer;
+  bool _startupTasksScheduled = false;
+
+  bool get _isRuntimeApp =>
+      !kIsWeb && !Platform.environment.containsKey('FLUTTER_TEST');
 
   @override
   void initState() {
     super.initState();
-    // Schedule best-effort background auto-backup & update check after boot
-    // so startup frame times remain unaffected and tests don't leak timers/network calls.
-    if (!kIsWeb && !Platform.environment.containsKey('FLUTTER_TEST')) {
+    // Schedule best-effort cold-start wallpaper prefetch without relying on
+    // MediaQuery above MaterialApp (read physical view size directly).
+    if (_isRuntimeApp) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (!mounted) return;
-        final size = MediaQuery.maybeSizeOf(context);
+        final physicalSize = View.maybeOf(context)?.physicalSize;
         final preferPortrait =
-            size != null
-                ? size.height >= size.width
+            physicalSize != null && !physicalSize.isEmpty
+                ? physicalSize.height >= physicalSize.width
                 : defaultPreferPortraitWallpaper;
         unawaited(
           ref
@@ -53,34 +58,48 @@ class _DuskTavernAppState extends ConsumerState<DuskTavernApp> {
               .onAppColdStart(preferPortrait: preferPortrait)
               .catchError((_) {}),
         );
-      });
-      _startupBackupTimer = Timer(const Duration(seconds: 30), () {
-        if (!mounted) return;
         final status = ref.read(coreStatusProvider);
         if (status case AsyncData(:final value) when value.initialized) {
-          unawaited(
-            ref
-                .read(backupStorageRepositoryProvider)
-                .runAutoBackupIfDue()
-                .then((_) {})
-                .catchError((_) {}),
-          );
-        }
-      });
-      _startupUpdateTimer = Timer(const Duration(seconds: 4), () {
-        if (!mounted) return;
-        final status = ref.read(coreStatusProvider);
-        if (status case AsyncData(:final value) when value.initialized) {
-          unawaited(
-            ref
-                .read(updateCheckProvider.notifier)
-                .checkNow(force: false)
-                .then((_) {})
-                .catchError((_) {}),
-          );
+          _scheduleCoreReadyTasks();
         }
       });
     }
+  }
+
+  void _scheduleCoreReadyTasks() {
+    if (_startupTasksScheduled || !mounted) return;
+    _startupTasksScheduled = true;
+
+    // Reload any user/system custom font into Flutter's in-memory FontLoader.
+    unawaited(
+      ref
+          .read(fontActivationProvider.notifier)
+          .restorePersistedFontIfNeeded()
+          .catchError((_) {}),
+    );
+
+    if (!_isRuntimeApp) return;
+
+    _startupBackupTimer = Timer(const Duration(seconds: 30), () {
+      if (!mounted) return;
+      unawaited(
+        ref
+            .read(backupStorageRepositoryProvider)
+            .runAutoBackupIfDue()
+            .then((_) {})
+            .catchError((_) {}),
+      );
+    });
+    _startupUpdateTimer = Timer(const Duration(seconds: 4), () {
+      if (!mounted) return;
+      unawaited(
+        ref
+            .read(updateCheckProvider.notifier)
+            .checkNow(force: false)
+            .then((_) {})
+            .catchError((_) {}),
+      );
+    });
   }
 
   @override
@@ -93,11 +112,23 @@ class _DuskTavernAppState extends ConsumerState<DuskTavernApp> {
   @override
   Widget build(BuildContext context) {
     // Trigger idempotent Rust core initialization at startup regardless of
-    // which route is opened first (see docs/ARCHITECTURE.md §4.1).
-    ref.listen<AsyncValue<CoreStatus>>(coreStatusProvider, (_, _) {});
+    // which route is opened first (see docs/ARCHITECTURE.md §4.1), and fire
+    // core-dependent boot tasks as soon as initialization finishes.
+    ref.listen<AsyncValue<CoreStatus>>(coreStatusProvider, (_, next) {
+      if (next case AsyncData(:final value) when value.initialized) {
+        _scheduleCoreReadyTasks();
+      }
+    });
     final themeSettings = ref.watch(themeSettingsProvider);
     final backgroundSettings = ref.watch(backgroundSettingsProvider);
     final glassSettings = ref.watch(glassSettingsProvider);
+    if (glassSettings.style == GlassStyle.liquid) {
+      // Pre-warm shader / record silent fallback diagnostic on startup.
+      ref.listen<AsyncValue<LiquidGlassBackendState>>(
+        liquidGlassBackendProvider,
+        (_, _) {},
+      );
+    }
     final typoSettings = ref.watch(typographySettingsProvider);
     final motionSettings = ref.watch(motionSettingsProvider);
     final router = ref.watch(appRouterProvider);
@@ -231,16 +262,18 @@ class _DuskTavernAppState extends ConsumerState<DuskTavernApp> {
                         systemNavigationBarIconBrightness: Brightness.light,
                         statusBarBrightness: Brightness.dark,
                       );
-              SystemChrome.setSystemUIOverlayStyle(overlayStyle);
               final scaled = mq.copyWith(
                 textScaler: TextScaler.linear(
                   mq.textScaler.scale(1.0) * typoSettings.uiTextScale,
                 ),
               );
-              return MediaQuery(
-                data: scaled,
-                child: DuskBackgroundCanvas(
-                  child: child ?? const SizedBox.shrink(),
+              return AnnotatedRegion<SystemUiOverlayStyle>(
+                value: overlayStyle,
+                child: MediaQuery(
+                  data: scaled,
+                  child: DuskBackgroundCanvas(
+                    child: child ?? const SizedBox.shrink(),
+                  ),
                 ),
               );
             },

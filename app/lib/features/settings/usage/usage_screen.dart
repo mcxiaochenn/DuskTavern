@@ -27,18 +27,36 @@ class UsageScreen extends ConsumerWidget {
   }
 
   Future<void> _exportCsv(BuildContext context, WidgetRef ref) async {
-    final range = ref.read(usageRangeProvider);
-    final csv = await ref
-        .read(usageRepositoryProvider)
-        .exportCsv(startTs: startIsoForUsageRange(range));
-    await Clipboard.setData(ClipboardData(text: csv));
-    if (!context.mounted) return;
-    ScaffoldMessenger.of(
-      context,
-    ).showSnackBar(const SnackBar(content: Text('已复制用量 CSV 到剪贴板')));
+    final messenger = ScaffoldMessenger.of(context);
+    try {
+      final range = ref.read(usageRangeProvider);
+      final csv = await ref
+          .read(usageRepositoryProvider)
+          .exportCsv(startTs: startIsoForUsageRange(range));
+      await Clipboard.setData(ClipboardData(text: csv));
+      if (!context.mounted) return;
+      messenger.showSnackBar(const SnackBar(content: Text('已复制用量 CSV 到剪贴板')));
+    } catch (err) {
+      logSilentWidgetError(
+        ref,
+        category: 'system',
+        action: 'export_usage_csv',
+        error: err,
+        contextSummary: '导出用量 CSV 失败',
+      );
+      if (!context.mounted) return;
+      messenger.showSnackBar(
+        SnackBar(
+          content: Text(
+            formatUserFriendlyError(err, fallback: '导出用量记录失败，请稍后重试。'),
+          ),
+        ),
+      );
+    }
   }
 
   Future<void> _confirmClear(BuildContext context, WidgetRef ref) async {
+    final messenger = ScaffoldMessenger.of(context);
     final confirmed = await showDialog<bool>(
       context: context,
       builder:
@@ -57,9 +75,28 @@ class UsageScreen extends ConsumerWidget {
             ],
           ),
     );
-    if (confirmed == true) {
+    if (confirmed != true || !context.mounted) return;
+    try {
       await ref.read(usageRepositoryProvider).clearUsage();
+      if (!context.mounted) return;
       ref.invalidate(usageSummaryProvider);
+      messenger.showSnackBar(const SnackBar(content: Text('已清空用量记录')));
+    } catch (err) {
+      logSilentWidgetError(
+        ref,
+        category: 'system',
+        action: 'clear_usage_records',
+        error: err,
+        contextSummary: '清空用量记录失败',
+      );
+      if (!context.mounted) return;
+      messenger.showSnackBar(
+        SnackBar(
+          content: Text(
+            formatUserFriendlyError(err, fallback: '清空用量记录失败，请稍后重试。'),
+          ),
+        ),
+      );
     }
   }
 

@@ -7,6 +7,7 @@ import 'dart:typed_data';
 import 'package:dusk_tavern/core/platform/device_info_service.dart';
 import 'package:dusk_tavern/core/providers/appearance_provider.dart';
 import 'package:dusk_tavern/core/providers/audit_log_provider.dart';
+import 'package:dusk_tavern/core/utils/user_error_formatter.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -237,7 +238,7 @@ class BackgroundSettings {
 
   bool get hasPrefetchedImage {
     final path = prefetchedApiImagePath;
-    return path != null && path.isNotEmpty && File(path).existsSync();
+    return path != null && path.isNotEmpty;
   }
 
   String resolveApiUrl({bool? preferPortrait}) {
@@ -337,9 +338,13 @@ class BackgroundSettings {
 
 typedef WallpaperProgressCallback = void Function(double? progress);
 
-/// Downloads and caches wallpapers from direct image endpoints or JSON APIs.
+/// Downloads and caches wallpapers from direct image endpoints or JSON APIs
+/// with strict HTTPS, private-IP SSRF, size-cap, total-timeout, and magic-byte guards.
 class WallpaperFetcher {
   const WallpaperFetcher();
+
+  static const int maxWallpaperBytes = 16 * 1024 * 1024; // 16 MiB
+  static const Duration totalRequestTimeout = Duration(seconds: 25);
 
   static const String mobileUserAgent =
       'Mozilla/5.0 (Linux; Android 14; Mobile) AppleWebKit/537.36 '
@@ -348,11 +353,109 @@ class WallpaperFetcher {
       'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 '
       '(KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36 DuskTavern/0.2.0';
 
+  /// Validates that [uri] uses `https://` and does not target loopback,
+  /// link-local, or private network hosts (SSRF / HTTP downgrade guard).
+  static void validateSafeWallpaperUri(Uri uri) {
+    if (uri.scheme.toLowerCase() != 'https') {
+      throw const FormatException('仅支持安全的 HTTPS 壁纸链接');
+    }
+    final host = uri.host.trim().toLowerCase();
+    if (host.isEmpty ||
+        host == 'localhost' ||
+        host.endsWith('.localhost') ||
+        host.endsWith('.local') ||
+        host.endsWith('.internal')) {
+      throw const FormatException('不允许访问本地或内网壁纸地址');
+    }
+    final parsedIp = InternetAddress.tryParse(host);
+    if (parsedIp != null && _isPrivateOrReservedIp(parsedIp)) {
+      throw const FormatException('不允许访问内网或保留地址');
+    }
+  }
+
+  static bool _isPrivateOrReservedIp(InternetAddress addr) {
+    if (addr.isLoopback || addr.isLinkLocal || addr.isMulticast) {
+      return true;
+    }
+    final raw = addr.rawAddress;
+    if (addr.type == InternetAddressType.IPv4 && raw.length == 4) {
+      final a = raw[0];
+      final b = raw[1];
+      if (a == 0 || a == 10 || a == 127) return true;
+      if (a == 100 && b >= 64 && b <= 127) return true; // CGNAT 100.64.0.0/10
+      if (a == 169 && b == 254) return true; // Link-local / cloud metadata
+      if (a == 172 && b >= 16 && b <= 31) return true; // RFC1918
+      if (a == 192 && b == 168) return true; // RFC1918
+      if (a >= 224) return true;
+    } else if (addr.type == InternetAddressType.IPv6 && raw.length == 16) {
+      final first = raw[0];
+      // fc00::/7 (unique local), fe80::/10 (link local), :: (unspecified)
+      if ((first & 0xFE) == 0xFC) return true;
+      if (first == 0xFE && (raw[1] & 0xC0) == 0x80) return true;
+      if (raw.every((byte) => byte == 0)) return true;
+      // IPv4-mapped IPv6 ::ffff:a.b.c.d
+      final isV4Mapped =
+          raw.sublist(0, 10).every((byte) => byte == 0) &&
+          raw[10] == 0xFF &&
+          raw[11] == 0xFF;
+      if (isV4Mapped) {
+        final mapped = InternetAddress.fromRawAddress(
+          Uint8List.fromList(raw.sublist(12, 16)),
+        );
+        return _isPrivateOrReservedIp(mapped);
+      }
+    }
+    return false;
+  }
+
+  /// Verifies standard raster image magic bytes (PNG/JPEG/WebP/GIF/BM/AVIF/HEIF).
+  static bool hasValidImageMagic(Uint8List bytes) {
+    if (bytes.length < 12) return false;
+    // PNG
+    if (bytes[0] == 0x89 &&
+        bytes[1] == 0x50 &&
+        bytes[2] == 0x4E &&
+        bytes[3] == 0x47) {
+      return true;
+    }
+    // JPEG
+    if (bytes[0] == 0xFF && bytes[1] == 0xD8 && bytes[2] == 0xFF) {
+      return true;
+    }
+    // GIF87a / GIF89a
+    if (bytes[0] == 0x47 &&
+        bytes[1] == 0x49 &&
+        bytes[2] == 0x46 &&
+        bytes[3] == 0x38) {
+      return true;
+    }
+    // WebP (RIFF....WEBP)
+    if (bytes[0] == 0x52 &&
+        bytes[1] == 0x49 &&
+        bytes[2] == 0x46 &&
+        bytes[3] == 0x46 &&
+        bytes[8] == 0x57 &&
+        bytes[9] == 0x45 &&
+        bytes[10] == 0x42 &&
+        bytes[11] == 0x50) {
+      return true;
+    }
+    // ISO BMFF (AVIF / HEIC / HEIF: ....ftyp)
+    if (bytes[4] == 0x66 &&
+        bytes[5] == 0x74 &&
+        bytes[6] == 0x79 &&
+        bytes[7] == 0x70) {
+      return true;
+    }
+    return false;
+  }
+
   Future<Uint8List> fetchImageBytes(
     Uri uri, {
     bool preferPortrait = true,
     WallpaperProgressCallback? onProgress,
   }) async {
+    validateSafeWallpaperUri(uri);
     final client =
         HttpClient()..connectionTimeout = const Duration(seconds: 12);
     try {
@@ -362,7 +465,7 @@ class WallpaperFetcher {
         remainingHops: 5,
         preferPortrait: preferPortrait,
         onProgress: onProgress,
-      );
+      ).timeout(totalRequestTimeout);
     } finally {
       client.close(force: true);
     }
@@ -375,6 +478,12 @@ class WallpaperFetcher {
     required bool preferPortrait,
     WallpaperProgressCallback? onProgress,
   }) async {
+    validateSafeWallpaperUri(uri);
+    final resolvedAddrs = await InternetAddress.lookup(uri.host);
+    if (resolvedAddrs.isEmpty || resolvedAddrs.any(_isPrivateOrReservedIp)) {
+      throw const FormatException('壁纸地址解析到不允许的网络范围');
+    }
+
     final request = await client.getUrl(uri);
     request.headers.set(
       HttpHeaders.userAgentHeader,
@@ -392,6 +501,7 @@ class WallpaperFetcher {
       await response.drain<void>();
       if (location != null && location.isNotEmpty) {
         final nextUri = uri.resolve(location);
+        validateSafeWallpaperUri(nextUri);
         return _downloadWithRedirects(
           client,
           nextUri,
@@ -411,6 +521,10 @@ class WallpaperFetcher {
         response.headers.contentType?.mimeType.toLowerCase() ?? '';
     final isJsonResponse = contentType.contains('json');
     final totalBytes = response.contentLength;
+    if (totalBytes > maxWallpaperBytes) {
+      await response.drain<void>();
+      throw const FormatException('壁纸文件体积过大，已取消下载');
+    }
     final builder = BytesBuilder(copy: false);
     var receivedBytes = 0;
 
@@ -419,8 +533,11 @@ class WallpaperFetcher {
     }
 
     await for (final chunk in response) {
-      builder.add(chunk);
       receivedBytes += chunk.length;
+      if (receivedBytes > maxWallpaperBytes) {
+        throw const FormatException('壁纸文件体积过大，已取消下载');
+      }
+      builder.add(chunk);
       if (!isJsonResponse && onProgress != null) {
         if (totalBytes > 0) {
           onProgress((receivedBytes / totalBytes).clamp(0.0, 1.0));
@@ -437,6 +554,7 @@ class WallpaperFetcher {
       final extracted = extractImageUrlFromJson(decoded);
       if (extracted != null && remainingHops > 0) {
         final imageUri = uri.resolve(extracted);
+        validateSafeWallpaperUri(imageUri);
         return _downloadWithRedirects(
           client,
           imageUri,
@@ -446,8 +564,8 @@ class WallpaperFetcher {
         );
       }
     }
-    if (bytes.length < 128) {
-      throw const FormatException('返回内容过小，不是有效图片');
+    if (bytes.length < 128 || !hasValidImageMagic(bytes)) {
+      throw const FormatException('返回内容不是有效图片格式');
     }
     onProgress?.call(1.0);
     return bytes;
@@ -531,6 +649,7 @@ class BackgroundSettingsNotifier extends Notifier<BackgroundSettings> {
   static final Random _nonceRandom = Random();
   bool _coldStartHandled = false;
   bool _prefetchInFlight = false;
+  int _fetchGeneration = 0;
 
   @override
   BackgroundSettings build() {
@@ -568,10 +687,12 @@ class BackgroundSettingsNotifier extends Notifier<BackgroundSettings> {
 
   Future<void> setSource(BackgroundSource source) async {
     if (state.source == source) return;
+    _fetchGeneration += 1;
     state = state.copyWith(source: source);
     await ref
         .read(sharedPreferencesProvider)
         ?.setString(kBackgroundSourceKey, source.name);
+    if (!ref.mounted) return;
     if (source == BackgroundSource.none &&
         ref.read(themeSettingsProvider).source == DuskColorSource.wallpaper) {
       await ref
@@ -590,7 +711,9 @@ class BackgroundSettingsNotifier extends Notifier<BackgroundSettings> {
 
   Future<void> setApiPreset(WallpaperApiPreset preset) async {
     if (state.apiPreset == preset) return;
+    _fetchGeneration += 1;
     await _invalidatePrefetchSlot();
+    if (!ref.mounted) return;
     state = state.copyWith(apiPreset: preset);
     await ref
         .read(sharedPreferencesProvider)
@@ -600,7 +723,9 @@ class BackgroundSettingsNotifier extends Notifier<BackgroundSettings> {
   Future<void> setCustomApiUrl(String url) async {
     final trimmed = url.trim();
     if (trimmed != state.customApiUrl) {
+      _fetchGeneration += 1;
       await _invalidatePrefetchSlot();
+      if (!ref.mounted) return;
     }
     state = state.copyWith(customApiUrl: trimmed);
     await ref
@@ -825,8 +950,7 @@ class BackgroundSettingsNotifier extends Notifier<BackgroundSettings> {
     final portrait = preferPortrait ?? defaultPreferPortraitWallpaper;
     final rawUrl = state.resolveApiUrl(preferPortrait: portrait);
     final baseUri = Uri.tryParse(rawUrl);
-    if (baseUri == null ||
-        (baseUri.scheme != 'https' && baseUri.scheme != 'http')) {
+    if (baseUri == null || baseUri.scheme.toLowerCase() != 'https') {
       return false;
     }
 
@@ -834,33 +958,44 @@ class BackgroundSettingsNotifier extends Notifier<BackgroundSettings> {
       final allowed = await _canSilentNetworkFetch(
         bypassNonWifiPrompt: bypassNonWifiPrompt,
       );
-      if (!allowed) return false;
+      if (!ref.mounted || !allowed) return false;
     }
 
+    final gen = _fetchGeneration;
     _prefetchInFlight = true;
     try {
-      final currentBytesLen = _existingFileLength(state.cachedApiImagePath);
+      final currentBytesLen = await _existingFileLength(
+        state.cachedApiImagePath,
+      );
       final bytes = await _fetchDistinctBytes(
         baseUri,
         preferPortrait: portrait,
         avoidLength: currentBytesLen,
       );
-      final dir = await _wallpaperCacheDir();
-      final target = File(
-        '${dir.path}${Platform.pathSeparator}api_wallpaper_${DateTime.now().millisecondsSinceEpoch}_next.img',
-      );
-      await target.writeAsBytes(bytes, flush: true);
+      if (!ref.mounted || gen != _fetchGeneration) return false;
 
-      final keep = <String>{target.path};
+      final dir = await _wallpaperCacheDir();
+      final targetPath =
+          '${dir.path}${Platform.pathSeparator}api_wallpaper_${DateTime.now().millisecondsSinceEpoch}_next.img';
+      await _atomicWriteBytes(targetPath, bytes);
+      if (!ref.mounted || gen != _fetchGeneration) {
+        try {
+          await File(targetPath).delete();
+        } catch (_) {}
+        return false;
+      }
+
+      final keep = <String>{targetPath};
       if (state.cachedApiImagePath != null) {
         keep.add(state.cachedApiImagePath!);
       }
       await _cleanupOldFiles(dir, keepPaths: keep, prefix: 'api_');
+      if (!ref.mounted || gen != _fetchGeneration) return false;
 
-      state = state.copyWith(prefetchedApiImagePath: target.path);
+      state = state.copyWith(prefetchedApiImagePath: targetPath);
       await ref
           .read(sharedPreferencesProvider)
-          ?.setString(kBackgroundPrefetchedApiPathKey, target.path);
+          ?.setString(kBackgroundPrefetchedApiPathKey, targetPath);
       return true;
     } catch (_) {
       return false;
@@ -878,14 +1013,14 @@ class BackgroundSettingsNotifier extends Notifier<BackgroundSettings> {
   }) async {
     final rawUrl = state.resolveApiUrl(preferPortrait: preferPortrait);
     final baseUri = Uri.tryParse(rawUrl);
-    if (baseUri == null ||
-        (baseUri.scheme != 'https' && baseUri.scheme != 'http')) {
+    if (baseUri == null || baseUri.scheme.toLowerCase() != 'https') {
       return const WallpaperFetchResult(
         outcome: WallpaperFetchOutcome.invalidEndpoint,
-        message: '请输入有效的壁纸链接（以 http:// 或 https:// 开头）',
+        message: '请输入有效的 HTTPS 壁纸链接（以 https:// 开头）',
       );
     }
 
+    final gen = _fetchGeneration;
     final downloadNotifier = ref.read(wallpaperDownloadStateProvider.notifier);
     if (showProgressOverlay) {
       downloadNotifier.start(label: progressLabel);
@@ -898,32 +1033,57 @@ class BackgroundSettingsNotifier extends Notifier<BackgroundSettings> {
             _appendCacheBust(baseUri),
             preferPortrait: preferPortrait,
             onProgress:
-                showProgressOverlay ? downloadNotifier.updateProgress : null,
+                showProgressOverlay
+                    ? (p) {
+                      if (ref.mounted) downloadNotifier.updateProgress(p);
+                    }
+                    : null,
           );
-      final dir = await _wallpaperCacheDir();
-      final target = File(
-        '${dir.path}${Platform.pathSeparator}api_wallpaper_${DateTime.now().millisecondsSinceEpoch}.img',
-      );
-      await target.writeAsBytes(bytes, flush: true);
+      if (!ref.mounted || gen != _fetchGeneration) {
+        return const WallpaperFetchResult(
+          outcome: WallpaperFetchOutcome.failed,
+          message: '壁纸设置已变更，本次下载已取消。',
+        );
+      }
 
-      final keep = <String>{target.path};
+      final dir = await _wallpaperCacheDir();
+      final targetPath =
+          '${dir.path}${Platform.pathSeparator}api_wallpaper_${DateTime.now().millisecondsSinceEpoch}.img';
+      await _atomicWriteBytes(targetPath, bytes);
+      if (!ref.mounted || gen != _fetchGeneration) {
+        try {
+          await File(targetPath).delete();
+        } catch (_) {}
+        return const WallpaperFetchResult(
+          outcome: WallpaperFetchOutcome.failed,
+          message: '壁纸设置已变更，本次下载已取消。',
+        );
+      }
+
+      final keep = <String>{targetPath};
       if (state.prefetchedApiImagePath != null) {
         keep.add(state.prefetchedApiImagePath!);
       }
       await _cleanupOldFiles(dir, keepPaths: keep, prefix: 'api_');
+      if (!ref.mounted || gen != _fetchGeneration) {
+        return const WallpaperFetchResult(
+          outcome: WallpaperFetchOutcome.failed,
+          message: '壁纸设置已变更，本次下载已取消。',
+        );
+      }
 
       state = state.copyWith(
         source: BackgroundSource.apiDynamic,
-        cachedApiImagePath: target.path,
+        cachedApiImagePath: targetPath,
       );
       final prefs = ref.read(sharedPreferencesProvider);
       await prefs?.setString(
         kBackgroundSourceKey,
         BackgroundSource.apiDynamic.name,
       );
-      await prefs?.setString(kBackgroundCachedApiPathKey, target.path);
+      await prefs?.setString(kBackgroundCachedApiPathKey, targetPath);
 
-      if (state.extractColorFromWallpaper) {
+      if (ref.mounted && state.extractColorFromWallpaper) {
         await extractSeedFromCurrentWallpaper();
       }
       recordClientAuditLog(
@@ -934,7 +1094,7 @@ class BackgroundSettingsNotifier extends Notifier<BackgroundSettings> {
         changedFields: const <String>['bg_cached_api_path'],
       );
 
-      if (alsoPrefetchNext && !state.hasPrefetchedImage) {
+      if (ref.mounted && alsoPrefetchNext && !state.hasPrefetchedImage) {
         unawaited(
           prefetchNextWallpaperSilently(
             preferPortrait: preferPortrait,
@@ -949,22 +1109,59 @@ class BackgroundSettingsNotifier extends Notifier<BackgroundSettings> {
         message: '已更新并缓存新壁纸',
       );
     } catch (e) {
+      logSilentDiagnostic(
+        ref,
+        category: 'appearance',
+        action: 'fetch_wallpaper',
+        detail: '获取壁纸失败：$e',
+        outcome: 'error',
+      );
       return WallpaperFetchResult(
         outcome: WallpaperFetchOutcome.failed,
-        message: '获取壁纸失败：$e',
+        message: formatUserFriendlyError(
+          e,
+          fallback: '获取壁纸失败，请检查网络连接或壁纸地址后重试。',
+        ),
       );
     } finally {
-      if (showProgressOverlay) {
+      if (showProgressOverlay && ref.mounted) {
         downloadNotifier.finish();
       }
     }
   }
 
+  Future<void> _atomicWriteBytes(String finalPath, Uint8List bytes) async {
+    final tmpPath =
+        '$finalPath.tmp.${DateTime.now().microsecondsSinceEpoch}_${_nonceRandom.nextInt(1 << 20)}';
+    final tmpFile = File(tmpPath);
+    try {
+      await tmpFile.writeAsBytes(bytes, flush: true);
+      await tmpFile.rename(finalPath);
+    } catch (_) {
+      try {
+        if (await tmpFile.exists()) {
+          await tmpFile.delete();
+        }
+      } catch (_) {}
+      rethrow;
+    }
+  }
+
   Future<void> _promotePrefetchedWallpaper() async {
     final nextPath = state.prefetchedApiImagePath;
-    if (nextPath == null || nextPath.isEmpty || !File(nextPath).existsSync()) {
+    if (nextPath == null || nextPath.isEmpty) {
       return;
     }
+    if (!await File(nextPath).exists()) {
+      if (ref.mounted) {
+        state = state.copyWith(clearPrefetchedApiImagePath: true);
+        await ref
+            .read(sharedPreferencesProvider)
+            ?.remove(kBackgroundPrefetchedApiPathKey);
+      }
+      return;
+    }
+    if (!ref.mounted) return;
 
     state = state.copyWith(
       source: BackgroundSource.apiDynamic,
@@ -988,7 +1185,7 @@ class BackgroundSettingsNotifier extends Notifier<BackgroundSettings> {
       );
     } catch (_) {}
 
-    if (state.extractColorFromWallpaper) {
+    if (ref.mounted && state.extractColorFromWallpaper) {
       unawaited(extractSeedFromCurrentWallpaper());
     }
   }
@@ -1032,12 +1229,12 @@ class BackgroundSettingsNotifier extends Notifier<BackgroundSettings> {
     return base.replace(queryParameters: params);
   }
 
-  int? _existingFileLength(String? path) {
+  Future<int?> _existingFileLength(String? path) async {
     if (path == null || path.isEmpty) return null;
     final file = File(path);
-    if (!file.existsSync()) return null;
     try {
-      return file.lengthSync();
+      if (!await file.exists()) return null;
+      return await file.length();
     } catch (_) {
       return null;
     }
@@ -1064,7 +1261,7 @@ class BackgroundSettingsNotifier extends Notifier<BackgroundSettings> {
     if (path == null || path.isEmpty) return null;
     try {
       final seed = await ref.read(wallpaperColorExtractorProvider)(path);
-      if (seed == null) return null;
+      if (!ref.mounted || seed == null) return null;
       final normalized = seed.withValues(alpha: 1.0);
       state = state.copyWith(extractedSeedColor: normalized);
       await ref
@@ -1078,6 +1275,7 @@ class BackgroundSettingsNotifier extends Notifier<BackgroundSettings> {
 
   /// Clears cached wallpaper files and resets to disabled background.
   Future<void> clearWallpaperCache() async {
+    _fetchGeneration += 1;
     try {
       final dir = await _wallpaperCacheDir();
       if (await dir.exists()) {
@@ -1086,6 +1284,7 @@ class BackgroundSettingsNotifier extends Notifier<BackgroundSettings> {
     } catch (_) {
       // Ignore cleanup errors on locked files.
     }
+    if (!ref.mounted) return;
     state = state.copyWith(
       source: BackgroundSource.none,
       clearLocalImagePath: true,
@@ -1099,6 +1298,12 @@ class BackgroundSettingsNotifier extends Notifier<BackgroundSettings> {
     await prefs?.remove(kBackgroundCachedApiPathKey);
     await prefs?.remove(kBackgroundPrefetchedApiPathKey);
     await prefs?.remove(kBackgroundExtractedSeedKey);
+    if (!ref.mounted) return;
+    if (ref.read(themeSettingsProvider).source == DuskColorSource.wallpaper) {
+      await ref
+          .read(themeSettingsProvider.notifier)
+          .setColorSource(DuskColorSource.dusklight);
+    }
   }
 
   Future<Directory> _wallpaperCacheDir() {

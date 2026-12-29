@@ -2,6 +2,7 @@ import 'dart:io';
 
 import 'package:dusk_tavern/core/providers/appearance_provider.dart';
 import 'package:dusk_tavern/core/providers/core_provider.dart';
+import 'package:dusk_tavern/core/utils/user_error_formatter.dart';
 import 'package:dusk_tavern/src/rust/api/types.dart';
 import 'package:dusk_tavern/src/rust/api/update.dart' as rust_update;
 import 'package:flutter/foundation.dart';
@@ -56,6 +57,19 @@ class UpdateSettings {
       ignoredTag: clearIgnored ? null : (ignoredTag ?? this.ignoredTag),
     );
   }
+
+  @override
+  bool operator ==(Object other) {
+    return identical(this, other) ||
+        other is UpdateSettings &&
+            runtimeType == other.runtimeType &&
+            channel == other.channel &&
+            autoCheck == other.autoCheck &&
+            ignoredTag == other.ignoredTag;
+  }
+
+  @override
+  int get hashCode => Object.hash(channel, autoCheck, ignoredTag);
 }
 
 class UpdateSettingsNotifier extends Notifier<UpdateSettings> {
@@ -84,13 +98,17 @@ class UpdateSettingsNotifier extends Notifier<UpdateSettings> {
   }
 
   Future<void> setChannel(UpdateChannelDto channel) async {
+    if (state.channel == channel) return;
     state = state.copyWith(channel: channel);
     await ref
         .read(sharedPreferencesProvider)
         ?.setString(kUpdateChannelKey, channel.name);
+    if (!ref.mounted) return;
+    ref.read(updateCheckProvider.notifier).clearResult();
   }
 
   Future<void> setAutoCheck(bool enabled) async {
+    if (state.autoCheck == enabled) return;
     state = state.copyWith(autoCheck: enabled);
     await ref
         .read(sharedPreferencesProvider)
@@ -111,8 +129,15 @@ final updateSettingsProvider =
     );
 
 class UpdateCheckNotifier extends AsyncNotifier<UpdateCheckResultDto?> {
+  int _checkGeneration = 0;
+
   @override
   Future<UpdateCheckResultDto?> build() async => null;
+
+  void clearResult() {
+    _checkGeneration += 1;
+    state = const AsyncData<UpdateCheckResultDto?>(null);
+  }
 
   static (String, String) _platformAndArch() {
     if (kIsWeb) return ('web', 'wasm');
@@ -134,7 +159,11 @@ class UpdateCheckNotifier extends AsyncNotifier<UpdateCheckResultDto?> {
       }
     }
 
-    state = const AsyncLoading<UpdateCheckResultDto?>();
+    final gen = ++_checkGeneration;
+    final requestedChannel = settings.channel;
+    if (force) {
+      state = const AsyncLoading<UpdateCheckResultDto?>();
+    }
     final (platform, arch) = _platformAndArch();
     final localBuild = int.tryParse(kAppBuildNumber.trim()) ?? 0;
     try {
@@ -142,20 +171,41 @@ class UpdateCheckNotifier extends AsyncNotifier<UpdateCheckResultDto?> {
           .read(updateRepositoryProvider)
           .checkForUpdate(
             UpdateCheckRequestDto(
-              channel: settings.channel,
+              channel: requestedChannel,
               localVersion: kAppVersion,
               localBuild: BigInt.from(localBuild),
               platform: platform,
               arch: arch,
             ),
           );
+      if (!ref.mounted ||
+          gen != _checkGeneration ||
+          ref.read(updateSettingsProvider).channel != requestedChannel) {
+        return null;
+      }
       await prefs?.setInt(
         kUpdateLastCheckedAtKey,
         DateTime.now().millisecondsSinceEpoch,
       );
+      if (!ref.mounted || gen != _checkGeneration) {
+        return result;
+      }
       state = AsyncData<UpdateCheckResultDto?>(result);
       return result;
     } catch (err, st) {
+      if (!ref.mounted || gen != _checkGeneration) {
+        return null;
+      }
+      if (!force) {
+        logSilentDiagnostic(
+          ref,
+          category: 'system',
+          action: 'auto_check_update',
+          detail: '启动静默检查更新失败：$err',
+          outcome: 'error',
+        );
+        return null;
+      }
       state = AsyncError<UpdateCheckResultDto?>(err, st);
       rethrow;
     }
@@ -171,7 +221,10 @@ final hasAvailableUpdateProvider = Provider<bool>((ref) {
   final settings = ref.watch(updateSettingsProvider);
   final check = ref.watch(updateCheckProvider);
   return switch (check) {
-    AsyncData(:final value) when value != null && value.hasUpdate =>
+    AsyncData(:final value)
+        when value != null &&
+            value.hasUpdate &&
+            value.channel == settings.channel =>
       value.latest?.tag != settings.ignoredTag,
     _ => false,
   };

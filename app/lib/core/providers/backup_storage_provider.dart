@@ -1,3 +1,4 @@
+import 'package:dusk_tavern/core/providers/core_provider.dart';
 import 'package:dusk_tavern/src/rust/api/backup.dart' as rust_backup;
 import 'package:dusk_tavern/src/rust/api/storage.dart' as rust_storage;
 import 'package:dusk_tavern/src/rust/api/types.dart';
@@ -87,14 +88,21 @@ final backupStorageRepositoryProvider = Provider<BackupStorageRepository>(
   (ref) => RustBackupStorageRepository(),
 );
 
-final localBackupsProvider = FutureProvider<List<LocalBackupItemDto>>((ref) {
+final localBackupsProvider = FutureProvider<List<LocalBackupItemDto>>((
+  ref,
+) async {
+  await ref.watch(coreStatusProvider.future);
   return ref.watch(backupStorageRepositoryProvider).listLocalBackups();
 });
 
-final autoBackupPolicyProvider = FutureProvider<AutoBackupPolicyDto>((ref) {
+final autoBackupPolicyProvider = FutureProvider<AutoBackupPolicyDto>((
+  ref,
+) async {
+  await ref.watch(coreStatusProvider.future);
   return ref.watch(backupStorageRepositoryProvider).getAutoBackupPolicy();
 });
 
-final storageReportProvider = FutureProvider<StorageReportDto>((ref) {
+final storageReportProvider = FutureProvider<StorageReportDto>((ref) async {
+  await ref.watch(coreStatusProvider.future);
   return ref.watch(backupStorageRepositoryProvider).getStorageReport();
 });

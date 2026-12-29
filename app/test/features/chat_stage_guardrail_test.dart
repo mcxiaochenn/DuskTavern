@@ -11,7 +11,9 @@ import 'package:dusk_tavern/core/providers/settings_providers.dart';
 import 'package:dusk_tavern/core/providers/world_info_provider.dart';
 import 'package:dusk_tavern/core/router/app_router.dart';
 import 'package:dusk_tavern/core/security/credential_store.dart';
+import 'package:dusk_tavern/core/utils/user_error_formatter.dart';
 import 'package:dusk_tavern/design_system/widgets/dusk_glass_surface.dart';
+import 'package:dusk_tavern/design_system/widgets/dusk_liquid_glass_box.dart';
 import 'package:dusk_tavern/features/chat/widgets/message_bubble.dart';
 import 'package:dusk_tavern/src/rust/api/types.dart';
 import 'package:dusk_tavern/src/rust/domain/common.dart';
@@ -624,6 +626,14 @@ void main() {
             .setGlassQuality(GlassQuality.lowOverhead);
         await tester.pumpAndSettle();
         expect(find.byType(BackdropFilter), findsNothing);
+
+        // GlassStyle.liquid + GlassQuality.lowOverhead: zero BackdropFilter & zero DuskLiquidGlassBox.
+        await container
+            .read(glassSettingsProvider.notifier)
+            .setStyle(GlassStyle.liquid);
+        await tester.pumpAndSettle();
+        expect(find.byType(BackdropFilter), findsNothing);
+        expect(find.byType(DuskLiquidGlassBox), findsNothing);
       },
     );
 
@@ -1559,15 +1569,26 @@ void main() {
         await tester.tap(find.byKey(const Key('chat_author_note_button')));
         await tester.pumpAndSettle();
 
-        // DuskError formats cleanly without `Instance of 'DuskError'`.
+        // DuskError formats into user-friendly copy without leaking raw English detail or Instance of 'DuskError'.
+        DuskDiagnosticLog.clearForTest();
         await tester.ensureVisible(
           find.byKey(const Key('author_note_save_button')),
         );
         await tester.pumpAndSettle();
         await tester.tap(find.byKey(const Key('author_note_save_button')));
         await tester.pumpAndSettle();
-        expect(find.textContaining('Vault disk full'), findsOneWidget);
+        expect(find.textContaining('文件读写失败'), findsOneWidget);
+        expect(find.textContaining('Vault disk full'), findsNothing);
         expect(find.textContaining("Instance of 'DuskError'"), findsNothing);
+        expect(
+          DuskDiagnosticLog.entries.any(
+            (e) =>
+                e.category == 'chat' &&
+                e.action == 'save_author_note' &&
+                e.errorCode == 'ioFailure',
+          ),
+          isTrue,
+        );
 
         // Downstream leaf m3 is visible and selectable to recover the branch.
         await tester.ensureVisible(

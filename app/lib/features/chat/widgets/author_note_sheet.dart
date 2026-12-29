@@ -2,6 +2,7 @@ import 'dart:math' as math;
 
 import 'package:dusk_tavern/core/providers/chat_session_provider.dart';
 import 'package:dusk_tavern/core/security/credential_store.dart';
+import 'package:dusk_tavern/core/utils/user_error_formatter.dart';
 import 'package:dusk_tavern/design_system/theme/dusk_theme.dart';
 import 'package:dusk_tavern/design_system/tokens/dusk_radius.dart';
 import 'package:dusk_tavern/design_system/tokens/dusk_spacing.dart';
@@ -94,8 +95,21 @@ class _AuthorNoteSheetState extends State<AuthorNoteSheet> {
         Navigator.of(context).pop(true);
       }
     } catch (error) {
+      DuskDiagnosticLog.record(
+        DuskDiagnosticEntry(
+          timestamp: DateTime.now(),
+          category: 'chat',
+          action: 'save_author_note',
+          detail: error.toString(),
+          outcome: 'error',
+          errorCode: error is DuskError ? error.code.name : null,
+        ),
+      );
       if (mounted) {
-        final detail = error is DuskError ? formatChatError(error) : '$error';
+        final detail =
+            error is DuskError
+                ? formatChatError(error)
+                : formatUserFriendlyError(error, fallback: '保存作者注释失败，请稍后重试。');
         setState(() {
           _validationError = '保存作者注释失败：$detail';
           _isSaving = false;

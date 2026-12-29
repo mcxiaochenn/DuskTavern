@@ -425,6 +425,7 @@ void main() {
     await tester.pumpWidget(
       ProviderScope(
         overrides: [
+          coreStatusProvider.overrideWith(_ReadyCore.new),
           usageRepositoryProvider.overrideWithValue(_FakeUsageRepo()),
         ],
         child: MaterialApp(theme: DuskTheme.dark(), home: const UsageScreen()),
@@ -462,6 +463,7 @@ void main() {
     await tester.pumpWidget(
       ProviderScope(
         overrides: [
+          coreStatusProvider.overrideWith(_ReadyCore.new),
           backupStorageRepositoryProvider.overrideWithValue(
             _FakeBackupStorageRepo(),
           ),
@@ -613,4 +615,23 @@ void main() {
       expect(find.text('55%'), findsOneWidget);
     },
   );
+
+  test('startIsoForUsageRange computes local midnight converted to UTC', () {
+    final todayIso = startIsoForUsageRange(UsageRangePreset.today)!;
+    final todayLocal = DateTime.parse(todayIso).toLocal();
+    final now = DateTime.now();
+    expect(todayIso.endsWith('Z'), isTrue);
+    expect(todayLocal.year, now.year);
+    expect(todayLocal.month, now.month);
+    expect(todayLocal.day, now.day);
+    expect(todayLocal.hour, 0);
+    expect(todayLocal.minute, 0);
+    expect(todayLocal.second, 0);
+
+    final monthIso = startIsoForUsageRange(UsageRangePreset.thisMonth)!;
+    final monthLocal = DateTime.parse(monthIso).toLocal();
+    expect(monthLocal.day, 1);
+    expect(monthLocal.hour, 0);
+    expect(monthLocal.minute, 0);
+  });
 }

@@ -3,6 +3,7 @@ import 'dart:ui';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
+import 'package:flutter/scheduler.dart';
 
 /// Immutable optical parameters for [DuskLiquidGlassBox].
 @immutable
@@ -87,6 +88,7 @@ abstract final class DuskLiquidShaderCache {
 
   static FragmentProgram? _program;
   static String? _loadError;
+  static bool _loadFailed = false;
   static Future<FragmentProgram?>? _loadingFuture;
 
   static FragmentProgram? get program => _program;
@@ -97,7 +99,7 @@ abstract final class DuskLiquidShaderCache {
     if (_program != null) {
       return Future<FragmentProgram?>.value(_program);
     }
-    if (!ImageFilter.isShaderFilterSupported) {
+    if (_loadFailed || !ImageFilter.isShaderFilterSupported) {
       return Future<FragmentProgram?>.value(null);
     }
     return _loadingFuture ??= _loadInternal();
@@ -108,10 +110,11 @@ abstract final class DuskLiquidShaderCache {
       final loaded = await FragmentProgram.fromAsset(assetKey);
       _program = loaded;
       _loadError = null;
+      _loadFailed = false;
       return loaded;
     } catch (err) {
       _loadError = err.toString();
-      _loadingFuture = null;
+      _loadFailed = true;
       return null;
     }
   }
@@ -407,16 +410,25 @@ class _RenderDuskLiquidGlass extends RenderProxyBox {
     markNeedsPaint();
   }
 
-  final LayerHandle<ClipRRectLayer> _blurClipHandle =
-      LayerHandle<ClipRRectLayer>();
-  final LayerHandle<BackdropFilterLayer> _blurLayerHandle =
-      LayerHandle<BackdropFilterLayer>();
   final LayerHandle<ClipRectLayer> _shaderClipHandle =
       LayerHandle<ClipRectLayer>();
   final LayerHandle<BackdropFilterLayer> _shaderLayerHandle =
       LayerHandle<BackdropFilterLayer>();
   final LayerHandle<_TransformObserverLayer> _trackingHandle =
       LayerHandle<_TransformObserverLayer>();
+
+  bool _transformRepaintScheduled = false;
+
+  void _scheduleTransformRepaint() {
+    if (_transformRepaintScheduled || !attached) return;
+    _transformRepaintScheduled = true;
+    SchedulerBinding.instance.addPostFrameCallback((_) {
+      _transformRepaintScheduled = false;
+      if (attached) {
+        markNeedsPaint();
+      }
+    });
+  }
 
   @override
   bool get alwaysNeedsCompositing => true;
@@ -429,15 +441,12 @@ class _RenderDuskLiquidGlass extends RenderProxyBox {
     }
 
     // Track ancestor transform changes (e.g., scrolling or spring bar motion)
-    // so screen-space SDF uniforms stay locked without rebuilding textures.
+    // so screen-space SDF uniforms stay locked without mutating render flags
+    // synchronously inside addToScene().
     final tracker =
         (_trackingHandle.layer ??= _TransformObserverLayer())
           ..renderObject = this
-          ..onTransformChanged = () {
-            if (attached) {
-              markNeedsPaint();
-            }
-          };
+          ..onTransformChanged = _scheduleTransformRepaint;
     context.pushLayer(tracker, (context, offset) {}, offset);
 
     final toScreen = getTransformTo(null);
@@ -461,10 +470,6 @@ class _RenderDuskLiquidGlass extends RenderProxyBox {
     final scaleAvg = (scaleX + scaleY) * 0.5;
     final radiusPx =
         _isPill ? minHalf : math.min(_borderRadius * dpr * scaleAvg, minHalf);
-    final localRadius =
-        _isPill
-            ? math.min(size.width, size.height) * 0.5
-            : math.min(_borderRadius, math.min(size.width, size.height) * 0.5);
 
     final s = _settings;
     final color = s.glassColor;
@@ -491,37 +496,23 @@ class _RenderDuskLiquidGlass extends RenderProxyBox {
 
     final localRect = Offset.zero & size;
     final blurSigma = s.blur * s.visibility.clamp(0.0, 1.0);
-    if (blurSigma > 0.05) {
-      final blurRRect = RRect.fromRectAndRadius(
-        localRect,
-        Radius.circular(localRadius),
-      );
-      final blurLayer =
-          (_blurLayerHandle.layer ??= BackdropFilterLayer())
-            ..filter = ImageFilter.blur(
-              sigmaX: blurSigma,
-              sigmaY: blurSigma,
-              tileMode: TileMode.mirror,
-            );
-      _blurClipHandle.layer = context.pushClipRRect(
-        needsCompositing,
-        offset,
-        localRect,
-        blurRRect,
-        (context, offset) {
-          context.pushLayer(blurLayer, (context, offset) {}, offset);
-        },
-        clipBehavior: Clip.antiAlias,
-        oldLayer: _blurClipHandle.layer,
-      );
-    } else {
-      _blurClipHandle.layer = null;
-      _blurLayerHandle.layer = null;
-    }
+    // Fuse Gaussian blur + analytical SDF refraction into a SINGLE BackdropFilterLayer
+    // so each liquid glass surface consumes strictly 1 backdrop readback (AGENTS.md §4.2).
+    final ImageFilter composedFilter =
+        blurSigma > 0.05
+            ? ImageFilter.compose(
+              outer: ImageFilter.shader(_shader),
+              inner: ImageFilter.blur(
+                sigmaX: blurSigma,
+                sigmaY: blurSigma,
+                tileMode: TileMode.mirror,
+              ),
+            )
+            : ImageFilter.shader(_shader);
 
     final shaderLayer =
         (_shaderLayerHandle.layer ??= BackdropFilterLayer())
-          ..filter = ImageFilter.shader(_shader);
+          ..filter = composedFilter;
 
     _shaderClipHandle.layer = context.pushClipRect(
       needsCompositing,
@@ -537,8 +528,11 @@ class _RenderDuskLiquidGlass extends RenderProxyBox {
 
   @override
   void dispose() {
-    _blurClipHandle.layer = null;
-    _blurLayerHandle.layer = null;
+    final tracker = _trackingHandle.layer;
+    if (tracker != null) {
+      tracker.renderObject = null;
+      tracker.onTransformChanged = null;
+    }
     _shaderClipHandle.layer = null;
     _shaderLayerHandle.layer = null;
     _trackingHandle.layer = null;
@@ -556,8 +550,12 @@ class _TransformObserverLayer extends OffsetLayer {
 
   @override
   void addToScene(SceneBuilder builder) {
-    final current = renderObject?.getTransformTo(null);
-    if (current != null && !MatrixUtils.matrixEquals(current, _lastTransform)) {
+    final ro = renderObject;
+    if (ro == null || !ro.attached) {
+      return;
+    }
+    final current = ro.getTransformTo(null);
+    if (!MatrixUtils.matrixEquals(current, _lastTransform)) {
       _lastTransform = current.clone();
       onTransformChanged?.call();
     }

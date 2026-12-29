@@ -9,7 +9,9 @@ import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
 import android.net.Uri
 import android.os.Build
+import android.os.Bundle
 import android.provider.Settings
+import android.util.Log
 import androidx.core.content.FileProvider
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
@@ -17,6 +19,17 @@ import io.flutter.plugin.common.MethodChannel
 import java.io.File
 
 class MainActivity : FlutterActivity() {
+    companion object {
+        private const val TAG = "DuskMainActivity"
+        private const val LAUNCHER_DARK_CLASS = "top.mcxiaochen.dusktavern.LauncherDark"
+        private const val LAUNCHER_LIGHT_CLASS = "top.mcxiaochen.dusktavern.LauncherLight"
+    }
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        ensureLauncherIconConsistent()
+    }
+
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
 
@@ -24,130 +37,179 @@ class MainActivity : FlutterActivity() {
             flutterEngine.dartExecutor.binaryMessenger,
             "top.mcxiaochen.dusktavern/platform",
         ).setMethodCallHandler { call, result ->
-            when (call.method) {
-                "getDeviceInfo" -> {
-                    result.success(
-                        mapOf(
-                            "deviceModel" to resolveDeviceModel(),
-                            "osVersion" to (Build.VERSION.RELEASE ?: ""),
-                            "osBuild" to resolveOsBuild(),
-                        ),
-                    )
-                }
-
-                "openExternalUrl" -> {
-                    val rawUrl = call.argument<String>("url")?.trim().orEmpty()
-                    val uri = Uri.parse(rawUrl)
-                    val scheme = uri.scheme?.lowercase()
-                    if (scheme != "https" && scheme != "http") {
-                        result.success(false)
-                        return@setMethodCallHandler
+            try {
+                when (call.method) {
+                    "getDeviceInfo" -> {
+                        result.success(
+                            mapOf(
+                                "deviceModel" to resolveDeviceModel(),
+                                "osVersion" to (Build.VERSION.RELEASE ?: ""),
+                                "osBuild" to resolveOsBuild(),
+                            ),
+                        )
                     }
-                    try {
-                        val intent = Intent(Intent.ACTION_VIEW, uri).apply {
-                            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+
+                    "openExternalUrl" -> {
+                        val rawUrl = (call.argument<Any>("url") as? String)?.trim().orEmpty()
+                        val uri = Uri.parse(rawUrl)
+                        val scheme = uri.scheme?.lowercase()
+                        if ((scheme != "https" && scheme != "http") || uri.host.isNullOrBlank()) {
+                            result.success(false)
+                            return@setMethodCallHandler
                         }
-                        startActivity(intent)
-                        result.success(true)
-                    } catch (_: ActivityNotFoundException) {
-                        result.success(false)
-                    } catch (_: SecurityException) {
-                        result.success(false)
-                    }
-                }
-
-                "getLauncherIcon" -> {
-                    result.success(getCurrentLauncherIcon())
-                }
-
-                "setLauncherIcon" -> {
-                    val variant = call.argument<String>("variant")?.trim().orEmpty()
-                    result.success(setLauncherIconVariant(variant))
-                }
-
-                "canInstallPackages" -> {
-                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                        result.success(packageManager.canRequestPackageInstalls())
-                    } else {
-                        result.success(true)
-                    }
-                }
-
-                "openInstallPermissionSettings" -> {
-                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                         try {
-                            val intent = Intent(
-                                Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
-                                Uri.parse("package:$packageName"),
-                            ).apply {
+                            val intent = Intent(Intent.ACTION_VIEW, uri).apply {
                                 addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                             }
                             startActivity(intent)
                             result.success(true)
-                        } catch (_: Throwable) {
+                        } catch (_: ActivityNotFoundException) {
+                            result.success(false)
+                        } catch (_: SecurityException) {
                             result.success(false)
                         }
-                    } else {
-                        result.success(true)
                     }
-                }
 
-                "installApk" -> {
-                    val apkPath = call.argument<String>("path")?.trim().orEmpty()
-                    result.success(launchApkInstaller(apkPath))
-                }
+                    "getLauncherIcon" -> {
+                        result.success(getCurrentLauncherIcon())
+                    }
 
-                "getNetworkTransport" -> {
-                    result.success(resolveNetworkTransport())
-                }
+                    "setLauncherIcon" -> {
+                        val variant = (call.argument<Any>("variant") as? String)?.trim().orEmpty()
+                        result.success(setLauncherIconVariant(variant))
+                    }
 
-                else -> result.notImplemented()
+                    "canInstallPackages" -> {
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                            result.success(packageManager.canRequestPackageInstalls())
+                        } else {
+                            result.success(true)
+                        }
+                    }
+
+                    "openInstallPermissionSettings" -> {
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                            try {
+                                val intent = Intent(
+                                    Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+                                    Uri.parse("package:$packageName"),
+                                ).apply {
+                                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                }
+                                startActivity(intent)
+                                result.success(true)
+                            } catch (t: Throwable) {
+                                Log.w(TAG, "Failed to open install permission settings", t)
+                                result.success(false)
+                            }
+                        } else {
+                            result.success(true)
+                        }
+                    }
+
+                    "installApk" -> {
+                        val apkPath = (call.argument<Any>("path") as? String)?.trim().orEmpty()
+                        result.success(launchApkInstaller(apkPath))
+                    }
+
+                    "getNetworkTransport" -> {
+                        result.success(resolveNetworkTransport())
+                    }
+
+                    else -> result.notImplemented()
+                }
+            } catch (t: Throwable) {
+                Log.w(TAG, "Platform channel call '${call.method}' failed", t)
+                result.error("PLATFORM_ERROR", "Native platform call failed", null)
             }
         }
     }
 
+    private fun ensureLauncherIconConsistent() {
+        try {
+            val darkComp = ComponentName(this, LAUNCHER_DARK_CLASS)
+            val lightComp = ComponentName(this, LAUNCHER_LIGHT_CLASS)
+            val darkState = packageManager.getComponentEnabledSetting(darkComp)
+            val lightState = packageManager.getComponentEnabledSetting(lightComp)
+            val darkActive =
+                darkState == PackageManager.COMPONENT_ENABLED_STATE_ENABLED ||
+                    darkState == PackageManager.COMPONENT_ENABLED_STATE_DEFAULT
+            val lightActive = lightState == PackageManager.COMPONENT_ENABLED_STATE_ENABLED
+            if (!darkActive && !lightActive) {
+                packageManager.setComponentEnabledSetting(
+                    darkComp,
+                    PackageManager.COMPONENT_ENABLED_STATE_ENABLED,
+                    PackageManager.DONT_KILL_APP,
+                )
+            }
+        } catch (t: Throwable) {
+            Log.w(TAG, "Failed to verify launcher icon alias consistency", t)
+        }
+    }
+
     private fun getCurrentLauncherIcon(): String {
-        val lightComp = ComponentName(this, "$packageName.LauncherLight")
-        val state = packageManager.getComponentEnabledSetting(lightComp)
-        return if (state == PackageManager.COMPONENT_ENABLED_STATE_ENABLED) "light" else "dark"
+        return try {
+            val lightComp = ComponentName(this, LAUNCHER_LIGHT_CLASS)
+            val state = packageManager.getComponentEnabledSetting(lightComp)
+            if (state == PackageManager.COMPONENT_ENABLED_STATE_ENABLED) "light" else "dark"
+        } catch (t: Throwable) {
+            Log.w(TAG, "Failed to read current launcher icon", t)
+            "dark"
+        }
     }
 
     private fun setLauncherIconVariant(variant: String): Boolean {
         if (variant != "dark" && variant != "light") return false
         return try {
-            val darkComp = ComponentName(this, "$packageName.LauncherDark")
-            val lightComp = ComponentName(this, "$packageName.LauncherLight")
+            val darkComp = ComponentName(this, LAUNCHER_DARK_CLASS)
+            val lightComp = ComponentName(this, LAUNCHER_LIGHT_CLASS)
+            val targetComp = if (variant == "dark") darkComp else lightComp
+            val otherComp = if (variant == "dark") lightComp else darkComp
+
+            val targetState = packageManager.getComponentEnabledSetting(targetComp)
+            val otherState = packageManager.getComponentEnabledSetting(otherComp)
+            val targetAlreadyEnabled =
+                targetState == PackageManager.COMPONENT_ENABLED_STATE_ENABLED ||
+                    (variant == "dark" && targetState == PackageManager.COMPONENT_ENABLED_STATE_DEFAULT)
+            val otherAlreadyDisabled =
+                otherState == PackageManager.COMPONENT_ENABLED_STATE_DISABLED ||
+                    (variant == "dark" && otherState == PackageManager.COMPONENT_ENABLED_STATE_DEFAULT)
+            if (targetAlreadyEnabled && otherAlreadyDisabled) {
+                return true
+            }
+
+            // Always ENABLE the target launcher alias FIRST so the app never enters
+            // a state with zero active MAIN/LAUNCHER entry points if the OS kills the process.
             packageManager.setComponentEnabledSetting(
-                darkComp,
-                if (variant == "dark") {
-                    PackageManager.COMPONENT_ENABLED_STATE_ENABLED
-                } else {
-                    PackageManager.COMPONENT_ENABLED_STATE_DISABLED
-                },
+                targetComp,
+                PackageManager.COMPONENT_ENABLED_STATE_ENABLED,
                 PackageManager.DONT_KILL_APP,
             )
             packageManager.setComponentEnabledSetting(
-                lightComp,
-                if (variant == "light") {
-                    PackageManager.COMPONENT_ENABLED_STATE_ENABLED
-                } else {
-                    PackageManager.COMPONENT_ENABLED_STATE_DISABLED
-                },
+                otherComp,
+                PackageManager.COMPONENT_ENABLED_STATE_DISABLED,
                 PackageManager.DONT_KILL_APP,
             )
             true
-        } catch (_: Throwable) {
+        } catch (t: Throwable) {
+            Log.w(TAG, "Failed to switch launcher icon to $variant", t)
             false
         }
     }
 
     private fun launchApkInstaller(apkPath: String): Boolean {
         if (apkPath.isEmpty()) return false
-        val apkFile = File(apkPath)
-        if (!apkFile.isFile || !apkFile.name.endsWith(".apk", ignoreCase = true)) {
-            return false
-        }
         return try {
+            val updatesRoot = File(filesDir, "local/updates").canonicalFile
+            val apkFile = File(apkPath).canonicalFile
+            val allowedPrefix = updatesRoot.path + File.separator
+            if (!apkFile.path.startsWith(allowedPrefix) ||
+                !apkFile.isFile ||
+                !apkFile.name.endsWith(".apk", ignoreCase = true)
+            ) {
+                Log.w(TAG, "Rejected APK install outside local/updates/")
+                return false
+            }
             val uri = FileProvider.getUriForFile(this, "$packageName.updates", apkFile)
             val intent = Intent(Intent.ACTION_VIEW).apply {
                 setDataAndType(uri, "application/vnd.android.package-archive")
@@ -156,7 +218,8 @@ class MainActivity : FlutterActivity() {
             }
             startActivity(intent)
             true
-        } catch (_: Throwable) {
+        } catch (t: Throwable) {
+            Log.w(TAG, "Failed to launch APK installer", t)
             false
         }
     }

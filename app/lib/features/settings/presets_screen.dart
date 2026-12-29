@@ -1,5 +1,6 @@
 import 'package:dusk_tavern/core/providers/preset_provider.dart';
 import 'package:dusk_tavern/core/router/app_router.dart';
+import 'package:dusk_tavern/core/utils/user_error_formatter.dart';
 import 'package:dusk_tavern/design_system/theme/dusk_theme.dart';
 import 'package:dusk_tavern/design_system/tokens/dusk_radius.dart';
 import 'package:dusk_tavern/design_system/tokens/dusk_spacing.dart';
@@ -1023,8 +1024,15 @@ class _PresetEditorDialogState extends State<_PresetEditorDialog> {
 }
 
 String _formatError(Object error) {
-  if (error is DuskError) {
-    return error.detail.isNotEmpty ? error.detail : error.messageKey;
-  }
-  return error.toString();
+  DuskDiagnosticLog.record(
+    DuskDiagnosticEntry(
+      timestamp: DateTime.now(),
+      category: 'preset',
+      action: 'preset_operation',
+      detail: error.toString(),
+      outcome: 'error',
+      errorCode: error is DuskError ? error.code.name : null,
+    ),
+  );
+  return formatUserFriendlyError(error, fallback: '预设操作未能完成，请稍后重试。');
 }

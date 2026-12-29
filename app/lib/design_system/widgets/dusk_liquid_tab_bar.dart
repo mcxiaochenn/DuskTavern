@@ -813,14 +813,16 @@ class _ProtrudingLiquidLens extends StatelessWidget {
             ),
           ],
         ),
-        child: DuskLiquidGlassBox(
-          isPill: true,
-          settings: DuskGlassSurface.liquidLensSettingsFor(
-            refraction: refraction,
-            isLight: isLight,
-            visibility: visibility,
+        child: RepaintBoundary(
+          child: DuskLiquidGlassBox(
+            isPill: true,
+            settings: DuskGlassSurface.liquidLensSettingsFor(
+              refraction: refraction,
+              isLight: isLight,
+              visibility: visibility,
+            ),
+            child: subtleInnerSheen,
           ),
-          child: subtleInnerSheen,
         ),
       );
     }

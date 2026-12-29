@@ -7,13 +7,13 @@ import 'package:dusk_tavern/src/rust/domain/common.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 
-Directory _resolveFeaturesDir() {
-  final direct = Directory('lib/features');
+Directory _resolveLibSubdir(String subpath) {
+  final direct = Directory('lib/$subpath');
   if (direct.existsSync()) return direct;
-  final fromRepoRoot = Directory('app/lib/features');
+  final fromRepoRoot = Directory('app/lib/$subpath');
   if (fromRepoRoot.existsSync()) return fromRepoRoot;
   throw StateError(
-    'Unable to locate app/lib/features from ${Directory.current.path}',
+    'Unable to locate app/lib/$subpath from ${Directory.current.path}',
   );
 }
 
@@ -43,13 +43,19 @@ void main() {
       'audit_log_screen.dart',
     };
 
-    final forbiddenUnitPattern = RegExp(r'(?:\d|\})\s*(?:px|dp|sp|Hz)\b');
+    final forbiddenUnitPattern = RegExp(r'(?:\d|\})\s*(?:px|dp|sp|ms|Hz)\b');
+    final forbiddenRawErrorPattern = RegExp(
+      r'\$(?:e|err|error)\b|\$\{(?:e|err|error)\b|\$\{[^}]*\.error\}',
+    );
     final forbiddenJargonPatterns = <RegExp>[
       RegExp(r'\bImpeller\b'),
+      RegExp(r'\bSkia\b'),
       RegExp(r'\bBackdropFilter\b'),
       RegExp(r'ImageFilter\.shader'),
       RegExp(r'\bFragmentShader\b'),
       RegExp(r'\bFakeLiquid\b'),
+      RegExp(r'\bIOR\b'),
+      RegExp(r'\bsigma\b'),
       RegExp(r'\bSQLite\b'),
       RegExp(r'\bVACUUM\b'),
       RegExp(r'\bSHA256\b'),
@@ -57,18 +63,20 @@ void main() {
       RegExp(r'4\.5:1'),
       RegExp(r'HTTP 429'),
       RegExp(r'当前渲染：'),
+      RegExp(r'渲染后端'),
       RegExp(r'着色器'),
       RegExp(r'共享轴转场'),
       RegExp(r'孤立附件'),
       RegExp(r'派生索引'),
       RegExp(r'G2 连续圆角'),
+      RegExp(r'冷启动'),
       RegExp(r'\bdusk_core\b'),
     ];
 
     test(
-      'end-user feature screens contain no engineering units or internal tech jargon',
+      'end-user feature screens contain no engineering units, jargon, or raw error interpolation',
       () {
-        final featuresDir = _resolveFeaturesDir();
+        final featuresDir = _resolveLibSubdir('features');
         final violations = <String>[];
 
         for (final entity in featuresDir.listSync(recursive: true)) {
@@ -80,9 +88,18 @@ void main() {
           final lines = entity.readAsLinesSync();
           for (var i = 0; i < lines.length; i++) {
             final line = lines[i];
+            final isDiagnosticLine =
+                line.trimLeft().startsWith('detail:') ||
+                line.trimLeft().startsWith('summary:');
             for (final literal in _extractStringLiterals(line)) {
               if (forbiddenUnitPattern.hasMatch(literal)) {
                 violations.add('$normalized:${i + 1}: forbidden unit $literal');
+              }
+              if (!isDiagnosticLine &&
+                  forbiddenRawErrorPattern.hasMatch(literal)) {
+                violations.add(
+                  '$normalized:${i + 1}: raw error interpolation $literal',
+                );
               }
               for (final pattern in forbiddenJargonPatterns) {
                 if (pattern.hasMatch(literal)) {
@@ -99,7 +116,50 @@ void main() {
           violations,
           isEmpty,
           reason:
-              'Found developer units or internal jargon in end-user UI copy:\n'
+              'Found developer units, raw error leaks, or internal jargon in end-user UI copy:\n'
+              '${violations.join('\n')}',
+        );
+      },
+    );
+
+    test(
+      'provider user-facing message literals avoid raw error interpolation and tech jargon',
+      () {
+        final providersDir = _resolveLibSubdir('core/providers');
+        final violations = <String>[];
+
+        for (final entity in providersDir.listSync(recursive: true)) {
+          if (entity is! File || !entity.path.endsWith('.dart')) continue;
+          final normalized = entity.path.replaceAll('\\', '/');
+          final lines = entity.readAsLinesSync();
+          for (var i = 0; i < lines.length; i++) {
+            final trimmed = lines[i].trimLeft();
+            if (!trimmed.startsWith('message:')) continue;
+            for (final literal in _extractStringLiterals(lines[i])) {
+              if (forbiddenUnitPattern.hasMatch(literal)) {
+                violations.add('$normalized:${i + 1}: forbidden unit $literal');
+              }
+              if (forbiddenRawErrorPattern.hasMatch(literal)) {
+                violations.add(
+                  '$normalized:${i + 1}: raw error interpolation $literal',
+                );
+              }
+              for (final pattern in forbiddenJargonPatterns) {
+                if (pattern.hasMatch(literal)) {
+                  violations.add(
+                    '$normalized:${i + 1}: forbidden jargon (${pattern.pattern}) in $literal',
+                  );
+                }
+              }
+            }
+          }
+        }
+
+        expect(
+          violations,
+          isEmpty,
+          reason:
+              'Found forbidden copy or raw error leak in provider user message:\n'
               '${violations.join('\n')}',
         );
       },

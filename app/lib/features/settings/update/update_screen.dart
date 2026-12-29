@@ -70,6 +70,7 @@ class _UpdateScreenState extends ConsumerState<UpdateScreen> {
       if (confirmed != true || !mounted) return;
     }
     await ref.read(updateSettingsProvider.notifier).setChannel(channel);
+    if (!mounted) return;
     setState(() {
       _downloadedPath = null;
       _downloadError = null;

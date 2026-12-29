@@ -1,7 +1,9 @@
 import 'dart:async';
 
 import 'package:dusk_tavern/core/providers/core_provider.dart';
+import 'package:dusk_tavern/core/providers/usage_provider.dart';
 import 'package:dusk_tavern/core/security/credential_store.dart';
+import 'package:dusk_tavern/core/utils/user_error_formatter.dart';
 import 'package:dusk_tavern/src/rust/api/chat.dart' as rust_chat;
 import 'package:dusk_tavern/src/rust/api/lifecycle.dart' as rust_lifecycle;
 import 'package:dusk_tavern/src/rust/api/types.dart';
@@ -749,7 +751,12 @@ class ChatSessionNotifier extends AsyncNotifier<ChatSessionState> {
     }
     final repo = ref.read(chatRepositoryProvider);
     final next = await AsyncValue.guard(() async {
-      final tree = await repo.getChatTree(chatId);
+      final results = await Future.wait<Object?>(<Future<Object?>>[
+        repo.getChatTree(chatId),
+        repo.getChatGenerationOverride(chatId),
+      ]);
+      final tree = results[0]! as ChatTreeDto;
+      final overrideVal = results[1] as ReasoningOverrideDto?;
       return ChatSessionState.fromTree(
         tree,
         lastEstimatedPromptTokens: prev?.lastEstimatedPromptTokens,
@@ -758,7 +765,8 @@ class ChatSessionNotifier extends AsyncNotifier<ChatSessionState> {
         activatedWorldInfoUids:
             prev?.activatedWorldInfoUids ?? const <String>[],
         trimmedHistoryCount: prev?.trimmedHistoryCount,
-        reasoningOverride: prev?.reasoningOverride,
+        reasoningOverride: overrideVal ?? prev?.reasoningOverride,
+        lastBudgetAlertLevel: prev?.lastBudgetAlertLevel,
       );
     });
     if (!ref.mounted) {
@@ -1250,6 +1258,8 @@ class ChatSessionNotifier extends AsyncNotifier<ChatSessionState> {
       try {
         final tree = await repo.getChatTree(chatId);
         if (ref.mounted) {
+          final latestOverride =
+              _currentData?.reasoningOverride ?? initialState.reasoningOverride;
           state = AsyncData(
             ChatSessionState.fromTree(
               tree,
@@ -1258,12 +1268,14 @@ class ChatSessionNotifier extends AsyncNotifier<ChatSessionState> {
               lastCompletionTokens: completionTokens,
               activatedWorldInfoUids: activatedWi,
               trimmedHistoryCount: trimmedHistoryCount,
-              reasoningOverride: initialState.reasoningOverride,
+              reasoningOverride: latestOverride,
               lastBudgetAlertLevel: budgetAlertLevel,
               lastError: streamError,
             ),
           );
           ref.invalidate(chatListProvider);
+          ref.invalidate(usageSummaryProvider);
+          ref.invalidate(chatUsageProvider(chatId));
         }
       } catch (error) {
         if (ref.mounted) {
@@ -1433,21 +1445,20 @@ final chatSessionProvider =
       ChatSessionNotifier.new,
     );
 
-/// Formats a [DuskError] into a concise, credential-safe Chinese message.
+/// Formats a [DuskError] into a concise, credential-safe plain-language Chinese message.
 String formatChatError(DuskError error) {
-  return switch (error.code) {
-    DuskErrorCode.cancelled => '已中止当前回复生成。',
-    DuskErrorCode.authFailed => '身份验证未通过，请检查模型配置中的 API 密钥。',
-    DuskErrorCode.rateLimited => '请求过于频繁，服务暂时限流，请稍后再试。',
-    DuskErrorCode.networkTimeout => '连接超时，请检查网络或服务响应状态后重试。',
-    DuskErrorCode.networkUnreachable => '无法连接到模型服务，请检查网络或地址配置。',
-    DuskErrorCode.invalidInput =>
-      error.detail.trim().isNotEmpty ? error.detail.trim() : '配置信息有误，请检查后重试。',
-    DuskErrorCode.providerError =>
-      error.detail.trim().isNotEmpty
-          ? '模型服务返回异常：${error.detail.trim()}'
-          : '模型服务暂时不可用，请稍后再试。',
-    _ =>
-      error.detail.trim().isNotEmpty ? error.detail.trim() : '回复生成未能完成，请稍后重试。',
+  if (error.code == DuskErrorCode.cancelled) {
+    return '已中止当前回复生成。';
+  }
+  const vettedMessageKeys = <String>{
+    'error.provider.not_configured',
+    'error.security.credential_read_failed',
+    'error.chat.empty_message',
+    'error.chat.message_not_found',
   };
+  final detail = error.detail.trim();
+  if (vettedMessageKeys.contains(error.messageKey) && detail.isNotEmpty) {
+    return detail;
+  }
+  return formatUserFriendlyError(error, fallback: '回复生成未能完成，请稍后重试。');
 }

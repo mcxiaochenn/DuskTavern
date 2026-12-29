@@ -12,7 +12,7 @@
 | **Round 2** | 工程脚手架与 CI 基线 | Flutter + Rust FRB v2 空壳跑通、Dusklight 主题体系、CI 门禁与多端冒烟构建 | ✅ 已完成 |
 | **v0.1** | 单人本地畅玩 MVP | Android 优先可用：角色卡 V2/V3 与 `.charx` 导入、世界书基础、宏、三厂商 SSE、本地文件库+索引 | ✅ 已完成 |
 | **v0.1.1** | 易用性、诊断隔离与体验打磨 | API Key 验活/预设/自动拉模型、手写与编辑角色卡、脱敏变更日志、隐藏开发者选项、关于页（一言+设备信息）、移动端聊天布局与安全键盘修复 | ✅ 已完成 |
-| **v0.2** | 体验升级版 | 双通道自动更新与 CDN 预留规范、外观二级菜单与动态取色、液态/毛玻璃、SVG 深浅双图标、模型目录与思考/上下文、用量统计、排版字体与分色、备份与存储管理、动效与侧滑返回 | 🚧 开发中 |
+| **v0.2** | 体验升级版 | 双通道自动更新与 CDN 预留规范、外观二级菜单与动态取色、液态/毛玻璃、SVG 深浅双图标、模型目录与思考/上下文、用量统计、排版字体与分色、备份与存储管理、动效与侧滑返回 | ✅ 已合入主线（待真机签发 Tag） |
 | **v0.3** | 多端同步、基础群聊与深度兼容 | WebDAV / S3 双向增量同步 + 冲突中心、基础双角色/群聊调度、CharX 导出、递归世界书、正则管线、Prompt 编排 | 📅 规划中 |
 | **v0.4** | 高阶群聊、E2EE 与全平台打磨 | 群聊高阶模式、可选客户端 E2EE、变量宏、多语言、高刷性能基准与 macOS/iOS CI 扩展 | 📅 规划中 |
 
@@ -93,11 +93,11 @@
 - **备份导入导出与存储占用管理**：`.dtbak` 备份包（安全防护、合并冲突留档 `vault/conflicts/`、覆盖前快照回滚、定时自动备份、单会话导出 Markdown/JSONL）与存储分布/孤立资源 dry-run 清理/索引压缩。
 
 ### 验收标准
-- [ ] Rust `cargo fmt` / `clippy` / `test` / `cargo-deny` 与 Flutter `format` / `analyze` / `test` / Dart 许可审计全绿。
-- [ ] 旧预设 JSON 往返序列化 `content_hash` 不变；7 种思考方言请求体快照测试通过。
-- [ ] `.dtbak` 路径穿越 / Zip Bomb / SHA256 篡改被拦截，合并冲突保留副本，孤立 blob 清理保护墓碑与 `conflicts/`。
-- [ ] 长对话 `chat_stage_guardrail_test` 持续通过（零逐气泡 `BackdropFilter`）；更新检查拒绝降级且严格校验域名白名单。
-- [ ] Draft PR 云端 CI 全绿，通过 `gh run download` 完成真机验收。
+- [x] Rust `cargo fmt` / `clippy` / `test` / `cargo-deny` 与 Flutter `format` / `analyze` / `test` / Dart 许可审计全绿。
+- [x] 旧预设 JSON 往返序列化 `content_hash` 不变；7 种思考方言请求体快照测试通过。
+- [x] `.dtbak` 路径穿越 / Zip Bomb / SHA256 篡改被拦截，合并冲突保留副本，孤立 blob 清理保护墓碑与 `conflicts/`。
+- [x] 长对话 `chat_stage_guardrail_test` 持续通过（零逐气泡 `BackdropFilter`）；更新检查拒绝降级且严格校验域名白名单与 SHA-256 完整性。
+- [ ] PR 云端 CI 全绿合入 `main`，通过 `dev-latest` / `gh run download` 完成真机验收后推送 `v0.2.0` Tag。
 
 ---
 

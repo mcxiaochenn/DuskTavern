@@ -301,6 +301,12 @@ class LiquidGlassBackendNotifier
       return const LiquidGlassBackendState(shaderFilterSupported: false);
     }
     await DuskLiquidShaderCache.ensureLoaded();
+    if (!ref.mounted) {
+      return LiquidGlassBackendState(
+        shaderFilterSupported: true,
+        loadError: DuskLiquidShaderCache.loadError,
+      );
+    }
     final err = DuskLiquidShaderCache.loadError;
     if (err != null && !_fallbackLoggedOnce) {
       _fallbackLoggedOnce = true;
