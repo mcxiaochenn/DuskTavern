@@ -91,8 +91,6 @@ const KNOWN_COPYRIGHT_ENTITIES = new Set([
   // Verified Apache-2.0 author in url_launcher_web 2.4.1 bundled platform_detect.
   'workiva inc',
   'workiva inc.',
-  // Verified MIT author for liquid_glass_renderer 0.2.0-dev.4 and motor 1.1.0.
-  'tim lehmann for whynotmake.it',
   '<owner>',
   '<copyright holder>',
   '<copyright holders>',

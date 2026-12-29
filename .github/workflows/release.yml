@@ -205,7 +205,7 @@ jobs:
         uses: actions/cache@v5
         with:
           path: app/android/app/src/main/jniLibs/arm64-v8a/libdusk_core.so
-          key: dusk-core-lib-v1-android-arm64-${{ hashFiles('rust/Cargo.lock', 'rust/Cargo.toml', 'rust/rust-toolchain.toml', 'rust/dusk_core/Cargo.toml', 'rust/dusk_core/src/**') }}
+          key: dusk-core-lib-v1-android-arm64-ndk${{ env.NDK_VERSION }}-${{ hashFiles('rust/Cargo.lock', 'rust/Cargo.toml', 'rust/rust-toolchain.toml', 'rust/dusk_core/Cargo.toml', 'rust/dusk_core/src/**') }}
 
       - name: Setup Rust ${{ env.RUST_VERSION }}
         if: steps.dusk-core-cache.outputs.cache-hit != 'true'
@@ -723,6 +723,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           TAG_NAME: ${{ needs.prepare-meta.outputs.version_label }}
+          BUILD_CHANNEL: ${{ needs.prepare-meta.outputs.build_channel }}
         working-directory: release-assets
         run: |
           set -euo pipefail
@@ -733,6 +734,10 @@ jobs:
             "SHA256SUMS.txt"
             "update-manifest.json"
           )
+          EXTRA_FLAGS=()
+          if [ "${BUILD_CHANNEL:-release}" = "prerelease" ]; then
+            EXTRA_FLAGS+=(--prerelease)
+          fi
           if gh release view "$TAG_NAME" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
             gh release upload "$TAG_NAME" \
               --repo "$GITHUB_REPOSITORY" \
@@ -743,5 +748,6 @@ jobs:
               --repo "$GITHUB_REPOSITORY" \
               --title "DuskTavern $TAG_NAME" \
               --generate-notes \
+              "${EXTRA_FLAGS[@]}" \
               "${ASSETS[@]}"
           fi

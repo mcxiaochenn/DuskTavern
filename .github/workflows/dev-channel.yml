@@ -36,7 +36,7 @@ jobs:
           set -euo pipefail
           mkdir -p dev-assets
           gh run download "$RUN_ID" --repo "$GITHUB_REPOSITORY" --dir dev-assets
-          find dev-assets -maxdepth 3 -type f -exec cp -f {} dev-assets/ \;
+          find dev-assets -mindepth 2 -maxdepth 3 -type f -exec cp -f {} dev-assets/ \;
           ls -lh dev-assets
 
       - name: Locate artifacts and reject Debug-signed APK
