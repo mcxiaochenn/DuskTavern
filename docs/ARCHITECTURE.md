@@ -36,7 +36,7 @@ DuskTavern/
 ├── rust/
 │   ├── Cargo.toml                  # Rust Workspace 配置（Round 2 初始化）
 │   ├── deny.toml                   # cargo-deny 许可证与安全审计配置
-│   └── dusk_core/                  # 核心引擎 Crate（cdylib + staticlib + rlib）
+│   └── dusk_core/                  # 核心引擎 Crate（cdylib + rlib；后续 iOS 按需启用 staticlib）
 │       ├── Cargo.toml
 │       └── src/
 │           ├── lib.rs              # Crate 入口与模块导出
@@ -237,7 +237,7 @@ pub struct DuskError {
 ### 4.5 辅助网络探测与原生平台桥接
 - **厂商探测与一言拉取（Rust 独占网络层）**：`api/providers.rs` 提供 `list_provider_models`、`verify_provider_connection` 与 `fetch_hitokoto_quote`，遵循“Flutter 层不直连外部 HTTP”边界；`api/entities.rs` 提供 `put_blob_bytes` 供手写角色卡直接写入内容寻址头像。
 - **零第三方依赖的原生桥接**：Android 端通过 `MethodChannel("top.mcxiaochen.dusktavern/platform")` 读取设备型号、Android 版本与系统构建号（含 HyperOS/MIUI 版本探测）并拉起 `ACTION_VIEW` 外链；桌面端回退至 Dart `Platform` 与系统打开命令。
-- **自动构建号（`x.x.x+n`）**：CI 与 Release 工作流在完整历史检出（`fetch-depth: 0`）后通过 `git rev-list --count HEAD` 自动计算构建号 `n`，经 `--build-number` 与 `--dart-define=DUSK_BUILD_NUMBER=<n>` 注入各端产物与关于页展示。
+- **自动构建号（`x.x.x+n`）**：CI 与 Release 工作流通过前置 `prepare-meta` 作业（`fetch-depth: 0`）执行 `git rev-list --count HEAD` 自动计算构建号 `n`（其余作业采用浅克隆 `fetch-depth: 1`），经 `--build-number` 与 `--dart-define=DUSK_BUILD_NUMBER=<n>` 注入各端产物与关于页展示。
 
 ---
 
@@ -260,8 +260,8 @@ pub struct DuskError {
 项目默认以 **GitHub Actions** 作为标准构建与验证环境，降低开发者本机交叉编译负担：
 
 ### 6.1 持续集成工作流（`.github/workflows/ci.yml`）
-每次 Push / PR 自动并行执行 4 项门禁：
-1. **License & Clean-Room Gate（强阻断，严格对齐 `AGENTS.md` §2）**：
+每次 Push（`main`）或 PR（`main` / `release/*`）先并行执行前置轻量门禁（`prepare-meta` 与两项许可门禁），全部通过后再并行执行代码质量检查与三端构建：
+1. **License & Clean-Room Gate（前置强阻断，严格对齐 `AGENTS.md` §2）**：
    - **自动放行白名单**：`MIT`、`Apache-2.0`、`BSD-2-Clause`、`BSD-3-Clause`、`ISC`、`Zlib`、`BSL-1.0`、`CC0-1.0`、`Unlicense`、`Unicode-3.0`。
    - **受限协议与例外登记**：`MPL-2.0` 不在自动放行列表中；仅在确无宽松替代品且保持文件级隔离（不将 MPL 源码混入本项目 MIT 文件）时经维护者人工审批放行。批准后须在 `rust/deny.toml` 的 `[[licenses.exceptions]]`（**严格仅写 `cargo-deny` 合法字段：包名/版本约束 `name` 与 `allow = ["MPL-2.0"]`，禁止写入未知自定义键以免 TOML 反序列化失败**）或仓库 Dart 许可审计白名单配置中登记；对应的隔离说明与维护者审批 PR 链接须写在 `rust/deny.toml` 同条目相邻注释中，并同步记录至独立审计台账（如 `docs/LICENSE_EXCEPTIONS.md`）。
    - **绝对禁止（CI 硬阻断）**：任何版本的 `GPL-*`、`AGPL-*`、`SSPL-*`、`BUSL-*`、静态链接 `LGPL-*` 及无明确许可证的依赖。
@@ -269,17 +269,18 @@ pub struct DuskError {
      - `A OR B`（多协议可选）：至少一个分支命中自动放行清单（或已登记审批例外）即通过，项目默认选用最宽松分支（如 `MIT OR Apache-2.0`、`Apache-2.0 OR GPL-3.0` 选用 `Apache-2.0`）。
      - `A AND B`（合取必须同时履行）：**全部**分支均须命中自动放行清单或已登记审批例外方可通过。
      - `A WITH Exception`（附加例外条款，如 `Apache-2.0 WITH LLVM-exception`）：仅当基础许可证 `A` 在放行清单内且该例外不引入传染性 Copyleft 义务时放行，并在 `deny.toml` / 审计脚本中显式列举允许的例外标识。
-   - **执行工具**：Rust 端运行 `cargo deny check licenses advisories bans`；Flutter/Dart 端运行仓库内置许可证审计脚本解析 `pubspec.lock` 与各包 `LICENSE`，发现未放行、黑名单或无法识别许可证立即阻断合并。
-2. **Rust Core Check**：`cargo fmt --check`、`cargo clippy --all-targets -- -D warnings`、`cargo test --workspace`。
-3. **Flutter App Check**：`dart format --output=none --set-exit-if-changed .`、`flutter analyze`、`flutter test`。
-4. **Build Smoke Test**：上述 4 项门禁全部通过后，并行验证 Android arm64 Release APK（未配置签名密钥时自动回退 debug 签名）、Windows x64 ZIP、Linux x64 `tar.gz` 编译与打包链路畅通，并上传 14 天保留的 CI 产物。
+   - **执行工具**：Rust 端运行 `cargo deny check licenses advisories bans`；Flutter/Dart 端优先复用按 `app/pubspec.lock` 哈希缓存的 `~/.pub-cache` 运行仓库内置 Node 许可证审计脚本（缓存未命中时回退安装 Flutter SDK 填充缓存），发现未放行、黑名单或无法识别许可证立即阻断后续检查与构建。
+2. **Rust Core Check**（与 Flutter Check、三端构建并行）：`cargo fmt --check`、`cargo clippy --all-targets -- -D warnings`、`cargo test --workspace`（Linux 镜像存在 `clang` + `lld` 时自动启用快速链接）。
+3. **Flutter App Check**（与 Rust Check、三端构建并行）：`dart format --output=none --set-exit-if-changed lib test`、`flutter analyze`、`flutter test`。
+4. **Build Smoke Test**：前置元数据与许可门禁通过后，并行验证 Android arm64 Release APK（未配置签名密钥时自动回退 debug 签名）、Windows x64 ZIP、Linux x64 `tar.gz` 编译与打包链路畅通，并上传 14 天保留的 CI 产物；三端均启用按 `rust/` 源码与锁文件精确哈希缓存的 `dusk_core` 动态库产物，纯改 UI/Dart 时直接跳过 Rust 重编。整条 CI 须在所有检查与构建作业全部绿灯后方视为通过（`dev-channel.yml` 依赖整条 `CI` 为 `success`）。
 
 ### 6.2 自动化发布工作流（`.github/workflows/release.yml`）
-当推送语义化版本标签（`v*.*.*`）或手动触发 `workflow_dispatch` 时，先执行与 `ci.yml` 对齐的 4 项门禁（许可审计、Rust 检查与单测、Dart 许可审计、Flutter 检查与单测），全部通过后交叉编译并上传 Artifact / GitHub Release：
-- **Android（优先目标）**：使用 `cargo-ndk` 编译 `aarch64-linux-android`（后续可增补 `armv7` / `x86_64`），打包 `DuskTavern-<ver>-android-arm64.apk`（及可选 `.aab`）。
-- **Windows x64**：在 `windows-2022` Runner（固定 VS 2022 以兼容 Flutter `3.29.3`）编译 Rust `x86_64-pc-windows-msvc` + Flutter Windows，打包便携压缩包 `DuskTavern-<ver>-windows-x64.zip`。
+当推送语义化版本标签（`v*.*.*`）或手动触发 `workflow_dispatch` 时，与 `ci.yml` 保持一致的前置许可门禁 + 并行质量检查与三端交叉编译策略，并跨工作流复用相同的 `dusk_core` 动态库与工具链缓存；`publish-release` 强制要求全部 4 项质量/许可门禁与 3 端构建均通过后方生成校验和并发布 GitHub Release：
+- **Android（优先目标）**：使用 `cargo-ndk` 与 Runner 预装对齐的 NDK `27.3.13750724` 编译 `aarch64-linux-android`（后续可增补 `armv7` / `x86_64`），开启 Gradle Build Cache 与并行编译，打包 `DuskTavern-<ver>-android-arm64.apk`（及可选 `.aab`）。
+- **Windows x64**：在 `windows-2022` Runner 上为 CI 路径配置 Defender 排除以消除解压与编译扫描瓶颈，编译 Rust `x86_64-pc-windows-msvc` + Flutter Windows，打包便携压缩包 `DuskTavern-<ver>-windows-x64.zip`。
 - **Linux x64**：在 `ubuntu-latest` Runner 编译 Rust `x86_64-unknown-linux-gnu` + Flutter Linux，打包 `DuskTavern-<ver>-linux-x64.tar.gz`（及后续 AppImage）。
-- **校验和**：自动生成 `SHA256SUMS.txt` 附于 Release 页面。
+- **校验和**：自动生成 `SHA256SUMS.txt` 与 `update-manifest.json` 附于 Release 页面。
+- **缓存空间治理（`.github/workflows/cache-cleanup.yml`）**：在 PR 关闭或合并时自动清理该 PR 专属 Actions 缓存，防止累积触及 10 GiB 仓库缓存上限导致主干缓存被驱逐。
 
 ---
 
