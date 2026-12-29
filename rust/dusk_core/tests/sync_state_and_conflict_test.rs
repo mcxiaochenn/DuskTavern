@@ -706,3 +706,363 @@ fn chat_corrupted_jsonl_backed_up_and_deleted_leaf_falls_back() {
     assert_eq!(g_merged.meta.data.message_count, 1);
     assert_eq!(g_merged.resolved_active_leaf.as_deref(), Some("m-live"));
 }
+
+#[test]
+fn chat_one_sided_soft_delete_propagates_and_concurrent_edit_vs_delete_preserves_text() {
+    // 1. One-sided soft-delete (same swipe text, newer tombstone) must propagate in both directions.
+    let old_live = make_msg(
+        "m-1",
+        None,
+        "1766100000010-0000-aaaaaaaa",
+        1,
+        MessageRole::Assistant,
+        vec![make_swipe("s-1", "Hi", None, 1_766_100_000_010)],
+        false,
+    );
+    let new_deleted = make_msg(
+        "m-1",
+        None,
+        "1766100000050-0000-bbbbbbbb",
+        2,
+        MessageRole::Assistant,
+        vec![make_swipe("s-1", "Hi", None, 1_766_100_000_010)],
+        true,
+    );
+    let meta = make_chat_meta(
+        "chat-del",
+        "Del",
+        "1766100000001-0000-aaaaaaaa",
+        Some("m-1"),
+    );
+    let live_jsonl = jsonl_bytes(std::slice::from_ref(&old_live));
+    let del_jsonl = jsonl_bytes(std::slice::from_ref(&new_deleted));
+
+    // A (live, older) pulls B (deleted, newer) -> becomes deleted, zero conflict.
+    let a_pulls_b = merge_chat_bundle(
+        "chat-del",
+        None,
+        &meta,
+        &meta,
+        MessagesSide {
+            raw_jsonl: &live_jsonl,
+            device_id: "dev-a",
+            device_short: "aaaaaaaa",
+        },
+        MessagesSide {
+            raw_jsonl: &del_jsonl,
+            device_id: "dev-b",
+            device_short: "bbbbbbbb",
+        },
+        Some("m-1"),
+        None,
+        1_766_100_000_999,
+    )
+    .expect("a pulls b");
+    assert_eq!(a_pulls_b.delete_edit_conflicts, 0);
+    assert!(a_pulls_b.messages[0].deleted);
+    assert_eq!(a_pulls_b.meta.data.message_count, 0);
+    assert_eq!(a_pulls_b.resolved_active_leaf, None);
+
+    // B (deleted, newer) pulls A (live, older) -> stays deleted, NOT resurrected!
+    let b_pulls_a = merge_chat_bundle(
+        "chat-del",
+        None,
+        &meta,
+        &meta,
+        MessagesSide {
+            raw_jsonl: &del_jsonl,
+            device_id: "dev-b",
+            device_short: "bbbbbbbb",
+        },
+        MessagesSide {
+            raw_jsonl: &live_jsonl,
+            device_id: "dev-a",
+            device_short: "aaaaaaaa",
+        },
+        None,
+        None,
+        1_766_100_000_999,
+    )
+    .expect("b pulls a");
+    assert_eq!(b_pulls_a.delete_edit_conflicts, 0);
+    assert!(b_pulls_a.messages[0].deleted);
+
+    // 2. True concurrent edit vs delete: live edit preserves unique user text and dominates tombstone.
+    let edited_live = make_msg(
+        "m-1",
+        None,
+        "1766100000020-0000-aaaaaaaa",
+        2,
+        MessageRole::Assistant,
+        vec![make_swipe("s-1", "Hi edited", None, 1_766_100_000_020)],
+        false,
+    );
+    let edited_jsonl = jsonl_bytes(&[edited_live]);
+
+    let first = merge_chat_bundle(
+        "chat-del",
+        None,
+        &meta,
+        &meta,
+        MessagesSide {
+            raw_jsonl: &edited_jsonl,
+            device_id: "dev-a",
+            device_short: "aaaaaaaa",
+        },
+        MessagesSide {
+            raw_jsonl: &del_jsonl,
+            device_id: "dev-b",
+            device_short: "bbbbbbbb",
+        },
+        Some("m-1"),
+        None,
+        1_766_100_000_999,
+    )
+    .expect("edit vs delete");
+    assert_eq!(first.delete_edit_conflicts, 1);
+    assert!(!first.messages[0].deleted);
+    assert_eq!(first.messages[0].swipes.len(), 2);
+    assert!(first.messages[0]
+        .swipes
+        .iter()
+        .any(|s| s.content == "Hi edited"));
+    assert!(first.messages[0].swipes.iter().any(|s| s.content == "Hi"));
+    // HLC advanced to at least the tombstone so subsequent sync stays live without looping.
+    assert!(first.messages[0].hlc >= new_deleted.hlc);
+    assert!(first.messages[0].rev > new_deleted.rev);
+
+    // Re-merging against tombstone keeps live text and produces zero new swipe forks.
+    let second = merge_chat_bundle(
+        "chat-del",
+        None,
+        &first.meta,
+        &meta,
+        MessagesSide {
+            raw_jsonl: &first.messages_jsonl,
+            device_id: "dev-a",
+            device_short: "aaaaaaaa",
+        },
+        MessagesSide {
+            raw_jsonl: &del_jsonl,
+            device_id: "dev-b",
+            device_short: "bbbbbbbb",
+        },
+        Some("m-1"),
+        None,
+        1_766_100_001_000,
+    )
+    .expect("re-merge edit vs delete");
+    assert!(!second.messages[0].deleted);
+    assert_eq!(second.swipe_forks_merged, 0);
+    assert_eq!(second.messages[0].swipes.len(), 2);
+}
+
+#[test]
+fn edge_cases_conflict_path_safety_reasoning_diff_cycle_and_empty_chat() {
+    use dusk_core::sync::{resolve_active_leaf_msg_id, ConflictArchiveRecord};
+
+    // 1. write_conflict_archive rejects traversal filenames.
+    let tmp = TempDir::new().expect("tempdir");
+    let bad = ConflictArchiveRecord {
+        file_name: "../escape.json".to_string(),
+        rel_path: "conflicts/../escape.json".to_string(),
+        entity_type: "character".to_string(),
+        entity_id: "c1".to_string(),
+        winner_hlc: None,
+        loser_hlc: None,
+        content_bytes: b"{}".to_vec(),
+    };
+    let err = write_conflict_archive(tmp.path(), &bad).expect_err("must reject traversal");
+    assert_eq!(err.message_key, "error.sync.invalid_conflict_filename");
+
+    // 2. merge_entity_three_way with base_hash: None, Converged, and same-HLC tie-breaker.
+    let conv = merge_entity_three_way(ThreeWayMergeInput {
+        entity_type: "preset",
+        entity_id: "p1",
+        base_hash: None,
+        local: EntityVersion {
+            bytes: b"same",
+            content_hash: "sha256:same",
+            hlc: "1766100000010-0000-aaaaaaaa",
+            device_id: "dev-a",
+            device_short: "aaaaaaaa",
+        },
+        remote: EntityVersion {
+            bytes: b"same",
+            content_hash: "sha256:same",
+            hlc: "1766100000020-0000-bbbbbbbb",
+            device_id: "dev-b",
+            device_short: "bbbbbbbb",
+        },
+        ts_ms: 100,
+    })
+    .expect("converged");
+    assert_eq!(conv, ThreeWayMergeOutcome::Converged);
+
+    let tie = merge_entity_three_way(ThreeWayMergeInput {
+        entity_type: "preset",
+        entity_id: "p1",
+        base_hash: None,
+        local: EntityVersion {
+            bytes: b"a",
+            content_hash: "sha256:a",
+            hlc: "1766100000010-0000-aaaaaaaa",
+            device_id: "dev-a",
+            device_short: "aaaaaaaa",
+        },
+        remote: EntityVersion {
+            bytes: b"b",
+            content_hash: "sha256:b",
+            hlc: "1766100000010-0000-aaaaaaaa",
+            device_id: "dev-b",
+            device_short: "bbbbbbbb",
+        },
+        ts_ms: 100,
+    })
+    .expect("tie break");
+    match tie {
+        ThreeWayMergeOutcome::ResolvedConflict {
+            winner_is_local, ..
+        } => assert!(!winner_is_local, "dev-b > dev-a"),
+        other => panic!("expected ResolvedConflict, got {other:?}"),
+    }
+
+    // 3. Same-ID swipes differing only in `reasoning` are both retained.
+    let r1 = make_msg(
+        "m-r",
+        None,
+        "1766100000010-0000-aaaaaaaa",
+        1,
+        MessageRole::Assistant,
+        vec![make_swipe(
+            "s-1",
+            "Same",
+            Some("thought A"),
+            1_766_100_000_010,
+        )],
+        false,
+    );
+    let r2 = make_msg(
+        "m-r",
+        None,
+        "1766100000020-0000-bbbbbbbb",
+        1,
+        MessageRole::Assistant,
+        vec![make_swipe(
+            "s-1",
+            "Same",
+            Some("thought B"),
+            1_766_100_000_020,
+        )],
+        false,
+    );
+    let meta = make_chat_meta("chat-r", "R", "1766100000001-0000-aaaaaaaa", None);
+    let merged_r = merge_chat_bundle(
+        "chat-r",
+        None,
+        &meta,
+        &meta,
+        MessagesSide {
+            raw_jsonl: &jsonl_bytes(&[r1]),
+            device_id: "dev-a",
+            device_short: "aaaaaaaa",
+        },
+        MessagesSide {
+            raw_jsonl: &jsonl_bytes(&[r2]),
+            device_id: "dev-b",
+            device_short: "bbbbbbbb",
+        },
+        None,
+        None,
+        1_766_100_000_999,
+    )
+    .expect("merge reasoning diff");
+    assert_eq!(merged_r.messages[0].swipes.len(), 2);
+
+    // 4. Empty chat summary & leaf resolution.
+    let empty = merge_chat_bundle(
+        "chat-empty",
+        None,
+        &meta,
+        &meta,
+        MessagesSide {
+            raw_jsonl: b"",
+            device_id: "dev-a",
+            device_short: "aaaaaaaa",
+        },
+        MessagesSide {
+            raw_jsonl: b"",
+            device_id: "dev-b",
+            device_short: "bbbbbbbb",
+        },
+        None,
+        None,
+        1_766_100_000_999,
+    )
+    .expect("empty chat");
+    assert_eq!(empty.meta.data.message_count, 0);
+    assert_eq!(empty.resolved_active_leaf, None);
+    assert_eq!(empty.meta.data.last_message_preview, "");
+
+    // 5. Cycle fallback in resolve_active_leaf_msg_id picks highest HLC live message.
+    let c1 = make_msg(
+        "c-1",
+        Some("c-2"),
+        "1766100000010-0000-aaaaaaaa",
+        1,
+        MessageRole::User,
+        vec![make_swipe("s-1", "a", None, 1_766_100_000_010)],
+        false,
+    );
+    let c2 = make_msg(
+        "c-2",
+        Some("c-1"),
+        "1766100000020-0000-aaaaaaaa",
+        1,
+        MessageRole::Assistant,
+        vec![make_swipe("s-2", "b", None, 1_766_100_000_020)],
+        false,
+    );
+    assert_eq!(
+        resolve_active_leaf_msg_id(&[c1, c2], None).as_deref(),
+        Some("c-2")
+    );
+
+    // 6. Invalid UTF-8 bytes in JSONL still salvage valid lines and emit a corrupt backup.
+    let mut bad_utf8 = jsonl_bytes(&[make_msg(
+        "m-ok",
+        None,
+        "1766100000001-0000-aaaaaaaa",
+        1,
+        MessageRole::User,
+        vec![make_swipe("s-ok", "Valid", None, 1_766_100_000_001)],
+        false,
+    )]);
+    bad_utf8.extend_from_slice(&[0xff, 0xfe, b'\n']);
+    let salvaged = merge_chat_bundle(
+        "chat-u",
+        None,
+        &meta,
+        &meta,
+        MessagesSide {
+            raw_jsonl: &bad_utf8,
+            device_id: "dev-a",
+            device_short: "aaaaaaaa",
+        },
+        MessagesSide {
+            raw_jsonl: b"",
+            device_id: "dev-b",
+            device_short: "bbbbbbbb",
+        },
+        None,
+        None,
+        1_766_100_000_999,
+    )
+    .expect("salvage invalid utf8");
+    assert_eq!(salvaged.messages.len(), 1);
+    assert_eq!(salvaged.messages[0].id, "m-ok");
+    assert!(salvaged
+        .conflict_records
+        .iter()
+        .any(|r| r.file_name.ends_with(".corrupt.jsonl")));
+}

@@ -271,13 +271,22 @@ pub fn snapshot_object_path(content_hash: &str) -> Result<String, DuskError> {
     ))
 }
 
-fn compare_manifest_order(a_seq: u64, a_hlc: &str, b_seq: u64, b_hlc: &str) -> Ordering {
+fn compare_manifest_order(
+    a_seq: u64,
+    a_entry_hlc: &str,
+    a_manifest_hlc: &str,
+    b_seq: u64,
+    b_entry_hlc: &str,
+    b_manifest_hlc: &str,
+) -> Ordering {
+    let cmp_hlc = |x: &str, y: &str| match (Hlc::parse(x), Hlc::parse(y)) {
+        (Ok(xh), Ok(yh)) => xh.cmp(&yh),
+        _ => x.cmp(y),
+    };
     a_seq
         .cmp(&b_seq)
-        .then_with(|| match (Hlc::parse(a_hlc), Hlc::parse(b_hlc)) {
-            (Ok(ah), Ok(bh)) => ah.cmp(&bh),
-            _ => a_hlc.cmp(b_hlc),
-        })
+        .then_with(|| cmp_hlc(a_entry_hlc, b_entry_hlc))
+        .then_with(|| cmp_hlc(a_manifest_hlc, b_manifest_hlc))
 }
 
 fn compare_hlc_desc_then_hash(a: &DeviceManifestEntry, b: &DeviceManifestEntry) -> Ordering {
@@ -302,8 +311,8 @@ fn compare_hlc_desc_then_hash(a: &DeviceManifestEntry, b: &DeviceManifestEntry) 
 pub fn merge_device_manifests(
     manifests: &[DeviceDeltaManifest],
 ) -> BTreeMap<String, Vec<DeviceManifestEntry>> {
-    // Key: (rel_path, device_id) -> (seq, entry_hlc, entry)
-    let mut latest_per_device: BTreeMap<(String, String), (u64, DeviceManifestEntry)> =
+    // Key: (rel_path, device_id) -> (seq, manifest_hlc, entry)
+    let mut latest_per_device: BTreeMap<(String, String), (u64, String, DeviceManifestEntry)> =
         BTreeMap::new();
 
     for manifest in manifests {
@@ -317,23 +326,30 @@ pub fn merge_device_manifests(
             let Ok(rel_path) = normalize_remote_path(&entry.rel_path) else {
                 continue;
             };
+            let Ok(snapshot_path) = normalize_remote_path(&entry.snapshot_object_path) else {
+                continue;
+            };
             let mut normalized = entry.clone();
             normalized.rel_path = rel_path.clone();
+            normalized.snapshot_object_path = snapshot_path;
             let key = (rel_path, manifest.device_id.clone());
             match latest_per_device.get(&key) {
                 None => {
-                    latest_per_device.insert(key, (manifest.seq, normalized));
+                    latest_per_device.insert(key, (manifest.seq, manifest.hlc.clone(), normalized));
                 }
-                Some((prev_seq, prev_entry)) => {
+                Some((prev_seq, prev_m_hlc, prev_entry)) => {
                     if compare_manifest_order(
                         manifest.seq,
                         &normalized.hlc,
+                        &manifest.hlc,
                         *prev_seq,
                         &prev_entry.hlc,
+                        prev_m_hlc,
                     )
                     .is_gt()
                     {
-                        latest_per_device.insert(key, (manifest.seq, normalized));
+                        latest_per_device
+                            .insert(key, (manifest.seq, manifest.hlc.clone(), normalized));
                     }
                 }
             }
@@ -342,7 +358,7 @@ pub fn merge_device_manifests(
 
     // Group surviving per-device heads by rel_path, deduplicating identical (content_hash, deleted).
     let mut grouped: BTreeMap<String, Vec<DeviceManifestEntry>> = BTreeMap::new();
-    for ((rel_path, _device_id), (_seq, entry)) in latest_per_device {
+    for ((rel_path, _device_id), (_seq, _m_hlc, entry)) in latest_per_device {
         let bucket = grouped.entry(rel_path).or_default();
         if let Some(existing) = bucket
             .iter_mut()

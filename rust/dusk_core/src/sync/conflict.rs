@@ -16,13 +16,17 @@
 
 use std::cmp::Ordering;
 use std::collections::{BTreeMap, HashSet};
+use std::fs;
+use std::io::Write;
 use std::path::Path;
+
+use tempfile::Builder;
 
 use crate::domain::{
     compare_hlc_with_tie_breaker, new_uuid_v7, ChatMessage, ChatMeta, DuskError, DuskErrorCode,
-    GroupChatMeta, Hlc, MessageSwipe, Timestamp,
+    GroupChatMeta, Hlc, MessageSwipe, Timestamp, MAX_HLC_COUNTER, MAX_WALL_MS,
 };
-use crate::storage::vault::{atomic_write_bytes, validate_safe_id, DIR_CONFLICTS};
+use crate::storage::vault::{validate_safe_id, DIR_CONFLICTS};
 
 /// Maximum characters retained in recomputed `last_message_preview` summaries.
 pub const MERGE_PREVIEW_MAX_CHARS: usize = 80;
@@ -110,29 +114,116 @@ pub fn format_corrupted_jsonl_filename(
     ))
 }
 
-/// Atomically writes a [`ConflictArchiveRecord`] under `vault/conflicts/`, appending a unique
-/// suffix if the target filename already exists so prior conflict archives are never overwritten.
+fn validate_conflict_file_name(file_name: &str) -> Result<(), DuskError> {
+    if file_name.is_empty()
+        || file_name == "."
+        || file_name == ".."
+        || file_name.contains('/')
+        || file_name.contains('\\')
+        || file_name.contains('\0')
+        || file_name.chars().any(char::is_control)
+    {
+        return Err(DuskError::new(
+            DuskErrorCode::InvalidInput,
+            "error.sync.invalid_conflict_filename",
+            format!("conflict archive file_name '{file_name}' must be a single safe filename"),
+            false,
+        ));
+    }
+    let bytes = file_name.as_bytes();
+    if bytes.len() >= 2 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':' {
+        return Err(DuskError::new(
+            DuskErrorCode::InvalidInput,
+            "error.sync.invalid_conflict_filename",
+            format!("conflict archive file_name '{file_name}' must not contain a drive prefix"),
+            false,
+        ));
+    }
+    Ok(())
+}
+
+/// Atomically writes a [`ConflictArchiveRecord`] under `vault/conflicts/` using `persist_noclobber`,
+/// appending a unique UUIDv7 suffix if the target filename already exists so prior conflict
+/// archives can never be overwritten even under concurrent writers.
 pub fn write_conflict_archive(
     vault_root: &Path,
     record: &ConflictArchiveRecord,
 ) -> Result<String, DuskError> {
+    validate_conflict_file_name(&record.file_name)?;
     let conflicts_dir = vault_root.join(DIR_CONFLICTS);
+    fs::create_dir_all(&conflicts_dir).map_err(|err| {
+        DuskError::new(
+            DuskErrorCode::IoFailure,
+            "error.sync.conflict_dir_failed",
+            format!("failed to create vault/conflicts/: {err}"),
+            false,
+        )
+    })?;
+
     let mut file_name = record.file_name.clone();
-    let mut target = conflicts_dir.join(&file_name);
-    if target.exists() {
-        let suffix = new_uuid_v7();
-        if let Some(stem) = file_name.strip_suffix(".corrupt.jsonl") {
-            file_name = format!("{stem}.{suffix}.corrupt.jsonl");
-        } else if let Some(stem) = file_name.strip_suffix(".json") {
-            file_name = format!("{stem}.{suffix}.json");
-        } else {
-            file_name = format!("{file_name}.{suffix}");
+    for attempt in 0..8usize {
+        if attempt > 0 {
+            let suffix = new_uuid_v7();
+            file_name = if let Some(stem) = record.file_name.strip_suffix(".corrupt.jsonl") {
+                format!("{stem}.{suffix}.corrupt.jsonl")
+            } else if let Some(stem) = record.file_name.strip_suffix(".json") {
+                format!("{stem}.{suffix}.json")
+            } else {
+                format!("{}.{suffix}", record.file_name)
+            };
         }
-        target = conflicts_dir.join(&file_name);
+        let target = conflicts_dir.join(&file_name);
+        let mut tmp = Builder::new()
+            .prefix(".conflict.tmp.")
+            .tempfile_in(&conflicts_dir)
+            .map_err(|err| {
+                DuskError::new(
+                    DuskErrorCode::IoFailure,
+                    "error.sync.conflict_write_failed",
+                    format!("failed to create conflict temp file: {err}"),
+                    false,
+                )
+            })?;
+        tmp.write_all(&record.content_bytes).map_err(|err| {
+            DuskError::new(
+                DuskErrorCode::IoFailure,
+                "error.sync.conflict_write_failed",
+                format!("failed to write conflict temp file: {err}"),
+                false,
+            )
+        })?;
+        tmp.as_file().sync_all().map_err(|err| {
+            DuskError::new(
+                DuskErrorCode::IoFailure,
+                "error.sync.conflict_write_failed",
+                format!("failed to sync conflict temp file: {err}"),
+                false,
+            )
+        })?;
+
+        match tmp.persist_noclobber(&target) {
+            Ok(_) => return Ok(format!("{DIR_CONFLICTS}/{file_name}")),
+            Err(err) if err.error.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            Err(err) => {
+                return Err(DuskError::new(
+                    DuskErrorCode::IoFailure,
+                    "error.sync.conflict_write_failed",
+                    format!(
+                        "failed to persist conflict archive '{file_name}': {}",
+                        err.error
+                    ),
+                    false,
+                ));
+            }
+        }
     }
-    let rel_path = format!("{DIR_CONFLICTS}/{file_name}");
-    atomic_write_bytes(&target, &record.content_bytes, &rel_path)?;
-    Ok(rel_path)
+
+    Err(DuskError::new(
+        DuskErrorCode::IoFailure,
+        "error.sync.conflict_write_failed",
+        "exceeded retry limit allocating unique conflict archive filename",
+        false,
+    ))
 }
 
 /// Deterministically compares two entity/message versions using HLC + device_id + content_hash.
@@ -735,33 +826,41 @@ fn merge_single_message_pair(
         return Ok((winner, false, false));
     }
 
-    // Divergent soft-delete vs live edit: never silently discard live user text.
-    let delete_edit_conflict = local.deleted != remote.deleted;
-    let winner_is_local = if delete_edit_conflict {
-        !local.deleted
-    } else {
-        // If one side's swipe set is already a strict superset of the other's (e.g. re-merging
-        // an already-merged node against one of its original parents), prefer the superset so
-        // repeated merges are strictly idempotent without bumping `rev` or `swipe_forks_merged`.
-        let local_keys: HashSet<(&str, Option<&str>)> = local
-            .swipes
-            .iter()
-            .map(|s| (s.content.as_str(), s.reasoning.as_deref()))
-            .collect();
-        let remote_keys: HashSet<(&str, Option<&str>)> = remote
-            .swipes
-            .iter()
-            .map(|s| (s.content.as_str(), s.reasoning.as_deref()))
-            .collect();
-        let local_covers_remote = remote_keys.is_subset(&local_keys);
-        let remote_covers_local = local_keys.is_subset(&remote_keys);
-        if local_covers_remote && !remote_covers_local {
-            true
-        } else if remote_covers_local && !local_covers_remote {
-            false
+    let local_keys: HashSet<(&str, Option<&str>)> = local
+        .swipes
+        .iter()
+        .map(|s| (s.content.as_str(), s.reasoning.as_deref()))
+        .collect();
+    let remote_keys: HashSet<(&str, Option<&str>)> = remote
+        .swipes
+        .iter()
+        .map(|s| (s.content.as_str(), s.reasoning.as_deref()))
+        .collect();
+    let local_covers_remote = remote_keys.is_subset(&local_keys);
+    let remote_covers_local = local_keys.is_subset(&remote_keys);
+
+    // Distinguish normal one-sided soft-delete propagation from a true concurrent edit-vs-delete.
+    let (winner_is_local, delete_edit_conflict) = if local.deleted != remote.deleted {
+        let live_has_unique_text = if local.deleted {
+            !local_covers_remote
         } else {
-            local_wins_hlc
+            !remote_covers_local
+        };
+        if live_has_unique_text {
+            // True concurrent edit vs delete: preserve live user text without silent loss.
+            (!local.deleted, true)
+        } else {
+            // Normal soft-delete or restore with no divergent live text: newer HLC wins.
+            (local_wins_hlc, false)
         }
+    } else if local_covers_remote && !remote_covers_local {
+        // Strict superset preference guarantees idempotency on repeated re-merges even when
+        // the parent's `device_id` sorts higher than the merged node's device_id.
+        (true, false)
+    } else if remote_covers_local && !local_covers_remote {
+        (false, false)
+    } else {
+        (local_wins_hlc, false)
     };
 
     let (mut winner, loser, loser_device_short) = if winner_is_local {
@@ -795,9 +894,14 @@ fn merge_single_message_pair(
     let appended = !to_append.is_empty();
     winner.swipes.extend(to_append);
 
-    if appended {
+    let loser_hlc_ord = compare_hlc_asc(&loser.hlc, &winner.hlc);
+    // Advance revision metadata when swipes were merged OR when a live-edit-vs-delete resolution
+    // needs to strictly dominate a newer/equal tombstone so subsequent re-syncs stay idempotent.
+    if appended || (delete_edit_conflict && loser_hlc_ord.is_ge()) {
         winner.rev = local.rev.max(remote.rev).saturating_add(1);
-        if compare_hlc_asc(&loser.hlc, &winner.hlc).is_gt() {
+        if delete_edit_conflict && loser_hlc_ord.is_ge() {
+            winner.hlc = bump_hlc_strictly_after(&loser.hlc, local_device_short);
+        } else if loser_hlc_ord.is_gt() {
             winner.hlc = loser.hlc.clone();
         }
         let max_ts: Timestamp = winner.updated_at.max(loser.updated_at);
@@ -807,6 +911,23 @@ fn merge_single_message_pair(
     apply_local_swipe_pref(&mut winner, Some(local.active_swipe), local_swipe_prefs);
 
     Ok((winner, appended, delete_edit_conflict))
+}
+
+fn bump_hlc_strictly_after(target_hlc: &str, preferred_device_short: &str) -> String {
+    let Ok(parsed) = Hlc::parse(target_hlc) else {
+        return target_hlc.to_owned();
+    };
+    let (next_wall, next_counter) = if parsed.counter() < MAX_HLC_COUNTER {
+        (parsed.wall_ms(), parsed.counter() + 1)
+    } else if parsed.wall_ms() < MAX_WALL_MS {
+        (parsed.wall_ms() + 1, 0)
+    } else {
+        return target_hlc.to_owned();
+    };
+    Hlc::new(next_wall, next_counter, preferred_device_short)
+        .or_else(|_| Hlc::new(next_wall, next_counter, parsed.device_short()))
+        .map(|h| h.to_canonical_string())
+        .unwrap_or_else(|_| target_hlc.to_owned())
 }
 
 fn ensure_unique_swipe_id(
