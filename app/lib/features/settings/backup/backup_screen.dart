@@ -19,6 +19,7 @@ import 'package:dusk_tavern/design_system/tokens/dusk_radius.dart';
 import 'package:dusk_tavern/design_system/tokens/dusk_spacing.dart';
 import 'package:dusk_tavern/design_system/tokens/dusk_typography.dart';
 import 'package:dusk_tavern/design_system/widgets/dusk_floating_top_bar.dart';
+import 'package:dusk_tavern/design_system/widgets/dusk_glass_menu.dart';
 import 'package:dusk_tavern/design_system/widgets/dusk_option_pill.dart';
 import 'package:dusk_tavern/design_system/widgets/dusk_pill_button.dart';
 import 'package:dusk_tavern/design_system/widgets/squircle_card.dart';
@@ -976,8 +977,9 @@ class _BackupItemTile extends StatelessWidget {
         '${_formatBytes(item.sizeBytes.toInt())} · ${item.createdAt}${item.isAuto ? ' · 自动' : ''}',
         style: DuskTypography.caption(colors.textSecondary),
       ),
-      trailing: PopupMenuButton<String>(
+      trailing: DuskPopupMenuButton<String>(
         tooltip: '备份操作',
+        icon: Icon(Icons.more_vert_rounded, color: colors.textSecondary),
         onSelected: (value) {
           switch (value) {
             case 'restore':
@@ -990,13 +992,26 @@ class _BackupItemTile extends StatelessWidget {
               onDelete();
           }
         },
-        itemBuilder:
-            (ctx) => const <PopupMenuEntry<String>>[
-              PopupMenuItem(value: 'restore', child: Text('检查并恢复')),
-              PopupMenuItem(value: 'share', child: Text('分享')),
-              PopupMenuItem(value: 'save', child: Text('另存副本')),
-              PopupMenuItem(value: 'delete', child: Text('删除')),
-            ],
+        items: const <DuskMenuItem<String>>[
+          DuskMenuItem(
+            value: 'restore',
+            label: '检查并恢复',
+            icon: Icons.restore_rounded,
+          ),
+          DuskMenuItem(value: 'share', label: '分享', icon: Icons.share_outlined),
+          DuskMenuItem(
+            value: 'save',
+            label: '另存副本',
+            icon: Icons.save_alt_rounded,
+          ),
+          DuskMenuItem(
+            value: 'delete',
+            label: '删除',
+            icon: Icons.delete_outline_rounded,
+            isDanger: true,
+            dividerBefore: true,
+          ),
+        ],
       ),
     );
   }

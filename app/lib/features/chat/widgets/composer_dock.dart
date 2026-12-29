@@ -9,7 +9,11 @@ import 'package:dusk_tavern/src/rust/api/types.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
-/// IME-linked bottom frosted glass composer dock (`GlassTier.standard`).
+/// Two-row IME-linked floating frosted glass composer dock (`GlassTier.standard`).
+///
+/// Row 1 holds a full-width multi-line text input for comfortable drafting;
+/// Row 2 aligns quick reasoning/session toggles on the left and the circular
+/// send/stop trigger on the right.
 ///
 /// Accounts for 1 of the max 2 `BackdropFilter` nodes on [ChatScreen] when
 /// [quality] is `full` or `balanced`, and skips `BackdropFilter` completely
@@ -30,6 +34,8 @@ class ComposerDock extends StatelessWidget {
     this.reasoningOverride,
     this.onCycleReasoning,
     this.onPickReasoningEffort,
+    this.authorNoteEnabled = false,
+    this.onOpenAuthorNote,
   });
 
   final TextEditingController controller;
@@ -45,6 +51,8 @@ class ComposerDock extends StatelessWidget {
   final ReasoningOverrideDto? reasoningOverride;
   final VoidCallback? onCycleReasoning;
   final VoidCallback? onPickReasoningEffort;
+  final bool authorNoteEnabled;
+  final VoidCallback? onOpenAuthorNote;
 
   @override
   Widget build(BuildContext context) {
@@ -54,7 +62,7 @@ class ComposerDock extends StatelessWidget {
     return Padding(
       padding: const EdgeInsets.fromLTRB(
         DuskSpacing.pagePaddingHorizontal,
-        DuskSpacing.space2,
+        DuskSpacing.space1,
         DuskSpacing.pagePaddingHorizontal,
         DuskSpacing.space3,
       ),
@@ -129,72 +137,87 @@ class ComposerDock extends StatelessWidget {
                           }
                         },
                       },
-                      child: Row(
-                        crossAxisAlignment: CrossAxisAlignment.end,
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
                         children: <Widget>[
-                          if (onCycleReasoning != null) ...<Widget>[
-                            _ReasoningQuickPill(
-                              overrideDto: reasoningOverride,
-                              onTap: onCycleReasoning!,
-                              onLongPress: onPickReasoningEffort,
-                            ),
-                            const SizedBox(width: DuskSpacing.space1),
-                          ],
-                          Expanded(
-                            child: TextField(
-                              key: const Key('chat_composer_input'),
-                              controller: controller,
-                              focusNode: focusNode,
-                              enabled: hasProvider,
-                              minLines: 1,
-                              maxLines: 5,
-                              keyboardType: TextInputType.multiline,
-                              textInputAction: TextInputAction.newline,
-                              style: DuskTypography.body(colors.textPrimary),
-                              decoration: InputDecoration(
-                                isDense: true,
-                                hintText:
-                                    !hasProvider
-                                        ? '请先配置模型服务…'
-                                        : isStreaming
-                                        ? '正在接收回复，可继续输入下一句…'
-                                        : '输入你的对话内容…',
-                                hintStyle: DuskTypography.bodyCompact(
-                                  colors.textMuted,
-                                ),
-                                border: InputBorder.none,
-                                contentPadding: const EdgeInsets.symmetric(
-                                  horizontal: DuskSpacing.space2,
-                                  vertical: DuskSpacing.space2,
-                                ),
+                          TextField(
+                            key: const Key('chat_composer_input'),
+                            controller: controller,
+                            focusNode: focusNode,
+                            enabled: hasProvider,
+                            minLines: 1,
+                            maxLines: 5,
+                            keyboardType: TextInputType.multiline,
+                            textInputAction: TextInputAction.newline,
+                            style: DuskTypography.body(colors.textPrimary),
+                            decoration: InputDecoration(
+                              isDense: true,
+                              hintText:
+                                  !hasProvider
+                                      ? '请先配置模型服务…'
+                                      : isStreaming
+                                      ? '正在接收回复，可继续输入下一句…'
+                                      : '输入你的对话内容…',
+                              hintStyle: DuskTypography.bodyCompact(
+                                colors.textMuted,
+                              ),
+                              border: InputBorder.none,
+                              contentPadding: const EdgeInsets.fromLTRB(
+                                DuskSpacing.space2,
+                                DuskSpacing.space2,
+                                DuskSpacing.space2,
+                                DuskSpacing.space1,
                               ),
                             ),
                           ),
-                          const SizedBox(width: DuskSpacing.space2),
-                          if (isStreaming)
-                            _ComposerActionButton(
-                              key: const Key('chat_stop_button'),
-                              tooltip: '中止生成',
-                              icon: Icons.stop_rounded,
-                              backgroundColor: colors.semanticDanger,
-                              foregroundColor: colors.textOnPrimary,
-                              onPressed: onStop,
-                            )
-                          else
-                            _ComposerActionButton(
-                              key: const Key('chat_send_button'),
-                              tooltip: '发送消息',
-                              icon: Icons.arrow_upward_rounded,
-                              backgroundColor:
-                                  canSend
-                                      ? colors.brandPrimary
-                                      : colors.surfaceElevated2,
-                              foregroundColor:
-                                  canSend
-                                      ? colors.textOnPrimary
-                                      : colors.textMuted,
-                              onPressed: canSend ? onSend : null,
-                            ),
+                          const SizedBox(height: DuskSpacing.space1),
+                          Row(
+                            crossAxisAlignment: CrossAxisAlignment.center,
+                            children: <Widget>[
+                              if (onCycleReasoning != null)
+                                _ReasoningQuickPill(
+                                  overrideDto: reasoningOverride,
+                                  onTap: onCycleReasoning!,
+                                  onLongPress: onPickReasoningEffort,
+                                ),
+                              if (onOpenAuthorNote != null) ...<Widget>[
+                                const SizedBox(width: DuskSpacing.space1),
+                                _ComposerToolIcon(
+                                  key: const Key('composer_author_note_button'),
+                                  tooltip: '作者注释与会话设置',
+                                  icon: Icons.edit_note_rounded,
+                                  active: authorNoteEnabled,
+                                  onTap: onOpenAuthorNote!,
+                                ),
+                              ],
+                              const Spacer(),
+                              if (isStreaming)
+                                _ComposerActionButton(
+                                  key: const Key('chat_stop_button'),
+                                  tooltip: '中止生成',
+                                  icon: Icons.stop_rounded,
+                                  backgroundColor: colors.semanticDanger,
+                                  foregroundColor: colors.textOnPrimary,
+                                  onPressed: onStop,
+                                )
+                              else
+                                _ComposerActionButton(
+                                  key: const Key('chat_send_button'),
+                                  tooltip: '发送消息',
+                                  icon: Icons.arrow_upward_rounded,
+                                  backgroundColor:
+                                      canSend
+                                          ? colors.brandPrimary
+                                          : colors.surfaceElevated2,
+                                  foregroundColor:
+                                      canSend
+                                          ? colors.textOnPrimary
+                                          : colors.textMuted,
+                                  onPressed: canSend ? onSend : null,
+                                ),
+                            ],
+                          ),
                         ],
                       ),
                     );
@@ -335,28 +358,61 @@ class _ReasoningQuickPill extends StatelessWidget {
   final VoidCallback onTap;
   final VoidCallback? onLongPress;
 
+  String? _effortShortLabel(ReasoningEffortDto? effort) {
+    return switch (effort) {
+      ReasoningEffortDto.minimal => '极简',
+      ReasoningEffortDto.low => '低',
+      ReasoningEffortDto.medium => '中',
+      ReasoningEffortDto.high => '高',
+      ReasoningEffortDto.max => '最大',
+      null => null,
+    };
+  }
+
   @override
   Widget build(BuildContext context) {
     final colors = DuskThemeColors.of(context);
     final mode = overrideDto?.mode ?? ReasoningModeDto.auto;
-    final (label, icon, active) = switch (mode) {
-      ReasoningModeDto.enabled => ('思考·开', Icons.psychology_rounded, true),
-      ReasoningModeDto.disabled => ('思考·关', Icons.psychology_outlined, false),
-      ReasoningModeDto.auto => ('思考', Icons.auto_awesome_outlined, false),
+    final effortLabel = _effortShortLabel(overrideDto?.effort);
+    final (tooltip, badgeText, icon, active) = switch (mode) {
+      ReasoningModeDto.enabled => (
+        '思考·开',
+        effortLabel ?? '开',
+        Icons.lightbulb_rounded,
+        true,
+      ),
+      ReasoningModeDto.disabled => (
+        '思考·关',
+        '关',
+        Icons.lightbulb_outline_rounded,
+        false,
+      ),
+      ReasoningModeDto.auto => (
+        '思考·自动',
+        null,
+        Icons.lightbulb_outline_rounded,
+        false,
+      ),
     };
     final bg =
         active
-            ? Color.alphaBlend(colors.brandTintSubtle, colors.surfaceElevated2)
+            ? Color.alphaBlend(
+              colors.brandTintSubtle.withValues(alpha: 0.72),
+              colors.surfaceElevated2,
+            )
             : Colors.transparent;
     final fg = active ? colors.brandPrimary : colors.textSecondary;
 
     return Tooltip(
-      message: '$label（点击切换，长按选择强度）',
+      message: '$tooltip（点击切换，长按选择强度）',
       child: Material(
         color: bg,
         shape: DuskRadius.pillShape(
           side: BorderSide(
-            color: active ? colors.brandPrimary : colors.borderSubtle,
+            color:
+                active
+                    ? colors.brandPrimary.withValues(alpha: 0.55)
+                    : Colors.transparent,
           ),
         ),
         clipBehavior: Clip.antiAlias,
@@ -372,9 +428,83 @@ class _ReasoningQuickPill extends StatelessWidget {
             ),
             child: Padding(
               padding: const EdgeInsets.symmetric(
-                horizontal: DuskSpacing.space2,
+                horizontal: DuskSpacing.space2 + 2,
               ),
-              child: Icon(icon, size: 18, color: fg),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: <Widget>[
+                  Icon(icon, size: 19, color: fg),
+                  if (badgeText != null) ...<Widget>[
+                    const SizedBox(width: 4),
+                    Text(
+                      badgeText,
+                      style: DuskTypography.caption(
+                        fg,
+                      ).copyWith(fontWeight: FontWeight.w600),
+                    ),
+                  ],
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _ComposerToolIcon extends StatelessWidget {
+  const _ComposerToolIcon({
+    super.key,
+    required this.tooltip,
+    required this.icon,
+    required this.active,
+    required this.onTap,
+  });
+
+  final String tooltip;
+  final IconData icon;
+  final bool active;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = DuskThemeColors.of(context);
+    return Tooltip(
+      message: tooltip,
+      child: Material(
+        type: MaterialType.transparency,
+        shape: const StadiumBorder(),
+        clipBehavior: Clip.antiAlias,
+        child: InkWell(
+          customBorder: const StadiumBorder(),
+          onTap: onTap,
+          child: SizedBox.square(
+            dimension: DuskSpacing.minTouchTarget,
+            child: Center(
+              child: Stack(
+                clipBehavior: Clip.none,
+                children: <Widget>[
+                  Icon(
+                    icon,
+                    size: 20,
+                    color: active ? colors.brandPrimary : colors.textSecondary,
+                  ),
+                  if (active)
+                    Positioned(
+                      right: -2,
+                      top: -2,
+                      child: Container(
+                        width: 7,
+                        height: 7,
+                        decoration: BoxDecoration(
+                          color: colors.brandPrimary,
+                          shape: BoxShape.circle,
+                        ),
+                      ),
+                    ),
+                ],
+              ),
             ),
           ),
         ),
@@ -412,7 +542,7 @@ class _ComposerActionButton extends StatelessWidget {
           onTap: onPressed,
           child: SizedBox.square(
             dimension: DuskSpacing.minTouchTarget,
-            child: Center(child: Icon(icon, size: 22, color: foregroundColor)),
+            child: Center(child: Icon(icon, size: 21, color: foregroundColor)),
           ),
         ),
       ),

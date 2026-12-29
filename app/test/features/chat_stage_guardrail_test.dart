@@ -1942,6 +1942,8 @@ void main() {
                       MessageSwipeDto(
                         swipeId: 'sw-2a',
                         content: 'Good evening at the lantern table.',
+                        reasoning: 'Checking lantern warmth before replying.',
+                        tokenCount: 215,
                         createdAt: '2026-12-23T12:02:00.000Z',
                       ),
                       MessageSwipeDto(
@@ -1975,19 +1977,56 @@ void main() {
           size: const Size(390, 844),
         );
 
-        // Short user message m1 keeps its bubble airy (action bar hidden until tapped).
-        expect(find.byKey(const Key('msg_copy_m1')), findsNothing);
+        // Four-part layout: header and standalone reasoning card sit ABOVE the
+        // pure text bubble; external action bar sits BELOW the text bubble.
+        final m1HeaderRect = tester.getRect(
+          find.byKey(const Key('chat_header_m1')),
+        );
+        final m1BubbleRect = tester.getRect(
+          find.byKey(const Key('chat_bubble_m1')),
+        );
+        final m1ActionsRect = tester.getRect(
+          find.byKey(const Key('chat_actions_m1')),
+        );
+        expect(m1HeaderRect.bottom, lessThanOrEqualTo(m1BubbleRect.top + 1));
+        expect(
+          m1ActionsRect.top,
+          greaterThanOrEqualTo(m1BubbleRect.bottom - 1),
+        );
+        expect(find.byKey(const Key('msg_copy_m1')), findsOneWidget);
+        expect(find.byKey(const Key('msg_edit_m1')), findsOneWidget);
+        expect(find.byKey(const Key('msg_more_m1')), findsOneWidget);
         expect(find.byKey(const Key('msg_delete_m1')), findsNothing);
 
-        // Latest assistant message m2 stays on a single horizontal row even with < 1 / 4 > pager,
-        // and tucks destructive delete inside the `⋯` overflow menu.
+        final m2HeaderRect = tester.getRect(
+          find.byKey(const Key('chat_header_m2')),
+        );
+        final m2ReasoningRect = tester.getRect(
+          find.byKey(const Key('reasoning_card_m2')),
+        );
+        final m2BubbleRect = tester.getRect(
+          find.byKey(const Key('chat_bubble_m2')),
+        );
+        final m2ActionsRect = tester.getRect(
+          find.byKey(const Key('chat_actions_m2')),
+        );
+        expect(m2HeaderRect.bottom, lessThanOrEqualTo(m2ReasoningRect.top + 1));
+        expect(m2ReasoningRect.bottom, lessThanOrEqualTo(m2BubbleRect.top + 1));
+        expect(
+          m2ActionsRect.top,
+          greaterThanOrEqualTo(m2BubbleRect.bottom - 1),
+        );
+        expect(find.text('215 tokens'), findsOneWidget);
+
+        // Latest assistant message m2 keeps pager + action icons on a single
+        // horizontal row outside the bubble and tucks delete into `⋯`.
         expect(find.byKey(const Key('msg_delete_m2')), findsNothing);
         final pagerRect = tester.getRect(
           find.byKey(const Key('swipe_counter_m2')),
         );
         final keys = const <Key>[
-          Key('msg_regen_m2'),
           Key('msg_copy_m2'),
+          Key('msg_regen_m2'),
           Key('msg_more_m2'),
         ];
         final rects = <Rect>[];
@@ -2014,24 +2053,140 @@ void main() {
           expect(rects[i].left, greaterThan(rects[i - 1].left));
         }
 
-        // Tapping short user bubble m1 expands single-row inline actions with delete tucked in `⋯`.
-        await tester.tap(find.byKey(const Key('chat_bubble_m1')));
-        await tester.pumpAndSettle();
-        expect(find.byKey(const Key('msg_copy_m1')), findsOneWidget);
-        expect(find.byKey(const Key('msg_edit_m1')), findsOneWidget);
-        expect(find.byKey(const Key('msg_more_m1')), findsOneWidget);
-        expect(find.byKey(const Key('msg_delete_m1')), findsNothing);
-
-        // Send button sits to the right of the input box as a 44x44 square.
+        // Two-row ComposerDock: full-width input sits above the toolbar row
+        // with a 44x44 circular send button on the bottom-right.
         final inputRect = tester.getRect(
           find.byKey(const Key('chat_composer_input')),
         );
         final sendRect = tester.getRect(
           find.byKey(const Key('chat_send_button')),
         );
+        final reasoningPillRect = tester.getRect(
+          find.byKey(const Key('composer_reasoning_pill')),
+        );
         expect(sendRect.width, closeTo(44.0, 1.0));
         expect(sendRect.height, closeTo(44.0, 1.0));
-        expect(sendRect.left, greaterThan(inputRect.right));
+        expect(sendRect.top, greaterThanOrEqualTo(inputRect.bottom));
+        expect(sendRect.left, greaterThan(reasoningPillRect.right));
+      },
+    );
+
+    testWidgets(
+      'top-right glass menu replaces native popup and never rebounds keyboard focus on blank tap',
+      (tester) async {
+        SharedPreferences.setMockInitialValues(<String, Object>{});
+        final prefs = await SharedPreferences.getInstance();
+        final secretBackend = InMemorySecretBackend();
+        final store = CredentialStore(
+          secretBackend: secretBackend,
+          preferences: prefs,
+        );
+        await store.saveProfile(
+          const ProviderProfile(
+            id: 'prof-menu',
+            name: 'OpenAI Menu',
+            providerKind: LlmProviderKindDto.openAiCompatible,
+            baseUrl: 'https://api.openai.com/v1',
+            defaultModelId: 'gpt-4o-mini',
+            isDefault: true,
+          ),
+          apiKey: 'sk-menu-test',
+        );
+
+        final chatRepo =
+            _FakeChatRepository()..seedChat(
+              _StoredChat(
+                meta: ChatMetaDto(
+                  id: 'chat-menu',
+                  title: 'Menu Focus Chat',
+                  characterId: 'char-lyra',
+                  extraWorldInfoIds: const <String>[],
+                  activeLeafMsgId: 'm0',
+                  authorNote: const AuthorNoteDto(
+                    content: '',
+                    depth: 4,
+                    role: MessageRoleDto.system,
+                    enabled: false,
+                  ),
+                  messageCount: BigInt.one,
+                  lastMessagePreview: 'Hello',
+                  updatedAt: '2026-12-23T12:00:00.000Z',
+                ),
+                messages: <ChatMessageDto>[
+                  ChatMessageDto(
+                    id: 'm0',
+                    rev: BigInt.one,
+                    createdAt: '2026-12-23T12:00:00.000Z',
+                    updatedAt: '2026-12-23T12:00:00.000Z',
+                    role: MessageRoleDto.assistant,
+                    speakerId: 'char-lyra',
+                    speakerName: 'Lyra',
+                    activeSwipe: 0,
+                    swipes: const <MessageSwipeDto>[
+                      MessageSwipeDto(
+                        swipeId: 'sw-0',
+                        content: 'Welcome back to the tavern.',
+                        createdAt: '2026-12-23T12:00:00.000Z',
+                      ),
+                    ],
+                  ),
+                ],
+                activeLeafMsgId: 'm0',
+              ),
+            );
+
+        await pumpChatApp(
+          tester,
+          chatRepo: chatRepo,
+          secretBackend: secretBackend,
+          prefs: prefs,
+          initialLocation: AppRoutes.chatDetail('chat-menu'),
+          size: const Size(390, 844),
+        );
+
+        // 1. Focus the composer input (simulating an earlier keyboard session).
+        final inputFinder = find.byKey(const Key('chat_composer_input'));
+        await tester.tap(inputFinder);
+        await tester.pumpAndSettle();
+        final composerField = tester.widget<TextField>(inputFinder);
+        expect(composerField.focusNode!.hasFocus, isTrue);
+
+        // 2. Tap top-right `⋮`: Dusklight Glass menu opens cleanly BELOW the
+        //    top glass bar and unfocuses the composer immediately.
+        final topBarRect = tester.getRect(
+          find.byKey(const Key('chat_top_glass_bar')),
+        );
+        await tester.tap(find.byKey(const Key('chat_more_menu_button')));
+        await tester.pumpAndSettle();
+
+        final menuFinder = find.byKey(const Key('chat_more_menu_panel'));
+        expect(menuFinder, findsOneWidget);
+        expect(find.byKey(const Key('chat_menu_usage')), findsOneWidget);
+        expect(find.byKey(const Key('chat_menu_export_md')), findsOneWidget);
+        expect(find.byKey(const Key('chat_menu_export_jsonl')), findsOneWidget);
+        final menuRect = tester.getRect(menuFinder);
+        expect(
+          menuRect.top,
+          greaterThanOrEqualTo(topBarRect.bottom - 2),
+          reason:
+              'Glass popup menu must anchor below top bar without covering title',
+        );
+        expect(composerField.focusNode!.hasFocus, isFalse);
+
+        // 3. Dismiss menu by tapping blank area -> focus must NOT rebound!
+        await tester.tapAt(const Offset(120, 420));
+        await tester.pumpAndSettle();
+        expect(menuFinder, findsNothing);
+        expect(
+          composerField.focusNode!.hasFocus,
+          isFalse,
+          reason: 'Dismissing top-right menu must never rebound IME focus',
+        );
+
+        // 4. Tap blank chat area again -> focus remains dismissed.
+        await tester.tapAt(const Offset(120, 420));
+        await tester.pumpAndSettle();
+        expect(composerField.focusNode!.hasFocus, isFalse);
       },
     );
   });

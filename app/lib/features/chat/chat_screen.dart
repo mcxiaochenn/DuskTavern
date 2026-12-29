@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:dusk_tavern/core/providers/appearance_provider.dart';
@@ -11,9 +12,11 @@ import 'package:dusk_tavern/core/security/credential_store.dart';
 import 'package:dusk_tavern/core/utils/user_error_formatter.dart';
 import 'package:dusk_tavern/design_system/theme/dusk_theme.dart';
 import 'package:dusk_tavern/design_system/theme/dusk_ui_style.dart';
+import 'package:dusk_tavern/design_system/tokens/dusk_motion.dart';
 import 'package:dusk_tavern/design_system/tokens/dusk_radius.dart';
 import 'package:dusk_tavern/design_system/tokens/dusk_spacing.dart';
 import 'package:dusk_tavern/design_system/tokens/dusk_typography.dart';
+import 'package:dusk_tavern/design_system/widgets/dusk_glass_menu.dart';
 import 'package:dusk_tavern/design_system/widgets/dusk_glass_surface.dart';
 import 'package:dusk_tavern/design_system/widgets/dusk_pill_button.dart';
 import 'package:dusk_tavern/design_system/widgets/squircle_card.dart';
@@ -54,6 +57,8 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
   final ScrollController _scrollController = ScrollController();
   bool _hasPerformedInitialScroll = false;
   String? _expandedActionMsgId;
+  bool _quickNavVisible = false;
+  Timer? _quickNavHideTimer;
 
   @override
   void initState() {
@@ -74,10 +79,63 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
 
   @override
   void dispose() {
+    _quickNavHideTimer?.cancel();
     _composerController.dispose();
     _composerFocusNode.dispose();
     _scrollController.dispose();
     super.dispose();
+  }
+
+  void _dismissKeyboard() {
+    _composerFocusNode.unfocus();
+    FocusManager.instance.primaryFocus?.unfocus();
+  }
+
+  void _revealQuickNav() {
+    if (!mounted) {
+      return;
+    }
+    if (!_quickNavVisible) {
+      setState(() => _quickNavVisible = true);
+    }
+    _quickNavHideTimer?.cancel();
+    _quickNavHideTimer = Timer(const Duration(seconds: 2), () {
+      if (mounted && _quickNavVisible) {
+        setState(() => _quickNavVisible = false);
+      }
+    });
+  }
+
+  void _animateScrollTo(double targetOffset) {
+    if (!_scrollController.hasClients) {
+      return;
+    }
+    final clamped = targetOffset.clamp(
+      0.0,
+      _scrollController.position.maxScrollExtent,
+    );
+    _revealQuickNav();
+    final motion = ref.read(motionSettingsProvider);
+    final disableAnimations =
+        MediaQuery.maybeOf(context)?.disableAnimations ?? false;
+    if (disableAnimations || motion.level == MotionLevel.off) {
+      _scrollController.jumpTo(clamped);
+    } else {
+      _scrollController.animateTo(
+        clamped,
+        duration: DuskMotion.medium,
+        curve: DuskMotion.decelerate,
+      );
+    }
+  }
+
+  void _scrollPageBy(double direction) {
+    if (!_scrollController.hasClients) {
+      return;
+    }
+    final pos = _scrollController.position;
+    final step = (pos.viewportDimension * 0.72).clamp(180.0, 560.0);
+    _animateScrollTo(pos.pixels + direction * step);
   }
 
   void _jumpToBottomNow({bool settleOnceMore = false}) {
@@ -114,22 +172,33 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
     });
   }
 
-  String _resolveUserSpeakerName(ChatMetaDto meta, List<PersonaDto> personas) {
+  PersonaDto? _resolveActivePersona(
+    ChatMetaDto meta,
+    List<PersonaDto> personas,
+  ) {
     final targetId = meta.personaId;
     if (targetId != null && targetId.isNotEmpty) {
       for (final p in personas) {
-        if (p.id == targetId && p.name.trim().isNotEmpty) {
-          return p.name.trim();
+        if (p.id == targetId) {
+          return p;
         }
       }
       // Align with Rust `api/chat.rs`: if an explicit bound persona was deleted,
       // do not silently fall back to another default persona.
-      return 'User';
+      return null;
     }
     for (final p in personas) {
-      if (p.isDefault && p.name.trim().isNotEmpty) {
-        return p.name.trim();
+      if (p.isDefault) {
+        return p;
       }
+    }
+    return null;
+  }
+
+  String _resolveUserSpeakerName(ChatMetaDto meta, List<PersonaDto> personas) {
+    final active = _resolveActivePersona(meta, personas);
+    if (active != null && active.name.trim().isNotEmpty) {
+      return active.name.trim();
     }
     return 'User';
   }
@@ -185,6 +254,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
   }
 
   Future<void> _openChatUsageSheet() async {
+    _dismissKeyboard();
     await showModalBottomSheet<void>(
       context: context,
       builder: (sheetCtx) => _ChatUsageSheet(chatId: widget.chatId),
@@ -252,6 +322,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
   }
 
   Future<void> _pickReasoningEffort(ChatSessionState session) async {
+    _dismissKeyboard();
     final chosen = await showModalBottomSheet<ReasoningEffortDto?>(
       context: context,
       builder:
@@ -299,6 +370,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
     GlassQuality quality,
     ProviderProfile? activeProvider,
   ) async {
+    _dismissKeyboard();
     await showModalBottomSheet<bool>(
       context: context,
       isScrollControlled: true,
@@ -328,6 +400,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
     if (swipeIndex < 0 || swipeIndex >= msg.swipes.length) {
       return;
     }
+    _dismissKeyboard();
     final edited = await showDialog<String>(
       context: context,
       builder:
@@ -367,6 +440,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
   }
 
   Future<void> _confirmDeleteMessage(ChatMessageDto msg) async {
+    _dismissKeyboard();
     final colors = DuskThemeColors.of(context);
     final confirmed = await showDialog<bool>(
       context: context,
@@ -557,426 +631,605 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
 
     final leafCount = session.allLeafBranches().length;
     final hasRecoverableBranches = session.hasRecoverableBranches;
+    final activePersona = _resolveActivePersona(session.meta, personas);
     final userSpeakerName = _resolveUserSpeakerName(session.meta, personas);
+    final userAvatarBlob = activePersona?.avatarBlob;
     final isOnlyRootGreeting =
         session.activePathMessages.length == 1 &&
         session.activeLeafMessage?.parentId == null &&
         session.activeLeafMessage?.role == MessageRoleDto.assistant;
 
-    return Column(
+    final hasBg = DuskUiStyleTheme.of(context).hasBackgroundImage;
+    final motion = ref.watch(motionSettingsProvider);
+    final disableAnimations =
+        MediaQuery.maybeOf(context)?.disableAnimations ?? false;
+    final quickNavFadeDuration =
+        disableAnimations || motion.level == MotionLevel.off
+            ? Duration.zero
+            : DuskMotion.short;
+
+    final viewInsetsBottom = MediaQuery.viewInsetsOf(context).bottom;
+    final safeBottom =
+        viewInsetsBottom > 0 ? 0.0 : MediaQuery.viewPaddingOf(context).bottom;
+    final hasProviderHint =
+        activeProvider == null ||
+        (!activeProvider.hasApiKey &&
+            !_isLocalEndpoint(activeProvider.baseUrl));
+    final topBarReserved = 76.0 + (session.lastError != null ? 84.0 : 0.0);
+    final bottomDockReserved =
+        136.0 +
+        safeBottom +
+        (pendingParentMsg != null ? 56.0 : 0.0) +
+        (hasProviderHint ? 64.0 : 0.0);
+
+    final featherColor =
+        hasBg
+            ? colors.surfaceCanvas.withValues(alpha: 0.42)
+            : colors.surfaceBase;
+
+    return Stack(
       children: <Widget>[
-        Padding(
-          padding: const EdgeInsets.fromLTRB(
-            DuskSpacing.pagePaddingHorizontal,
-            DuskSpacing.space2,
-            DuskSpacing.pagePaddingHorizontal,
-            DuskSpacing.space2,
-          ),
-          child: Center(
-            child: ConstrainedBox(
-              constraints: const BoxConstraints(
-                maxWidth: DuskSpacing.maxReadingWidth,
-              ),
-              child: DuskGlassSurface(
-                key: const Key('chat_top_glass_bar'),
-                tier: GlassTier.standard,
-                quality: quality,
-                borderRadius: DuskRadius.lg,
-                padding: const EdgeInsets.symmetric(
-                  horizontal: DuskSpacing.space2,
-                  vertical: DuskSpacing.space1,
+        Positioned.fill(
+          child: GestureDetector(
+            behavior: HitTestBehavior.translucent,
+            onTap: _dismissKeyboard,
+            child: Center(
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(
+                  maxWidth: DuskSpacing.maxReadingWidth,
                 ),
-                child: Row(
-                  children: <Widget>[
-                    IconButton(
-                      key: const Key('chat_back_button'),
-                      tooltip: '返回对话列表',
-                      constraints: const BoxConstraints(
-                        minWidth: DuskSpacing.minTouchTarget,
-                        minHeight: DuskSpacing.minTouchTarget,
-                      ),
-                      onPressed: () => context.go(AppRoutes.chat),
-                      icon: Icon(
-                        Icons.arrow_back_rounded,
-                        color: colors.textPrimary,
-                      ),
-                    ),
-                    const SizedBox(width: DuskSpacing.space1),
-                    ClipPath(
-                      clipper: DuskRadius.clipper(
-                        DuskRadius.squircle(DuskRadius.sm),
-                      ),
-                      child: SizedBox(
-                        width: 36,
-                        height: 36,
-                        child: CharacterAvatarView(
-                          name: charName,
-                          avatarBlob: charAvatarBlob,
-                        ),
-                      ),
-                    ),
-                    const SizedBox(width: DuskSpacing.space3),
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        mainAxisSize: MainAxisSize.min,
-                        children: <Widget>[
-                          Text(
-                            session.meta.title.trim().isNotEmpty
-                                ? session.meta.title
-                                : charName,
-                            key: const Key('chat_stage_title'),
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: DuskTypography.subtitle(colors.textPrimary),
+                child:
+                    totalItems == 0
+                        ? Padding(
+                          padding: EdgeInsets.only(
+                            top: topBarReserved,
+                            bottom: bottomDockReserved,
                           ),
-                          Text(
-                            _buildSubtitle(
-                              session: session,
-                              activeProvider: activeProvider,
-                              leafCount: leafCount,
-                              hasRecoverableBranches: hasRecoverableBranches,
+                          child: _EmptyConversationPlaceholder(
+                            characterName: charName,
+                          ),
+                        )
+                        : NotificationListener<ScrollNotification>(
+                          onNotification: (notification) {
+                            if (totalItems >= 4 &&
+                                notification.metrics.maxScrollExtent > 80 &&
+                                (notification is ScrollUpdateNotification ||
+                                    notification is UserScrollNotification)) {
+                              _revealQuickNav();
+                            }
+                            return false;
+                          },
+                          child: ListView.builder(
+                            key: const Key('chat_message_list'),
+                            controller: _scrollController,
+                            keyboardDismissBehavior:
+                                ScrollViewKeyboardDismissBehavior.onDrag,
+                            padding: EdgeInsets.fromLTRB(
+                              DuskSpacing.pagePaddingHorizontal,
+                              topBarReserved,
+                              DuskSpacing.pagePaddingHorizontal,
+                              bottomDockReserved,
                             ),
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: DuskTypography.caption(
-                              session.isStreaming
-                                  ? colors.semanticInfo
-                                  : colors.textSecondary,
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                    IconButton(
-                      key: const Key('chat_author_note_button'),
-                      tooltip: '作者注释与会话设置',
-                      constraints: const BoxConstraints(
-                        minWidth: DuskSpacing.minTouchTarget,
-                        minHeight: DuskSpacing.minTouchTarget,
-                      ),
-                      onPressed:
-                          () => _openAuthorNoteSheet(
-                            session,
-                            quality,
-                            activeProvider,
-                          ),
-                      icon: Stack(
-                        clipBehavior: Clip.none,
-                        children: <Widget>[
-                          Icon(
-                            Icons.edit_note_rounded,
-                            color:
-                                session.meta.authorNote.enabled
-                                    ? colors.brandPrimary
-                                    : colors.textSecondary,
-                          ),
-                          if (session.meta.authorNote.enabled)
-                            Positioned(
-                              right: -2,
-                              top: -2,
-                              child: Container(
-                                width: 8,
-                                height: 8,
-                                decoration: BoxDecoration(
-                                  color: colors.brandPrimary,
-                                  shape: BoxShape.circle,
+                            itemCount: totalItems,
+                            itemBuilder: (context, index) {
+                              if (index < baseCount) {
+                                final msg = session.activePathMessages[index];
+                                final prevRole =
+                                    index > 0
+                                        ? session
+                                            .activePathMessages[index - 1]
+                                            .role
+                                        : null;
+                                final topGap =
+                                    prevRole == null
+                                        ? 0.0
+                                        : prevRole == msg.role
+                                        ? DuskSpacing.messageGapSameRole
+                                        : DuskSpacing.messageGapOtherRole;
+
+                                final isStreamingInPlace =
+                                    session.isStreaming &&
+                                    session.streamingTargetMsgId == msg.id;
+
+                                final safeSwipeIdx =
+                                    msg.swipes.isEmpty
+                                        ? 0
+                                        : msg.activeSwipe.clamp(
+                                          0,
+                                          msg.swipes.length - 1,
+                                        );
+                                final activeSwipe =
+                                    msg.swipes.isEmpty
+                                        ? null
+                                        : msg.swipes[safeSwipeIdx];
+
+                                final isActiveLeaf =
+                                    msg.id == session.activeLeafMsgId;
+                                final isRootGreeting =
+                                    index == 0 &&
+                                    msg.parentId == null &&
+                                    msg.role == MessageRoleDto.assistant;
+                                final canRegenAssistant =
+                                    msg.role == MessageRoleDto.assistant &&
+                                    !isRootGreeting;
+                                final canRetryTrailingUser =
+                                    msg.role == MessageRoleDto.user &&
+                                    isActiveLeaf;
+                                final isLatestAssistant =
+                                    isActiveLeaf &&
+                                    !session.isStreaming &&
+                                    (msg.role == MessageRoleDto.assistant ||
+                                        (canRetryTrailingUser &&
+                                            session.lastError != null));
+                                final displayContent =
+                                    isStreamingInPlace
+                                        ? session.streamingContent
+                                        : (activeSwipe?.content ?? '');
+
+                                return Padding(
+                                  padding: EdgeInsets.only(top: topGap),
+                                  child: MessageBubble(
+                                    key: ValueKey<String>(msg.id),
+                                    msgId: msg.id,
+                                    role: msg.role,
+                                    speakerName: msg.speakerName,
+                                    createdAt: msg.createdAt,
+                                    content: displayContent,
+                                    reasoning:
+                                        isStreamingInPlace
+                                            ? session.streamingReasoning
+                                            : activeSwipe?.reasoning,
+                                    model: activeSwipe?.model,
+                                    tokenCount: activeSwipe?.tokenCount,
+                                    avatarBlob:
+                                        msg.role == MessageRoleDto.assistant
+                                            ? charAvatarBlob
+                                            : msg.role == MessageRoleDto.user
+                                            ? userAvatarBlob
+                                            : null,
+                                    activeSwipe: safeSwipeIdx,
+                                    swipeCount: msg.swipes.length,
+                                    siblingBranches: session.siblingBranchesFor(
+                                      msg.id,
+                                    ),
+                                    isStreaming: isStreamingInPlace,
+                                    actionsDisabled: session.isStreaming,
+                                    canRegenerate:
+                                        canRegenAssistant ||
+                                        canRetryTrailingUser,
+                                    regenerateTooltip:
+                                        canRetryTrailingUser
+                                            ? '重试生成回复'
+                                            : '重新生成',
+                                    isLatestAssistant: isLatestAssistant,
+                                    isActionsExpanded:
+                                        _expandedActionMsgId == msg.id,
+                                    onToggleActions: () {
+                                      setState(() {
+                                        _expandedActionMsgId =
+                                            _expandedActionMsgId == msg.id
+                                                ? null
+                                                : msg.id;
+                                      });
+                                    },
+                                    onSwitchSwipe:
+                                        msg.swipes.length > 1
+                                            ? (nextIdx) => notifier.switchSwipe(
+                                              msg.id,
+                                              nextIdx,
+                                            )
+                                            : null,
+                                    onSwitchBranch:
+                                        (leafId) =>
+                                            notifier.switchBranch(leafId),
+                                    onRegenerate:
+                                        canRegenAssistant
+                                            ? () {
+                                              if (isActiveLeaf) {
+                                                _scrollToBottomIfNearEnd(
+                                                  force: true,
+                                                );
+                                              }
+                                              notifier.regenerateLast(
+                                                targetMsgId: msg.id,
+                                              );
+                                            }
+                                            : canRetryTrailingUser
+                                            ? () {
+                                              _scrollToBottomIfNearEnd(
+                                                force: true,
+                                              );
+                                              notifier.regenerateLast();
+                                            }
+                                            : null,
+                                    onForkFromHere:
+                                        () => notifier.setPendingBranchParent(
+                                          msg.id,
+                                        ),
+                                    onCopy:
+                                        displayContent.isNotEmpty
+                                            ? () => _copyMessageContent(
+                                              displayContent,
+                                            )
+                                            : null,
+                                    onEdit:
+                                        msg.swipes.isNotEmpty
+                                            ? () => _openEditDialog(
+                                              msg,
+                                              safeSwipeIdx,
+                                            )
+                                            : null,
+                                    onDelete: () => _confirmDeleteMessage(msg),
+                                  ),
+                                );
+                              }
+
+                              final extraIdx = index - baseCount;
+                              if (showAppendedPendingUser && extraIdx == 0) {
+                                return Padding(
+                                  padding: const EdgeInsets.only(
+                                    top: DuskSpacing.messageGapOtherRole,
+                                  ),
+                                  child: MessageBubble(
+                                    key: const ValueKey<String>(
+                                      'pending_user_msg',
+                                    ),
+                                    msgId: 'pending_user',
+                                    role: MessageRoleDto.user,
+                                    speakerName: userSpeakerName,
+                                    avatarBlob: userAvatarBlob,
+                                    content: session.pendingUserContent!,
+                                    actionsDisabled: true,
+                                  ),
+                                );
+                              }
+
+                              return Padding(
+                                padding: const EdgeInsets.only(
+                                  top: DuskSpacing.messageGapOtherRole,
                                 ),
-                              ),
-                            ),
-                        ],
-                      ),
-                    ),
-                    PopupMenuButton<String>(
-                      key: const Key('chat_more_menu_button'),
-                      tooltip: '更多会话操作',
-                      icon: Icon(
-                        Icons.more_vert_rounded,
-                        color: colors.textSecondary,
-                      ),
-                      onSelected: (value) {
-                        switch (value) {
-                          case 'usage':
-                            _openChatUsageSheet();
-                          case 'export_md':
-                            _exportCurrentChat(ChatExportFormatDto.markdown);
-                          case 'export_jsonl':
-                            _exportCurrentChat(ChatExportFormatDto.jsonl);
-                        }
-                      },
-                      itemBuilder:
-                          (ctx) => const <PopupMenuEntry<String>>[
-                            PopupMenuItem(
-                              value: 'usage',
-                              child: Text('本次对话用量'),
-                            ),
-                            PopupMenuItem(
-                              value: 'export_md',
-                              child: Text('导出为 Markdown'),
-                            ),
-                            PopupMenuItem(
-                              value: 'export_jsonl',
-                              child: Text('导出为 JSONL'),
-                            ),
-                          ],
-                    ),
+                                child: MessageBubble(
+                                  key: const ValueKey<String>(
+                                    'streaming_assistant_msg',
+                                  ),
+                                  msgId: 'streaming_assistant',
+                                  role: MessageRoleDto.assistant,
+                                  speakerName: charName,
+                                  content: session.streamingContent,
+                                  reasoning: session.streamingReasoning,
+                                  avatarBlob: charAvatarBlob,
+                                  model: activeProvider?.defaultModelId,
+                                  isStreaming: true,
+                                  actionsDisabled: true,
+                                ),
+                              );
+                            },
+                          ),
+                        ),
+              ),
+            ),
+          ),
+        ),
+        Positioned(
+          top: 0,
+          left: 0,
+          right: 0,
+          child: IgnorePointer(
+            child: Container(
+              height: 72,
+              decoration: BoxDecoration(
+                gradient: LinearGradient(
+                  begin: Alignment.topCenter,
+                  end: Alignment.bottomCenter,
+                  colors: <Color>[
+                    featherColor,
+                    featherColor.withValues(alpha: 0.0),
                   ],
                 ),
               ),
             ),
           ),
         ),
-        if (session.lastError != null)
-          Padding(
-            padding: const EdgeInsets.fromLTRB(
-              DuskSpacing.pagePaddingHorizontal,
-              0,
-              DuskSpacing.pagePaddingHorizontal,
-              DuskSpacing.space2,
-            ),
-            child: Center(
-              child: ConstrainedBox(
-                constraints: const BoxConstraints(
-                  maxWidth: DuskSpacing.maxReadingWidth,
-                ),
-                child: _ChatErrorBanner(
-                  error: session.lastError!,
-                  canRetry:
-                      !session.isStreaming &&
-                      session.activeLeafMessage != null &&
-                      !isOnlyRootGreeting &&
-                      (session.lastError!.retryable ||
-                          session.activeLeafMessage?.role ==
-                              MessageRoleDto.user),
-                  onRetry: () {
-                    _scrollToBottomIfNearEnd(force: true);
-                    notifier.regenerateLast();
-                  },
-                  onDismiss: notifier.clearError,
+        Positioned(
+          bottom: 0,
+          left: 0,
+          right: 0,
+          child: IgnorePointer(
+            child: Container(
+              height: 112 + safeBottom,
+              decoration: BoxDecoration(
+                gradient: LinearGradient(
+                  begin: Alignment.bottomCenter,
+                  end: Alignment.topCenter,
+                  colors: <Color>[
+                    featherColor,
+                    featherColor.withValues(alpha: 0.0),
+                  ],
                 ),
               ),
             ),
           ),
-        Expanded(
-          child: Center(
-            child: ConstrainedBox(
-              constraints: const BoxConstraints(
-                maxWidth: DuskSpacing.maxReadingWidth,
-              ),
-              child:
-                  totalItems == 0
-                      ? _EmptyConversationPlaceholder(characterName: charName)
-                      : ListView.builder(
-                        key: const Key('chat_message_list'),
-                        controller: _scrollController,
-                        padding: const EdgeInsets.fromLTRB(
-                          DuskSpacing.pagePaddingHorizontal,
-                          DuskSpacing.space2,
-                          DuskSpacing.pagePaddingHorizontal,
-                          DuskSpacing.space4,
-                        ),
-                        itemCount: totalItems,
-                        itemBuilder: (context, index) {
-                          if (index < baseCount) {
-                            final msg = session.activePathMessages[index];
-                            final prevRole =
-                                index > 0
-                                    ? session.activePathMessages[index - 1].role
-                                    : null;
-                            final topGap =
-                                prevRole == null
-                                    ? 0.0
-                                    : prevRole == msg.role
-                                    ? DuskSpacing.messageGapSameRole
-                                    : DuskSpacing.messageGapOtherRole;
-
-                            final isStreamingInPlace =
-                                session.isStreaming &&
-                                session.streamingTargetMsgId == msg.id;
-
-                            final safeSwipeIdx =
-                                msg.swipes.isEmpty
-                                    ? 0
-                                    : msg.activeSwipe.clamp(
-                                      0,
-                                      msg.swipes.length - 1,
-                                    );
-                            final activeSwipe =
-                                msg.swipes.isEmpty
-                                    ? null
-                                    : msg.swipes[safeSwipeIdx];
-
-                            final isActiveLeaf =
-                                msg.id == session.activeLeafMsgId;
-                            final isRootGreeting =
-                                index == 0 &&
-                                msg.parentId == null &&
-                                msg.role == MessageRoleDto.assistant;
-                            final canRegenAssistant =
-                                msg.role == MessageRoleDto.assistant &&
-                                !isRootGreeting;
-                            final canRetryTrailingUser =
-                                msg.role == MessageRoleDto.user && isActiveLeaf;
-                            final isLatestAssistant =
-                                isActiveLeaf &&
-                                !session.isStreaming &&
-                                (msg.role == MessageRoleDto.assistant ||
-                                    (canRetryTrailingUser &&
-                                        session.lastError != null));
-                            final displayContent =
-                                isStreamingInPlace
-                                    ? session.streamingContent
-                                    : (activeSwipe?.content ?? '');
-
-                            return Padding(
-                              padding: EdgeInsets.only(top: topGap),
-                              child: MessageBubble(
-                                key: ValueKey<String>(msg.id),
-                                msgId: msg.id,
-                                role: msg.role,
-                                speakerName: msg.speakerName,
-                                content: displayContent,
-                                reasoning:
-                                    isStreamingInPlace
-                                        ? session.streamingReasoning
-                                        : activeSwipe?.reasoning,
-                                model: activeSwipe?.model,
-                                tokenCount: activeSwipe?.tokenCount,
-                                avatarBlob:
-                                    msg.role == MessageRoleDto.assistant
-                                        ? charAvatarBlob
-                                        : null,
-                                activeSwipe: safeSwipeIdx,
-                                swipeCount: msg.swipes.length,
-                                siblingBranches: session.siblingBranchesFor(
-                                  msg.id,
-                                ),
-                                isStreaming: isStreamingInPlace,
-                                actionsDisabled: session.isStreaming,
-                                canRegenerate:
-                                    canRegenAssistant || canRetryTrailingUser,
-                                regenerateTooltip:
-                                    canRetryTrailingUser ? '重试生成回复' : '重新生成',
-                                isLatestAssistant: isLatestAssistant,
-                                isActionsExpanded:
-                                    _expandedActionMsgId == msg.id,
-                                onToggleActions: () {
-                                  setState(() {
-                                    _expandedActionMsgId =
-                                        _expandedActionMsgId == msg.id
-                                            ? null
-                                            : msg.id;
-                                  });
-                                },
-                                onSwitchSwipe:
-                                    msg.swipes.length > 1
-                                        ? (nextIdx) => notifier.switchSwipe(
-                                          msg.id,
-                                          nextIdx,
-                                        )
-                                        : null,
-                                onSwitchBranch:
-                                    (leafId) => notifier.switchBranch(leafId),
-                                onRegenerate:
-                                    canRegenAssistant
-                                        ? () {
-                                          if (isActiveLeaf) {
-                                            _scrollToBottomIfNearEnd(
-                                              force: true,
-                                            );
-                                          }
-                                          notifier.regenerateLast(
-                                            targetMsgId: msg.id,
-                                          );
-                                        }
-                                        : canRetryTrailingUser
-                                        ? () {
-                                          _scrollToBottomIfNearEnd(force: true);
-                                          notifier.regenerateLast();
-                                        }
-                                        : null,
-                                onForkFromHere:
-                                    () =>
-                                        notifier.setPendingBranchParent(msg.id),
-                                onCopy:
-                                    displayContent.isNotEmpty
-                                        ? () =>
-                                            _copyMessageContent(displayContent)
-                                        : null,
-                                onEdit:
-                                    msg.swipes.isNotEmpty
-                                        ? () =>
-                                            _openEditDialog(msg, safeSwipeIdx)
-                                        : null,
-                                onDelete: () => _confirmDeleteMessage(msg),
-                              ),
-                            );
-                          }
-
-                          final extraIdx = index - baseCount;
-                          if (showAppendedPendingUser && extraIdx == 0) {
-                            return Padding(
-                              padding: const EdgeInsets.only(
-                                top: DuskSpacing.messageGapOtherRole,
-                              ),
-                              child: MessageBubble(
-                                key: const ValueKey<String>('pending_user_msg'),
-                                msgId: 'pending_user',
-                                role: MessageRoleDto.user,
-                                speakerName: userSpeakerName,
-                                content: session.pendingUserContent!,
-                                actionsDisabled: true,
-                              ),
-                            );
-                          }
-
-                          return Padding(
-                            padding: const EdgeInsets.only(
-                              top: DuskSpacing.messageGapOtherRole,
-                            ),
-                            child: MessageBubble(
-                              key: const ValueKey<String>(
-                                'streaming_assistant_msg',
-                              ),
-                              msgId: 'streaming_assistant',
-                              role: MessageRoleDto.assistant,
-                              speakerName: charName,
-                              content: session.streamingContent,
-                              reasoning: session.streamingReasoning,
-                              avatarBlob: charAvatarBlob,
-                              model: activeProvider?.defaultModelId,
-                              isStreaming: true,
-                              actionsDisabled: true,
-                            ),
-                          );
-                        },
+        ),
+        Positioned(
+          top: 0,
+          left: 0,
+          right: 0,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: <Widget>[
+              Padding(
+                padding: const EdgeInsets.fromLTRB(
+                  DuskSpacing.pagePaddingHorizontal,
+                  DuskSpacing.space2,
+                  DuskSpacing.pagePaddingHorizontal,
+                  DuskSpacing.space2,
+                ),
+                child: Center(
+                  child: ConstrainedBox(
+                    constraints: const BoxConstraints(
+                      maxWidth: DuskSpacing.maxReadingWidth,
+                    ),
+                    child: DuskGlassSurface(
+                      key: const Key('chat_top_glass_bar'),
+                      tier: GlassTier.standard,
+                      quality: quality,
+                      borderRadius: DuskRadius.lg,
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: DuskSpacing.space2,
+                        vertical: DuskSpacing.space1,
                       ),
-            ),
+                      child: Row(
+                        children: <Widget>[
+                          IconButton(
+                            key: const Key('chat_back_button'),
+                            tooltip: '返回对话列表',
+                            constraints: const BoxConstraints(
+                              minWidth: DuskSpacing.minTouchTarget,
+                              minHeight: DuskSpacing.minTouchTarget,
+                            ),
+                            onPressed: () {
+                              _dismissKeyboard();
+                              context.go(AppRoutes.chat);
+                            },
+                            icon: Icon(
+                              Icons.arrow_back_rounded,
+                              color: colors.textPrimary,
+                            ),
+                          ),
+                          const SizedBox(width: DuskSpacing.space1),
+                          ClipOval(
+                            child: SizedBox(
+                              width: 34,
+                              height: 34,
+                              child: CharacterAvatarView(
+                                name: charName,
+                                avatarBlob: charAvatarBlob,
+                              ),
+                            ),
+                          ),
+                          const SizedBox(width: DuskSpacing.space3),
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              mainAxisSize: MainAxisSize.min,
+                              children: <Widget>[
+                                Text(
+                                  session.meta.title.trim().isNotEmpty
+                                      ? session.meta.title
+                                      : charName,
+                                  key: const Key('chat_stage_title'),
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: DuskTypography.subtitle(
+                                    colors.textPrimary,
+                                  ),
+                                ),
+                                Text(
+                                  _buildSubtitle(
+                                    session: session,
+                                    activeProvider: activeProvider,
+                                    leafCount: leafCount,
+                                    hasRecoverableBranches:
+                                        hasRecoverableBranches,
+                                  ),
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: DuskTypography.caption(
+                                    session.isStreaming
+                                        ? colors.semanticInfo
+                                        : colors.textSecondary,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                          IconButton(
+                            key: const Key('chat_author_note_button'),
+                            tooltip: '作者注释与会话设置',
+                            constraints: const BoxConstraints(
+                              minWidth: DuskSpacing.minTouchTarget,
+                              minHeight: DuskSpacing.minTouchTarget,
+                            ),
+                            onPressed:
+                                () => _openAuthorNoteSheet(
+                                  session,
+                                  quality,
+                                  activeProvider,
+                                ),
+                            icon: Stack(
+                              clipBehavior: Clip.none,
+                              children: <Widget>[
+                                Icon(
+                                  Icons.edit_note_rounded,
+                                  color:
+                                      session.meta.authorNote.enabled
+                                          ? colors.brandPrimary
+                                          : colors.textSecondary,
+                                ),
+                                if (session.meta.authorNote.enabled)
+                                  Positioned(
+                                    right: -2,
+                                    top: -2,
+                                    child: Container(
+                                      width: 8,
+                                      height: 8,
+                                      decoration: BoxDecoration(
+                                        color: colors.brandPrimary,
+                                        shape: BoxShape.circle,
+                                      ),
+                                    ),
+                                  ),
+                              ],
+                            ),
+                          ),
+                          DuskPopupMenuButton<String>(
+                            key: const Key('chat_more_menu_button'),
+                            menuKey: const Key('chat_more_menu_panel'),
+                            tooltip: '更多会话操作',
+                            quality: quality,
+                            onOpened: _dismissKeyboard,
+                            icon: Icon(
+                              Icons.more_vert_rounded,
+                              color: colors.textSecondary,
+                            ),
+                            onSelected: (value) {
+                              switch (value) {
+                                case 'usage':
+                                  _openChatUsageSheet();
+                                case 'export_md':
+                                  _exportCurrentChat(
+                                    ChatExportFormatDto.markdown,
+                                  );
+                                case 'export_jsonl':
+                                  _exportCurrentChat(ChatExportFormatDto.jsonl);
+                              }
+                            },
+                            items: const <DuskMenuItem<String>>[
+                              DuskMenuItem<String>(
+                                value: 'usage',
+                                label: '本次对话用量',
+                                icon: Icons.bar_chart_rounded,
+                                itemKey: Key('chat_menu_usage'),
+                              ),
+                              DuskMenuItem<String>(
+                                value: 'export_md',
+                                label: '导出为 Markdown',
+                                icon: Icons.description_outlined,
+                                itemKey: Key('chat_menu_export_md'),
+                              ),
+                              DuskMenuItem<String>(
+                                value: 'export_jsonl',
+                                label: '导出为 JSONL',
+                                icon: Icons.data_object_rounded,
+                                itemKey: Key('chat_menu_export_jsonl'),
+                              ),
+                            ],
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+              if (session.lastError != null)
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(
+                    DuskSpacing.pagePaddingHorizontal,
+                    0,
+                    DuskSpacing.pagePaddingHorizontal,
+                    DuskSpacing.space2,
+                  ),
+                  child: Center(
+                    child: ConstrainedBox(
+                      constraints: const BoxConstraints(
+                        maxWidth: DuskSpacing.maxReadingWidth,
+                      ),
+                      child: _ChatErrorBanner(
+                        error: session.lastError!,
+                        canRetry:
+                            !session.isStreaming &&
+                            session.activeLeafMessage != null &&
+                            !isOnlyRootGreeting &&
+                            (session.lastError!.retryable ||
+                                session.activeLeafMessage?.role ==
+                                    MessageRoleDto.user),
+                        onRetry: () {
+                          _scrollToBottomIfNearEnd(force: true);
+                          notifier.regenerateLast();
+                        },
+                        onDismiss: notifier.clearError,
+                      ),
+                    ),
+                  ),
+                ),
+            ],
           ),
         ),
-        ComposerDock(
-          controller: _composerController,
-          focusNode: _composerFocusNode,
-          quality: quality,
-          isStreaming: session.isStreaming,
-          activeProvider: activeProvider,
-          pendingBranchLabel: pendingParentMsg?.speakerName,
-          onClearPendingBranch: () => notifier.setPendingBranchParent(null),
-          reasoningOverride: session.reasoningOverride,
-          onCycleReasoning: () => _cycleReasoningOverride(session),
-          onPickReasoningEffort: () => _pickReasoningEffort(session),
-          onSend: _handleSend,
-          onStop: notifier.stopGeneration,
-          onConfigureProvider: () => context.go(AppRoutes.settingsProviders),
-        ),
-        SizedBox(
-          height:
-              MediaQuery.viewInsetsOf(context).bottom > 0
-                  ? 0
-                  : MediaQuery.viewPaddingOf(context).bottom,
+        if (totalItems >= 4)
+          Positioned(
+            right: DuskSpacing.space3,
+            bottom: bottomDockReserved + DuskSpacing.space2,
+            child: IgnorePointer(
+              ignoring: !_quickNavVisible,
+              child: AnimatedOpacity(
+                opacity: _quickNavVisible ? 1.0 : 0.0,
+                duration: quickNavFadeDuration,
+                curve: Curves.easeOutCubic,
+                child: _QuickScrollNavOverlay(
+                  onJumpTop: () => _animateScrollTo(0),
+                  onPageUp: () => _scrollPageBy(-1),
+                  onPageDown: () => _scrollPageBy(1),
+                  onJumpBottom:
+                      () => _animateScrollTo(
+                        _scrollController.hasClients
+                            ? _scrollController.position.maxScrollExtent
+                            : 0,
+                      ),
+                ),
+              ),
+            ),
+          ),
+        Positioned(
+          left: 0,
+          right: 0,
+          bottom: 0,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: <Widget>[
+              ComposerDock(
+                controller: _composerController,
+                focusNode: _composerFocusNode,
+                quality: quality,
+                isStreaming: session.isStreaming,
+                activeProvider: activeProvider,
+                pendingBranchLabel: pendingParentMsg?.speakerName,
+                onClearPendingBranch:
+                    () => notifier.setPendingBranchParent(null),
+                reasoningOverride: session.reasoningOverride,
+                onCycleReasoning: () => _cycleReasoningOverride(session),
+                onPickReasoningEffort: () => _pickReasoningEffort(session),
+                authorNoteEnabled: session.meta.authorNote.enabled,
+                onOpenAuthorNote:
+                    () =>
+                        _openAuthorNoteSheet(session, quality, activeProvider),
+                onSend: _handleSend,
+                onStop: notifier.stopGeneration,
+                onConfigureProvider: () {
+                  _dismissKeyboard();
+                  context.go(AppRoutes.settingsProviders);
+                },
+              ),
+              SizedBox(height: safeBottom),
+            ],
+          ),
         ),
       ],
     );
+  }
+
+  static bool _isLocalEndpoint(String rawUrl) {
+    final host = Uri.tryParse(rawUrl.trim())?.host.toLowerCase();
+    return host == 'localhost' || host == '127.0.0.1' || host == '::1';
   }
 
   static String _buildSubtitle({
@@ -1003,6 +1256,119 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
       parts.add('作者注释已启用');
     }
     return parts.join(' · ');
+  }
+}
+
+class _QuickScrollNavOverlay extends StatelessWidget {
+  const _QuickScrollNavOverlay({
+    required this.onJumpTop,
+    required this.onPageUp,
+    required this.onPageDown,
+    required this.onJumpBottom,
+  });
+
+  final VoidCallback onJumpTop;
+  final VoidCallback onPageUp;
+  final VoidCallback onPageDown;
+  final VoidCallback onJumpBottom;
+
+  @override
+  Widget build(BuildContext context) {
+    return Column(
+      key: const Key('chat_quick_scroll_nav'),
+      mainAxisSize: MainAxisSize.min,
+      children: <Widget>[
+        _QuickScrollButton(
+          key: const Key('chat_scroll_top'),
+          icon: Icons.keyboard_double_arrow_up_rounded,
+          tooltip: '回到顶部',
+          onTap: onJumpTop,
+        ),
+        const SizedBox(height: DuskSpacing.space2),
+        _QuickScrollButton(
+          key: const Key('chat_scroll_prev'),
+          icon: Icons.keyboard_arrow_up_rounded,
+          tooltip: '向上翻页',
+          onTap: onPageUp,
+        ),
+        const SizedBox(height: DuskSpacing.space2),
+        _QuickScrollButton(
+          key: const Key('chat_scroll_next'),
+          icon: Icons.keyboard_arrow_down_rounded,
+          tooltip: '向下翻页',
+          onTap: onPageDown,
+        ),
+        const SizedBox(height: DuskSpacing.space2),
+        _QuickScrollButton(
+          key: const Key('chat_scroll_bottom'),
+          icon: Icons.keyboard_double_arrow_down_rounded,
+          tooltip: '回到底部',
+          onTap: onJumpBottom,
+        ),
+      ],
+    );
+  }
+}
+
+class _QuickScrollButton extends StatelessWidget {
+  const _QuickScrollButton({
+    super.key,
+    required this.icon,
+    required this.tooltip,
+    required this.onTap,
+  });
+
+  final IconData icon;
+  final String tooltip;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = DuskThemeColors.of(context);
+    final isLight = Theme.of(context).brightness == Brightness.light;
+    final fill = colors.surfaceElevated1.withValues(
+      alpha: isLight ? 0.88 : 0.82,
+    );
+
+    return Tooltip(
+      message: tooltip,
+      child: DecoratedBox(
+        decoration: BoxDecoration(
+          shape: BoxShape.circle,
+          color: fill,
+          border: Border.all(
+            color:
+                isLight
+                    ? Colors.white.withValues(alpha: 0.78)
+                    : colors.borderSubtle,
+          ),
+          boxShadow: <BoxShadow>[
+            BoxShadow(
+              color: colors.glassShadow.withValues(
+                alpha: isLight ? 0.10 : 0.30,
+              ),
+              blurRadius: 10,
+              offset: const Offset(0, 3),
+            ),
+          ],
+        ),
+        child: Material(
+          type: MaterialType.transparency,
+          shape: const CircleBorder(),
+          clipBehavior: Clip.antiAlias,
+          child: InkWell(
+            customBorder: const CircleBorder(),
+            onTap: onTap,
+            child: SizedBox.square(
+              dimension: 38,
+              child: Center(
+                child: Icon(icon, size: 19, color: colors.textSecondary),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
   }
 }
 

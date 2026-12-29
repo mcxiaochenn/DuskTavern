@@ -425,6 +425,19 @@ abstract final class DuskTheme {
         backgroundColor: colors.surfaceElevated1,
         shape: styleTheme.sheetShape(DuskRadius.xl),
       ),
+      popupMenuTheme: PopupMenuThemeData(
+        color: colors.surfaceElevated1,
+        surfaceTintColor: Colors.transparent,
+        elevation: 6,
+        shadowColor: colors.glassShadow.withValues(
+          alpha: isLight ? 0.14 : 0.42,
+        ),
+        shape: styleTheme.cardShape(
+          DuskRadius.md,
+          side: BorderSide(color: colors.borderSubtle),
+        ),
+        textStyle: DuskTypography.bodyCompact(colors.textPrimary),
+      ),
       switchTheme: SwitchThemeData(
         trackOutlineColor: WidgetStateProperty.resolveWith((states) {
           if (isMochi) return Colors.transparent;
