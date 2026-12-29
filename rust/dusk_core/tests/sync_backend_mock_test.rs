@@ -328,6 +328,24 @@ async fn webdav_propfind_multi_namespace_unicode_and_base_path_strip() {
       <status>HTTP/1.1 404 Not Found</status>
     </propstat>
   </response>
+  <response xmlns="DAV:">
+    <href>/dav/dusk/vault/gone-without-propstat.json</href>
+    <status>HTTP/1.1 404 Not Found</status>
+  </response>
+  <response xmlns="DAV:">
+    <href>/dav/dusk/vault_backup/escape.json</href>
+    <propstat>
+      <prop><resourcetype/><getcontentlength>99</getcontentlength></prop>
+      <status>HTTP/1.1 200 OK</status>
+    </propstat>
+  </response>
+  <response xmlns="DAV:">
+    <href>https://evil.example.com/dav/dusk/vault/spoof.json</href>
+    <propstat>
+      <prop><resourcetype/><getcontentlength>99</getcontentlength></prop>
+      <status>HTTP/1.1 200 OK</status>
+    </propstat>
+  </response>
 </D:multistatus>"#
             } else if req.path == "/dav/dusk/vault/characters/" {
                 r#"<?xml version="1.0" encoding="utf-8"?>
@@ -738,24 +756,26 @@ async fn s3_sigv4_verification_path_style_and_virtual_host_style() {
     })
     .await;
 
-    let backend = S3Backend::with_no_proxy(
-        S3Config {
-            endpoint: base_url,
-            region: region.to_string(),
-            bucket: "test-bucket".to_string(),
-            root_prefix: "dusk".to_string(),
-            access_key_id: access_key.to_string(),
-            path_style: true,
-            timeout_secs: 10,
-        },
-        Zeroizing::new(secret.to_string()),
-        true,
-    )
-    .expect("s3 backend");
+    // Debug must never reveal secret_access_key or access_key_id.
+    let cfg = S3Config {
+        endpoint: base_url,
+        region: region.to_string(),
+        bucket: "test-bucket".to_string(),
+        root_prefix: "dusk".to_string(),
+        access_key_id: access_key.to_string(),
+        path_style: true,
+        timeout_secs: 10,
+    };
+    let cfg_dbg = format!("{cfg:?}");
+    assert!(!cfg_dbg.contains(access_key));
+    assert!(cfg_dbg.contains("[REDACTED]"));
 
-    // Debug must never reveal secret_access_key.
+    let backend = S3Backend::with_no_proxy(cfg, Zeroizing::new(secret.to_string()), true)
+        .expect("s3 backend");
+
     let dbg = format!("{backend:?}");
     assert!(!dbg.contains(secret));
+    assert!(!dbg.contains(access_key));
     assert!(dbg.contains("[REDACTED]"));
 
     let meta = backend
@@ -1051,4 +1071,256 @@ async fn s3_auth_failed_redaction_and_repeated_continuation_token() {
     assert_eq!(err.code, DuskErrorCode::ProviderError);
     assert!(err.detail.contains("repeated NextContinuationToken"));
     loop_handle.abort();
+}
+
+#[test]
+fn s3_sigv4_matches_official_aws_doc_vector_and_rejects_bad_endpoints() {
+    // Public AWS S3 SigV4 documentation GET Object vector.
+    let ts: Timestamp = "2013-05-24T00:00:00Z".parse().expect("ts");
+    let sig = sign_aws_v4(
+        "GET",
+        "/test.txt",
+        "",
+        &[
+            (
+                "Host".to_string(),
+                "examplebucket.s3.amazonaws.com".to_string(),
+            ),
+            ("Range".to_string(), "bytes=0-9".to_string()),
+        ],
+        b"",
+        "AKIAIOSFODNN7EXAMPLE",
+        "wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY",
+        "us-east-1",
+        "s3",
+        ts,
+    );
+    assert_eq!(
+        sig.signature,
+        "f0e8bdb87c964420e857bd35b5d6ed310bd44f0170aba48dd91039c6036bdb41"
+    );
+
+    // Duplicate header names are comma-joined in canonical headers.
+    let dup = sign_aws_v4(
+        "GET",
+        "/test.txt",
+        "",
+        &[
+            (
+                "Host".to_string(),
+                "examplebucket.s3.amazonaws.com".to_string(),
+            ),
+            ("X-Custom".to_string(), "v1".to_string()),
+            ("x-custom".to_string(), "v2".to_string()),
+        ],
+        b"",
+        "AKIAIOSFODNN7EXAMPLE",
+        "wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY",
+        "us-east-1",
+        "s3",
+        ts,
+    );
+    assert!(dup.canonical_request.contains("x-custom:v1,v2\n"));
+
+    // Virtual-host style rejects IP literals with clear endpoint error.
+    let ip_err = S3Backend::with_no_proxy(
+        S3Config {
+            endpoint: "http://127.0.0.1:9000".to_string(),
+            region: "auto".to_string(),
+            bucket: "b".to_string(),
+            root_prefix: String::new(),
+            access_key_id: "AK".to_string(),
+            path_style: false,
+            timeout_secs: 5,
+        },
+        Zeroizing::new("SK".to_string()),
+        true,
+    )
+    .expect_err("IP endpoint with virtual-host style must fail");
+    assert_eq!(ip_err.code, DuskErrorCode::InvalidInput);
+    assert_eq!(ip_err.message_key, "error.sync.invalid_endpoint");
+
+    // Base URL validation rejects userinfo, query strings, and fragments.
+    for bad in [
+        "https://user:pass@example.com/dav",
+        "https://example.com/dav?token=1",
+        "https://example.com/dav#frag",
+    ] {
+        let err = WebDavBackend::with_no_proxy(
+            WebDavConfig {
+                base_url: bad.to_string(),
+                ..WebDavConfig::default()
+            },
+            Zeroizing::new("pw".to_string()),
+            true,
+        )
+        .expect_err("bad URL must fail");
+        assert_eq!(err.code, DuskErrorCode::InvalidInput);
+    }
+}
+
+#[tokio::test]
+async fn webdav_put_404_invalidates_dir_cache_and_bounds_error_body() {
+    let mkcol_count = Arc::new(AtomicUsize::new(0));
+    let put_count = Arc::new(AtomicUsize::new(0));
+    let mc = Arc::clone(&mkcol_count);
+    let pc = Arc::clone(&put_count);
+
+    let (base_url, handle) = spawn_mock_server(move |req: HttpReq| {
+        let mc = Arc::clone(&mc);
+        let pc = Arc::clone(&pc);
+        async move {
+            match req.method.as_str() {
+                "MKCOL" => {
+                    mc.fetch_add(1, Ordering::SeqCst);
+                    HttpResp::new(201, "Created", "")
+                }
+                "PUT" => {
+                    let n = pc.fetch_add(1, Ordering::SeqCst);
+                    if n == 0 {
+                        // First PUT succeeds and populates cache.
+                        HttpResp::new(201, "Created", "").with_header("ETag", "\"e1\"")
+                    } else if n == 1 {
+                        // Second PUT returns 404 (server evicted dir) -> triggers cache clear & MKCOL.
+                        HttpResp::new(404, "Not Found", "")
+                    } else {
+                        HttpResp::new(201, "Created", "").with_header("ETag", "\"e2\"")
+                    }
+                }
+                "GET" => {
+                    // Large error body (> 8 KiB) with multi-space Basic & tab Bearer tokens.
+                    let big = format!(
+                        "Basic  rawtok123 Bearer\ttabtok456 {}",
+                        "x".repeat(32 * 1024)
+                    );
+                    HttpResp::new(500, "Internal Server Error", big)
+                }
+                _ => HttpResp::new(404, "Not Found", ""),
+            }
+        }
+    })
+    .await;
+
+    let backend = WebDavBackend::with_no_proxy(
+        WebDavConfig {
+            base_url,
+            root_prefix: String::new(),
+            username: "alice".to_string(),
+            auth_scheme: WebDavAuthScheme::Basic,
+            max_concurrency: 2,
+            timeout_secs: 10,
+        },
+        Zeroizing::new("pw123".to_string()),
+        true,
+    )
+    .expect("build");
+
+    backend
+        .put("vault/a.json", b"1".to_vec(), PutCondition::Unconditional)
+        .await
+        .expect("first put");
+    assert_eq!(mkcol_count.load(Ordering::SeqCst), 1);
+
+    backend
+        .put("vault/b.json", b"2".to_vec(), PutCondition::Unconditional)
+        .await
+        .expect("second put retries after 404");
+    assert_eq!(mkcol_count.load(Ordering::SeqCst), 2);
+    assert_eq!(put_count.load(Ordering::SeqCst), 3);
+
+    let err = backend.get("vault/big-err").await.expect_err("500 fails");
+    assert!(!err.detail.contains("rawtok123"));
+    assert!(!err.detail.contains("tabtok456"));
+    assert!(err.detail.len() < 700);
+
+    handle.abort();
+}
+
+#[tokio::test]
+async fn s3_list_segment_boundary_head_and_delete_conditions() {
+    let seen_prefix = Arc::new(Mutex::new(Vec::<String>::new()));
+    let sp = Arc::clone(&seen_prefix);
+
+    let (base_url, handle) = spawn_mock_server(move |req: HttpReq| {
+        let sp = Arc::clone(&sp);
+        async move {
+            match req.method.as_str() {
+                "GET" if req.query.contains("list-type=2") => {
+                    sp.lock().unwrap().push(req.query.clone());
+                    let xml = r#"<?xml version="1.0" encoding="UTF-8"?>
+<ListBucketResult xmlns="http://s3.amazonaws.com/doc/2006-03-01/">
+  <IsTruncated>false</IsTruncated>
+  <Contents><Key>dusk/vault/ok.json</Key><ETag>"e1"</ETag><Size>5</Size></Contents>
+</ListBucketResult>"#;
+                    HttpResp::new(200, "OK", xml)
+                }
+                "HEAD" if req.path.ends_with("ok.json") => HttpResp::new(200, "OK", "")
+                    .with_header("ETag", "\"e1\"")
+                    .with_header("Content-Length", "5"),
+                "HEAD" => HttpResp::new(404, "Not Found", ""),
+                "DELETE"
+                    if req.headers.get("if-match").map(String::as_str) == Some("\"stale\"") =>
+                {
+                    HttpResp::new(412, "Precondition Failed", "")
+                }
+                "DELETE"
+                    if req.headers.get("if-match").map(String::as_str) == Some("\"unsup\"") =>
+                {
+                    HttpResp::new(400, "Bad Request", "")
+                }
+                "DELETE" => HttpResp::new(404, "Not Found", ""),
+                _ => HttpResp::new(404, "Not Found", ""),
+            }
+        }
+    })
+    .await;
+
+    let backend = S3Backend::with_no_proxy(
+        S3Config {
+            endpoint: base_url,
+            region: "auto".to_string(),
+            bucket: "b".to_string(),
+            root_prefix: "dusk".to_string(),
+            access_key_id: "AK".to_string(),
+            path_style: true,
+            timeout_secs: 10,
+        },
+        Zeroizing::new("SK".to_string()),
+        true,
+    )
+    .expect("build");
+
+    let items = backend.list("vault").await.expect("list");
+    assert_eq!(items.len(), 1);
+    assert_eq!(items[0].path, "vault/ok.json");
+    assert_eq!(
+        seen_prefix.lock().unwrap()[0],
+        "list-type=2&prefix=dusk%2Fvault%2F"
+    );
+
+    assert!(backend.head("vault/ok.json").await.expect("head").is_some());
+    assert!(backend
+        .head("vault/missing")
+        .await
+        .expect("head 404")
+        .is_none());
+
+    let e412 = backend
+        .delete("vault/ok.json", Some("\"stale\""))
+        .await
+        .expect_err("412");
+    assert_eq!(e412.code, DuskErrorCode::SyncConflict);
+
+    let e400 = backend
+        .delete("vault/ok.json", Some("\"unsup\""))
+        .await
+        .expect_err("400 conditional");
+    assert_eq!(e400.code, DuskErrorCode::FormatUnsupported);
+
+    backend
+        .delete("vault/missing", None)
+        .await
+        .expect("404 delete idempotent");
+
+    handle.abort();
 }

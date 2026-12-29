@@ -321,21 +321,26 @@ pub(crate) fn map_sync_reqwest_error(err: &reqwest::Error, secrets: &[&str]) -> 
     SyncBackendError::Network { detail, retryable }
 }
 
-/// Reads at most [`MAX_ERROR_BODY_BYTES`] from a response body and sanitizes it.
+/// Reads at most [`MAX_ERROR_BODY_BYTES`] incrementally from a response body and sanitizes it.
 pub(crate) async fn read_sanitized_error_body(
-    response: reqwest::Response,
+    mut response: reqwest::Response,
     secrets: &[&str],
 ) -> String {
-    let bytes = match response.bytes().await {
-        Ok(b) => b,
-        Err(_) => return String::new(),
-    };
-    let slice = if bytes.len() > MAX_ERROR_BODY_BYTES {
-        &bytes[..MAX_ERROR_BODY_BYTES]
-    } else {
-        &bytes[..]
-    };
-    let text = String::from_utf8_lossy(slice);
+    let mut buf = Vec::with_capacity(MAX_ERROR_BODY_BYTES.min(1024));
+    while buf.len() < MAX_ERROR_BODY_BYTES {
+        match response.chunk().await {
+            Ok(Some(chunk)) => {
+                let remaining = MAX_ERROR_BODY_BYTES - buf.len();
+                if chunk.len() >= remaining {
+                    buf.extend_from_slice(&chunk[..remaining]);
+                    break;
+                }
+                buf.extend_from_slice(&chunk);
+            }
+            Ok(None) | Err(_) => break,
+        }
+    }
+    let text = String::from_utf8_lossy(&buf);
     sanitize_sync_error_text(text.trim(), secrets)
 }
 
@@ -362,8 +367,8 @@ pub(crate) fn sanitize_sync_error_text(input: &str, secrets: &[&str]) -> String 
     out = redact_header_line(&out, "x-amz-security-token:");
     out = redact_header_line(&out, "set-cookie:");
     out = redact_header_line(&out, "cookie:");
-    out = redact_token_after_prefix(&out, "bearer ");
-    out = redact_token_after_prefix(&out, "basic ");
+    out = redact_auth_scheme_token(&out, "bearer");
+    out = redact_auth_scheme_token(&out, "basic");
     out = redact_token_after_prefix(&out, "credential=");
     out = redact_token_after_prefix(&out, "signature=");
     out = redact_token_after_prefix(&out, "x-amz-credential=");
@@ -430,6 +435,49 @@ fn redact_header_line(input: &str, header_lower: &str) -> String {
             .map_or(input.len(), |offset| val_start + offset);
         out.push_str(" [REDACTED]");
         cursor = line_end;
+    }
+    out
+}
+
+fn redact_auth_scheme_token(input: &str, scheme_lower: &str) -> String {
+    let lower = input.to_ascii_lowercase();
+    if !lower.contains(scheme_lower) {
+        return input.to_owned();
+    }
+    let mut out = String::with_capacity(input.len());
+    let mut cursor = 0usize;
+    while cursor < input.len() {
+        let Some(rel) = lower[cursor..].find(scheme_lower) else {
+            out.push_str(&input[cursor..]);
+            break;
+        };
+        let start = cursor + rel;
+        let after_scheme = start + scheme_lower.len();
+        let left_ok = start == 0
+            || !matches!(
+                input.as_bytes()[start - 1],
+                b'a'..=b'z' | b'A'..=b'Z' | b'0'..=b'9' | b'_' | b'-'
+            );
+        let ws_len = input[after_scheme..]
+            .bytes()
+            .take_while(|&b| b == b' ' || b == b'\t')
+            .count();
+        if !left_ok || ws_len == 0 {
+            out.push_str(&input[cursor..after_scheme]);
+            cursor = after_scheme;
+            continue;
+        }
+        let val_start = after_scheme + ws_len;
+        out.push_str(&input[cursor..val_start]);
+        let val_end = input[val_start..]
+            .find(|c: char| {
+                c.is_whitespace() || matches!(c, ',' | ';' | '&' | '"' | '\'' | ')' | '}' | '#')
+            })
+            .map_or(input.len(), |offset| val_start + offset);
+        if val_end > val_start {
+            out.push_str("[REDACTED]");
+        }
+        cursor = val_end;
     }
     out
 }

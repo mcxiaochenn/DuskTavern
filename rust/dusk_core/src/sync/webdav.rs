@@ -102,6 +102,7 @@ pub struct WebDavBackend {
     config: WebDavConfig,
     secret: Zeroizing<String>,
     auth_header: Zeroizing<String>,
+    auth_token: Zeroizing<String>,
     semaphore: Arc<Semaphore>,
     known_dirs: Arc<Mutex<HashSet<String>>>,
 }
@@ -150,7 +151,8 @@ impl WebDavBackend {
         }
 
         let secret = secret.into();
-        let auth_header = build_auth_header(config.auth_scheme, &config.username, &secret)?;
+        let (auth_header, auth_token) =
+            build_auth_header(config.auth_scheme, &config.username, &secret)?;
         // Validate header characters upfront before storing/using.
         let _ = header_value_sensitive(&auth_header, "WebDAV Authorization")?;
 
@@ -165,13 +167,18 @@ impl WebDavBackend {
             config,
             secret,
             auth_header,
+            auth_token,
             semaphore,
             known_dirs: Arc::new(Mutex::new(HashSet::new())),
         })
     }
 
-    fn secret_slice(&self) -> [&str; 2] {
-        [self.secret.as_str(), self.auth_header.as_str()]
+    fn secret_slice(&self) -> [&str; 3] {
+        [
+            self.secret.as_str(),
+            self.auth_header.as_str(),
+            self.auth_token.as_str(),
+        ]
     }
 
     fn build_url(&self, rel_path: &str, trailing_slash: bool) -> Result<Url, DuskError> {
@@ -436,6 +443,15 @@ impl WebDavBackend {
             let parsed = Url::parse(trimmed).map_err(|_| SyncBackendError::Protocol {
                 detail: "WebDAV PROPFIND href is not a valid URL".to_string(),
             })?;
+            // Compare host/port against configured base_url (scheme may differ behind TLS proxy).
+            let same_host = parsed
+                .host_str()
+                .zip(self.base_url.host_str())
+                .is_some_and(|(a, b)| a.eq_ignore_ascii_case(b));
+            let same_port = parsed.port_or_known_default() == self.base_url.port_or_known_default();
+            if !same_host || !same_port {
+                return Ok(None);
+            }
             parsed.path().to_string()
         } else {
             trimmed
@@ -538,6 +554,11 @@ impl SyncBackend for WebDavBackend {
         let prefix = prefix.to_owned();
         Box::pin(async move {
             let start_dir = normalize_remote_prefix(&prefix)?;
+            let start_prefix_with_slash = if start_dir.is_empty() {
+                None
+            } else {
+                Some(format!("{start_dir}/"))
+            };
             let mut queue: VecDeque<String> = VecDeque::new();
             let mut visited: HashSet<String> = HashSet::new();
             let mut files: Vec<RemoteObjectMeta> = Vec::new();
@@ -567,6 +588,12 @@ impl SyncBackend for WebDavBackend {
                     // Skip the directory itself returned in Depth: 1 PROPFIND responses.
                     if rel == current_dir {
                         continue;
+                    }
+                    // Enforce strict containment within `start_dir` on segment boundaries.
+                    if let Some(ref prefix_slash) = start_prefix_with_slash {
+                        if !rel.starts_with(prefix_slash) {
+                            continue;
+                        }
                     }
                     if entry.is_collection {
                         if !rel.is_empty() && visited.insert(rel.clone()) {
@@ -802,7 +829,7 @@ fn build_auth_header(
     scheme: WebDavAuthScheme,
     username: &str,
     secret: &Zeroizing<String>,
-) -> Result<Zeroizing<String>, DuskError> {
+) -> Result<(Zeroizing<String>, Zeroizing<String>), DuskError> {
     match scheme {
         WebDavAuthScheme::Basic => {
             if username.contains(':') {
@@ -814,8 +841,9 @@ fn build_auth_header(
                 ));
             }
             let raw = Zeroizing::new(format!("{username}:{}", secret.as_str()));
-            let encoded = BASE64_STANDARD.encode(raw.as_bytes());
-            Ok(Zeroizing::new(format!("Basic {encoded}")))
+            let encoded = Zeroizing::new(BASE64_STANDARD.encode(raw.as_bytes()));
+            let header = Zeroizing::new(format!("Basic {}", encoded.as_str()));
+            Ok((header, encoded))
         }
         WebDavAuthScheme::Bearer => {
             let trimmed = secret.trim();
@@ -827,7 +855,9 @@ fn build_auth_header(
                     false,
                 ));
             }
-            Ok(Zeroizing::new(format!("Bearer {trimmed}")))
+            let token = Zeroizing::new(trimmed.to_string());
+            let header = Zeroizing::new(format!("Bearer {trimmed}"));
+            Ok((header, token))
         }
     }
 }
@@ -885,7 +915,6 @@ enum DavField {
 /// (`d:`, `D:`, `dav:`, or default namespace).
 fn parse_multistatus_xml(xml: &str) -> Result<Vec<DavEntry>, SyncBackendError> {
     let mut reader = Reader::from_str(xml);
-    reader.config_mut().trim_text(true);
 
     let mut entries = Vec::new();
     let mut in_response = false;
@@ -895,6 +924,7 @@ fn parse_multistatus_xml(xml: &str) -> Result<Vec<DavEntry>, SyncBackendError> {
     let mut field = DavField::None;
 
     let mut current_href = String::new();
+    let mut response_status = String::new();
     let mut propstats: Vec<PropStatBlock> = Vec::new();
     let mut current_ps = PropStatBlock::default();
     let mut text_buf = String::new();
@@ -911,10 +941,14 @@ fn parse_multistatus_xml(xml: &str) -> Result<Vec<DavEntry>, SyncBackendError> {
                     in_resourcetype = false;
                     field = DavField::None;
                     current_href.clear();
+                    response_status.clear();
                     propstats.clear();
                     text_buf.clear();
                 } else if in_response && xml_local_name_eq(local, b"href") && !in_propstat {
                     field = DavField::Href;
+                    text_buf.clear();
+                } else if in_response && xml_local_name_eq(local, b"status") && !in_propstat {
+                    field = DavField::Status;
                     text_buf.clear();
                 } else if in_response && xml_local_name_eq(local, b"propstat") {
                     in_propstat = true;
@@ -948,16 +982,20 @@ fn parse_multistatus_xml(xml: &str) -> Result<Vec<DavEntry>, SyncBackendError> {
             }
             Ok(Event::Text(e)) => {
                 if field != DavField::None {
-                    if let Ok(decoded) = e.unescape() {
-                        text_buf.push_str(&decoded);
-                    }
+                    let decoded = e.unescape().map_err(|err| SyncBackendError::Protocol {
+                        detail: format!("invalid XML entity in WebDAV multistatus: {err}"),
+                    })?;
+                    text_buf.push_str(&decoded);
                 }
             }
             Ok(Event::CData(e)) => {
                 if field != DavField::None {
-                    if let Ok(s) = std::str::from_utf8(e.as_ref()) {
-                        text_buf.push_str(s);
-                    }
+                    let s = std::str::from_utf8(e.as_ref()).map_err(|_| {
+                        SyncBackendError::Protocol {
+                            detail: "invalid UTF-8 in WebDAV multistatus CDATA".to_string(),
+                        }
+                    })?;
+                    text_buf.push_str(s);
                 }
             }
             Ok(Event::End(e)) => {
@@ -967,7 +1005,11 @@ fn parse_multistatus_xml(xml: &str) -> Result<Vec<DavEntry>, SyncBackendError> {
                     current_href = text_buf.trim().to_string();
                     field = DavField::None;
                 } else if field == DavField::Status && xml_local_name_eq(local, b"status") {
-                    current_ps.status = text_buf.trim().to_string();
+                    if in_propstat {
+                        current_ps.status = text_buf.trim().to_string();
+                    } else {
+                        response_status = text_buf.trim().to_string();
+                    }
                     field = DavField::None;
                 } else if field == DavField::Etag && xml_local_name_eq(local, b"getetag") {
                     let val = text_buf.trim();
@@ -998,15 +1040,19 @@ fn parse_multistatus_xml(xml: &str) -> Result<Vec<DavEntry>, SyncBackendError> {
                     propstats.push(std::mem::take(&mut current_ps));
                     in_propstat = false;
                 } else if in_response && xml_local_name_eq(local, b"response") {
-                    if !current_href.is_empty() {
+                    let response_ok =
+                        response_status.is_empty() || propstat_is_ok(&response_status);
+                    if response_ok && !current_href.is_empty() {
                         let mut entry = DavEntry {
                             href: std::mem::take(&mut current_href),
                             ..DavEntry::default()
                         };
+                        let mut has_ok_propstat = false;
                         for ps in &propstats {
                             if !propstat_is_ok(&ps.status) {
                                 continue;
                             }
+                            has_ok_propstat = true;
                             if ps.is_collection {
                                 entry.is_collection = true;
                             }
@@ -1020,7 +1066,9 @@ fn parse_multistatus_xml(xml: &str) -> Result<Vec<DavEntry>, SyncBackendError> {
                                 entry.last_modified.clone_from(&ps.last_modified);
                             }
                         }
-                        entries.push(entry);
+                        if has_ok_propstat {
+                            entries.push(entry);
+                        }
                     }
                     in_response = false;
                 }

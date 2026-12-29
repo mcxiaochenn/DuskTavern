@@ -49,7 +49,7 @@ pub const X_AMZ_DATE: &str = "x-amz-date";
 pub const X_AMZ_CONTENT_SHA256: &str = "x-amz-content-sha256";
 
 /// Non-secret configuration for [`S3Backend`].
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct S3Config {
     pub endpoint: String,
     #[serde(default = "default_s3_region")]
@@ -62,6 +62,20 @@ pub struct S3Config {
     pub path_style: bool,
     #[serde(default = "default_timeout_secs")]
     pub timeout_secs: u64,
+}
+
+impl fmt::Debug for S3Config {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("S3Config")
+            .field("endpoint", &self.endpoint)
+            .field("region", &self.region)
+            .field("bucket", &self.bucket)
+            .field("root_prefix", &self.root_prefix)
+            .field("access_key_id", &"[REDACTED]")
+            .field("path_style", &self.path_style)
+            .field("timeout_secs", &self.timeout_secs)
+            .finish()
+    }
 }
 
 fn default_s3_region() -> String {
@@ -122,7 +136,7 @@ impl fmt::Debug for S3Backend {
             .field("region", &self.config.region)
             .field("bucket", &self.config.bucket)
             .field("root_prefix", &self.config.root_prefix)
-            .field("access_key_id", &self.config.access_key_id)
+            .field("access_key_id", &"[REDACTED]")
             .field("path_style", &self.config.path_style)
             .field("timeout_secs", &self.config.timeout_secs)
             .field("secret_access_key", &"[REDACTED]")
@@ -146,6 +160,19 @@ impl S3Backend {
         no_proxy: bool,
     ) -> Result<Self, DuskError> {
         let endpoint_url = parse_sync_base_url(&config.endpoint, "S3 endpoint")?;
+        if !config.path_style {
+            if let Some(host) = endpoint_url.host_str() {
+                let bare_host = host.trim_matches(['[', ']']);
+                if bare_host.parse::<std::net::IpAddr>().is_ok() {
+                    return Err(DuskError::new(
+                        DuskErrorCode::InvalidInput,
+                        "error.sync.invalid_endpoint",
+                        "S3 virtual-host style requires a domain name; use path_style for IP endpoints",
+                        false,
+                    ));
+                }
+            }
+        }
         let endpoint_base_segments = split_decoded_base_segments(&endpoint_url)?;
 
         let bucket = config.bucket.trim().to_string();
@@ -257,6 +284,14 @@ impl S3Backend {
                 )
             })?;
             let bare_host = base_host.trim_matches(['[', ']']);
+            if bare_host.parse::<std::net::IpAddr>().is_ok() {
+                return Err(DuskError::new(
+                    DuskErrorCode::InvalidInput,
+                    "error.sync.invalid_endpoint",
+                    "S3 virtual-host style requires a domain name; use path_style for IP endpoints",
+                    false,
+                ));
+            }
             let vhost = format!("{}.{bare_host}", self.config.bucket);
             url.set_host(Some(&vhost)).map_err(|_| {
                 DuskError::new(
@@ -418,7 +453,12 @@ impl SyncBackend for S3Backend {
         let prefix = prefix.to_owned();
         Box::pin(async move {
             let rel_prefix = normalize_remote_prefix(&prefix)?;
-            let full_prefix = self.full_key_for_path(&rel_prefix);
+            let base_prefix = self.full_key_for_path(&rel_prefix);
+            let full_prefix = if base_prefix.is_empty() {
+                String::new()
+            } else {
+                format!("{base_prefix}/")
+            };
             let secrets = self.secret_slice();
 
             let mut results: Vec<RemoteObjectMeta> = Vec::new();
@@ -756,12 +796,18 @@ pub fn sign_aws_v4(
     let (amz_date, date_stamp) = format_amz_timestamps(timestamp);
     let payload_sha256 = sha256_hex(payload);
 
-    // Lowercase, normalize internal whitespace, deduplicate/sort canonically by name.
+    // Lowercase, normalize internal whitespace, sort canonically by name, comma-join duplicates.
     let mut canon_map: BTreeMap<String, String> = BTreeMap::new();
     for (name, val) in headers {
         let lower_name = name.trim().to_ascii_lowercase();
         let norm_val = collapse_ws(val.trim());
-        canon_map.insert(lower_name, norm_val);
+        canon_map
+            .entry(lower_name)
+            .and_modify(|existing| {
+                existing.push(',');
+                existing.push_str(&norm_val);
+            })
+            .or_insert(norm_val);
     }
     canon_map.insert(X_AMZ_DATE.to_string(), amz_date.clone());
     canon_map.insert(X_AMZ_CONTENT_SHA256.to_string(), payload_sha256.clone());
@@ -869,7 +915,6 @@ enum ListField {
 
 fn parse_list_objects_v2_xml(xml: &str) -> Result<ListObjectsV2Page, SyncBackendError> {
     let mut reader = Reader::from_str(xml);
-    reader.config_mut().trim_text(true);
 
     let mut page = ListObjectsV2Page::default();
     let mut in_contents = false;
@@ -907,16 +952,20 @@ fn parse_list_objects_v2_xml(xml: &str) -> Result<ListObjectsV2Page, SyncBackend
             }
             Ok(Event::Text(e)) => {
                 if field != ListField::None {
-                    if let Ok(decoded) = e.unescape() {
-                        text_buf.push_str(&decoded);
-                    }
+                    let decoded = e.unescape().map_err(|err| SyncBackendError::Protocol {
+                        detail: format!("invalid XML entity in S3 ListObjectsV2 response: {err}"),
+                    })?;
+                    text_buf.push_str(&decoded);
                 }
             }
             Ok(Event::CData(e)) => {
                 if field != ListField::None {
-                    if let Ok(s) = std::str::from_utf8(e.as_ref()) {
-                        text_buf.push_str(s);
-                    }
+                    let s = std::str::from_utf8(e.as_ref()).map_err(|_| {
+                        SyncBackendError::Protocol {
+                            detail: "invalid UTF-8 in S3 ListObjectsV2 CDATA".to_string(),
+                        }
+                    })?;
+                    text_buf.push_str(s);
                 }
             }
             Ok(Event::End(e)) => {
