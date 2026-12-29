@@ -179,6 +179,32 @@ fn natural_scheduler_handles_mentions_tie_breaks_weighted_and_uniform_fallback()
     );
 
     // 3. Nickname match + tie-break by `order ASC` when two aliases share start position.
+    let m_nick = vec![make_msg(
+        "mnick",
+        None,
+        MessageRole::User,
+        None,
+        "User",
+        "Hey Ali, welcome back!",
+        "1000000000002-0000-00000000",
+        1,
+    )];
+    assert_eq!(
+        schedule_next_speaker(&GroupScheduleInput {
+            members: &members,
+            character_names: &names,
+            strategy: GroupActivationStrategy::Natural,
+            allow_self_response: true,
+            recent_messages: &m_nick,
+            manual_character_id: None,
+            rng_seed: Some(1),
+        }),
+        GroupScheduleOutcome::Selected {
+            character_id: "alice".to_owned(),
+            reason: GroupScheduleReason::MentionMatch,
+        }
+    );
+
     let tie_names = BTreeMap::from([
         ("c2".to_owned(), ("星辰".to_owned(), None)),
         ("c1".to_owned(), ("星".to_owned(), None)),
@@ -213,10 +239,98 @@ fn natural_scheduler_handles_mentions_tie_breaks_weighted_and_uniform_fallback()
         }
     );
 
-    // 4. Weighted fallback across deterministic seeds when no member is mentioned.
+    // 3b. Equal-order tie-break by `character_id ASC` + `allow_self_response == false` in Natural.
+    let same_order_members = vec![
+        make_member("zoe", true, false, 0.5, 1),
+        make_member("amy", true, false, 0.5, 1),
+    ];
+    let same_order_names = BTreeMap::from([
+        (
+            "zoe".to_owned(),
+            ("Zoe".to_owned(), Some("Star".to_owned())),
+        ),
+        (
+            "amy".to_owned(),
+            ("Amy".to_owned(), Some("Star".to_owned())),
+        ),
+    ]);
+    let m_shared_nick = vec![make_msg(
+        "mshared",
+        None,
+        MessageRole::User,
+        None,
+        "User",
+        "Call Star!",
+        "1000000000002-0000-00000002",
+        1,
+    )];
+    assert_eq!(
+        schedule_next_speaker(&GroupScheduleInput {
+            members: &same_order_members,
+            character_names: &same_order_names,
+            strategy: GroupActivationStrategy::Natural,
+            allow_self_response: true,
+            recent_messages: &m_shared_nick,
+            manual_character_id: None,
+            rng_seed: Some(1),
+        }),
+        GroupScheduleOutcome::Selected {
+            character_id: "amy".to_owned(),
+            reason: GroupScheduleReason::MentionMatch,
+        }
+    );
+    let m_amy_just_spoke = vec![make_msg(
+        "mamy",
+        None,
+        MessageRole::Assistant,
+        Some("amy"),
+        "Amy",
+        "Amy mentions Star!",
+        "1000000000002-0000-00000003",
+        1,
+    )];
+    assert_eq!(
+        schedule_next_speaker(&GroupScheduleInput {
+            members: &same_order_members,
+            character_names: &same_order_names,
+            strategy: GroupActivationStrategy::Natural,
+            allow_self_response: false,
+            recent_messages: &m_amy_just_spoke,
+            manual_character_id: None,
+            rng_seed: Some(1),
+        }),
+        GroupScheduleOutcome::Selected {
+            character_id: "zoe".to_owned(),
+            reason: GroupScheduleReason::MentionMatch,
+        }
+    );
+
+    // 3c. Duplicate member entry: muted canonical entry cannot be shadowed by later unmuted copy.
+    let dup_members = vec![
+        make_member("amy", true, true, 0.5, 0),
+        make_member("amy", true, false, 0.5, 1),
+        make_member("zoe", true, false, 0.5, 2),
+    ];
+    assert_eq!(
+        schedule_next_speaker(&GroupScheduleInput {
+            members: &dup_members,
+            character_names: &same_order_names,
+            strategy: GroupActivationStrategy::List,
+            allow_self_response: true,
+            recent_messages: &[],
+            manual_character_id: None,
+            rng_seed: None,
+        }),
+        GroupScheduleOutcome::Selected {
+            character_id: "zoe".to_owned(),
+            reason: GroupScheduleReason::ListRoundRobin,
+        }
+    );
+
+    // 4. Weighted fallback across deterministic seeds when no member is mentioned (with >1.0 clamp).
     let weighted_members = vec![
         make_member("low", true, false, 0.1, 0),
-        make_member("high", true, false, 0.9, 1),
+        make_member("high", true, false, 9.0, 1),
         make_member("zero", true, false, 0.0, 2),
     ];
     let m_none = vec![make_msg(
@@ -558,6 +672,32 @@ fn build_group_swap_prompt_isolates_roles_injects_roster_and_falls_back_from_joi
         ..PresetData::default()
     };
 
+    let mut alice_msg = make_msg(
+        "m2",
+        Some("m1"),
+        MessageRole::Assistant,
+        Some("alice"),
+        "Alice",
+        "I measured the vials carefully.",
+        "1000000000002-0000-00000001",
+        1,
+    );
+    alice_msg.swipes[0].reasoning = Some("Alice private plan".to_owned());
+    let _ = alice_msg.refresh_content_hash().expect("hash alice msg");
+
+    let mut bob_msg = make_msg(
+        "m3",
+        Some("m2"),
+        MessageRole::Assistant,
+        Some("bob"),
+        "Bob",
+        "And I sang a tune!",
+        "1000000000003-0000-00000001",
+        1,
+    );
+    bob_msg.swipes[0].reasoning = Some("Bob secret thought".to_owned());
+    let _ = bob_msg.refresh_content_hash().expect("hash bob msg");
+
     let history = vec![
         make_msg(
             "m1",
@@ -569,26 +709,8 @@ fn build_group_swap_prompt_isolates_roles_injects_roster_and_falls_back_from_joi
             "1000000000001-0000-00000001",
             1,
         ),
-        make_msg(
-            "m2",
-            Some("m1"),
-            MessageRole::Assistant,
-            Some("alice"),
-            "Alice",
-            "I measured the vials carefully.",
-            "1000000000002-0000-00000001",
-            1,
-        ),
-        make_msg(
-            "m3",
-            Some("m2"),
-            MessageRole::Assistant,
-            Some("bob"),
-            "Bob",
-            "And I sang a tune!",
-            "1000000000003-0000-00000001",
-            1,
-        ),
+        alice_msg,
+        bob_msg,
         make_msg(
             "m4",
             Some("m3"),
@@ -619,7 +741,7 @@ fn build_group_swap_prompt_isolates_roles_injects_roster_and_falls_back_from_joi
         now: Timestamp::UNIX_EPOCH,
         utc_offset_seconds: 0,
         rng_seed: Some(123),
-        include_reasoning: false,
+        include_reasoning: true,
     })
     .expect("swap prompt succeeds");
 
@@ -638,6 +760,10 @@ fn build_group_swap_prompt_isolates_roles_injects_roster_and_falls_back_from_joi
     assert!(output.messages.iter().any(
         |m| m.source_tag == "char_system_prompt" && m.content == "Stay in character as Alice."
     ));
+    assert!(output.messages.iter().any(|m| {
+        m.source_tag == "char_description"
+            && m.content.contains("You are Alice, a meticulous alchemist.")
+    }));
     assert!(output
         .messages
         .iter()
@@ -656,7 +782,7 @@ fn build_group_swap_prompt_isolates_roles_injects_roster_and_falls_back_from_joi
     assert!(!roster.content.contains("Plays lute loudly."));
     assert!(!roster.content.contains("Ghost"));
 
-    // 4. History perspective isolation: ONLY Alice's turn is Assistant.
+    // 4. History perspective & reasoning isolation: ONLY Alice's turn is Assistant and keeps <think>.
     let history_msgs: Vec<_> = output
         .messages
         .iter()
@@ -666,9 +792,13 @@ fn build_group_swap_prompt_isolates_roles_injects_roster_and_falls_back_from_joi
     assert_eq!(history_msgs[0].role, PromptRole::User);
     assert_eq!(history_msgs[0].content, "Tell me about REDACTED potion.");
     assert_eq!(history_msgs[1].role, PromptRole::Assistant);
-    assert_eq!(history_msgs[1].content, "I measured the vials carefully.");
+    assert_eq!(
+        history_msgs[1].content,
+        "<think>\nAlice private plan\n</think>\nI measured the vials carefully."
+    );
     assert_eq!(history_msgs[2].role, PromptRole::User);
     assert_eq!(history_msgs[2].content, "[Bob]: And I sang a tune!");
+    assert!(!history_msgs[2].content.contains("Bob secret thought"));
     assert_eq!(history_msgs[3].role, PromptRole::User);
     assert_eq!(
         history_msgs[3].content,
@@ -719,6 +849,44 @@ fn group_chat_storage_rebuild_fts_backup_and_legacy_compat_work_end_to_end() {
         .expect_err("duplicate group id must fail");
     assert_eq!(dup_err.code, DuskErrorCode::InvalidInput);
 
+    // Cross-kind ID collision with an existing single chat in `idx_chats` must also fail.
+    let mut single_chat = dusk_core::domain::ChatMeta {
+        meta: EntityMeta::new(
+            "shared-id",
+            "1000000000001-0000-00000000",
+            Timestamp::UNIX_EPOCH,
+            "sha256:tmp",
+        ),
+        data: dusk_core::domain::ChatMetaData {
+            title: "Single".to_owned(),
+            character_id: "char-a".to_owned(),
+            ..dusk_core::domain::ChatMetaData::default()
+        },
+    };
+    let _ = single_chat.refresh_content_hash().expect("hash single");
+    storage.save_chat_meta(&single_chat).expect("save single");
+    let colliding_group = make_group_meta(
+        "shared-id",
+        "Colliding",
+        vec![make_member("char-a", true, false, 0.5, 0)],
+        "1000000000001-0000-00000002",
+    );
+    let collision_err = storage
+        .create_group_chat(&colliding_group)
+        .expect_err("cross-kind id collision must fail");
+    assert_eq!(collision_err.code, DuskErrorCode::InvalidInput);
+
+    // Create an unrelated group chat to verify selective backup excludes non-matching groups.
+    let other_group = make_group_meta(
+        "grp-other",
+        "Other Council",
+        vec![make_member("char-z", true, false, 0.5, 0)],
+        "1000000000000-0000-00000002",
+    );
+    storage
+        .create_group_chat(&other_group)
+        .expect("create other group");
+
     let m1 = make_msg(
         "gmsg-1",
         None,
@@ -746,18 +914,22 @@ fn group_chat_storage_rebuild_fts_backup_and_legacy_compat_work_end_to_end() {
         .append_group_chat_message("grp-1", &m2)
         .expect("append m2");
 
-    // Verify metadata summary, index, and FTS5.
+    // Verify metadata summary, canonical header immutability, index, and FTS5.
     let meta_after_append = storage.get_group_chat_meta("grp-1").expect("get meta");
+    assert_eq!(meta_after_append.meta.content_hash, group.meta.content_hash);
+    assert_eq!(meta_after_append.meta.rev, group.meta.rev);
+    assert_eq!(meta_after_append.meta.hlc, group.meta.hlc);
     assert_eq!(meta_after_append.data.message_count, 2);
     assert!(meta_after_append
         .data
         .last_message_preview
         .contains("Attached artifact"));
     let listed = storage.list_group_chats(false).expect("list groups");
-    assert_eq!(listed.len(), 1);
-    assert_eq!(listed[0].kind, ChatKind::Group);
-    assert_eq!(listed[0].primary_char_id.as_deref(), Some("char-a"));
-    assert_eq!(listed[0].message_count, 2);
+    assert_eq!(listed.len(), 2);
+    let grp1_row = listed.iter().find(|r| r.id == "grp-1").expect("grp-1 row");
+    assert_eq!(grp1_row.kind, ChatKind::Group);
+    assert_eq!(grp1_row.primary_char_id.as_deref(), Some("char-a"));
+    assert_eq!(grp1_row.message_count, 2);
 
     // Update message revision & verify stale revision is rejected.
     let m2_updated = make_msg(
@@ -778,9 +950,13 @@ fn group_chat_storage_rebuild_fts_backup_and_legacy_compat_work_end_to_end() {
         .expect_err("stale revision must fail");
     assert_eq!(stale_err.code, DuskErrorCode::InvalidInput);
 
-    assert!(storage
+    let meta_after_update = storage
         .get_group_chat_meta("grp-1")
-        .expect("meta after update")
+        .expect("meta after update");
+    assert_eq!(meta_after_update.meta.content_hash, group.meta.content_hash);
+    assert_eq!(meta_after_update.meta.rev, group.meta.rev);
+    assert_eq!(meta_after_update.meta.hlc, group.meta.hlc);
+    assert!(meta_after_update
         .data
         .last_message_preview
         .contains("Updated lantern"));
@@ -830,7 +1006,8 @@ fn group_chat_storage_rebuild_fts_backup_and_legacy_compat_work_end_to_end() {
         None,
     )
     .expect("create selective backup");
-    assert_eq!(backup_res.counts.chats, 1);
+    // Selective backup includes `grp-1` & `shared-id` (both reference `char-a`), excludes `grp-other`.
+    assert_eq!(backup_res.counts.chats, 2);
     let manifest = inspect_backup(&backup_res.path).expect("inspect");
     assert!(manifest
         .entries
@@ -840,6 +1017,10 @@ fn group_chat_storage_rebuild_fts_backup_and_legacy_compat_work_end_to_end() {
         .entries
         .iter()
         .any(|e| e.path == "vault/group_chats/grp-1/messages.jsonl"));
+    assert!(!manifest
+        .entries
+        .iter()
+        .any(|e| e.path.starts_with("vault/group_chats/grp-other/")));
 
     let dir2 = tempfile::tempdir().expect("tempdir2");
     let restored_storage =
@@ -874,6 +1055,27 @@ fn group_chat_storage_rebuild_fts_backup_and_legacy_compat_work_end_to_end() {
         1
     );
 
+    // Soft delete a single message via update_group_chat_message -> summary & FTS5 stay in parity after rebuild.
+    let mut m1_deleted = m1.clone();
+    let _ = m1_deleted
+        .mark_deleted("1000000000004-0000-00000002", Timestamp::UNIX_EPOCH)
+        .expect("mark m1 deleted");
+    reopened
+        .update_group_chat_message("grp-1", &m1_deleted)
+        .expect("update deleted m1");
+    assert_eq!(
+        reopened
+            .get_group_chat_meta("grp-1")
+            .expect("meta after msg delete")
+            .data
+            .message_count,
+        1
+    );
+    assert!(reopened
+        .search_messages_fts("zephyrlantern", 10)
+        .expect("fts empty after msg delete")
+        .is_empty());
+
     // Soft delete removes from active list & FTS5 while keeping tombstone for include_deleted.
     let tombstone = reopened
         .soft_delete_group_chat(
@@ -883,8 +1085,8 @@ fn group_chat_storage_rebuild_fts_backup_and_legacy_compat_work_end_to_end() {
         )
         .expect("soft delete");
     assert!(tombstone.meta.deleted);
-    assert!(reopened.list_group_chats(false).expect("active").is_empty());
-    assert_eq!(reopened.list_group_chats(true).expect("all").len(), 1);
+    assert_eq!(reopened.list_group_chats(false).expect("active").len(), 1);
+    assert_eq!(reopened.list_group_chats(true).expect("all").len(), 2);
     assert!(reopened
         .search_messages_fts("zephyrlantern", 10)
         .expect("fts empty after delete")

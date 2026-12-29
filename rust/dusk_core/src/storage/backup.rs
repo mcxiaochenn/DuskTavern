@@ -637,10 +637,16 @@ pub fn create_backup(
             let chats_dir = vault_root.join(subdir);
             if let Ok(rd) = fs::read_dir(&chats_dir) {
                 for entry in rd.flatten() {
-                    let dir = entry.path();
-                    if !dir.is_dir() {
+                    let Ok(ft) = entry.file_type() else {
+                        continue;
+                    };
+                    if ft.is_symlink() || !ft.is_dir() {
                         continue;
                     }
+                    if entry.file_name().to_string_lossy().starts_with('.') {
+                        continue;
+                    }
+                    let dir = entry.path();
                     let meta_path = dir.join("meta.json");
                     if let Some(ref filter) = selected_chars {
                         let keep = if is_group {

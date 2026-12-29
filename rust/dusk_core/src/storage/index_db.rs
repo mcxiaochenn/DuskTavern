@@ -11,7 +11,7 @@ use rusqlite::{params, Connection, OptionalExtension, Transaction};
 
 use crate::domain::{
     CharacterEntity, ChatMessage, ChatMetaEntity, DuskError, DuskErrorCode, GroupChatMetaEntity,
-    PersonaEntity, PresetEntity, WorldInfoEntity,
+    GroupMember, PersonaEntity, PresetEntity, WorldInfoEntity,
 };
 
 /// File name of the derived SQLite index inside `local/`.
@@ -512,6 +512,28 @@ pub fn upsert_chat_meta(
     Ok(())
 }
 
+/// Deterministically selects the primary display member ID for a group chat:
+/// lowest-`order` enabled member (tie-broken by `character_id ASC`), falling back to
+/// lowest-`order` member overall.
+pub(crate) fn primary_group_member_id(members: &[GroupMember]) -> Option<&str> {
+    members
+        .iter()
+        .filter(|m| m.enabled)
+        .min_by(|a, b| {
+            a.order
+                .cmp(&b.order)
+                .then_with(|| a.character_id.cmp(&b.character_id))
+        })
+        .or_else(|| {
+            members.iter().min_by(|a, b| {
+                a.order
+                    .cmp(&b.order)
+                    .then_with(|| a.character_id.cmp(&b.character_id))
+            })
+        })
+        .map(|m| m.character_id.as_str())
+}
+
 /// Upserts a group chat projection row into `idx_chats`.
 ///
 /// Picks the lowest-`order` enabled member (tie-breaking by `character_id ASC`, falling back to
@@ -522,24 +544,7 @@ pub fn upsert_group_chat_meta(
     entity: &GroupChatMetaEntity,
     message_count: u64,
 ) -> Result<(), DuskError> {
-    let primary_char_id = entity
-        .data
-        .members
-        .iter()
-        .filter(|m| m.enabled)
-        .min_by(|a, b| {
-            a.order
-                .cmp(&b.order)
-                .then_with(|| a.character_id.cmp(&b.character_id))
-        })
-        .or_else(|| {
-            entity.data.members.iter().min_by(|a, b| {
-                a.order
-                    .cmp(&b.order)
-                    .then_with(|| a.character_id.cmp(&b.character_id))
-            })
-        })
-        .map(|m| m.character_id.as_str());
+    let primary_char_id = primary_group_member_id(&entity.data.members);
     let count_i64 = i64::try_from(message_count).unwrap_or(i64::MAX);
     conn.execute(
         "INSERT OR REPLACE INTO idx_chats

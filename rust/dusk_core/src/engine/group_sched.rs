@@ -82,30 +82,33 @@ pub fn schedule_next_speaker(input: &GroupScheduleInput<'_>) -> GroupScheduleOut
         return GroupScheduleOutcome::AwaitManualSelection;
     }
 
-    // 2. Build deterministic ordered active pool (enabled && !muted, deduplicated by character_id).
-    let mut ordered_active: Vec<&GroupMember> = input
-        .members
-        .iter()
-        .filter(|m| m.enabled && !m.muted)
-        .collect();
-    ordered_active.sort_by(|a, b| {
+    // 2. Build deterministic ordered active pool (sort & dedup by character_id BEFORE
+    //    filtering enabled && !muted so duplicate entries cannot resurrect a muted/disabled member).
+    let mut ordered_all: Vec<&GroupMember> = input.members.iter().collect();
+    ordered_all.sort_by(|a, b| {
         a.order
             .cmp(&b.order)
             .then_with(|| a.character_id.cmp(&b.character_id))
     });
     let mut seen_ids: HashSet<&str> = HashSet::new();
-    ordered_active.retain(|m| seen_ids.insert(m.character_id.as_str()));
+    ordered_all.retain(|m| seen_ids.insert(m.character_id.as_str()));
+    let ordered_active: Vec<&GroupMember> = ordered_all
+        .into_iter()
+        .filter(|m| m.enabled && !m.muted)
+        .collect();
 
     if ordered_active.is_empty() {
         return GroupScheduleOutcome::NoEligibleMember;
     }
 
-    // Last non-deleted, non-system message speaker (used for `allow_self_response`).
+    // Last non-deleted, non-system message speaker (only counted if Assistant, so an
+    // intervening User message — even if carrying a speaker_id — resets self-repeat guard).
     let last_non_system_speaker_id = input
         .recent_messages
         .iter()
         .rev()
         .find(|m| !m.deleted && m.role != MessageRole::System)
+        .filter(|m| m.role == MessageRole::Assistant)
         .and_then(|m| m.speaker_id.as_deref());
 
     // 3. Apply `allow_self_response == false` anti-spam guard without deadlocking a 1-member pool.

@@ -369,7 +369,9 @@ fn map_group_history_for_swap(
         .filter(|msg| !msg.deleted)
         .filter_map(|msg| {
             let swipe = msg.active_swipe_ref()?;
-            let raw_content = if include_reasoning {
+            let is_active_assistant = msg.role == MessageRole::Assistant
+                && msg.speaker_id.as_deref() == Some(active_character_id);
+            let raw_content = if include_reasoning && is_active_assistant {
                 if let Some(reasoning) = swipe
                     .reasoning
                     .as_deref()
@@ -386,9 +388,7 @@ fn map_group_history_for_swap(
 
             let (role, content) = if msg.role == MessageRole::System {
                 (PromptRole::System, raw_content)
-            } else if msg.role == MessageRole::Assistant
-                && msg.speaker_id.as_deref() == Some(active_character_id)
-            {
+            } else if is_active_assistant {
                 (PromptRole::Assistant, raw_content)
             } else if msg.role == MessageRole::User {
                 (PromptRole::User, raw_content)

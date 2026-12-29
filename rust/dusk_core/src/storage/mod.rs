@@ -414,7 +414,8 @@ impl StorageEngine {
     // Group Chats (`vault/group_chats/<group_id>/`)
     // -------------------------------------------------------------------------
 
-    /// Creates a new group chat directory and `meta.json`, rejecting duplicate IDs.
+    /// Creates a new group chat directory and `meta.json`, rejecting duplicate IDs
+    /// (including collisions with single chats sharing `idx_chats`).
     pub fn create_group_chat(&self, entity: &GroupChatMetaEntity) -> Result<(), DuskError> {
         let _write = self.write_vault()?;
         let mut conn = self.lock_index()?;
@@ -424,11 +425,19 @@ impl StorageEngine {
             .join(vault::DIR_GROUP_CHATS)
             .join(&entity.meta.id)
             .join(vault::FILE_CHAT_META);
-        if meta_path.exists() {
+        let single_meta_path = self
+            .vault_root
+            .join(vault::DIR_CHATS)
+            .join(&entity.meta.id)
+            .join(vault::FILE_CHAT_META);
+        if meta_path.exists()
+            || single_meta_path.exists()
+            || index_db::get_chat_deleted_state(&conn, &entity.meta.id)?.is_some()
+        {
             return Err(DuskError::new(
                 DuskErrorCode::InvalidInput,
                 "error.storage.already_exists",
-                format!("group_chat '{}' already exists", entity.meta.id),
+                format!("chat or group_chat '{}' already exists", entity.meta.id),
                 false,
             ));
         }
@@ -566,8 +575,9 @@ impl StorageEngine {
         let (active_msg_count, max_msg_hlc) = index_db::query_chat_message_stats(&tx, group_id)?;
         let candidate_hlc = max_msg_hlc.as_deref().unwrap_or(msg.hlc.as_str());
         index_db::update_chat_message_stats(&tx, group_id, active_msg_count, candidate_hlc)?;
-        commit_tx(tx, "append_group_chat_message")?;
 
+        // Update derived summary fields in `meta.json` BEFORE committing SQLite so an I/O or
+        // parse error rolls back the index transaction instead of leaving partial drift.
         let meta_opt = match vault::load_group_chat_meta(&self.vault_root, group_id) {
             Ok(meta) => Some(meta),
             Err(err) if err.code == DuskErrorCode::NotFound => None,
@@ -588,7 +598,7 @@ impl StorageEngine {
                 vault::save_group_chat_meta(&self.vault_root, &meta)?;
             }
         }
-        Ok(())
+        commit_tx(tx, "append_group_chat_message")
     }
 
     /// Updates an existing message node inside `vault/group_chats/<group_id>/messages.jsonl`,
