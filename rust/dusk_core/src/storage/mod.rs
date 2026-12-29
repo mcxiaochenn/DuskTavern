@@ -890,7 +890,11 @@ impl StorageEngine {
 
         for file_name in conflicts {
             let path = self.vault_root.join(vault::DIR_CONFLICTS).join(&file_name);
-            if path.is_file() {
+            let is_valid_ext = file_name.ends_with(".json") || file_name.ends_with(".jsonl");
+            let is_regular = std::fs::symlink_metadata(&path)
+                .map(|m| m.file_type().is_file() && !m.file_type().is_symlink())
+                .unwrap_or(false);
+            if is_valid_ext && is_regular {
                 let (entity_type, entity_id) = vault::parse_conflict_filename(&file_name);
                 index_db::upsert_conflict(
                     &tx,

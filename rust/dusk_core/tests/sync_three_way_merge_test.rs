@@ -798,3 +798,325 @@ async fn immutable_manifest_log_mode_and_cancellation_leave_no_dirty_baseline() 
     let state = load_sync_state(dev_a.local_root()).unwrap();
     assert!(!state.entries.contains_key("vault/characters/char-c.json"));
 }
+
+#[tokio::test]
+async fn manifest_log_merges_multiple_divergent_chat_and_entity_heads() {
+    let dir = TempDir::new().expect("tempdir");
+    let dev_a = open_device(&dir, "dev-a");
+    let dev_b = open_device(&dir, "dev-b");
+    let dev_c = open_device(&dir, "dev-c");
+    let remote = InMemoryRemote::new();
+
+    // Seed shared chat on A, push to manifest log, pull onto B.
+    let meta = make_chat_meta("chat-m", "char-1", "1766100000001-0000-aaaaaaaa");
+    dev_a.save_chat_meta(&meta).unwrap();
+    dev_a
+        .append_chat_message(
+            "chat-m",
+            &make_msg("m-root", None, "1766100000001-0000-aaaaaaaa", 1, "Root"),
+        )
+        .unwrap();
+    run_sync(
+        &dev_a,
+        &remote,
+        opts(
+            "dev-a",
+            SyncConcurrencyMode::ImmutableManifestLog,
+            1_766_100_000_000,
+        ),
+        CancellationToken::new(),
+        None,
+    )
+    .await
+    .unwrap();
+    run_sync(
+        &dev_b,
+        &remote,
+        opts(
+            "dev-b",
+            SyncConcurrencyMode::ImmutableManifestLog,
+            1_766_100_000_100,
+        ),
+        CancellationToken::new(),
+        None,
+    )
+    .await
+    .unwrap();
+
+    // A and B both append divergent messages offline, then BOTH push manifests directly.
+    dev_a
+        .append_chat_message(
+            "chat-m",
+            &make_msg(
+                "m-a",
+                Some("m-root"),
+                "1766100000010-0000-aaaaaaaa",
+                1,
+                "Manifest A",
+            ),
+        )
+        .unwrap();
+    dev_b
+        .append_chat_message(
+            "chat-m",
+            &make_msg(
+                "m-b",
+                Some("m-root"),
+                "1766100000020-0000-bbbbbbbb",
+                1,
+                "Manifest B",
+            ),
+        )
+        .unwrap();
+    run_sync(
+        &dev_a,
+        &remote,
+        opts(
+            "dev-a",
+            SyncConcurrencyMode::ImmutableManifestLog,
+            1_766_100_001_000,
+        ),
+        CancellationToken::new(),
+        None,
+    )
+    .await
+    .unwrap();
+    run_sync(
+        &dev_b,
+        &remote,
+        opts(
+            "dev-b",
+            SyncConcurrencyMode::ImmutableManifestLog,
+            1_766_100_002_000,
+        ),
+        CancellationToken::new(),
+        None,
+    )
+    .await
+    .unwrap();
+
+    // Fresh Device C pulls both divergent remote manifest heads and must retain ALL 3 messages!
+    run_sync(
+        &dev_c,
+        &remote,
+        opts(
+            "dev-c",
+            SyncConcurrencyMode::ImmutableManifestLog,
+            1_766_100_003_000,
+        ),
+        CancellationToken::new(),
+        None,
+    )
+    .await
+    .unwrap();
+    let msgs_c = dev_c.load_chat_messages("chat-m").unwrap();
+    assert_eq!(msgs_c.len(), 3, "expected all 3 messages across both heads");
+}
+
+#[tokio::test]
+async fn gc_aborts_fail_closed_on_corrupt_device_ack_and_ack_412_preserves_revoked() {
+    let dir = TempDir::new().expect("tempdir");
+    let dev_a = open_device(&dir, "dev-a");
+    let remote = InMemoryRemote::new();
+
+    let ch_del = make_char(
+        "char-del",
+        "Gone",
+        "Deleted",
+        "1766100000010-0000-aaaaaaaa",
+        None,
+        true,
+    );
+    dev_a.save_character(&ch_del).unwrap();
+    run_sync(
+        &dev_a,
+        &remote,
+        opts("dev-a", SyncConcurrencyMode::NativeCas, 1_766_100_000_000),
+        CancellationToken::new(),
+        None,
+    )
+    .await
+    .unwrap();
+
+    // 1. Corrupt peer device ack must abort GC fail-closed and leave tombstone untouched.
+    remote
+        .put(
+            "vault/meta/devices/dev-corrupt.json",
+            b"{not-valid-json".to_vec(),
+            PutCondition::Unconditional,
+        )
+        .await
+        .unwrap();
+    let mut gc_opts = opts(
+        "dev-a",
+        SyncConcurrencyMode::NativeCas,
+        1_766_100_000_000 + 40 * 86_400_000,
+    );
+    gc_opts.gc_policy = Some(GcPolicy::default());
+    gc_opts.pending_tombstones = vec![TombstoneRecord {
+        rel_path: "vault/characters/char-del.json".to_string(),
+        origin_device_id: "dev-a".to_string(),
+        tombstone_seq: 1,
+        deleted_at: ts(1_766_100_000_000),
+    }];
+    let err = run_sync(&dev_a, &remote, gc_opts, CancellationToken::new(), None)
+        .await
+        .expect_err("corrupt device ack must abort GC");
+    assert_eq!(err.code, DuskErrorCode::FormatCorrupted);
+    assert!(remote.contains("vault/characters/char-del.json"));
+
+    // 2. Concurrent revoke injected as 412 during device_ack update preserves revoked=true.
+    remote
+        .delete("vault/meta/devices/dev-corrupt.json", None)
+        .await
+        .unwrap();
+    let revoked_ack = DeviceAckRecord {
+        device_id: "dev-a".to_string(),
+        device_name: "A".to_string(),
+        gc_epoch: 1,
+        applied_generations: BTreeMap::from([("dev-a".to_string(), 7)]),
+        last_seen_at: ts(1_766_100_000_500),
+        revoked: true,
+    };
+    remote.inject_concurrent_412(
+        "vault/meta/devices/dev-a.json",
+        serde_json::to_vec_pretty(&revoked_ack).unwrap(),
+    );
+    run_sync(
+        &dev_a,
+        &remote,
+        opts("dev-a", SyncConcurrencyMode::NativeCas, 1_766_100_001_000),
+        CancellationToken::new(),
+        None,
+    )
+    .await
+    .unwrap();
+    let persisted: DeviceAckRecord =
+        serde_json::from_slice(&remote.get("vault/meta/devices/dev-a.json").await.unwrap())
+            .unwrap();
+    assert!(persisted.revoked, "revoked flag must survive CAS retry");
+    assert_eq!(persisted.applied_generations.get("dev-a"), Some(&7));
+}
+
+#[test]
+fn refresh_index_for_paths_parity_for_deletions_groups_and_conflicts() {
+    use dusk_core::domain::{
+        GroupActivationStrategy, GroupChatMeta, GroupChatMetaData, GroupGenerationMode, GroupMember,
+    };
+
+    let dir = TempDir::new().expect("tempdir");
+    let storage = open_device(&dir, "idx-dev");
+
+    // Seed character, group chat, valid conflict file, and invalid non-json conflict file.
+    let ch = make_char(
+        "char-1",
+        "Idx",
+        "Desc",
+        "1766100000001-0000-aaaaaaaa",
+        None,
+        false,
+    );
+    storage.save_character(&ch).unwrap();
+
+    let mut gmeta = GroupChatMeta {
+        meta: EntityMeta {
+            schema_version: 1,
+            id: "grp-1".to_string(),
+            rev: 1,
+            hlc: "1766100000002-0000-aaaaaaaa".to_string(),
+            created_at: ts(1_766_100_000_000),
+            updated_at: ts(1_766_100_000_000),
+            content_hash: String::new(),
+            deleted: false,
+            deleted_at: None,
+        },
+        data: GroupChatMetaData {
+            title: "Tavern Group".to_string(),
+            persona_id: None,
+            preset_id: None,
+            extra_world_info_ids: vec![],
+            members: vec![GroupMember {
+                character_id: "char-1".to_string(),
+                enabled: true,
+                muted: false,
+                talkativeness: 0.6,
+                order: 0,
+            }],
+            activation_strategy: GroupActivationStrategy::Natural,
+            allow_self_response: false,
+            generation_mode: GroupGenerationMode::Swap,
+            active_leaf_msg_id: None,
+            author_note: AuthorNote::default(),
+            message_count: 0,
+            last_message_preview: String::new(),
+        },
+    };
+    gmeta.refresh_content_hash().unwrap();
+    storage.save_group_chat_meta(&gmeta).unwrap();
+    storage
+        .rewrite_group_chat_messages(
+            "grp-1",
+            &[make_msg(
+                "gm-1",
+                None,
+                "1766100000003-0000-aaaaaaaa",
+                1,
+                "Group unique token",
+            )],
+        )
+        .unwrap();
+
+    // Remove character file on disk directly, create one valid and one non-json conflict file.
+    std::fs::remove_file(storage.vault_root().join("characters/char-1.json")).unwrap();
+    std::fs::write(
+        storage
+            .vault_root()
+            .join("conflicts/chatmeta_c1.conflict.aaaaaaaa.100.json"),
+        b"{}",
+    )
+    .unwrap();
+    std::fs::write(
+        storage.vault_root().join("conflicts/ignore.txt"),
+        b"skip me",
+    )
+    .unwrap();
+
+    storage
+        .refresh_index_for_paths(&[
+            "vault/characters/char-1.json".to_string(),
+            "vault/group_chats/grp-1/meta.json".to_string(),
+            "vault/group_chats/grp-1/messages.jsonl".to_string(),
+            "vault/conflicts/chatmeta_c1.conflict.aaaaaaaa.100.json".to_string(),
+            "vault/conflicts/ignore.txt".to_string(),
+        ])
+        .unwrap();
+
+    let inc_chars = storage.list_characters_index(true).unwrap();
+    let inc_hits = storage.search_messages_fts("unique", 10).unwrap().len();
+    let inc_conflicts: Vec<String> = storage
+        .list_conflicts_index()
+        .unwrap()
+        .into_iter()
+        .map(|c| c.file_name)
+        .collect();
+
+    storage.rebuild_index().unwrap();
+    let reb_chars = storage.list_characters_index(true).unwrap();
+    let reb_hits = storage.search_messages_fts("unique", 10).unwrap().len();
+    let reb_conflicts: Vec<String> = storage
+        .list_conflicts_index()
+        .unwrap()
+        .into_iter()
+        .map(|c| c.file_name)
+        .collect();
+
+    assert_eq!(inc_chars, reb_chars);
+    assert!(inc_chars.is_empty());
+    assert_eq!(inc_hits, reb_hits);
+    assert_eq!(inc_hits, 1);
+    assert_eq!(inc_conflicts, reb_conflicts);
+    assert_eq!(
+        inc_conflicts,
+        vec!["chatmeta_c1.conflict.aaaaaaaa.100.json".to_string()]
+    );
+}

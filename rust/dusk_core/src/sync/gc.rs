@@ -228,7 +228,8 @@ pub async fn revoke_sync_device(
         let (mut record, condition) = match existing_head {
             Some(head) => {
                 let raw = backend.get(&ack_path).await?;
-                let parsed: DeviceAckRecord = serde_json::from_slice(&raw).map_err(|err| {
+                let decoded = decode_payload(0, &raw)?;
+                let parsed: DeviceAckRecord = serde_json::from_slice(&decoded).map_err(|err| {
                     DuskError::new(
                         DuskErrorCode::FormatCorrupted,
                         "error.sync.invalid_device_ack",

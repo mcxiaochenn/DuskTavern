@@ -526,6 +526,19 @@ async fn run_sync_inner(
                             )
                         })?;
                         ensure_plaintext_vault_compatible(&parsed)?;
+                        if let Some(ref bound_id) = sync_state.remote_vault_id {
+                            if bound_id != &parsed.vault_id {
+                                return Err(DuskError::new(
+                                    DuskErrorCode::SyncConflict,
+                                    "error.sync.vault_id_mismatch",
+                                    format!(
+                                        "remote vault_id '{}' does not match bound vault_id '{bound_id}'",
+                                        parsed.vault_id
+                                    ),
+                                    false,
+                                ));
+                            }
+                        }
                         parsed
                     }
                     Err(err) => return Err(err),
@@ -718,27 +731,36 @@ async fn run_sync_inner(
                             },
                             ts_ms: options.now.as_millisecond(),
                         })?;
-                        if let ThreeWayMergeOutcome::ResolvedConflict {
-                            winner_bytes,
-                            conflict_record,
-                            ..
-                        } = outcome
-                        {
-                            let saved = write_conflict_archive(vault_root, &conflict_record)?;
-                            emit_progress(
-                                progress,
-                                SyncProgressEvent::ConflictDetected {
-                                    path: rel_path.clone(),
-                                    conflict_file: saved.clone(),
-                                },
-                            )
-                            .await;
-                            changed_paths.insert(saved);
-                            summary.conflicts_created = summary.conflicts_created.saturating_add(1);
-                            cur_bytes = winner_bytes;
-                            let (h, c, _) = extract_entity_hash_and_hlc(&cur_bytes, &default_hlc);
-                            cur_hash = h;
-                            cur_hlc = c;
+                        match outcome {
+                            ThreeWayMergeOutcome::Converged | ThreeWayMergeOutcome::TakeLocal => {}
+                            ThreeWayMergeOutcome::TakeRemote => {
+                                cur_bytes = extra_bytes;
+                                cur_hash = extra_hash;
+                                cur_hlc = extra_hlc;
+                            }
+                            ThreeWayMergeOutcome::ResolvedConflict {
+                                winner_bytes,
+                                conflict_record,
+                                ..
+                            } => {
+                                let saved = write_conflict_archive(vault_root, &conflict_record)?;
+                                emit_progress(
+                                    progress,
+                                    SyncProgressEvent::ConflictDetected {
+                                        path: rel_path.clone(),
+                                        conflict_file: saved.clone(),
+                                    },
+                                )
+                                .await;
+                                changed_paths.insert(saved);
+                                summary.conflicts_created =
+                                    summary.conflicts_created.saturating_add(1);
+                                cur_bytes = winner_bytes;
+                                let (h, c, _) =
+                                    extract_entity_hash_and_hlc(&cur_bytes, &default_hlc);
+                                cur_hash = h;
+                                cur_hlc = c;
+                            }
                         }
                     }
                     atomic_write_bytes(
@@ -1079,17 +1101,24 @@ async fn run_sync_inner(
         let local_leaf = local_vs.and_then(|v| v.active_leaf_msg_id.as_deref());
         let local_swipes = local_vs.map(|v| &v.active_swipes);
 
-        let (remote_meta_bytes, remote_msgs_bytes, remote_meta_etag, remote_msgs_etag) =
+        // Collect all divergent remote heads for manifest-log mode so no concurrent edit is dropped.
+        let (remote_meta_cands, remote_msgs_cands, remote_meta_etag, remote_msgs_etag) =
             if use_manifest_log {
-                let r_meta = match manifest_heads.get(&meta_rel).and_then(|v| v.first()) {
-                    Some(c) => Some(backend.get(&c.snapshot_object_path).await?),
-                    None => None,
-                };
-                let r_msgs = match manifest_heads.get(&msgs_rel).and_then(|v| v.first()) {
-                    Some(c) => Some(backend.get(&c.snapshot_object_path).await?),
-                    None => None,
-                };
-                (r_meta, r_msgs, None, None)
+                let mut r_metas = Vec::new();
+                if let Some(cands) = manifest_heads.get(&meta_rel) {
+                    for c in cands {
+                        let raw = backend.get(&c.snapshot_object_path).await?;
+                        r_metas.push(decode_payload(0, &raw)?);
+                    }
+                }
+                let mut r_msgs_list = Vec::new();
+                if let Some(cands) = manifest_heads.get(&msgs_rel) {
+                    for c in cands {
+                        let raw = backend.get(&c.snapshot_object_path).await?;
+                        r_msgs_list.push(decode_payload(0, &raw)?);
+                    }
+                }
+                (r_metas, r_msgs_list, None, None)
             } else {
                 let r_meta_head = remote_objects.get(&meta_rel);
                 let r_msgs_head = remote_objects.get(&msgs_rel);
@@ -1114,44 +1143,55 @@ async fn run_sync_inner(
                     continue;
                 }
 
-                let r_meta = if r_meta_head.is_some() {
-                    Some(backend.get(&meta_rel).await?)
-                } else {
-                    None
-                };
-                let r_msgs = if r_msgs_head.is_some() {
-                    Some(backend.get(&msgs_rel).await?)
-                } else {
-                    None
-                };
+                let mut r_metas = Vec::new();
+                if r_meta_head.is_some() {
+                    let raw = backend.get(&meta_rel).await?;
+                    r_metas.push(decode_payload(0, &raw)?);
+                }
+                let mut r_msgs_list = Vec::new();
+                if r_msgs_head.is_some() {
+                    let raw = backend.get(&msgs_rel).await?;
+                    r_msgs_list.push(decode_payload(0, &raw)?);
+                }
                 (
-                    r_meta,
-                    r_msgs,
+                    r_metas,
+                    r_msgs_list,
                     r_meta_head.and_then(|h| h.etag.clone()),
                     r_msgs_head.and_then(|h| h.etag.clone()),
                 )
             };
 
-        if let Some(ref b) = remote_meta_bytes {
-            let _ = decode_payload(0, b)?;
-        }
-        if let Some(ref b) = remote_msgs_bytes {
-            let _ = decode_payload(0, b)?;
-        }
+        let remote_meta_bytes = remote_meta_cands.first().map(Vec::as_slice);
+        let remote_msgs_bytes = remote_msgs_cands.first().map(Vec::as_slice);
 
         // Handle anti-resurrection when gc_epoch fell behind and chat vanished from remote.
         if full_reconcile
-            && remote_meta_bytes.is_none()
-            && remote_msgs_bytes.is_none()
+            && remote_meta_cands.is_empty()
+            && remote_msgs_cands.is_empty()
             && prev_baselines.contains_key(&meta_rel)
         {
-            let _ = fs::remove_dir_all(local_meta_path.parent().unwrap_or(vault_root));
+            if let Some(dir) = local_meta_path.parent() {
+                if dir != vault_root && dir.exists() {
+                    fs::remove_dir_all(dir).map_err(|err| {
+                        DuskError::new(
+                            DuskErrorCode::IoFailure,
+                            "error.sync.gc_local_remove_failed",
+                            format!("failed to remove GC'd local chat dir '{chat_id}': {err}"),
+                            false,
+                        )
+                    })?;
+                }
+            }
             remove_entry_baseline(local_root, &mut sync_state, &meta_rel)?;
             remove_entry_baseline(local_root, &mut sync_state, &msgs_rel)?;
             changed_paths.insert(meta_rel);
             changed_paths.insert(msgs_rel);
             continue;
         }
+
+        let base_meta_hash = prev_baselines
+            .get(&meta_rel)
+            .map(|b| b.base_content_hash.as_str());
 
         let (
             merged_meta_bytes,
@@ -1161,138 +1201,8 @@ async fn run_sync_inner(
             merged_msgs_hash,
             merged_msgs_hlc,
             conflict_records,
-        ) = match (local_meta_bytes.as_deref(), remote_meta_bytes.as_deref()) {
-            (Some(lm_raw), Some(rm_raw)) => {
-                let l_msgs = local_msgs_bytes.as_deref().unwrap_or(b"");
-                let r_msgs = remote_msgs_bytes.as_deref().unwrap_or(b"");
-                let base_meta_hash = prev_baselines
-                    .get(&meta_rel)
-                    .map(|b| b.base_content_hash.as_str());
-                if is_group {
-                    let l_meta: GroupChatMeta = serde_json::from_slice(lm_raw).map_err(|e| {
-                        DuskError::new(
-                            DuskErrorCode::FormatCorrupted,
-                            "error.sync.invalid_meta",
-                            format!("corrupt local group meta: {e}"),
-                            false,
-                        )
-                    })?;
-                    let r_meta: GroupChatMeta = serde_json::from_slice(rm_raw).map_err(|e| {
-                        DuskError::new(
-                            DuskErrorCode::FormatCorrupted,
-                            "error.sync.invalid_meta",
-                            format!("corrupt remote group meta: {e}"),
-                            false,
-                        )
-                    })?;
-                    let merged = merge_group_chat_bundle(
-                        &chat_id,
-                        base_meta_hash,
-                        &l_meta,
-                        &r_meta,
-                        MessagesSide {
-                            raw_jsonl: l_msgs,
-                            device_id: &options.device_id,
-                            device_short: &device_short,
-                        },
-                        MessagesSide {
-                            raw_jsonl: r_msgs,
-                            device_id: "remote",
-                            device_short: "remote00",
-                        },
-                        local_leaf,
-                        local_swipes,
-                        options.now.as_millisecond(),
-                    )?;
-                    let mb = serde_json::to_vec_pretty(&merged.meta).map_err(|e| {
-                        DuskError::new(
-                            DuskErrorCode::InternalError,
-                            "error.sync.serialize_failed",
-                            format!("serialize merged group meta: {e}"),
-                            false,
-                        )
-                    })?;
-                    let mh = merged.meta.compute_content_hash()?;
-                    let mhlc = merged.meta.meta.hlc.clone();
-                    let ms_hash = sha256_prefixed(&merged.messages_jsonl);
-                    let ms_hlc = merged
-                        .messages
-                        .last()
-                        .map(|m| m.hlc.clone())
-                        .unwrap_or_else(|| default_hlc.clone());
-                    (
-                        mb,
-                        mh,
-                        mhlc,
-                        merged.messages_jsonl,
-                        ms_hash,
-                        ms_hlc,
-                        merged.conflict_records,
-                    )
-                } else {
-                    let l_meta: ChatMeta = serde_json::from_slice(lm_raw).map_err(|e| {
-                        DuskError::new(
-                            DuskErrorCode::FormatCorrupted,
-                            "error.sync.invalid_meta",
-                            format!("corrupt local chat meta: {e}"),
-                            false,
-                        )
-                    })?;
-                    let r_meta: ChatMeta = serde_json::from_slice(rm_raw).map_err(|e| {
-                        DuskError::new(
-                            DuskErrorCode::FormatCorrupted,
-                            "error.sync.invalid_meta",
-                            format!("corrupt remote chat meta: {e}"),
-                            false,
-                        )
-                    })?;
-                    let merged = merge_chat_bundle(
-                        &chat_id,
-                        base_meta_hash,
-                        &l_meta,
-                        &r_meta,
-                        MessagesSide {
-                            raw_jsonl: l_msgs,
-                            device_id: &options.device_id,
-                            device_short: &device_short,
-                        },
-                        MessagesSide {
-                            raw_jsonl: r_msgs,
-                            device_id: "remote",
-                            device_short: "remote00",
-                        },
-                        local_leaf,
-                        local_swipes,
-                        options.now.as_millisecond(),
-                    )?;
-                    let mb = serde_json::to_vec_pretty(&merged.meta).map_err(|e| {
-                        DuskError::new(
-                            DuskErrorCode::InternalError,
-                            "error.sync.serialize_failed",
-                            format!("serialize merged chat meta: {e}"),
-                            false,
-                        )
-                    })?;
-                    let mh = merged.meta.compute_content_hash()?;
-                    let mhlc = merged.meta.meta.hlc.clone();
-                    let ms_hash = sha256_prefixed(&merged.messages_jsonl);
-                    let ms_hlc = merged
-                        .messages
-                        .last()
-                        .map(|m| m.hlc.clone())
-                        .unwrap_or_else(|| default_hlc.clone());
-                    (
-                        mb,
-                        mh,
-                        mhlc,
-                        merged.messages_jsonl,
-                        ms_hash,
-                        ms_hlc,
-                        merged.conflict_records,
-                    )
-                }
-            }
-            (Some(lm_raw), None) => {
+        ) = if let Some(lm_raw) = local_meta_bytes.as_deref() {
+            if remote_meta_cands.is_empty() && remote_msgs_cands.is_empty() {
                 let l_msgs = local_msgs_bytes.as_deref().unwrap_or(b"").to_vec();
                 let mh = extract_chat_meta_business_hash(is_group, lm_raw);
                 let (_, mhlc, _) = extract_entity_hash_and_hlc(lm_raw, &default_hlc);
@@ -1306,23 +1216,109 @@ async fn run_sync_inner(
                     default_hlc.clone(),
                     Vec::new(),
                 )
-            }
-            (None, Some(rm_raw)) => {
-                let r_msgs = remote_msgs_bytes.as_deref().unwrap_or(b"").to_vec();
-                let mh = extract_chat_meta_business_hash(is_group, rm_raw);
-                let (_, mhlc, _) = extract_entity_hash_and_hlc(rm_raw, &default_hlc);
-                let ms_hash = sha256_prefixed(&r_msgs);
+            } else {
+                // Fold all divergent remote meta & message candidates through the 4-step merger.
+                let mut cur_meta_bytes = lm_raw.to_vec();
+                let mut cur_msgs_bytes = local_msgs_bytes.as_deref().unwrap_or(b"").to_vec();
+                let mut cur_meta_hash = extract_chat_meta_business_hash(is_group, &cur_meta_bytes);
+                let (_, mut cur_meta_hlc, _) =
+                    extract_entity_hash_and_hlc(&cur_meta_bytes, &default_hlc);
+                let mut cur_msgs_hash = sha256_prefixed(&cur_msgs_bytes);
+                let mut cur_msgs_hlc = default_hlc.clone();
+                let mut all_conflicts = Vec::new();
+
+                let rounds = remote_meta_cands.len().max(remote_msgs_cands.len());
+                for i in 0..rounds {
+                    let rm_slice = remote_meta_cands
+                        .get(i)
+                        .map(Vec::as_slice)
+                        .unwrap_or(&cur_meta_bytes);
+                    let r_msgs_slice = remote_msgs_cands.get(i).map(Vec::as_slice).unwrap_or(b"");
+                    let (mb, mh, mhlc, msgs_b, msgs_h, msgs_hlc, conflicts) =
+                        merge_chat_pair_bytes(
+                            is_group,
+                            &chat_id,
+                            base_meta_hash,
+                            &cur_meta_bytes,
+                            rm_slice,
+                            &cur_msgs_bytes,
+                            r_msgs_slice,
+                            &options.device_id,
+                            &device_short,
+                            &default_hlc,
+                            local_leaf,
+                            local_swipes,
+                            options.now.as_millisecond(),
+                        )?;
+                    cur_meta_bytes = mb;
+                    cur_meta_hash = mh;
+                    cur_meta_hlc = mhlc;
+                    cur_msgs_bytes = msgs_b;
+                    cur_msgs_hash = msgs_h;
+                    cur_msgs_hlc = msgs_hlc;
+                    all_conflicts.extend(conflicts);
+                }
                 (
-                    rm_raw.to_vec(),
-                    mh,
-                    mhlc,
-                    r_msgs,
-                    ms_hash,
-                    default_hlc.clone(),
-                    Vec::new(),
+                    cur_meta_bytes,
+                    cur_meta_hash,
+                    cur_meta_hlc,
+                    cur_msgs_bytes,
+                    cur_msgs_hash,
+                    cur_msgs_hlc,
+                    all_conflicts,
                 )
             }
-            (None, None) => continue,
+        } else if let Some(first_rm) = remote_meta_cands.first() {
+            let mut cur_meta_bytes = first_rm.clone();
+            let mut cur_msgs_bytes = remote_msgs_cands.first().cloned().unwrap_or_default();
+            let mut cur_meta_hash = extract_chat_meta_business_hash(is_group, &cur_meta_bytes);
+            let (_, mut cur_meta_hlc, _) =
+                extract_entity_hash_and_hlc(&cur_meta_bytes, &default_hlc);
+            let mut cur_msgs_hash = sha256_prefixed(&cur_msgs_bytes);
+            let mut cur_msgs_hlc = default_hlc.clone();
+            let mut all_conflicts = Vec::new();
+
+            let rounds = remote_meta_cands.len().max(remote_msgs_cands.len());
+            for i in 1..rounds {
+                let rm_slice = remote_meta_cands
+                    .get(i)
+                    .map(Vec::as_slice)
+                    .unwrap_or(&cur_meta_bytes);
+                let r_msgs_slice = remote_msgs_cands.get(i).map(Vec::as_slice).unwrap_or(b"");
+                let (mb, mh, mhlc, msgs_b, msgs_h, msgs_hlc, conflicts) = merge_chat_pair_bytes(
+                    is_group,
+                    &chat_id,
+                    base_meta_hash,
+                    &cur_meta_bytes,
+                    rm_slice,
+                    &cur_msgs_bytes,
+                    r_msgs_slice,
+                    &options.device_id,
+                    &device_short,
+                    &default_hlc,
+                    local_leaf,
+                    local_swipes,
+                    options.now.as_millisecond(),
+                )?;
+                cur_meta_bytes = mb;
+                cur_meta_hash = mh;
+                cur_meta_hlc = mhlc;
+                cur_msgs_bytes = msgs_b;
+                cur_msgs_hash = msgs_h;
+                cur_msgs_hlc = msgs_hlc;
+                all_conflicts.extend(conflicts);
+            }
+            (
+                cur_meta_bytes,
+                cur_meta_hash,
+                cur_meta_hlc,
+                cur_msgs_bytes,
+                cur_msgs_hash,
+                cur_msgs_hlc,
+                all_conflicts,
+            )
+        } else {
+            continue;
         };
 
         for rec in conflict_records {
@@ -1349,12 +1345,10 @@ async fn run_sync_inner(
             summary.merged_chats = summary.merged_chats.saturating_add(1);
         }
 
-        let remote_meta_same = remote_meta_bytes
-            .as_deref()
-            .is_some_and(|rm| rm == merged_meta_bytes.as_slice());
-        let remote_msgs_same = remote_msgs_bytes
-            .as_deref()
-            .is_some_and(|rm| rm == merged_msgs_bytes.as_slice());
+        let remote_meta_same = remote_meta_cands.len() == 1
+            && remote_meta_bytes.is_some_and(|rm| rm == merged_meta_bytes.as_slice());
+        let remote_msgs_same = remote_msgs_cands.len() == 1
+            && remote_msgs_bytes.is_some_and(|rm| rm == merged_msgs_bytes.as_slice());
         // Compare message bytes / semantic hash to avoid needless pushes when remote already matches.
         let need_push_meta = !remote_meta_same;
         let need_push_msgs =
@@ -1530,8 +1524,9 @@ async fn run_sync_inner(
                 }
             }
         } else {
-            let max_retries = options.max_cas_retries.max(1);
-            let entity_push_total = entity_push_queue.len();
+            let max_retries = options.max_cas_retries;
+            let total_push_items = entity_push_queue.len() + chat_push_queue.len();
+            let entity_push_count = entity_push_queue.len();
 
             for (idx, mut task) in entity_push_queue.into_iter().enumerate() {
                 check_cancelled(&cancel)?;
@@ -1539,7 +1534,7 @@ async fn run_sync_inner(
                     progress,
                     SyncProgressEvent::Pushing {
                         done: idx + 1,
-                        total: entity_push_total,
+                        total: total_push_items,
                         path: task.rel_path.clone(),
                     },
                 )
@@ -1687,8 +1682,17 @@ async fn run_sync_inner(
                 }
             }
 
-            for mut chat_task in chat_push_queue {
+            for (chat_idx, mut chat_task) in chat_push_queue.into_iter().enumerate() {
                 check_cancelled(&cancel)?;
+                emit_progress(
+                    progress,
+                    SyncProgressEvent::Pushing {
+                        done: entity_push_count + chat_idx + 1,
+                        total: total_push_items,
+                        path: chat_task.meta_rel.clone(),
+                    },
+                )
+                .await;
                 for attempt in 0..=max_retries {
                     let msgs_cond = match &chat_task.msgs_expected_etag {
                         Some(etag) => PutCondition::IfMatch(etag.clone()),
@@ -1791,104 +1795,324 @@ async fn run_sync_inner(
         }
     }
 
-    // Commit updated `local_gc_epoch` only after pull/merge/push reconciliation succeeded.
-    if sync_state.local_gc_epoch < remote_vault_meta.gc_epoch {
-        sync_state.local_gc_epoch = remote_vault_meta.gc_epoch;
+    // Ensure local SQLite index reflects all pull/merge/push file mutations BEFORE Step 8 so a
+    // failure or cancellation during heartbeat/GC never leaves index.db permanently stale.
+    let mut pre_step8_changed: Vec<String> = changed_paths.iter().cloned().collect();
+    if !pre_step8_changed.is_empty() {
+        emit_progress(progress, SyncProgressEvent::Reindexing).await;
+        pre_step8_changed.sort();
+        storage.refresh_index_for_paths(&pre_step8_changed)?;
     }
-    save_sync_state_atomic(local_root, &sync_state)?;
 
     // -------------------------------------------------------------------------
-    // Step 8: Update device acknowledgement heartbeat & optional safe tombstone GC
+    // Step 8: Update device acknowledgement heartbeat (CAS retry) & safe GC
     // -------------------------------------------------------------------------
     if !read_only {
         check_cancelled(&cancel)?;
         let ack_path = device_ack_object_path(&options.device_id)?;
-        let ack_head = backend.head(&ack_path).await?;
-        let mut my_ack = match ack_head.as_ref() {
-            Some(_) => {
-                let raw = backend.get(&ack_path).await?;
-                let decoded = decode_payload(0, &raw)?;
-                serde_json::from_slice::<DeviceAckRecord>(&decoded).unwrap_or(DeviceAckRecord {
+        let max_ack_retries = options.max_cas_retries.max(3);
+        let mut updated_ack: Option<DeviceAckRecord> = None;
+
+        for attempt in 0..=max_ack_retries {
+            let ack_head = backend.head(&ack_path).await?;
+            let mut my_ack = match ack_head.as_ref() {
+                Some(_) => {
+                    let raw = backend.get(&ack_path).await?;
+                    let decoded = decode_payload(0, &raw)?;
+                    serde_json::from_slice::<DeviceAckRecord>(&decoded).map_err(|err| {
+                        DuskError::new(
+                            DuskErrorCode::FormatCorrupted,
+                            "error.sync.invalid_device_ack",
+                            format!(
+                                "failed to parse remote device ack '{}': {err}",
+                                options.device_id
+                            ),
+                            false,
+                        )
+                    })?
+                }
+                None => DeviceAckRecord {
                     device_id: options.device_id.clone(),
                     device_name: options.device_name.clone(),
                     gc_epoch: remote_vault_meta.gc_epoch,
                     applied_generations: BTreeMap::new(),
                     last_seen_at: options.now,
                     revoked: false,
-                })
+                },
+            };
+            // Always preserve `revoked` state if another device revoked us concurrently.
+            my_ack.gc_epoch = remote_vault_meta.gc_epoch;
+            my_ack.last_seen_at = options.now;
+            for (dev, seq) in &observed_device_seqs {
+                my_ack
+                    .applied_generations
+                    .entry(dev.clone())
+                    .and_modify(|cur| *cur = (*cur).max(*seq))
+                    .or_insert(*seq);
             }
-            None => DeviceAckRecord {
-                device_id: options.device_id.clone(),
-                device_name: options.device_name.clone(),
-                gc_epoch: remote_vault_meta.gc_epoch,
-                applied_generations: BTreeMap::new(),
-                last_seen_at: options.now,
-                revoked: false,
-            },
-        };
-        my_ack.gc_epoch = remote_vault_meta.gc_epoch;
-        my_ack.last_seen_at = options.now;
-        for (dev, seq) in observed_device_seqs {
-            my_ack
-                .applied_generations
-                .entry(dev)
-                .and_modify(|cur| *cur = (*cur).max(seq))
-                .or_insert(seq);
+            let ack_bytes = serde_json::to_vec_pretty(&my_ack).map_err(|err| {
+                DuskError::new(
+                    DuskErrorCode::InternalError,
+                    "error.sync.serialize_failed",
+                    format!("failed to serialize device ack record: {err}"),
+                    false,
+                )
+            })?;
+            let ack_cond = if options.concurrency_mode == SyncConcurrencyMode::NativeCas {
+                match ack_head.and_then(|h| h.etag) {
+                    Some(etag) if !etag.trim().is_empty() => PutCondition::IfMatch(etag),
+                    _ => PutCondition::IfNoneMatchAny,
+                }
+            } else {
+                PutCondition::Unconditional
+            };
+            match backend.put(&ack_path, ack_bytes, ack_cond).await {
+                Ok(_) => {
+                    updated_ack = Some(my_ack);
+                    break;
+                }
+                Err(err)
+                    if err.code == DuskErrorCode::SyncConflict && attempt < max_ack_retries =>
+                {
+                    tokio::time::sleep(Duration::from_millis(20 * (1u64 << attempt))).await;
+                    continue;
+                }
+                Err(err) => return Err(err),
+            }
         }
-        let ack_bytes = serde_json::to_vec_pretty(&my_ack).map_err(|err| {
-            DuskError::new(
-                DuskErrorCode::InternalError,
-                "error.sync.serialize_failed",
-                format!("failed to serialize device ack record: {err}"),
-                false,
-            )
-        })?;
-        let ack_cond = if options.concurrency_mode == SyncConcurrencyMode::NativeCas {
-            match ack_head.and_then(|h| h.etag) {
-                Some(etag) if !etag.trim().is_empty() => PutCondition::IfMatch(etag),
-                _ => PutCondition::IfNoneMatchAny,
-            }
-        } else {
-            PutCondition::Unconditional
-        };
-        let _ = backend.put(&ack_path, ack_bytes, ack_cond).await?;
-        save_local_device_ack(vault_root, &my_ack)?;
+        if let Some(my_ack) = updated_ack {
+            save_local_device_ack(vault_root, &my_ack)?;
+        }
 
         if let Some(policy) = options.gc_policy {
             if !options.pending_tombstones.is_empty() {
+                // Strict fail-closed: abort GC if ANY device ack fails to fetch, decode, or parse.
                 let mut devices = Vec::new();
                 for dev_obj in backend.list(DEVICE_ACK_DIR_PREFIX).await? {
-                    if let Ok(raw) = backend.get(&dev_obj.path).await {
-                        if let Ok(rec) = serde_json::from_slice::<DeviceAckRecord>(&raw) {
-                            devices.push(rec);
-                        }
-                    }
+                    let raw = backend.get(&dev_obj.path).await?;
+                    let decoded = decode_payload(0, &raw)?;
+                    let rec: DeviceAckRecord = serde_json::from_slice(&decoded).map_err(|err| {
+                        DuskError::new(
+                            DuskErrorCode::FormatCorrupted,
+                            "error.sync.invalid_device_ack",
+                            format!("failed to parse device ack '{}': {err}", dev_obj.path),
+                            false,
+                        )
+                    })?;
+                    devices.push(rec);
                 }
+
+                let mut gc_changed: Vec<String> = Vec::new();
                 for tomb in &options.pending_tombstones {
-                    if can_physically_gc_tombstone(tomb, &devices, policy, options.now) {
-                        backend.delete(&tomb.rel_path, None).await?;
-                        let _ =
-                            fs::remove_file(local_path_for_vault_rel(vault_root, &tomb.rel_path));
-                        remove_entry_baseline(local_root, &mut sync_state, &tomb.rel_path)?;
-                        changed_paths.insert(tomb.rel_path.clone());
-                        summary.gc_deleted = summary.gc_deleted.saturating_add(1);
+                    if !can_physically_gc_tombstone(tomb, &devices, policy, options.now) {
+                        continue;
                     }
+                    let expected_etag =
+                        if options.concurrency_mode == SyncConcurrencyMode::NativeCas {
+                            match backend.head(&tomb.rel_path).await? {
+                                Some(head) => {
+                                    let raw = backend.get(&tomb.rel_path).await?;
+                                    let decoded = decode_payload(0, &raw)?;
+                                    let (_, _, still_deleted) =
+                                        extract_entity_hash_and_hlc(&decoded, &default_hlc);
+                                    if !still_deleted {
+                                        // Entity was concurrently restored; do not garbage-collect it.
+                                        continue;
+                                    }
+                                    head.etag
+                                }
+                                None => None,
+                            }
+                        } else {
+                            None
+                        };
+
+                    match backend
+                        .delete(&tomb.rel_path, expected_etag.as_deref())
+                        .await
+                    {
+                        Ok(()) => {}
+                        Err(err) if err.code == DuskErrorCode::NotFound => {}
+                        Err(err) if err.code == DuskErrorCode::SyncConflict => continue,
+                        Err(err) => return Err(err),
+                    }
+                    let _ = fs::remove_file(local_path_for_vault_rel(vault_root, &tomb.rel_path));
+                    remove_entry_baseline(local_root, &mut sync_state, &tomb.rel_path)?;
+                    changed_paths.insert(tomb.rel_path.clone());
+                    gc_changed.push(tomb.rel_path.clone());
+                    summary.gc_deleted = summary.gc_deleted.saturating_add(1);
+                }
+                if !gc_changed.is_empty() {
+                    storage.refresh_index_for_paths(&gc_changed)?;
                 }
             }
         }
     }
 
-    // -------------------------------------------------------------------------
-    // Step 9: Incremental SQLite index refresh
-    // -------------------------------------------------------------------------
-    emit_progress(progress, SyncProgressEvent::Reindexing).await;
-    let changed_vec: Vec<String> = changed_paths.into_iter().collect();
-    if !changed_vec.is_empty() {
-        storage.refresh_index_for_paths(&changed_vec)?;
+    // Commit updated `local_gc_epoch` only after pull, merge, push, heartbeat, and GC all succeeded.
+    if sync_state.local_gc_epoch < remote_vault_meta.gc_epoch {
+        sync_state.local_gc_epoch = remote_vault_meta.gc_epoch;
     }
+    save_sync_state_atomic(local_root, &sync_state)?;
+
+    // -------------------------------------------------------------------------
+    // Step 9: Finalize summary
+    // -------------------------------------------------------------------------
+    let changed_vec: Vec<String> = changed_paths.into_iter().collect();
     summary.changed_paths = changed_vec;
 
     Ok(summary)
+}
+
+type MergedChatPairBytes = (
+    Vec<u8>,
+    String,
+    String,
+    Vec<u8>,
+    String,
+    String,
+    Vec<crate::sync::conflict::ConflictArchiveRecord>,
+);
+
+#[allow(clippy::too_many_arguments)]
+fn merge_chat_pair_bytes(
+    is_group: bool,
+    chat_id: &str,
+    base_meta_hash: Option<&str>,
+    local_meta_raw: &[u8],
+    remote_meta_raw: &[u8],
+    local_msgs_raw: &[u8],
+    remote_msgs_raw: &[u8],
+    local_device_id: &str,
+    local_device_short: &str,
+    default_hlc: &str,
+    local_leaf: Option<&str>,
+    local_swipes: Option<&BTreeMap<String, u32>>,
+    ts_ms: i64,
+) -> Result<MergedChatPairBytes, DuskError> {
+    if is_group {
+        let l_meta: GroupChatMeta = serde_json::from_slice(local_meta_raw).map_err(|e| {
+            DuskError::new(
+                DuskErrorCode::FormatCorrupted,
+                "error.sync.invalid_meta",
+                format!("corrupt local group meta: {e}"),
+                false,
+            )
+        })?;
+        let r_meta: GroupChatMeta = serde_json::from_slice(remote_meta_raw).map_err(|e| {
+            DuskError::new(
+                DuskErrorCode::FormatCorrupted,
+                "error.sync.invalid_meta",
+                format!("corrupt remote group meta: {e}"),
+                false,
+            )
+        })?;
+        let merged = merge_group_chat_bundle(
+            chat_id,
+            base_meta_hash,
+            &l_meta,
+            &r_meta,
+            MessagesSide {
+                raw_jsonl: local_msgs_raw,
+                device_id: local_device_id,
+                device_short: local_device_short,
+            },
+            MessagesSide {
+                raw_jsonl: remote_msgs_raw,
+                device_id: "remote",
+                device_short: "remote00",
+            },
+            local_leaf,
+            local_swipes,
+            ts_ms,
+        )?;
+        let mb = serde_json::to_vec_pretty(&merged.meta).map_err(|e| {
+            DuskError::new(
+                DuskErrorCode::InternalError,
+                "error.sync.serialize_failed",
+                format!("serialize merged group meta: {e}"),
+                false,
+            )
+        })?;
+        let mh = merged.meta.compute_content_hash()?;
+        let mhlc = merged.meta.meta.hlc.clone();
+        let ms_hash = sha256_prefixed(&merged.messages_jsonl);
+        let ms_hlc = merged
+            .messages
+            .last()
+            .map(|m| m.hlc.clone())
+            .unwrap_or_else(|| default_hlc.to_owned());
+        Ok((
+            mb,
+            mh,
+            mhlc,
+            merged.messages_jsonl,
+            ms_hash,
+            ms_hlc,
+            merged.conflict_records,
+        ))
+    } else {
+        let l_meta: ChatMeta = serde_json::from_slice(local_meta_raw).map_err(|e| {
+            DuskError::new(
+                DuskErrorCode::FormatCorrupted,
+                "error.sync.invalid_meta",
+                format!("corrupt local chat meta: {e}"),
+                false,
+            )
+        })?;
+        let r_meta: ChatMeta = serde_json::from_slice(remote_meta_raw).map_err(|e| {
+            DuskError::new(
+                DuskErrorCode::FormatCorrupted,
+                "error.sync.invalid_meta",
+                format!("corrupt remote chat meta: {e}"),
+                false,
+            )
+        })?;
+        let merged = merge_chat_bundle(
+            chat_id,
+            base_meta_hash,
+            &l_meta,
+            &r_meta,
+            MessagesSide {
+                raw_jsonl: local_msgs_raw,
+                device_id: local_device_id,
+                device_short: local_device_short,
+            },
+            MessagesSide {
+                raw_jsonl: remote_msgs_raw,
+                device_id: "remote",
+                device_short: "remote00",
+            },
+            local_leaf,
+            local_swipes,
+            ts_ms,
+        )?;
+        let mb = serde_json::to_vec_pretty(&merged.meta).map_err(|e| {
+            DuskError::new(
+                DuskErrorCode::InternalError,
+                "error.sync.serialize_failed",
+                format!("serialize merged chat meta: {e}"),
+                false,
+            )
+        })?;
+        let mh = merged.meta.compute_content_hash()?;
+        let mhlc = merged.meta.meta.hlc.clone();
+        let ms_hash = sha256_prefixed(&merged.messages_jsonl);
+        let ms_hlc = merged
+            .messages
+            .last()
+            .map(|m| m.hlc.clone())
+            .unwrap_or_else(|| default_hlc.to_owned());
+        Ok((
+            mb,
+            mh,
+            mhlc,
+            merged.messages_jsonl,
+            ms_hash,
+            ms_hlc,
+            merged.conflict_records,
+        ))
+    }
 }
 
 #[allow(clippy::too_many_arguments)]
