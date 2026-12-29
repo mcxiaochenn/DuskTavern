@@ -59,7 +59,14 @@ pages/
 ```
 
 - 每个通道目录（`files/stable/`、`files/dev/`）仅保留**最新一次构建**的三端产物与 `SHA256SUMS.txt`，旧包在同步时自动清理以控制仓库体积。
-- `files/updates.json` 中所有 `download_url` 均采用**相对路径**（如 `files/stable/DuskTavern-v0.2.0-android-arm64.apk`），官网和客户端根据当前域名/加速基址动态拼接，实现零域名耦合。
+- `files/updates.json` 中所有 `download_url`（以及分片 `parts[].download_url`）均采用**相对路径**（如 `files/stable/DuskTavern-v0.2.1-android-arm64.apk.part00`），官网和客户端根据当前域名/加速基址动态拼接，实现零域名耦合。
+
+### 3.1 EdgeOne Pages 25 MB 单文件上限与自动分片协议
+- 腾讯云 EdgeOne Pages 对单文件大小存在 **25 MB** 上限。`scripts/publish_pages.mjs` 在发布时自动检测产物大小：
+  - `<= 20 MiB`：原样单文件写入 `files/<channel>/<filename>`，`parts` 为空数组。
+  - `> 20 MiB`：自动切分为有序分片 `files/<channel>/<filename>.part00`、`.part01`...（每片 `<= 20 MiB`），不写入超限原文件；`files/updates.json` 在 `asset.parts[]` 中记录每片的 `index`、`name`、`size`、`sha256`、`download_url`，同时保留整包 `size`、`sha256` 与 GitHub Release 备用直链 `download_url`。
+- 发布脚本内置 `24 MiB` 硬守卫断言（`assertNoOversizedFiles`），任何超限文件将在推送前直接阻断。
+- Rust 客户端 `download_update` 检测到 `asset.parts` 非空时，按序流式下载并逐片+整包校验 SHA-256 后原子落盘；官网浏览器端通过 `fetch` 流式拉取分片并在内存中合并为完整 `Blob`（附带 SHA-256 校验与进度提示）触发原生下载。
 
 ---
 

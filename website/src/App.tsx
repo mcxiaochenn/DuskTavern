@@ -20,8 +20,10 @@ import {
 import { githubReleasesUrl, githubRepoUrl, siteConfig } from './config';
 import {
   detectVisitorPlatform,
+  downloadChunkedAsset,
   formatBytes,
   formatDate,
+  hasChunkedParts,
   resolveDownloadHref,
   useUpdatesIndex,
 } from './hooks/useUpdates';
@@ -117,6 +119,25 @@ export default function App() {
   const visitorPlatform = useMemo(() => detectVisitorPlatform(), []);
   const [channel, setChannel] = useState<UpdateChannel>('stable');
   const [copiedSha, setCopiedSha] = useState<string | null>(null);
+  const [downloadingName, setDownloadingName] = useState<string | null>(null);
+  const [downloadPercent, setDownloadPercent] = useState<number>(0);
+  const [downloadError, setDownloadError] = useState<string | null>(null);
+
+  async function handleChunkedDownload(asset: UpdateAsset) {
+    if (downloadingName) return;
+    setDownloadingName(asset.name);
+    setDownloadPercent(0);
+    setDownloadError(null);
+    try {
+      await downloadChunkedAsset(asset, (pct) => setDownloadPercent(pct));
+    } catch (err) {
+      setDownloadError(
+        err instanceof Error ? err.message : '下载失败，请稍后重试或改用备用直链。',
+      );
+    } finally {
+      setDownloadingName(null);
+    }
+  }
 
   // If stable is not yet published on the mirror but dev is available, default gracefully to dev.
   useEffect(() => {
@@ -221,17 +242,34 @@ export default function App() {
 
           <div className="mt-8 flex flex-wrap items-center justify-center gap-3">
             {primaryAsset ? (
-              <a
-                href={resolveDownloadHref(primaryAsset.download_url)}
-                download={primaryAsset.name}
-                className="dusk-pill-primary inline-flex items-center gap-2 px-6 py-3 text-sm font-semibold shadow-sm"
-              >
-                <Download className="h-4 w-4" />
-                <span>
-                  下载 {PLATFORM_META[visitorPlatform]?.label ?? primaryAsset.platform} 版
-                </span>
-                <span className="opacity-80">({formatBytes(primaryAsset.size)})</span>
-              </a>
+              hasChunkedParts(primaryAsset) ? (
+                <button
+                  type="button"
+                  disabled={downloadingName !== null}
+                  onClick={() => handleChunkedDownload(primaryAsset)}
+                  className="dusk-pill-primary inline-flex cursor-pointer items-center gap-2 px-6 py-3 text-sm font-semibold shadow-sm disabled:opacity-60"
+                >
+                  <Download className="h-4 w-4" />
+                  <span>
+                    {downloadingName === primaryAsset.name
+                      ? `正在下载并校验 ${downloadPercent}%…`
+                      : `下载 ${PLATFORM_META[visitorPlatform]?.label ?? primaryAsset.platform} 版`}
+                  </span>
+                  <span className="opacity-80">({formatBytes(primaryAsset.size)})</span>
+                </button>
+              ) : (
+                <a
+                  href={resolveDownloadHref(primaryAsset.download_url)}
+                  download={primaryAsset.name}
+                  className="dusk-pill-primary inline-flex items-center gap-2 px-6 py-3 text-sm font-semibold shadow-sm"
+                >
+                  <Download className="h-4 w-4" />
+                  <span>
+                    下载 {PLATFORM_META[visitorPlatform]?.label ?? primaryAsset.platform} 版
+                  </span>
+                  <span className="opacity-80">({formatBytes(primaryAsset.size)})</span>
+                </a>
+              )
             ) : (
               <a
                 href={githubReleasesUrl()}
@@ -406,18 +444,49 @@ export default function App() {
                           )}
                         </div>
 
-                        <div className="mt-6">
+                        <div className="mt-6 space-y-2">
                           {asset ? (
-                            <a
-                              href={resolveDownloadHref(asset.download_url)}
-                              download={asset.name}
-                              className={`${
-                                isRecommended ? 'dusk-pill-primary' : 'dusk-pill-secondary'
-                              } inline-flex w-full items-center justify-center gap-2 px-4 py-2.5 text-sm font-medium`}
-                            >
-                              <Download className="h-4 w-4" />
-                              <span>下载 {meta.extHint}</span>
-                            </a>
+                            hasChunkedParts(asset) ? (
+                              <>
+                                <button
+                                  type="button"
+                                  disabled={downloadingName !== null}
+                                  onClick={() => handleChunkedDownload(asset)}
+                                  className={`${
+                                    isRecommended ? 'dusk-pill-primary' : 'dusk-pill-secondary'
+                                  } inline-flex w-full cursor-pointer items-center justify-center gap-2 px-4 py-2.5 text-sm font-medium disabled:opacity-60`}
+                                >
+                                  <Download className="h-4 w-4" />
+                                  <span>
+                                    {downloadingName === asset.name
+                                      ? `正在下载 ${downloadPercent}%…`
+                                      : `下载 ${meta.extHint}`}
+                                  </span>
+                                </button>
+                                {asset.download_url && (
+                                  <a
+                                    href={resolveDownloadHref(asset.download_url)}
+                                    target="_blank"
+                                    rel="noreferrer"
+                                    className="inline-flex w-full items-center justify-center gap-1 text-xs text-[var(--dusk-text-muted)] transition-colors hover:text-[var(--dusk-text-primary)]"
+                                  >
+                                    <span>GitHub 原包直链</span>
+                                    <ExternalLink className="h-3 w-3" />
+                                  </a>
+                                )}
+                              </>
+                            ) : (
+                              <a
+                                href={resolveDownloadHref(asset.download_url)}
+                                download={asset.name}
+                                className={`${
+                                  isRecommended ? 'dusk-pill-primary' : 'dusk-pill-secondary'
+                                } inline-flex w-full items-center justify-center gap-2 px-4 py-2.5 text-sm font-medium`}
+                              >
+                                <Download className="h-4 w-4" />
+                                <span>下载 {meta.extHint}</span>
+                              </a>
+                            )
                           ) : (
                             <span className="inline-flex w-full items-center justify-center rounded-full border border-[var(--dusk-border-subtle)] px-4 py-2.5 text-sm text-[var(--dusk-text-muted)]">
                               敬请期待
@@ -428,6 +497,12 @@ export default function App() {
                     );
                   })}
                 </div>
+
+                {downloadError && (
+                  <p className="mt-4 rounded-2xl border border-red-400/30 bg-red-500/10 px-4 py-3 text-xs text-red-400">
+                    {downloadError}
+                  </p>
+                )}
 
                 {/* Release metadata & notes footer */}
                 <div className="dusk-card mt-4 flex flex-col gap-3 p-5 sm:flex-row sm:items-center sm:justify-between">
