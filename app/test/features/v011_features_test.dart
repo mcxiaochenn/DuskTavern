@@ -966,10 +966,10 @@ void main() {
         await tester.pumpAndSettle();
         expect(find.text('暮色四合时，灯火最温柔。'), findsOneWidget);
 
-        // 2. Renders device info, core version, author card, and open-source links.
+        // 2. Renders device info, author card, and open-source links without internal module names.
         expect(find.text('Xiaomi 17 Pro'), findsOneWidget);
         expect(find.text('4.0.10.0.XBLCNXM.D02'), findsOneWidget);
-        expect(find.text('dusk_core v0.1.1'), findsOneWidget);
+        expect(find.textContaining('dusk_core'), findsNothing);
         expect(find.text('辰渊尘 | ChenDusk'), findsOneWidget);
         expect(find.text('@mcxiaochenn'), findsOneWidget);
 

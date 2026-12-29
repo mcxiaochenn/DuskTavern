@@ -3,6 +3,7 @@ import 'dart:ui';
 
 import 'package:dusk_tavern/core/providers/appearance_provider.dart';
 import 'package:dusk_tavern/core/providers/audit_log_provider.dart';
+import 'package:dusk_tavern/core/utils/user_error_formatter.dart';
 import 'package:dusk_tavern/design_system/widgets/dusk_glass_surface.dart';
 import 'package:dusk_tavern/design_system/widgets/dusk_liquid_glass_box.dart';
 import 'package:flutter/foundation.dart';
@@ -272,19 +273,47 @@ class LiquidGlassBackendState {
 
 /// Preloads the analytical SDF liquid-glass fragment shader when the active
 /// rendering backend supports Impeller `ImageFilter.shader`.
+///
+/// If unsupported or initialization fails, degrades silently to the compatible
+/// highlight surface and records a diagnostic log entry for developer support.
 class LiquidGlassBackendNotifier
     extends AsyncNotifier<LiquidGlassBackendState> {
+  static bool _fallbackLoggedOnce = false;
+
+  @visibleForTesting
+  static void resetFallbackLogFlagForTest() => _fallbackLoggedOnce = false;
+
   @override
   Future<LiquidGlassBackendState> build() async {
     final supported = ImageFilter.isShaderFilterSupported;
     if (!supported) {
+      if (!_fallbackLoggedOnce) {
+        _fallbackLoggedOnce = true;
+        logSilentDiagnostic(
+          ref,
+          category: 'system',
+          action: 'liquid_glass_fallback',
+          detail: '当前设备或图形后端不支持液态玻璃实时着色器，已自动静默回退至兼容玻璃效果',
+          outcome: 'fallback',
+          errorCode: 'SHADER_UNSUPPORTED',
+        );
+      }
       return const LiquidGlassBackendState(shaderFilterSupported: false);
     }
     await DuskLiquidShaderCache.ensureLoaded();
-    return LiquidGlassBackendState(
-      shaderFilterSupported: true,
-      loadError: DuskLiquidShaderCache.loadError,
-    );
+    final err = DuskLiquidShaderCache.loadError;
+    if (err != null && !_fallbackLoggedOnce) {
+      _fallbackLoggedOnce = true;
+      logSilentDiagnostic(
+        ref,
+        category: 'system',
+        action: 'liquid_glass_fallback',
+        detail: '液态玻璃着色器加载失败（$err），已自动静默回退至兼容玻璃效果',
+        outcome: 'fallback',
+        errorCode: 'SHADER_LOAD_FAILED',
+      );
+    }
+    return LiquidGlassBackendState(shaderFilterSupported: true, loadError: err);
   }
 }
 

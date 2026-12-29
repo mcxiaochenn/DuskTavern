@@ -1,4 +1,5 @@
 import 'package:dusk_tavern/core/providers/usage_provider.dart';
+import 'package:dusk_tavern/core/utils/user_error_formatter.dart';
 import 'package:dusk_tavern/design_system/theme/dusk_theme.dart';
 import 'package:dusk_tavern/design_system/tokens/dusk_radius.dart';
 import 'package:dusk_tavern/design_system/tokens/dusk_spacing.dart';
@@ -179,10 +180,24 @@ class _PricingRulesScreenState extends ConsumerState<PricingRulesScreen> {
                               );
                           if (ctx.mounted) Navigator.of(ctx).pop(true);
                         } catch (e) {
+                          logSilentWidgetError(
+                            ref,
+                            category: 'system',
+                            action: 'save_pricing_rule',
+                            error: e,
+                            contextSummary: '保存定价规则失败',
+                          );
                           if (!ctx.mounted) return;
-                          ScaffoldMessenger.of(
-                            ctx,
-                          ).showSnackBar(SnackBar(content: Text('规则无效：$e')));
+                          ScaffoldMessenger.of(ctx).showSnackBar(
+                            SnackBar(
+                              content: Text(
+                                formatUserFriendlyError(
+                                  e,
+                                  fallback: '规则格式有误，请检查填写内容后重试。',
+                                ),
+                              ),
+                            ),
+                          );
                         }
                       },
                     ),
@@ -324,7 +339,12 @@ class _PricingRulesScreenState extends ConsumerState<PricingRulesScreen> {
                         ],
                       ],
                     ),
-                    AsyncError(:final error) => Text('加载失败：$error'),
+                    AsyncError(:final error) => Text(
+                      formatUserFriendlyError(
+                        error,
+                        fallback: '暂时无法读取计费规则，请稍后重试。',
+                      ),
+                    ),
                     _ => const Center(child: CircularProgressIndicator()),
                   },
                 ],

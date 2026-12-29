@@ -835,7 +835,7 @@ class ChatSessionNotifier extends AsyncNotifier<ChatSessionState> {
               lastError: const DuskError(
                 code: DuskErrorCode.ioFailure,
                 messageKey: 'error.security.credential_read_failed',
-                detail: '无法读取平台安全存储中的 API 密钥，请检查系统钥匙串状态后重试。',
+                detail: '无法读取已保存的 API 密钥，请重新保存配置后再试。',
                 retryable: true,
               ),
             ),
@@ -869,7 +869,7 @@ class ChatSessionNotifier extends AsyncNotifier<ChatSessionState> {
           lastError: const DuskError(
             code: DuskErrorCode.invalidInput,
             messageKey: 'error.provider.not_configured',
-            detail: '尚未配置默认模型 API 端点，请前往「设置 → 模型端点与 API 密钥」添加配置。',
+            detail: '请先前往「设置 → 模型与 API 配置」添加默认模型服务。',
             retryable: false,
           ),
         ),
@@ -978,7 +978,7 @@ class ChatSessionNotifier extends AsyncNotifier<ChatSessionState> {
               lastError: const DuskError(
                 code: DuskErrorCode.ioFailure,
                 messageKey: 'error.security.credential_read_failed',
-                detail: '无法读取平台安全存储中的 API 密钥，请检查系统钥匙串状态后重试。',
+                detail: '无法读取已保存的 API 密钥，请重新保存配置后再试。',
                 retryable: true,
               ),
             ),
@@ -1012,7 +1012,7 @@ class ChatSessionNotifier extends AsyncNotifier<ChatSessionState> {
           lastError: const DuskError(
             code: DuskErrorCode.invalidInput,
             messageKey: 'error.provider.not_configured',
-            detail: '尚未配置默认模型 API 端点，请前往「设置 → 模型端点与 API 密钥」添加配置。',
+            detail: '请先前往「设置 → 模型与 API 配置」添加默认模型服务。',
             retryable: false,
           ),
         ),
@@ -1365,7 +1365,7 @@ class ChatSessionNotifier extends AsyncNotifier<ChatSessionState> {
                   const DuskError(
                     code: DuskErrorCode.internalError,
                     messageKey: 'error.chat.stream_error',
-                    detail: '模型流式响应异常中止',
+                    detail: '回复生成中断，请稍后重试。',
                     retryable: true,
                   );
           }
@@ -1437,17 +1437,17 @@ final chatSessionProvider =
 String formatChatError(DuskError error) {
   return switch (error.code) {
     DuskErrorCode.cancelled => '已中止当前回复生成。',
-    DuskErrorCode.authFailed => 'API 鉴权失败，请检查模型端点的密钥配置。',
-    DuskErrorCode.rateLimited => '请求触发上游限流（HTTP 429），请稍后重试。',
-    DuskErrorCode.networkTimeout => '请求超时，请检查网络连接或端点响应状态。',
-    DuskErrorCode.networkUnreachable => '无法连接到模型端点，请检查网络或 Base URL。',
+    DuskErrorCode.authFailed => '身份验证未通过，请检查模型配置中的 API 密钥。',
+    DuskErrorCode.rateLimited => '请求过于频繁，服务暂时限流，请稍后再试。',
+    DuskErrorCode.networkTimeout => '连接超时，请检查网络或服务响应状态后重试。',
+    DuskErrorCode.networkUnreachable => '无法连接到模型服务，请检查网络或地址配置。',
     DuskErrorCode.invalidInput =>
-      error.detail.trim().isNotEmpty ? error.detail.trim() : '请求参数无效，请检查配置。',
+      error.detail.trim().isNotEmpty ? error.detail.trim() : '配置信息有误，请检查后重试。',
     DuskErrorCode.providerError =>
       error.detail.trim().isNotEmpty
-          ? '上游服务错误：${error.detail.trim()}'
-          : '模型服务返回异常响应。',
+          ? '模型服务返回异常：${error.detail.trim()}'
+          : '模型服务暂时不可用，请稍后再试。',
     _ =>
-      error.detail.trim().isNotEmpty ? error.detail.trim() : error.messageKey,
+      error.detail.trim().isNotEmpty ? error.detail.trim() : '回复生成未能完成，请稍后重试。',
   };
 }

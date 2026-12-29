@@ -87,7 +87,7 @@ class ComposerDock extends StatelessWidget {
                 ],
                 if (!hasProvider) ...<Widget>[
                   _ProviderSetupHint(
-                    message: '尚未配置模型 API 端点，配置后即可发起流式对话。',
+                    message: '请先配置模型服务，即可开始对话。',
                     actionLabel: '前往配置',
                     onAction: onConfigureProvider,
                   ),
@@ -96,7 +96,7 @@ class ComposerDock extends StatelessWidget {
                     !_isLocalEndpoint(activeProvider!.baseUrl)) ...<Widget>[
                   _ProviderSetupHint(
                     message:
-                        '当前端点「${activeProvider!.name}」尚未保存 API Key，请求可能鉴权失败。',
+                        '当前模型服务「${activeProvider!.name}」尚未保存 API Key，可能无法正常回复。',
                     actionLabel: '补填密钥',
                     onAction: onConfigureProvider,
                   ),
@@ -155,7 +155,7 @@ class ComposerDock extends StatelessWidget {
                                 isDense: true,
                                 hintText:
                                     !hasProvider
-                                        ? '请先配置模型 API 端点…'
+                                        ? '请先配置模型服务…'
                                         : isStreaming
                                         ? '正在接收回复，可继续输入下一句…'
                                         : '输入你的对话内容…',

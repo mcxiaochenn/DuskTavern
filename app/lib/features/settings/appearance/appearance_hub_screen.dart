@@ -129,7 +129,7 @@ class AppearanceHubScreen extends ConsumerWidget {
                       icon: Icons.text_fields_rounded,
                       title: '文字与排版',
                       subtitle:
-                          '字号 ${typo.chatFontSize.round()} · 行距 ${typo.lineHeight.toStringAsFixed(1)} · ${typo.fontId == null ? '系统字体' : '自定义字体'}',
+                          '字号 ${typo.chatFontSize.round()} 号 · 行距 ${typo.lineHeight.toStringAsFixed(1)} 倍 · ${typo.fontId == null ? '系统字体' : '自定义字体'}',
                       onTap: () => context.push(AppRoutes.appearanceTypography),
                     ),
                     const SizedBox(height: DuskSpacing.space2),

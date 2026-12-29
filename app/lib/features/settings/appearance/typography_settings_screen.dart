@@ -1,7 +1,9 @@
 import 'package:dusk_tavern/core/providers/appearance/typography_settings_provider.dart';
 import 'package:dusk_tavern/core/providers/font_loader_provider.dart';
+import 'package:dusk_tavern/core/utils/user_error_formatter.dart';
 import 'package:dusk_tavern/design_system/theme/dusk_palette.dart';
 import 'package:dusk_tavern/design_system/theme/dusk_theme.dart';
+import 'package:dusk_tavern/design_system/theme/dusk_ui_style.dart';
 import 'package:dusk_tavern/design_system/tokens/dusk_radius.dart';
 import 'package:dusk_tavern/design_system/tokens/dusk_spacing.dart';
 import 'package:dusk_tavern/design_system/tokens/dusk_typography.dart';
@@ -37,10 +39,21 @@ class _TypographySettingsScreenState
         await ref.read(fontActivationProvider.notifier).loadAndActivate(face);
       }
     } catch (e) {
+      logSilentWidgetError(
+        ref,
+        category: 'appearance',
+        action: 'import_font',
+        error: e,
+        contextSummary: '导入字体失败',
+      );
       if (!mounted) return;
-      ScaffoldMessenger.of(
-        context,
-      ).showSnackBar(SnackBar(content: Text('字体导入失败：$e')));
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            formatUserFriendlyError(e, fallback: '字体导入失败，请确认文件完好后重试。'),
+          ),
+        ),
+      );
     } finally {
       if (mounted) setState(() => _isBusy = false);
     }
@@ -51,10 +64,21 @@ class _TypographySettingsScreenState
     try {
       await ref.read(fontActivationProvider.notifier).loadAndActivate(face);
     } catch (e) {
+      logSilentWidgetError(
+        ref,
+        category: 'appearance',
+        action: 'activate_font',
+        error: e,
+        contextSummary: '加载字体失败',
+      );
       if (!mounted) return;
-      ScaffoldMessenger.of(
-        context,
-      ).showSnackBar(SnackBar(content: Text('加载字体失败：$e')));
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            formatUserFriendlyError(e, fallback: '无法启用所选字体，请尝试其他字体。'),
+          ),
+        ),
+      );
     } finally {
       if (mounted) setState(() => _isBusy = false);
     }
@@ -122,6 +146,7 @@ class _TypographySettingsScreenState
   @override
   Widget build(BuildContext context) {
     final colors = DuskThemeColors.of(context);
+    final uiStyle = DuskUiStyleTheme.of(context);
     final typo = ref.watch(typographySettingsProvider);
     final notifier = ref.read(typographySettingsProvider.notifier);
     final sysFontsAsync = ref.watch(systemFontsProvider);
@@ -155,6 +180,10 @@ class _TypographySettingsScreenState
     );
 
     return Scaffold(
+      backgroundColor:
+          uiStyle.hasBackgroundImage
+              ? Colors.transparent
+              : colors.surfaceCanvas,
       appBar: AppBar(
         leading: IconButton(
           tooltip: '返回',
@@ -235,7 +264,7 @@ class _TypographySettingsScreenState
                         const SizedBox(height: DuskSpacing.space3),
                         _TypoSlider(
                           label: '对话字号',
-                          valueText: '${typo.chatFontSize.round()} px',
+                          valueText: '${typo.chatFontSize.round()} 号',
                           value: typo.chatFontSize,
                           min: 13,
                           max: 22,
@@ -256,8 +285,8 @@ class _TypographySettingsScreenState
                               ),
                         ),
                         _TypoSlider(
-                          label: '行距倍率',
-                          valueText: typo.lineHeight.toStringAsFixed(2),
+                          label: '行距',
+                          valueText: '${typo.lineHeight.toStringAsFixed(1)} 倍',
                           value: typo.lineHeight,
                           min: 1.2,
                           max: 2.2,
@@ -267,7 +296,8 @@ class _TypographySettingsScreenState
                         ),
                         _TypoSlider(
                           label: '段落间距',
-                          valueText: '${typo.paragraphSpacing.round()} px',
+                          valueText:
+                              '${((typo.paragraphSpacing / 16.0) * 100).round()}%',
                           value: typo.paragraphSpacing,
                           min: 0,
                           max: 16,
@@ -278,7 +308,7 @@ class _TypographySettingsScreenState
                         ),
                         _TypoSlider(
                           label: '字间距',
-                          valueText: typo.letterSpacing.toStringAsFixed(1),
+                          valueText: _formatLetterSpacing(typo.letterSpacing),
                           value: typo.letterSpacing,
                           min: -0.5,
                           max: 1.5,
@@ -338,7 +368,7 @@ class _TypographySettingsScreenState
                           runSpacing: DuskSpacing.space2,
                           children: <Widget>[
                             DuskOptionPill(
-                              label: '窄 (560)',
+                              label: '较窄',
                               selected: typo.width == ChatWidth.narrow,
                               onTap:
                                   () => notifier.update(
@@ -346,7 +376,7 @@ class _TypographySettingsScreenState
                                   ),
                             ),
                             DuskOptionPill(
-                              label: '标准 (760)',
+                              label: '标准',
                               selected: typo.width == ChatWidth.standard,
                               onTap:
                                   () => notifier.update(
@@ -354,7 +384,7 @@ class _TypographySettingsScreenState
                                   ),
                             ),
                             DuskOptionPill(
-                              label: '宽 (960)',
+                              label: '较宽',
                               selected: typo.width == ChatWidth.wide,
                               onTap:
                                   () => notifier.update(
@@ -485,7 +515,7 @@ class _TypographySettingsScreenState
                               style: DuskTypography.title(colors.textPrimary),
                             ),
                             DuskPillButton(
-                              label: '导入 TTF/OTF',
+                              label: '导入字体文件',
                               icon: Icons.font_download_outlined,
                               isLoading: _isBusy,
                               onPressed: _importFont,
@@ -596,7 +626,7 @@ class _TypographySettingsScreenState
                                   title: Text(f.localizedFamily ?? f.family),
                                   subtitle:
                                       f.isCollection
-                                          ? const Text('集合字体（仅加载首个字面）')
+                                          ? const Text('字体合集（默认使用首个样式）')
                                           : null,
                                   trailing:
                                       typo.fontId == f.id
@@ -609,7 +639,10 @@ class _TypographySettingsScreenState
                                 ),
                             ],
                           ),
-                          AsyncError(:final error) => Text('读取系统字体失败：$error'),
+                          AsyncError() => Text(
+                            '暂时无法读取系统字体列表，可先使用默认字体或手动导入。',
+                            style: DuskTypography.caption(colors.textSecondary),
+                          ),
                           _ => const Center(child: CircularProgressIndicator()),
                         },
                       ],
@@ -623,6 +656,13 @@ class _TypographySettingsScreenState
       ),
     );
   }
+}
+
+String _formatLetterSpacing(double spacing) {
+  if (spacing <= -0.2) return '紧凑';
+  if (spacing < 0.2) return '标准';
+  if (spacing < 0.8) return '偏宽';
+  return '宽松';
 }
 
 class _TypoSlider extends StatelessWidget {

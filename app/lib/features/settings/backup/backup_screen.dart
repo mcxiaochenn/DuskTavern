@@ -9,6 +9,7 @@ import 'package:dusk_tavern/core/providers/settings_providers.dart';
 import 'package:dusk_tavern/core/providers/world_info_provider.dart';
 import 'package:dusk_tavern/core/router/app_router.dart';
 import 'package:dusk_tavern/core/security/credential_store.dart';
+import 'package:dusk_tavern/core/utils/user_error_formatter.dart';
 import 'package:dusk_tavern/design_system/theme/dusk_theme.dart';
 import 'package:dusk_tavern/design_system/tokens/dusk_radius.dart';
 import 'package:dusk_tavern/design_system/tokens/dusk_spacing.dart';
@@ -167,10 +168,17 @@ class _BackupScreenState extends ConsumerState<BackupScreen> {
           .streamCreateBackup(opts)) {
         if (!mounted) break;
         if (evt.error != null) {
-          errorMsg =
-              evt.error!.detail.isNotEmpty
-                  ? evt.error!.detail
-                  : evt.error!.messageKey;
+          logSilentWidgetError(
+            ref,
+            category: 'system',
+            action: 'create_backup',
+            error: evt.error!,
+            contextSummary: '创建备份失败',
+          );
+          errorMsg = formatUserFriendlyError(
+            evt.error!,
+            fallback: '创建备份失败，请检查存储空间后重试。',
+          );
           break;
         }
         setState(() {
@@ -183,7 +191,14 @@ class _BackupScreenState extends ConsumerState<BackupScreen> {
         }
       }
     } catch (err) {
-      errorMsg = err.toString();
+      logSilentWidgetError(
+        ref,
+        category: 'system',
+        action: 'create_backup',
+        error: err,
+        contextSummary: '创建备份失败',
+      );
+      errorMsg = formatUserFriendlyError(err, fallback: '创建备份失败，请稍后重试。');
     }
 
     if (!mounted) return;
@@ -193,7 +208,7 @@ class _BackupScreenState extends ConsumerState<BackupScreen> {
     });
 
     if (errorMsg != null) {
-      messenger.showSnackBar(SnackBar(content: Text('备份失败：$errorMsg')));
+      messenger.showSnackBar(SnackBar(content: Text(errorMsg)));
       return;
     }
 
@@ -215,10 +230,21 @@ class _BackupScreenState extends ConsumerState<BackupScreen> {
     try {
       await Share.shareXFiles(<XFile>[XFile(path)], text: 'DuskTavern 备份文件');
     } catch (err) {
+      logSilentWidgetError(
+        ref,
+        category: 'system',
+        action: 'share_backup',
+        error: err,
+        contextSummary: '分享备份失败',
+      );
       if (!mounted) return;
-      ScaffoldMessenger.of(
-        context,
-      ).showSnackBar(SnackBar(content: Text('分享失败：$err')));
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            formatUserFriendlyError(err, fallback: '无法分享备份文件，请稍后重试。'),
+          ),
+        ),
+      );
     }
   }
 
@@ -236,10 +262,21 @@ class _BackupScreenState extends ConsumerState<BackupScreen> {
         ).showSnackBar(const SnackBar(content: Text('已保存备份副本')));
       }
     } catch (err) {
+      logSilentWidgetError(
+        ref,
+        category: 'system',
+        action: 'export_backup',
+        error: err,
+        contextSummary: '导出备份失败',
+      );
       if (!mounted) return;
-      ScaffoldMessenger.of(
-        context,
-      ).showSnackBar(SnackBar(content: Text('导出失败：$err')));
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            formatUserFriendlyError(err, fallback: '导出备份失败，请检查存储空间后重试。'),
+          ),
+        ),
+      );
     }
   }
 
@@ -264,8 +301,21 @@ class _BackupScreenState extends ConsumerState<BackupScreen> {
           .read(backupStorageRepositoryProvider)
           .inspectBackup(path);
     } catch (err) {
+      logSilentWidgetError(
+        ref,
+        category: 'system',
+        action: 'inspect_backup',
+        error: err,
+        contextSummary: '读取备份清单失败',
+      );
       if (!mounted) return;
-      messenger.showSnackBar(SnackBar(content: Text('无法读取备份清单：$err')));
+      messenger.showSnackBar(
+        SnackBar(
+          content: Text(
+            formatUserFriendlyError(err, fallback: '无法读取所选备份文件，请确认文件完整。'),
+          ),
+        ),
+      );
       return;
     }
 
@@ -306,8 +356,21 @@ class _BackupScreenState extends ConsumerState<BackupScreen> {
         ),
       );
     } catch (err) {
+      logSilentWidgetError(
+        ref,
+        category: 'system',
+        action: 'restore_backup',
+        error: err,
+        contextSummary: '恢复备份失败',
+      );
       if (!mounted) return;
-      messenger.showSnackBar(SnackBar(content: Text('恢复失败：$err')));
+      messenger.showSnackBar(
+        SnackBar(
+          content: Text(
+            formatUserFriendlyError(err, fallback: '恢复备份失败，请确认备份文件完好后重试。'),
+          ),
+        ),
+      );
     } finally {
       if (mounted) {
         setState(() => _isRestoring = false);

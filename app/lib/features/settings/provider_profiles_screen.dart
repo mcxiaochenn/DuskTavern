@@ -3,6 +3,7 @@ import 'package:dusk_tavern/core/providers/settings_providers.dart';
 import 'package:dusk_tavern/core/router/app_router.dart';
 import 'package:dusk_tavern/core/security/credential_store.dart';
 import 'package:dusk_tavern/core/security/provider_presets.dart';
+import 'package:dusk_tavern/core/utils/user_error_formatter.dart';
 import 'package:dusk_tavern/design_system/theme/dusk_theme.dart';
 import 'package:dusk_tavern/design_system/tokens/dusk_radius.dart';
 import 'package:dusk_tavern/design_system/tokens/dusk_spacing.dart';
@@ -92,12 +93,23 @@ class _ProviderProfilesScreenState
         SnackBar(content: Text('已保存模型端点「${result.profile.name}」')),
       );
     } catch (error) {
+      logSilentWidgetError(
+        ref,
+        category: 'provider',
+        action: 'save_provider_profile',
+        error: error,
+        contextSummary: '保存模型配置失败',
+      );
       if (!mounted) {
         return;
       }
-      ScaffoldMessenger.of(
-        context,
-      ).showSnackBar(SnackBar(content: Text('保存失败：$error')));
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            formatUserFriendlyError(error, fallback: '保存配置失败，请检查输入后重试。'),
+          ),
+        ),
+      );
     }
   }
 
@@ -157,12 +169,23 @@ class _ProviderProfilesScreenState
     try {
       await ref.read(providerProfilesProvider.notifier).setDefault(profileId);
     } catch (error) {
+      logSilentWidgetError(
+        ref,
+        category: 'provider',
+        action: 'set_default_provider',
+        error: error,
+        contextSummary: '设置默认端点失败',
+      );
       if (!mounted) {
         return;
       }
-      ScaffoldMessenger.of(
-        context,
-      ).showSnackBar(SnackBar(content: Text('设置默认端点失败：$error')));
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            formatUserFriendlyError(error, fallback: '切换默认模型失败，请稍后重试。'),
+          ),
+        ),
+      );
     }
   }
 
@@ -212,12 +235,23 @@ class _ProviderProfilesScreenState
         setState(() => _cardVerifyResults.remove(profile.id));
       }
     } catch (error) {
+      logSilentWidgetError(
+        ref,
+        category: 'provider',
+        action: 'delete_provider',
+        error: error,
+        contextSummary: '删除模型配置失败',
+      );
       if (!mounted) {
         return;
       }
-      ScaffoldMessenger.of(
-        context,
-      ).showSnackBar(SnackBar(content: Text('删除失败：$error')));
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            formatUserFriendlyError(error, fallback: '删除配置失败，请稍后重试。'),
+          ),
+        ),
+      );
     }
   }
 

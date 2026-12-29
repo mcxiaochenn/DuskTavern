@@ -228,11 +228,6 @@ class _AboutScreenState extends ConsumerState<AboutScreen> {
     final isLight = Theme.of(context).brightness == Brightness.light;
     final quoteAsync = ref.watch(hitokotoQuoteProvider);
     final deviceAsync = ref.watch(deviceInfoProvider);
-    final coreStatus = ref.watch(coreStatusProvider);
-    final coreVersion = switch (coreStatus) {
-      AsyncData(:final value) => value.coreVersion,
-      _ => kAppVersion,
-    };
     final bottomPadding =
         MediaQuery.paddingOf(context).bottom + DuskSpacing.space6;
 
@@ -358,7 +353,6 @@ class _AboutScreenState extends ConsumerState<AboutScreen> {
                       colors: colors,
                       quoteAsync: quoteAsync,
                       deviceAsync: deviceAsync,
-                      coreVersion: coreVersion,
                     ),
                     const SizedBox(height: DuskSpacing.space3),
                     // Card 2: Developer profile card.
@@ -494,7 +488,6 @@ class _AboutScreenState extends ConsumerState<AboutScreen> {
     required DuskThemeColors colors,
     required AsyncValue<HitokotoQuoteDto> quoteAsync,
     required AsyncValue<DeviceEnvironmentInfo> deviceAsync,
-    required String coreVersion,
   }) {
     final quote = switch (quoteAsync) {
       AsyncData(:final value) => value,
@@ -580,9 +573,7 @@ class _AboutScreenState extends ConsumerState<AboutScreen> {
           const SizedBox(height: DuskSpacing.space3),
           _DeviceInfoBlock(value: device.osVersion, label: device.osName),
           const SizedBox(height: DuskSpacing.space3),
-          _DeviceInfoBlock(value: device.osBuild, label: 'OS 版本'),
-          const SizedBox(height: DuskSpacing.space3),
-          _DeviceInfoBlock(value: 'dusk_core v$coreVersion', label: '核心引擎'),
+          _DeviceInfoBlock(value: device.osBuild, label: '系统版本'),
         ],
       ),
     );

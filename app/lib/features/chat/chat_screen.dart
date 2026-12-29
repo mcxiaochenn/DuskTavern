@@ -8,6 +8,7 @@ import 'package:dusk_tavern/core/providers/settings_providers.dart';
 import 'package:dusk_tavern/core/providers/usage_provider.dart';
 import 'package:dusk_tavern/core/router/app_router.dart';
 import 'package:dusk_tavern/core/security/credential_store.dart';
+import 'package:dusk_tavern/core/utils/user_error_formatter.dart';
 import 'package:dusk_tavern/design_system/theme/dusk_theme.dart';
 import 'package:dusk_tavern/design_system/theme/dusk_ui_style.dart';
 import 'package:dusk_tavern/design_system/tokens/dusk_radius.dart';
@@ -210,8 +211,21 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
         }
       }
     } catch (err) {
+      logSilentWidgetError(
+        ref,
+        category: 'chat',
+        action: 'export_chat',
+        error: err,
+        contextSummary: '导出对话失败',
+      );
       if (!mounted) return;
-      messenger.showSnackBar(SnackBar(content: Text('导出对话失败：$err')));
+      messenger.showSnackBar(
+        SnackBar(
+          content: Text(
+            formatUserFriendlyError(err, fallback: '导出对话失败，请检查存储空间后重试。'),
+          ),
+        ),
+      );
     }
   }
 

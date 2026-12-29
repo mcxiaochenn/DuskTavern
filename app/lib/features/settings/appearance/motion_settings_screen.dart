@@ -111,7 +111,7 @@ class MotionSettingsScreen extends ConsumerWidget {
                             style: DuskTypography.subtitle(colors.textPrimary),
                           ),
                           subtitle: Text(
-                            'Android 14+ 边缘侧滑时实时缩略预览上一页；关闭则使用应用内侧滑或共享轴转场。',
+                            '在支持的安卓系统上，侧滑返回时可预览上一页；关闭后使用应用自带的切换动效。',
                             style: DuskTypography.caption(colors.textSecondary),
                           ),
                           value: predictiveEnabled,
@@ -165,7 +165,7 @@ class MotionSettingsScreen extends ConsumerWidget {
                             runSpacing: DuskSpacing.space2,
                             children: <Widget>[
                               DuskOptionPill(
-                                label: '屏幕边缘 (28dp)',
+                                label: '仅屏幕边缘',
                                 selected:
                                     motion.swipeZone == SwipeBackZone.edge,
                                 onTap:
@@ -174,7 +174,7 @@ class MotionSettingsScreen extends ConsumerWidget {
                                     ),
                               ),
                               DuskOptionPill(
-                                label: '宽区域 (40%)',
+                                label: '更宽滑区',
                                 selected:
                                     motion.swipeZone == SwipeBackZone.wide,
                                 onTap:

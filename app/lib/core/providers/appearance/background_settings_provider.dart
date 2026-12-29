@@ -47,7 +47,7 @@ enum WallpaperApiPreset {
     portraitUrl: 'https://api.yppp.net/pe',
     landscapeUrl: 'https://api.yppp.net/pc',
   ),
-  custom('自定义 API 端点', portraitUrl: '', landscapeUrl: '');
+  custom('自定义壁纸地址', portraitUrl: '', landscapeUrl: '');
 
   const WallpaperApiPreset(
     this.label, {
@@ -755,7 +755,7 @@ class BackgroundSettingsNotifier extends Notifier<BackgroundSettings> {
     if (uri == null || (uri.scheme != 'https' && uri.scheme != 'http')) {
       return const WallpaperFetchResult(
         outcome: WallpaperFetchOutcome.invalidEndpoint,
-        message: '请输入有效的 HTTP/HTTPS 壁纸接口地址',
+        message: '请输入有效的壁纸链接（以 http:// 或 https:// 开头）',
       );
     }
 
@@ -882,7 +882,7 @@ class BackgroundSettingsNotifier extends Notifier<BackgroundSettings> {
         (baseUri.scheme != 'https' && baseUri.scheme != 'http')) {
       return const WallpaperFetchResult(
         outcome: WallpaperFetchOutcome.invalidEndpoint,
-        message: '请输入有效的 HTTP/HTTPS 壁纸接口地址',
+        message: '请输入有效的壁纸链接（以 http:// 或 https:// 开头）',
       );
     }
 

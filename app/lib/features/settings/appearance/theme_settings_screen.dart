@@ -62,12 +62,12 @@ class ThemeSettingsScreen extends ConsumerWidget {
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: <Widget>[
                         Text(
-                          '组件风格（实时热切换）',
+                          '界面风格',
                           style: DuskTypography.title(colors.textPrimary),
                         ),
                         const SizedBox(height: DuskSpacing.space1),
                         Text(
-                          'Mochi 风格融合 G2 连续圆角、弹簧按压回弹与液态胶囊质感；Material 3 保留原生波纹与标准几何。',
+                          'Mochi 灵动拥有柔和圆角、轻快回弹动效与通透胶囊质感；Material 3 贴近安卓原生风格。',
                           style: DuskTypography.caption(colors.textSecondary),
                         ),
                         const SizedBox(height: DuskSpacing.space3),
@@ -157,7 +157,7 @@ class ThemeSettingsScreen extends ConsumerWidget {
                         ),
                         const SizedBox(height: DuskSpacing.space1),
                         Text(
-                          '动态取色基于莫奈色板自动生成，并保证正文文字对比度 ≥ 4.5:1。',
+                          '根据所选配色自动生成全套主题色，并确保文字清晰易读。',
                           style: DuskTypography.caption(colors.textSecondary),
                         ),
                         const SizedBox(height: DuskSpacing.space3),
@@ -188,7 +188,7 @@ class ThemeSettingsScreen extends ConsumerWidget {
                             ),
                             DuskOptionPill(
                               key: const Key('color_source_custom'),
-                              label: '自定义种子色',
+                              label: '自定义主题色',
                               selected:
                                   settings.source == DuskColorSource.custom,
                               onTap:

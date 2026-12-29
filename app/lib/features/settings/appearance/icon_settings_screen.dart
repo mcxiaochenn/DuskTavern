@@ -1,5 +1,6 @@
 import 'package:dusk_tavern/core/platform/device_info_service.dart';
 import 'package:dusk_tavern/design_system/theme/dusk_theme.dart';
+import 'package:dusk_tavern/design_system/theme/dusk_ui_style.dart';
 import 'package:dusk_tavern/design_system/tokens/dusk_radius.dart';
 import 'package:dusk_tavern/design_system/tokens/dusk_spacing.dart';
 import 'package:dusk_tavern/design_system/tokens/dusk_typography.dart';
@@ -60,7 +61,12 @@ class _IconSettingsScreenState extends ConsumerState<IconSettingsScreen> {
   @override
   Widget build(BuildContext context) {
     final colors = DuskThemeColors.of(context);
+    final uiStyle = DuskUiStyleTheme.of(context);
     return Scaffold(
+      backgroundColor:
+          uiStyle.hasBackgroundImage
+              ? Colors.transparent
+              : colors.surfaceCanvas,
       appBar: AppBar(
         leading: IconButton(
           tooltip: '返回',
@@ -103,7 +109,7 @@ class _IconSettingsScreenState extends ConsumerState<IconSettingsScreen> {
                   ),
                   const SizedBox(height: DuskSpacing.space3),
                   Text(
-                    '提示：切换后部分桌面需要数秒刷新，已固定的快捷方式可能失效。Android 13+ 开启「主题图标」后自动使用单色图标层。',
+                    '提示：切换后部分桌面需要数秒刷新，已固定的快捷方式可能失效。在支持的安卓系统上开启桌面「主题图标」后，图标会自动适配桌面主题色。',
                     style: DuskTypography.caption(colors.textSecondary),
                   ),
                 ],

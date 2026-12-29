@@ -197,3 +197,14 @@ Flutter 中统一通过自定义封装组件基于 `ContinuousRectangleBorder` �
 - **排版细调与动作/言语分色**：支持气泡/扁平布局、阅读宽度、字号、UI 缩放、行距/字距、系统字体扫描与手动导入 TTF/OTF/TTC（`local/fonts/`）；支持通过 `DialogueQuoteSyntax` 独立着色叙述、动作（`*...*`）、引号言语与思考过程，且严格零逐气泡 `BackdropFilter`。
 - **动效分级与侧滑返回手势**：`DuskMotion` 统一完整/精简/关闭三级动效（尊重系统 `disableAnimations`）；支持边缘（24dp）与宽区（40%）侧滑返回并兼容 `PopScope` 与 Android 预测性返回；角色库前 12 张卡片支持轻量化交错入场（`flutter_animate`）。
 - **原创 SVG 双图标体系**：`app/assets/branding/` 提供深色/浅色/单色矢量标识；Android 提供 Adaptive Icon 与 API 33 单色图层及 `activity-alias` 手动切换；桌面与旧版 Android 图标由开发期脚本 `scripts/gen_icons.mjs` 渲染生成。
+
+---
+
+## 9. 用户界面文案与产品语言规范
+
+对齐 `AGENTS.md §7`，普通用户可见界面的文案必须遵守以下基线（仅「开发者选项」「变更日志」与「关于 → 致谢与开源技术」为例外区）：
+
+1. **零开发单位**：禁止展示 `px`、`dp`、`sp`、`ms`、`Hz`、`IOR`、`4.5:1` 等技术度量单位；改用百分比（`0%–100%`）、字号（`15 号`）、倍数（`1.6 倍`）或直观中文档位（`较窄 / 标准 / 较宽`、`仅屏幕边缘 / 更宽滑区`）。
+2. **零底层黑话**：禁止展示 `Impeller`、`Skia`、`BackdropFilter`、`shader`、`SQLite`、`VACUUM`、`SHA256`、`G2`、`共享轴转场`、`冷启动`、`docs/...` 等开发词汇，全部改写为面向用户可感知效果的简洁自然语言。
+3. **静默回退与友好报错**：底层图形/系统增强能力不可用时须自动静默回退并留档日志，禁止在普通设置页输出渲染引擎状态或加载错误；所有面向用户的错误提示均须经 `formatUserFriendlyError` 转换为易懂说明与操作建议，原始异常仅记入日志留档。
+

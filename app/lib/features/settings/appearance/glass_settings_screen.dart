@@ -23,37 +23,12 @@ class GlassSettingsScreen extends ConsumerWidget {
     final uiStyle = DuskUiStyleTheme.of(context);
     final glass = ref.watch(glassSettingsProvider);
     final notifier = ref.read(glassSettingsProvider.notifier);
-    final backendAsync = ref.watch(liquidGlassBackendProvider);
-    final backend = switch (backendAsync) {
-      AsyncData(:final value) => value,
-      _ => null,
-    };
+    // Warm up liquid glass shader backend silently; any unsupported device or
+    // failure falls back transparently and is recorded in diagnostic logs.
+    ref.watch(liquidGlassBackendProvider);
     final disableAnimations =
         MediaQuery.maybeOf(context)?.disableAnimations ?? false;
-    final effectiveQuality =
-        disableAnimations ? GlassQuality.lowOverhead : glass.quality;
-    final backendStatusLabel = _describeBackendStatus(
-      glass: glass,
-      effectiveQuality: effectiveQuality,
-      backend: backend,
-    );
-    final effectiveBlurPx =
-        effectiveQuality == GlassQuality.lowOverhead
-            ? 0.0
-            : glass.style == GlassStyle.liquid
-            ? DuskGlassSurface.liquidBlurSigmaFor(
-              glass.opacity,
-              quality: effectiveQuality,
-            )
-            : DuskGlassSurface.blurSigmaFor(
-              GlassTier.standard,
-              effectiveQuality,
-              blurStrength: glass.blurStrength,
-            );
-    final translucencyLabel =
-        effectiveQuality == GlassQuality.lowOverhead
-            ? '${(glass.opacity * 100).round()}% · 已关闭模糊'
-            : '${(glass.opacity * 100).round()}% · 模糊 ${effectiveBlurPx.toStringAsFixed(1)} px';
+    final translucencyLabel = '${(glass.opacity * 100).round()}%';
     final bottomPadding =
         MediaQuery.paddingOf(context).bottom + DuskSpacing.space6;
 
@@ -282,22 +257,8 @@ class GlassSettingsScreen extends ConsumerWidget {
                           ),
                           const SizedBox(height: DuskSpacing.space2),
                           Text(
-                            '液态玻璃在支持 Impeller 着色器的平台启用边缘折射与色散，其余平台自动降级为仿液态高光描边。',
+                            '液态玻璃呈现更通透的光泽与边缘层次，毛玻璃则呈现柔和的磨砂雾面效果。',
                             style: DuskTypography.caption(colors.textSecondary),
-                          ),
-                          const SizedBox(height: DuskSpacing.space1),
-                          Text(
-                            backendStatusLabel,
-                            key: const Key('glass_backend_status_label'),
-                            style: DuskTypography.caption(
-                              backend?.loadError != null
-                                  ? colors.semanticWarning
-                                  : backend?.shaderReady == true &&
-                                      glass.style == GlassStyle.liquid &&
-                                      effectiveQuality == GlassQuality.full
-                                  ? colors.brandPrimary
-                                  : colors.textMuted,
-                            ),
                           ),
                           const SizedBox(height: DuskSpacing.space5),
                           Text(
@@ -354,13 +315,13 @@ class GlassSettingsScreen extends ConsumerWidget {
                             label: '通透度',
                             valueLabel: translucencyLabel,
                             value: glass.opacity,
-                            leadingHint: '磨砂（强模糊）',
-                            trailingHint: '清透（低模糊）',
+                            leadingHint: '磨砂',
+                            trailingHint: '清透',
                             onChanged: notifier.setOpacity,
                           ),
                           const SizedBox(height: DuskSpacing.space2),
                           Text(
-                            '向右越清透、模糊越轻；向左越厚重磨砂、文字对比度更高。折射强度可在「开发者选项」中微调。',
+                            '向右更清透轻盈，向左更偏磨砂、文字更清晰。',
                             style: DuskTypography.caption(colors.textSecondary),
                           ),
                         ],
@@ -399,34 +360,6 @@ class _PreviewGridPainter extends CustomPainter {
   @override
   bool shouldRepaint(_PreviewGridPainter oldDelegate) =>
       oldDelegate.lineColor != lineColor;
-}
-
-String _describeBackendStatus({
-  required GlassSettings glass,
-  required GlassQuality effectiveQuality,
-  required LiquidGlassBackendState? backend,
-}) {
-  if (effectiveQuality == GlassQuality.lowOverhead) {
-    return '当前渲染：低开销模式（已跳过 BackdropFilter 动态模糊）';
-  }
-  if (glass.style != GlassStyle.liquid) {
-    return '当前渲染：标准毛玻璃（BackdropFilter 高斯模糊）';
-  }
-  if (backend == null) {
-    return '当前渲染：正在检测液态玻璃着色器后端…';
-  }
-  if (backend.loadError != null) {
-    return '当前渲染：仿液态高光降级（着色器加载失败：${backend.loadError}）';
-  }
-  if (!backend.shaderFilterSupported) {
-    return '当前渲染：仿液态高光降级（当前后端不支持 ImageFilter.shader）';
-  }
-  if (effectiveQuality != GlassQuality.full) {
-    return '当前渲染：仿液态高光降级（均衡档位，切至「完整玻璃」启用真折射）';
-  }
-  return backend.shaderReady
-      ? '当前渲染：Impeller 实时折射着色器已激活'
-      : '当前渲染：仿液态高光降级（着色器未就绪）';
 }
 
 class _SliderRow extends StatelessWidget {

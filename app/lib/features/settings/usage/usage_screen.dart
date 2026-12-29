@@ -1,5 +1,6 @@
 import 'package:dusk_tavern/core/providers/usage_provider.dart';
 import 'package:dusk_tavern/core/router/app_router.dart';
+import 'package:dusk_tavern/core/utils/user_error_formatter.dart';
 import 'package:dusk_tavern/design_system/theme/dusk_theme.dart';
 import 'package:dusk_tavern/design_system/tokens/dusk_radius.dart';
 import 'package:dusk_tavern/design_system/tokens/dusk_spacing.dart';
@@ -315,7 +316,12 @@ class UsageScreen extends ConsumerWidget {
                     ),
                     AsyncError(:final error) => SquircleCard(
                       padding: const EdgeInsets.all(DuskSpacing.space4),
-                      child: Text('加载失败：$error'),
+                      child: Text(
+                        formatUserFriendlyError(
+                          error,
+                          fallback: '暂时无法读取用量统计，请稍后重试。',
+                        ),
+                      ),
                     ),
                     _ => const Center(child: CircularProgressIndicator()),
                   },

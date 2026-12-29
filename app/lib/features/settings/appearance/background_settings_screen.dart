@@ -166,8 +166,6 @@ class _BackgroundSettingsScreenState
     final bg = ref.watch(backgroundSettingsProvider);
     final downloadState = ref.watch(wallpaperDownloadStateProvider);
     final notifier = ref.read(backgroundSettingsProvider.notifier);
-    final size = MediaQuery.sizeOf(context);
-    final preferPortrait = size.height >= size.width;
     final bottomPadding =
         MediaQuery.paddingOf(context).bottom + DuskSpacing.space6;
 
@@ -234,7 +232,7 @@ class _BackgroundSettingsScreenState
                             ),
                             DuskOptionPill(
                               key: const Key('bg_source_api'),
-                              label: '二次元随机 API',
+                              label: '在线随机壁纸',
                               selected:
                                   bg.source == BackgroundSource.apiDynamic,
                               onTap:
@@ -279,28 +277,25 @@ class _BackgroundSettingsScreenState
                             ],
                           ),
                           const SizedBox(height: DuskSpacing.space2),
-                          if (bg.apiPreset != WallpaperApiPreset.custom)
-                            Text(
-                              '当前端点（${preferPortrait ? '竖屏' : '横屏'}）：${bg.resolveApiUrl(preferPortrait: preferPortrait)}',
-                              style: DuskTypography.mono(colors.textSecondary),
-                            )
-                          else
+                          if (bg.apiPreset ==
+                              WallpaperApiPreset.custom) ...<Widget>[
                             TextField(
                               key: const Key('bg_custom_api_field'),
                               controller: _customUrlController,
                               decoration: const InputDecoration(
-                                labelText: '自定义壁纸 API 端点',
+                                labelText: '自定义壁纸地址',
                                 hintText: 'https://example.com/random-anime',
                                 border: OutlineInputBorder(),
                                 isDense: true,
                               ),
                               onChanged: notifier.setCustomApiUrl,
                             ),
-                          const SizedBox(height: DuskSpacing.space2),
+                            const SizedBox(height: DuskSpacing.space2),
+                          ],
                           Text(
                             bg.hasPrefetchedImage
-                                ? '已预存下一张壁纸，下次启动或换图可瞬切。'
-                                : '首次获取将自动存 2 张，后续每次冷启动自动轮换并预存下一张。',
+                                ? '已提前缓存下一张壁纸，下次打开或换图可立即切换。'
+                                : '首次获取会自动缓存 2 张，之后每次重新打开应用都会自动换新。',
                             style: DuskTypography.caption(colors.textSecondary),
                           ),
                           const SizedBox(height: DuskSpacing.space3),
@@ -351,13 +346,13 @@ class _BackgroundSettingsScreenState
                             key: const Key('bg_auto_rotate_cold_start_switch'),
                             contentPadding: EdgeInsets.zero,
                             title: Text(
-                              '每次冷启动切换新壁纸',
+                              '每次重新打开应用时切换新壁纸',
                               style: DuskTypography.subtitle(
                                 colors.textPrimary,
                               ),
                             ),
                             subtitle: Text(
-                              '开启后将预存下一张壁纸，冷启动自动切换并在后台补充预存。',
+                              '开启后会自动缓存下一张壁纸，重新打开应用时自动换新。',
                               style: DuskTypography.caption(
                                 colors.textSecondary,
                               ),
@@ -426,8 +421,9 @@ class _BackgroundSettingsScreenState
                           onChanged: notifier.setOverlayOpacity,
                         ),
                         _BgSliderRow(
-                          label: '背景高斯模糊',
-                          valueLabel: '${bg.blurSigma.toStringAsFixed(1)} px',
+                          label: '背景模糊度',
+                          valueLabel:
+                              '${((bg.blurSigma / 25.0) * 100).round()}%',
                           value: bg.blurSigma,
                           min: 0.0,
                           max: 25.0,
@@ -450,7 +446,7 @@ class _BackgroundSettingsScreenState
                             style: DuskTypography.subtitle(colors.textPrimary),
                           ),
                           subtitle: Text(
-                            '从当前壁纸自动提取主色并应用至莫奈主题色板。',
+                            '从当前壁纸自动提取主色并应用至界面主题配色。',
                             style: DuskTypography.caption(colors.textSecondary),
                           ),
                           value: bg.extractColorFromWallpaper,

@@ -4,6 +4,7 @@ import 'package:dusk_tavern/core/platform/device_info_service.dart';
 import 'package:dusk_tavern/core/providers/core_provider.dart';
 import 'package:dusk_tavern/core/providers/update_provider.dart';
 import 'package:dusk_tavern/core/router/app_router.dart';
+import 'package:dusk_tavern/core/utils/user_error_formatter.dart';
 import 'package:dusk_tavern/design_system/theme/dusk_theme.dart';
 import 'package:dusk_tavern/design_system/tokens/dusk_radius.dart';
 import 'package:dusk_tavern/design_system/tokens/dusk_spacing.dart';
@@ -51,10 +52,8 @@ class _UpdateScreenState extends ConsumerState<UpdateScreen> {
         context: context,
         builder:
             (ctx) => AlertDialog(
-              title: const Text('切换到 dev 预览通道？'),
-              content: const Text(
-                'dev 通道跟踪 main 分支的滚动构建，可能包含尚未充分验证的新特性。确认切换吗？',
-              ),
+              title: const Text('切换到预览版通道？'),
+              content: const Text('预览版包含抢先体验的新功能，可能不够稳定。确认切换吗？'),
               actions: <Widget>[
                 TextButton(
                   onPressed: () => Navigator.of(ctx).pop(false),
@@ -85,10 +84,21 @@ class _UpdateScreenState extends ConsumerState<UpdateScreen> {
     try {
       await ref.read(updateCheckProvider.notifier).checkNow(force: true);
     } catch (err) {
+      logSilentWidgetError(
+        ref,
+        category: 'system',
+        action: 'check_update',
+        error: err,
+        contextSummary: '检查更新失败',
+      );
       if (!mounted) return;
-      ScaffoldMessenger.of(
-        context,
-      ).showSnackBar(SnackBar(content: Text('检查更新失败：$err')));
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            formatUserFriendlyError(err, fallback: '检查更新失败，请检查网络后重试。'),
+          ),
+        ),
+      );
     }
   }
 
@@ -108,11 +118,18 @@ class _UpdateScreenState extends ConsumerState<UpdateScreen> {
           .streamDownload(asset)) {
         if (!mounted) break;
         if (evt.error != null) {
+          logSilentWidgetError(
+            ref,
+            category: 'system',
+            action: 'download_update',
+            error: evt.error!,
+            contextSummary: '下载更新失败',
+          );
           setState(() {
-            _downloadError =
-                evt.error!.detail.isNotEmpty
-                    ? evt.error!.detail
-                    : evt.error!.messageKey;
+            _downloadError = formatUserFriendlyError(
+              evt.error!,
+              fallback: '下载更新失败，请稍后重试。',
+            );
             _downloading = false;
           });
           return;
@@ -131,9 +148,19 @@ class _UpdateScreenState extends ConsumerState<UpdateScreen> {
         }
       }
     } catch (err) {
+      logSilentWidgetError(
+        ref,
+        category: 'system',
+        action: 'download_update',
+        error: err,
+        contextSummary: '下载更新失败',
+      );
       if (!mounted) return;
       setState(() {
-        _downloadError = err.toString();
+        _downloadError = formatUserFriendlyError(
+          err,
+          fallback: '下载更新失败，请检查网络后重试。',
+        );
         _downloading = false;
       });
     }
@@ -148,10 +175,8 @@ class _UpdateScreenState extends ConsumerState<UpdateScreen> {
         context: context,
         builder:
             (ctx) => AlertDialog(
-              title: const Text('需要安装未知应用权限'),
-              content: const Text(
-                'APK 已下载并完成 SHA256 校验，请先允许 DuskTavern 安装更新包。',
-              ),
+              title: const Text('需要安装应用权限'),
+              content: const Text('更新包已下载并校验通过，请先允许暮光酒馆安装应用更新。'),
               actions: <Widget>[
                 TextButton(
                   onPressed: () => Navigator.of(ctx).pop(false),
@@ -253,7 +278,7 @@ class _UpdateScreenState extends ConsumerState<UpdateScreen> {
                           children: <Widget>[
                             DuskOptionPill(
                               key: const Key('update_channel_stable'),
-                              label: '稳定版 (stable)',
+                              label: '稳定版',
                               selected:
                                   settings.channel == UpdateChannelDto.stable,
                               onTap:
@@ -261,7 +286,7 @@ class _UpdateScreenState extends ConsumerState<UpdateScreen> {
                             ),
                             DuskOptionPill(
                               key: const Key('update_channel_dev'),
-                              label: '预览版 (dev)',
+                              label: '预览版',
                               selected:
                                   settings.channel == UpdateChannelDto.dev,
                               onTap: () => _selectChannel(UpdateChannelDto.dev),
@@ -319,7 +344,7 @@ class _UpdateScreenState extends ConsumerState<UpdateScreen> {
                               const SizedBox(width: DuskSpacing.space3),
                               Expanded(
                                 child: Text(
-                                  '当前已是最新版本（${result.reason}）',
+                                  '当前已是最新版本',
                                   style: DuskTypography.bodyCompact(
                                     colors.textPrimary,
                                   ),
@@ -372,7 +397,7 @@ class _UpdateScreenState extends ConsumerState<UpdateScreen> {
                             if (_downloadError != null) ...<Widget>[
                               const SizedBox(height: DuskSpacing.space2),
                               Text(
-                                '下载失败：$_downloadError',
+                                _downloadError!,
                                 style: DuskTypography.caption(
                                   colors.semanticDanger,
                                 ),
@@ -384,8 +409,8 @@ class _UpdateScreenState extends ConsumerState<UpdateScreen> {
                                 key: const Key('update_download_button'),
                                 label:
                                     _downloadedPath != null
-                                        ? '重新安装 APK'
-                                        : '下载并校验安装 (${_formatBytes(asset.size.toInt())})',
+                                        ? '立即安装更新'
+                                        : '下载并安装 (${_formatBytes(asset.size.toInt())})',
                                 icon: Icons.download_rounded,
                                 isLoading: _downloading,
                                 expanded: true,
@@ -433,7 +458,10 @@ class _UpdateScreenState extends ConsumerState<UpdateScreen> {
                           borderRadius: DuskRadius.lg,
                           padding: const EdgeInsets.all(DuskSpacing.space4),
                           child: Text(
-                            '检查失败：$err',
+                            formatUserFriendlyError(
+                              err,
+                              fallback: '检查更新失败，请检查网络连接后重试。',
+                            ),
                             style: DuskTypography.bodyCompact(
                               colors.semanticDanger,
                             ),
@@ -452,11 +480,11 @@ class _UpdateScreenState extends ConsumerState<UpdateScreen> {
                         color: colors.textMuted,
                       ),
                       title: Text(
-                        '下载加速（CDN）— 即将推出',
+                        '下载加速 — 即将推出',
                         style: DuskTypography.subtitle(colors.textMuted),
                       ),
                       subtitle: Text(
-                        '已预留第三方镜像规范（docs/UPDATE_SPEC.md），当前版本默认直连 GitHub Releases 并强制 SHA256 校验。',
+                        '当前版本从官方渠道直接下载更新并自动校验安装包完整性，后续将支持更多加速线路。',
                         style: DuskTypography.caption(colors.textMuted),
                       ),
                     ),

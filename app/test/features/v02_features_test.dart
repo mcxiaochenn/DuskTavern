@@ -526,7 +526,7 @@ void main() {
   );
 
   testWidgets(
-    'GlassSettingsScreen exposes unified translucency slider without refraction/blur split',
+    'GlassSettingsScreen exposes unified translucency slider without technical status or units',
     (tester) async {
       await tester.pumpWidget(
         ProviderScope(
@@ -538,19 +538,19 @@ void main() {
       );
       await tester.pumpAndSettle();
       expect(find.byKey(const Key('glass_preview_surface')), findsOneWidget);
-      expect(
-        find.byKey(const Key('glass_backend_status_label')),
-        findsOneWidget,
-      );
+      expect(find.byKey(const Key('glass_backend_status_label')), findsNothing);
       expect(find.byType(Slider), findsOneWidget);
       expect(find.byKey(const Key('glass_opacity_slider')), findsOneWidget);
       expect(find.text('模糊强度'), findsNothing);
       expect(find.text('折射强度'), findsNothing);
+      expect(find.textContaining('Impeller'), findsNothing);
+      expect(find.textContaining('px'), findsNothing);
 
       await tester.tap(find.byKey(const Key('glass_style_liquid')));
       await tester.pumpAndSettle();
       expect(find.text('液态玻璃实时预览'), findsOneWidget);
-      expect(find.textContaining('当前渲染：'), findsOneWidget);
+      expect(find.textContaining('当前渲染：'), findsNothing);
+      expect(find.textContaining('着色器'), findsNothing);
       expect(find.byType(Slider), findsOneWidget);
     },
   );

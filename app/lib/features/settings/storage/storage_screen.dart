@@ -1,5 +1,6 @@
 import 'package:dusk_tavern/core/providers/backup_storage_provider.dart';
 import 'package:dusk_tavern/core/router/app_router.dart';
+import 'package:dusk_tavern/core/utils/user_error_formatter.dart';
 import 'package:dusk_tavern/design_system/theme/dusk_theme.dart';
 import 'package:dusk_tavern/design_system/tokens/dusk_radius.dart';
 import 'package:dusk_tavern/design_system/tokens/dusk_spacing.dart';
@@ -57,10 +58,19 @@ class _StorageScreenState extends ConsumerState<StorageScreen> {
         SnackBar(content: Text('已清理$label，释放 ${_formatBytes(freed)}')),
       );
     } catch (err) {
+      logSilentWidgetError(
+        ref,
+        category: 'system',
+        action: 'clear_cache',
+        error: err,
+        contextSummary: '清理缓存失败',
+      );
       if (!mounted) return;
-      ScaffoldMessenger.of(
-        context,
-      ).showSnackBar(SnackBar(content: Text('清理失败：$err')));
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(formatUserFriendlyError(err, fallback: '清理失败，请稍后重试。')),
+        ),
+      );
     } finally {
       if (mounted) setState(() => _busy = false);
     }
@@ -77,17 +87,17 @@ class _StorageScreenState extends ConsumerState<StorageScreen> {
       if (dry.orphanCount.toInt() == 0) {
         ScaffoldMessenger.of(
           context,
-        ).showSnackBar(const SnackBar(content: Text('未发现可回收的孤立附件')));
+        ).showSnackBar(const SnackBar(content: Text('没有发现可清理的无用附件')));
         return;
       }
       final confirmed = await showDialog<bool>(
         context: context,
         builder:
             (ctx) => AlertDialog(
-              title: const Text('回收孤立附件'),
+              title: const Text('清理无用附件'),
               content: Text(
-                '扫描发现 ${dry.orphanCount} 个未被角色/人设/冲突副本引用的附件文件，'
-                '合计 ${_formatBytes(dry.freedBytes.toInt())}。确定清理吗？',
+                '发现 ${dry.orphanCount} 个不再使用的图片或附件，'
+                '合计 ${_formatBytes(dry.freedBytes.toInt())}。清理不会影响现有角色与对话，确定清理吗？',
               ),
               actions: <Widget>[
                 TextButton(
@@ -111,15 +121,26 @@ class _StorageScreenState extends ConsumerState<StorageScreen> {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           content: Text(
-            '已回收 ${done.orphanCount} 个孤立附件，释放 ${_formatBytes(done.freedBytes.toInt())}',
+            '已清理 ${done.orphanCount} 个无用附件，释放 ${_formatBytes(done.freedBytes.toInt())}',
           ),
         ),
       );
     } catch (err) {
+      logSilentWidgetError(
+        ref,
+        category: 'system',
+        action: 'gc_orphan_blobs',
+        error: err,
+        contextSummary: '清理无用附件失败',
+      );
       if (!mounted) return;
-      ScaffoldMessenger.of(
-        context,
-      ).showSnackBar(SnackBar(content: Text('孤立附件检查失败：$err')));
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            formatUserFriendlyError(err, fallback: '扫描无用附件失败，请稍后重试。'),
+          ),
+        ),
+      );
     } finally {
       if (mounted) setState(() => _busy = false);
     }
@@ -134,13 +155,24 @@ class _StorageScreenState extends ConsumerState<StorageScreen> {
       ref.invalidate(storageReportProvider);
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('索引压缩完成，释放 ${_formatBytes(freed)}')),
+        SnackBar(content: Text('空间优化完成，释放 ${_formatBytes(freed)}')),
       );
     } catch (err) {
+      logSilentWidgetError(
+        ref,
+        category: 'system',
+        action: 'vacuum_local_index',
+        error: err,
+        contextSummary: '优化存储空间失败',
+      );
       if (!mounted) return;
-      ScaffoldMessenger.of(
-        context,
-      ).showSnackBar(SnackBar(content: Text('索引压缩失败：$err')));
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            formatUserFriendlyError(err, fallback: '空间优化失败，请稍后重试。'),
+          ),
+        ),
+      );
     } finally {
       if (mounted) setState(() => _busy = false);
     }
@@ -332,14 +364,14 @@ class _StorageScreenState extends ConsumerState<StorageScreen> {
                                         CrossAxisAlignment.start,
                                     children: <Widget>[
                                       Text(
-                                        '孤立附件回收',
+                                        '清理无用附件',
                                         style: DuskTypography.subtitle(
                                           colors.textPrimary,
                                         ),
                                       ),
                                       Text(
-                                        '发现 ${report.orphanBlobCount} 个未引用文件'
-                                        '（${_formatBytes(report.orphanBlobBytes.toInt())}），自动保护删除标记与冲突副本',
+                                        '发现 ${report.orphanBlobCount} 个不再使用的附件'
+                                        '（${_formatBytes(report.orphanBlobBytes.toInt())}），清理不影响现有角色与对话',
                                         style: DuskTypography.caption(
                                           colors.textSecondary,
                                         ),
@@ -350,7 +382,7 @@ class _StorageScreenState extends ConsumerState<StorageScreen> {
                                 const SizedBox(width: DuskSpacing.space2),
                                 DuskPillButton(
                                   key: const Key('storage_gc_button'),
-                                  label: '检查回收',
+                                  label: '立即清理',
                                   variant: DuskPillButtonVariant.secondary,
                                   onPressed: _busy ? null : _runOrphanGc,
                                 ),
@@ -368,13 +400,13 @@ class _StorageScreenState extends ConsumerState<StorageScreen> {
                                         CrossAxisAlignment.start,
                                     children: <Widget>[
                                       Text(
-                                        '压缩本地索引 (VACUUM)',
+                                        '优化存储空间',
                                         style: DuskTypography.subtitle(
                                           colors.textPrimary,
                                         ),
                                       ),
                                       Text(
-                                        '整理 SQLite 派生索引碎片，不影响业务文件',
+                                        '整理本地数据碎片以释放空间，不影响角色与对话内容',
                                         style: DuskTypography.caption(
                                           colors.textSecondary,
                                         ),
@@ -385,7 +417,7 @@ class _StorageScreenState extends ConsumerState<StorageScreen> {
                                 const SizedBox(width: DuskSpacing.space2),
                                 DuskPillButton(
                                   key: const Key('storage_vacuum_button'),
-                                  label: '立即压缩',
+                                  label: '立即优化',
                                   variant: DuskPillButtonVariant.subtle,
                                   onPressed: _busy ? null : _vacuumIndex,
                                 ),
@@ -471,7 +503,10 @@ class _StorageScreenState extends ConsumerState<StorageScreen> {
                   mainAxisSize: MainAxisSize.min,
                   children: <Widget>[
                     Text(
-                      '存储报告扫描失败：$err',
+                      formatUserFriendlyError(
+                        err,
+                        fallback: '暂时无法读取存储空间信息，请重试。',
+                      ),
                       style: DuskTypography.bodyCompact(colors.semanticDanger),
                       textAlign: TextAlign.center,
                     ),
