@@ -7,8 +7,76 @@ import '../domain/common.dart';
 import '../frb_generated.dart';
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
-// These functions are ignored because they are not marked as `pub`: `content_delta`, `done`, `error`, `reasoning_delta`, `started`, `usage`
-// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`
+// These functions are ignored because they are not marked as `pub`: `content_delta`, `done`, `error`, `reasoning_delta`, `started`, `usage`, `with_speaker`
+// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`
+
+/// Activated World Info entry summary returned by the inspector.
+class ActivatedWorldInfoDto {
+  final String uid;
+  final String activationReason;
+  final int? remainingTurns;
+  final int? step;
+  final int estimatedTokens;
+
+  const ActivatedWorldInfoDto({
+    required this.uid,
+    required this.activationReason,
+    this.remainingTurns,
+    this.step,
+    required this.estimatedTokens,
+  });
+
+  @override
+  int get hashCode =>
+      uid.hashCode ^
+      activationReason.hashCode ^
+      remainingTurns.hashCode ^
+      step.hashCode ^
+      estimatedTokens.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is ActivatedWorldInfoDto &&
+          runtimeType == other.runtimeType &&
+          uid == other.uid &&
+          activationReason == other.activationReason &&
+          remainingTurns == other.remainingTurns &&
+          step == other.step &&
+          estimatedTokens == other.estimatedTokens;
+}
+
+/// Single assembled prompt message returned by the inspector.
+class AssembledMessageDto {
+  final MessageRoleDto role;
+  final String sourceTag;
+  final String content;
+  final int estimatedTokens;
+
+  const AssembledMessageDto({
+    required this.role,
+    required this.sourceTag,
+    required this.content,
+    required this.estimatedTokens,
+  });
+
+  @override
+  int get hashCode =>
+      role.hashCode ^
+      sourceTag.hashCode ^
+      content.hashCode ^
+      estimatedTokens.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is AssembledMessageDto &&
+          runtimeType == other.runtimeType &&
+          role == other.role &&
+          sourceTag == other.sourceTag &&
+          content == other.content &&
+          estimatedTokens == other.estimatedTokens;
+}
 
 /// Single sanitized audit log entry displayed in the log viewer.
 class AuditLogEntryDto {
@@ -188,6 +256,42 @@ class AutoBackupPolicyDto {
           interval == other.interval &&
           keep == other.keep &&
           lastRunAt == other.lastRunAt;
+}
+
+/// Live CAS capability probe result mirrored across FFI.
+class BackendCapabilityDto {
+  final bool supportsStrongEtag;
+  final bool supportsIfNoneMatch;
+  final bool supportsIfMatch;
+  final SyncConcurrencyModeDto recommendedMode;
+  final String detail;
+
+  const BackendCapabilityDto({
+    required this.supportsStrongEtag,
+    required this.supportsIfNoneMatch,
+    required this.supportsIfMatch,
+    required this.recommendedMode,
+    required this.detail,
+  });
+
+  @override
+  int get hashCode =>
+      supportsStrongEtag.hashCode ^
+      supportsIfNoneMatch.hashCode ^
+      supportsIfMatch.hashCode ^
+      recommendedMode.hashCode ^
+      detail.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is BackendCapabilityDto &&
+          runtimeType == other.runtimeType &&
+          supportsStrongEtag == other.supportsStrongEtag &&
+          supportsIfNoneMatch == other.supportsIfNoneMatch &&
+          supportsIfMatch == other.supportsIfMatch &&
+          recommendedMode == other.recommendedMode &&
+          detail == other.detail;
 }
 
 class BackupCountsDto {
@@ -488,6 +592,7 @@ class CharacterDetailDto {
   final String sourceSpec;
   final List<String> boundWorldInfoIds;
   final List<CharacterAssetDto> assets;
+  final List<RegexScriptDto> regexScripts;
 
   /// Compact JSON object string preserving unrecognized community `extensions`.
   final String extensionsJson;
@@ -515,6 +620,7 @@ class CharacterDetailDto {
     required this.sourceSpec,
     required this.boundWorldInfoIds,
     required this.assets,
+    required this.regexScripts,
     required this.extensionsJson,
   });
 
@@ -542,6 +648,7 @@ class CharacterDetailDto {
       sourceSpec.hashCode ^
       boundWorldInfoIds.hashCode ^
       assets.hashCode ^
+      regexScripts.hashCode ^
       extensionsJson.hashCode;
 
   @override
@@ -571,6 +678,7 @@ class CharacterDetailDto {
           sourceSpec == other.sourceSpec &&
           boundWorldInfoIds == other.boundWorldInfoIds &&
           assets == other.assets &&
+          regexScripts == other.regexScripts &&
           extensionsJson == other.extensionsJson;
 }
 
@@ -745,6 +853,8 @@ class ChatStreamEventDto {
   final List<String> activatedWorldInfoUids;
   final int? trimmedHistoryCount;
   final String? budgetAlertLevel;
+  final String? speakerId;
+  final String? speakerName;
   final DuskError? error;
 
   const ChatStreamEventDto({
@@ -763,6 +873,8 @@ class ChatStreamEventDto {
     required this.activatedWorldInfoUids,
     this.trimmedHistoryCount,
     this.budgetAlertLevel,
+    this.speakerId,
+    this.speakerName,
     this.error,
   });
 
@@ -783,6 +895,8 @@ class ChatStreamEventDto {
       activatedWorldInfoUids.hashCode ^
       trimmedHistoryCount.hashCode ^
       budgetAlertLevel.hashCode ^
+      speakerId.hashCode ^
+      speakerName.hashCode ^
       error.hashCode;
 
   @override
@@ -805,6 +919,8 @@ class ChatStreamEventDto {
           activatedWorldInfoUids == other.activatedWorldInfoUids &&
           trimmedHistoryCount == other.trimmedHistoryCount &&
           budgetAlertLevel == other.budgetAlertLevel &&
+          speakerId == other.speakerId &&
+          speakerName == other.speakerName &&
           error == other.error;
 }
 
@@ -959,6 +1075,105 @@ class ClientAuditLogInputDto {
           errorCode == other.errorCode;
 }
 
+/// Side-by-side detail payload for resolving a conflict in the Conflict Center.
+class ConflictDetailDto {
+  final String fileName;
+  final String entityType;
+  final String entityId;
+  final String currentJson;
+  final String incomingJson;
+  final String? currentName;
+  final String? incomingName;
+  final String? currentUpdatedAt;
+  final String? incomingUpdatedAt;
+  final String? incomingDeviceShort;
+  final String detectedAt;
+
+  const ConflictDetailDto({
+    required this.fileName,
+    required this.entityType,
+    required this.entityId,
+    required this.currentJson,
+    required this.incomingJson,
+    this.currentName,
+    this.incomingName,
+    this.currentUpdatedAt,
+    this.incomingUpdatedAt,
+    this.incomingDeviceShort,
+    required this.detectedAt,
+  });
+
+  @override
+  int get hashCode =>
+      fileName.hashCode ^
+      entityType.hashCode ^
+      entityId.hashCode ^
+      currentJson.hashCode ^
+      incomingJson.hashCode ^
+      currentName.hashCode ^
+      incomingName.hashCode ^
+      currentUpdatedAt.hashCode ^
+      incomingUpdatedAt.hashCode ^
+      incomingDeviceShort.hashCode ^
+      detectedAt.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is ConflictDetailDto &&
+          runtimeType == other.runtimeType &&
+          fileName == other.fileName &&
+          entityType == other.entityType &&
+          entityId == other.entityId &&
+          currentJson == other.currentJson &&
+          incomingJson == other.incomingJson &&
+          currentName == other.currentName &&
+          incomingName == other.incomingName &&
+          currentUpdatedAt == other.currentUpdatedAt &&
+          incomingUpdatedAt == other.incomingUpdatedAt &&
+          incomingDeviceShort == other.incomingDeviceShort &&
+          detectedAt == other.detectedAt;
+}
+
+/// Resolution choice executed by `resolve_conflict`.
+enum ConflictResolutionDto { keepCurrent, acceptIncoming, duplicateAsNew }
+
+/// Summary row for an archived conflict file in `vault/conflicts/`.
+class ConflictSummaryDto {
+  final String fileName;
+  final String entityType;
+  final String entityId;
+  final String relPath;
+  final String detectedAt;
+
+  const ConflictSummaryDto({
+    required this.fileName,
+    required this.entityType,
+    required this.entityId,
+    required this.relPath,
+    required this.detectedAt,
+  });
+
+  @override
+  int get hashCode =>
+      fileName.hashCode ^
+      entityType.hashCode ^
+      entityId.hashCode ^
+      relPath.hashCode ^
+      detectedAt.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is ConflictSummaryDto &&
+          runtimeType == other.runtimeType &&
+          fileName == other.fileName &&
+          entityType == other.entityType &&
+          entityId == other.entityId &&
+          relPath == other.relPath &&
+          detectedAt == other.detectedAt;
+}
+
 class ContextParamsDto {
   final int? maxHistoryMessages;
   final bool includeReasoningInHistory;
@@ -1075,6 +1290,54 @@ class CoreStatus {
           activeJobs == other.activeJobs;
 }
 
+/// Request payload for `create_group_chat`.
+class CreateGroupChatRequestDto {
+  final String title;
+  final List<String> memberCharacterIds;
+  final String? personaId;
+  final String? presetId;
+  final List<String> extraWorldInfoIds;
+  final GroupActivationStrategyDto activationStrategy;
+  final bool allowSelfResponse;
+  final GroupGenerationModeDto generationMode;
+
+  const CreateGroupChatRequestDto({
+    required this.title,
+    required this.memberCharacterIds,
+    this.personaId,
+    this.presetId,
+    required this.extraWorldInfoIds,
+    required this.activationStrategy,
+    required this.allowSelfResponse,
+    required this.generationMode,
+  });
+
+  @override
+  int get hashCode =>
+      title.hashCode ^
+      memberCharacterIds.hashCode ^
+      personaId.hashCode ^
+      presetId.hashCode ^
+      extraWorldInfoIds.hashCode ^
+      activationStrategy.hashCode ^
+      allowSelfResponse.hashCode ^
+      generationMode.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is CreateGroupChatRequestDto &&
+          runtimeType == other.runtimeType &&
+          title == other.title &&
+          memberCharacterIds == other.memberCharacterIds &&
+          personaId == other.personaId &&
+          presetId == other.presetId &&
+          extraWorldInfoIds == other.extraWorldInfoIds &&
+          activationStrategy == other.activationStrategy &&
+          allowSelfResponse == other.allowSelfResponse &&
+          generationMode == other.generationMode;
+}
+
 class CurrencyCostDto {
   final String currency;
   final double amount;
@@ -1091,6 +1354,152 @@ class CurrencyCostDto {
           runtimeType == other.runtimeType &&
           currency == other.currency &&
           amount == other.amount;
+}
+
+/// Batch request for UI-only display regex projection (never persists to `vault/`).
+class DisplayRegexBatchRequestDto {
+  final String? presetId;
+  final String? characterId;
+  final List<DisplayRegexItemDto> items;
+
+  const DisplayRegexBatchRequestDto({
+    this.presetId,
+    this.characterId,
+    required this.items,
+  });
+
+  @override
+  int get hashCode => presetId.hashCode ^ characterId.hashCode ^ items.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is DisplayRegexBatchRequestDto &&
+          runtimeType == other.runtimeType &&
+          presetId == other.presetId &&
+          characterId == other.characterId &&
+          items == other.items;
+}
+
+/// Batch response returned by `apply_display_regex_batch`.
+class DisplayRegexBatchResultDto {
+  final List<DisplayRegexOutputItemDto> items;
+  final List<EngineDiagnosticDto> diagnostics;
+
+  const DisplayRegexBatchResultDto({
+    required this.items,
+    required this.diagnostics,
+  });
+
+  @override
+  int get hashCode => items.hashCode ^ diagnostics.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is DisplayRegexBatchResultDto &&
+          runtimeType == other.runtimeType &&
+          items == other.items &&
+          diagnostics == other.diagnostics;
+}
+
+/// Single text entry passed to `apply_display_regex_batch`.
+class DisplayRegexItemDto {
+  final String id;
+  final String text;
+  final RegexPlacementDto placement;
+  final int depth;
+
+  const DisplayRegexItemDto({
+    required this.id,
+    required this.text,
+    required this.placement,
+    required this.depth,
+  });
+
+  @override
+  int get hashCode =>
+      id.hashCode ^ text.hashCode ^ placement.hashCode ^ depth.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is DisplayRegexItemDto &&
+          runtimeType == other.runtimeType &&
+          id == other.id &&
+          text == other.text &&
+          placement == other.placement &&
+          depth == other.depth;
+}
+
+/// Transformed item returned by `apply_display_regex_batch`.
+class DisplayRegexOutputItemDto {
+  final String id;
+  final String text;
+
+  const DisplayRegexOutputItemDto({required this.id, required this.text});
+
+  @override
+  int get hashCode => id.hashCode ^ text.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is DisplayRegexOutputItemDto &&
+          runtimeType == other.runtimeType &&
+          id == other.id &&
+          text == other.text;
+}
+
+/// Structured non-fatal engine diagnostic mirrored across FFI.
+class EngineDiagnosticDto {
+  final String code;
+  final String sourceId;
+  final String detail;
+
+  const EngineDiagnosticDto({
+    required this.code,
+    required this.sourceId,
+    required this.detail,
+  });
+
+  @override
+  int get hashCode => code.hashCode ^ sourceId.hashCode ^ detail.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is EngineDiagnosticDto &&
+          runtimeType == other.runtimeType &&
+          code == other.code &&
+          sourceId == other.sourceId &&
+          detail == other.detail;
+}
+
+/// Result returned by `export_character_charx`.
+class ExportCharxResultDto {
+  final Uint8List charxBytes;
+  final List<String> warnings;
+  final int assetCount;
+
+  const ExportCharxResultDto({
+    required this.charxBytes,
+    required this.warnings,
+    required this.assetCount,
+  });
+
+  @override
+  int get hashCode =>
+      charxBytes.hashCode ^ warnings.hashCode ^ assetCount.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is ExportCharxResultDto &&
+          runtimeType == other.runtimeType &&
+          charxBytes == other.charxBytes &&
+          warnings == other.warnings &&
+          assetCount == other.assetCount;
 }
 
 /// Result returned after exporting a character card to PNG bytes.
@@ -1144,6 +1553,263 @@ class GcReportDto {
           freedBytes == other.freedBytes;
 }
 
+/// Group chat turn scheduling mode mirrored across FFI.
+enum GroupActivationStrategyDto {
+  natural,
+  list,
+  manual;
+
+  static Future<GroupActivationStrategyDto> default_() =>
+      RustLib.instance.api.crateApiTypesGroupActivationStrategyDtoDefault();
+}
+
+/// Full group chat metadata DTO.
+class GroupChatMetaDto {
+  final String id;
+  final String title;
+  final String? personaId;
+  final String? presetId;
+  final List<String> extraWorldInfoIds;
+  final List<GroupMemberDto> members;
+  final GroupActivationStrategyDto activationStrategy;
+  final bool allowSelfResponse;
+  final GroupGenerationModeDto generationMode;
+  final String? activeLeafMsgId;
+  final AuthorNoteDto authorNote;
+  final BigInt messageCount;
+  final String lastMessagePreview;
+  final String updatedAt;
+
+  const GroupChatMetaDto({
+    required this.id,
+    required this.title,
+    this.personaId,
+    this.presetId,
+    required this.extraWorldInfoIds,
+    required this.members,
+    required this.activationStrategy,
+    required this.allowSelfResponse,
+    required this.generationMode,
+    this.activeLeafMsgId,
+    required this.authorNote,
+    required this.messageCount,
+    required this.lastMessagePreview,
+    required this.updatedAt,
+  });
+
+  @override
+  int get hashCode =>
+      id.hashCode ^
+      title.hashCode ^
+      personaId.hashCode ^
+      presetId.hashCode ^
+      extraWorldInfoIds.hashCode ^
+      members.hashCode ^
+      activationStrategy.hashCode ^
+      allowSelfResponse.hashCode ^
+      generationMode.hashCode ^
+      activeLeafMsgId.hashCode ^
+      authorNote.hashCode ^
+      messageCount.hashCode ^
+      lastMessagePreview.hashCode ^
+      updatedAt.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is GroupChatMetaDto &&
+          runtimeType == other.runtimeType &&
+          id == other.id &&
+          title == other.title &&
+          personaId == other.personaId &&
+          presetId == other.presetId &&
+          extraWorldInfoIds == other.extraWorldInfoIds &&
+          members == other.members &&
+          activationStrategy == other.activationStrategy &&
+          allowSelfResponse == other.allowSelfResponse &&
+          generationMode == other.generationMode &&
+          activeLeafMsgId == other.activeLeafMsgId &&
+          authorNote == other.authorNote &&
+          messageCount == other.messageCount &&
+          lastMessagePreview == other.lastMessagePreview &&
+          updatedAt == other.updatedAt;
+}
+
+/// Lightweight group chat summary for list views.
+class GroupChatSummaryDto {
+  final String id;
+  final String title;
+  final List<String> memberCharacterIds;
+  final String? primaryCharId;
+  final BigInt messageCount;
+  final String lastMessagePreview;
+  final String updatedHlc;
+
+  const GroupChatSummaryDto({
+    required this.id,
+    required this.title,
+    required this.memberCharacterIds,
+    this.primaryCharId,
+    required this.messageCount,
+    required this.lastMessagePreview,
+    required this.updatedHlc,
+  });
+
+  @override
+  int get hashCode =>
+      id.hashCode ^
+      title.hashCode ^
+      memberCharacterIds.hashCode ^
+      primaryCharId.hashCode ^
+      messageCount.hashCode ^
+      lastMessagePreview.hashCode ^
+      updatedHlc.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is GroupChatSummaryDto &&
+          runtimeType == other.runtimeType &&
+          id == other.id &&
+          title == other.title &&
+          memberCharacterIds == other.memberCharacterIds &&
+          primaryCharId == other.primaryCharId &&
+          messageCount == other.messageCount &&
+          lastMessagePreview == other.lastMessagePreview &&
+          updatedHlc == other.updatedHlc;
+}
+
+/// Full group chat metadata, non-deleted message nodes, and resolved active branch path.
+class GroupChatTreeDto {
+  final GroupChatMetaDto meta;
+  final List<ChatMessageDto> messages;
+  final String? activeLeafMsgId;
+  final List<String> activePathIds;
+
+  const GroupChatTreeDto({
+    required this.meta,
+    required this.messages,
+    this.activeLeafMsgId,
+    required this.activePathIds,
+  });
+
+  @override
+  int get hashCode =>
+      meta.hashCode ^
+      messages.hashCode ^
+      activeLeafMsgId.hashCode ^
+      activePathIds.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is GroupChatTreeDto &&
+          runtimeType == other.runtimeType &&
+          meta == other.meta &&
+          messages == other.messages &&
+          activeLeafMsgId == other.activeLeafMsgId &&
+          activePathIds == other.activePathIds;
+}
+
+/// Request payload for `stream_group_chat_turn`.
+///
+/// `api_key` is redacted in `Debug`, never serialized via Serde, and wiped via `SecretApiKey`.
+class GroupGenerateRequestDto {
+  final String groupId;
+  final String? manualCharacterId;
+  final LlmProviderKindDto provider;
+  final String baseUrl;
+  final String apiKey;
+  final String modelId;
+  final int? utcOffsetSeconds;
+  final String? providerProfileId;
+  final ReasoningOverrideDto? reasoningOverride;
+
+  const GroupGenerateRequestDto({
+    required this.groupId,
+    this.manualCharacterId,
+    required this.provider,
+    required this.baseUrl,
+    required this.apiKey,
+    required this.modelId,
+    this.utcOffsetSeconds,
+    this.providerProfileId,
+    this.reasoningOverride,
+  });
+
+  @override
+  int get hashCode =>
+      groupId.hashCode ^
+      manualCharacterId.hashCode ^
+      provider.hashCode ^
+      baseUrl.hashCode ^
+      apiKey.hashCode ^
+      modelId.hashCode ^
+      utcOffsetSeconds.hashCode ^
+      providerProfileId.hashCode ^
+      reasoningOverride.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is GroupGenerateRequestDto &&
+          runtimeType == other.runtimeType &&
+          groupId == other.groupId &&
+          manualCharacterId == other.manualCharacterId &&
+          provider == other.provider &&
+          baseUrl == other.baseUrl &&
+          apiKey == other.apiKey &&
+          modelId == other.modelId &&
+          utcOffsetSeconds == other.utcOffsetSeconds &&
+          providerProfileId == other.providerProfileId &&
+          reasoningOverride == other.reasoningOverride;
+}
+
+/// Group chat context assembly strategy mirrored across FFI.
+enum GroupGenerationModeDto {
+  swap,
+  join;
+
+  static Future<GroupGenerationModeDto> default_() =>
+      RustLib.instance.api.crateApiTypesGroupGenerationModeDtoDefault();
+}
+
+/// Single member entry inside a group chat DTO.
+class GroupMemberDto {
+  final String characterId;
+  final bool enabled;
+  final bool muted;
+  final double talkativeness;
+  final int order;
+
+  const GroupMemberDto({
+    required this.characterId,
+    required this.enabled,
+    required this.muted,
+    required this.talkativeness,
+    required this.order,
+  });
+
+  @override
+  int get hashCode =>
+      characterId.hashCode ^
+      enabled.hashCode ^
+      muted.hashCode ^
+      talkativeness.hashCode ^
+      order.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is GroupMemberDto &&
+          runtimeType == other.runtimeType &&
+          characterId == other.characterId &&
+          enabled == other.enabled &&
+          muted == other.muted &&
+          talkativeness == other.talkativeness &&
+          order == other.order;
+}
+
 /// Public quote fetched from Hitokoto (一言) for the About screen.
 class HitokotoQuoteDto {
   final String text;
@@ -1189,6 +1855,32 @@ class ImportCharacterResultDto {
           character == other.character &&
           embeddedWorldInfoId == other.embeddedWorldInfoId &&
           warnings == other.warnings;
+}
+
+/// Result returned by `import_external_preset_json`.
+class ImportPresetResultDto {
+  final PresetDto preset;
+  final List<String> warnings;
+  final List<String> scrubbedSecretKeys;
+
+  const ImportPresetResultDto({
+    required this.preset,
+    required this.warnings,
+    required this.scrubbedSecretKeys,
+  });
+
+  @override
+  int get hashCode =>
+      preset.hashCode ^ warnings.hashCode ^ scrubbedSecretKeys.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is ImportPresetResultDto &&
+          runtimeType == other.runtimeType &&
+          preset == other.preset &&
+          warnings == other.warnings &&
+          scrubbedSecretKeys == other.scrubbedSecretKeys;
 }
 
 class LargestChatItemDto {
@@ -1290,6 +1982,7 @@ class MessageSwipeDto {
   final String? model;
   final int? tokenCount;
   final String createdAt;
+  final String? conflictOrigin;
 
   const MessageSwipeDto({
     required this.swipeId,
@@ -1298,6 +1991,7 @@ class MessageSwipeDto {
     this.model,
     this.tokenCount,
     required this.createdAt,
+    this.conflictOrigin,
   });
 
   @override
@@ -1307,7 +2001,8 @@ class MessageSwipeDto {
       reasoning.hashCode ^
       model.hashCode ^
       tokenCount.hashCode ^
-      createdAt.hashCode;
+      createdAt.hashCode ^
+      conflictOrigin.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -1319,7 +2014,8 @@ class MessageSwipeDto {
           reasoning == other.reasoning &&
           model == other.model &&
           tokenCount == other.tokenCount &&
-          createdAt == other.createdAt;
+          createdAt == other.createdAt &&
+          conflictOrigin == other.conflictOrigin;
 }
 
 class ModelCatalogEntryDto {
@@ -1517,6 +2213,7 @@ class PresetDto {
   final List<PromptOrderItemDto> promptOrder;
   final ReasoningParamsDto? reasoning;
   final ContextParamsDto? context;
+  final List<RegexScriptDto> regexScripts;
   final String extensionsJson;
   final String updatedAt;
 
@@ -1531,6 +2228,7 @@ class PresetDto {
     required this.promptOrder,
     this.reasoning,
     this.context,
+    required this.regexScripts,
     required this.extensionsJson,
     required this.updatedAt,
   });
@@ -1547,6 +2245,7 @@ class PresetDto {
       promptOrder.hashCode ^
       reasoning.hashCode ^
       context.hashCode ^
+      regexScripts.hashCode ^
       extensionsJson.hashCode ^
       updatedAt.hashCode;
 
@@ -1565,12 +2264,61 @@ class PresetDto {
           promptOrder == other.promptOrder &&
           reasoning == other.reasoning &&
           context == other.context &&
+          regexScripts == other.regexScripts &&
           extensionsJson == other.extensionsJson &&
           updatedAt == other.updatedAt;
 }
 
 /// Preset prompt-order block kind mirrored across the FFI boundary.
 enum PromptBlockKindDto { system, marker, custom }
+
+/// Complete side-effect-free prompt inspection payload.
+class PromptInspectionDto {
+  final List<AssembledMessageDto> assembledMessages;
+  final PromptTokenBreakdownDto tokenBreakdown;
+  final List<ActivatedWorldInfoDto> worldInfoActivated;
+  final List<String> worldInfoSkippedBudget;
+  final List<SuppressedTemporalDto> worldInfoSuppressedTemporal;
+  final List<EngineDiagnosticDto> diagnostics;
+  final String? resolvedSpeakerId;
+  final String? resolvedSpeakerName;
+
+  const PromptInspectionDto({
+    required this.assembledMessages,
+    required this.tokenBreakdown,
+    required this.worldInfoActivated,
+    required this.worldInfoSkippedBudget,
+    required this.worldInfoSuppressedTemporal,
+    required this.diagnostics,
+    this.resolvedSpeakerId,
+    this.resolvedSpeakerName,
+  });
+
+  @override
+  int get hashCode =>
+      assembledMessages.hashCode ^
+      tokenBreakdown.hashCode ^
+      worldInfoActivated.hashCode ^
+      worldInfoSkippedBudget.hashCode ^
+      worldInfoSuppressedTemporal.hashCode ^
+      diagnostics.hashCode ^
+      resolvedSpeakerId.hashCode ^
+      resolvedSpeakerName.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is PromptInspectionDto &&
+          runtimeType == other.runtimeType &&
+          assembledMessages == other.assembledMessages &&
+          tokenBreakdown == other.tokenBreakdown &&
+          worldInfoActivated == other.worldInfoActivated &&
+          worldInfoSkippedBudget == other.worldInfoSkippedBudget &&
+          worldInfoSuppressedTemporal == other.worldInfoSuppressedTemporal &&
+          diagnostics == other.diagnostics &&
+          resolvedSpeakerId == other.resolvedSpeakerId &&
+          resolvedSpeakerName == other.resolvedSpeakerName;
+}
 
 /// Single prompt-order block inside a [`PresetDto`].
 class PromptOrderItemDto {
@@ -1606,6 +2354,102 @@ class PromptOrderItemDto {
           enabled == other.enabled &&
           role == other.role &&
           content == other.content;
+}
+
+/// Request payload for side-effect-free `preview_chat_prompt`.
+class PromptPreviewRequestDto {
+  final String chatId;
+  final bool isGroup;
+  final String? pendingUserInput;
+  final String? speakerCharacterId;
+  final int? utcOffsetSeconds;
+  final ReasoningOverrideDto? reasoningOverride;
+
+  const PromptPreviewRequestDto({
+    required this.chatId,
+    required this.isGroup,
+    this.pendingUserInput,
+    this.speakerCharacterId,
+    this.utcOffsetSeconds,
+    this.reasoningOverride,
+  });
+
+  @override
+  int get hashCode =>
+      chatId.hashCode ^
+      isGroup.hashCode ^
+      pendingUserInput.hashCode ^
+      speakerCharacterId.hashCode ^
+      utcOffsetSeconds.hashCode ^
+      reasoningOverride.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is PromptPreviewRequestDto &&
+          runtimeType == other.runtimeType &&
+          chatId == other.chatId &&
+          isGroup == other.isGroup &&
+          pendingUserInput == other.pendingUserInput &&
+          speakerCharacterId == other.speakerCharacterId &&
+          utcOffsetSeconds == other.utcOffsetSeconds &&
+          reasoningOverride == other.reasoningOverride;
+}
+
+/// Categorized prompt token budget breakdown returned by the inspector.
+class PromptTokenBreakdownDto {
+  final int system;
+  final int character;
+  final int persona;
+  final int worldInfo;
+  final int authorNote;
+  final int history;
+  final int reservedResponse;
+  final int maxContext;
+  final int totalPrompt;
+  final int trimmedHistoryCount;
+
+  const PromptTokenBreakdownDto({
+    required this.system,
+    required this.character,
+    required this.persona,
+    required this.worldInfo,
+    required this.authorNote,
+    required this.history,
+    required this.reservedResponse,
+    required this.maxContext,
+    required this.totalPrompt,
+    required this.trimmedHistoryCount,
+  });
+
+  @override
+  int get hashCode =>
+      system.hashCode ^
+      character.hashCode ^
+      persona.hashCode ^
+      worldInfo.hashCode ^
+      authorNote.hashCode ^
+      history.hashCode ^
+      reservedResponse.hashCode ^
+      maxContext.hashCode ^
+      totalPrompt.hashCode ^
+      trimmedHistoryCount.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is PromptTokenBreakdownDto &&
+          runtimeType == other.runtimeType &&
+          system == other.system &&
+          character == other.character &&
+          persona == other.persona &&
+          worldInfo == other.worldInfo &&
+          authorNote == other.authorNote &&
+          history == other.history &&
+          reservedResponse == other.reservedResponse &&
+          maxContext == other.maxContext &&
+          totalPrompt == other.totalPrompt &&
+          trimmedHistoryCount == other.trimmedHistoryCount;
 }
 
 /// Discovered upstream model metadata.
@@ -1894,6 +2738,101 @@ class RegenerateRequestDto {
           reasoningOverride == other.reasoningOverride;
 }
 
+/// Execution placement scope for regex scripts mirrored across FFI.
+enum RegexPlacementDto { userInput, aiOutput, worldInfo }
+
+/// Scoped regex script DTO attached to characters or presets.
+class RegexScriptDto {
+  final String id;
+  final String scriptName;
+  final String findRegex;
+  final String replaceString;
+  final List<RegexPlacementDto> placement;
+  final bool disabled;
+  final bool displayOnly;
+  final bool promptOnly;
+  final int? minDepth;
+  final int? maxDepth;
+  final String extensionsJson;
+
+  const RegexScriptDto({
+    required this.id,
+    required this.scriptName,
+    required this.findRegex,
+    required this.replaceString,
+    required this.placement,
+    required this.disabled,
+    required this.displayOnly,
+    required this.promptOnly,
+    this.minDepth,
+    this.maxDepth,
+    required this.extensionsJson,
+  });
+
+  @override
+  int get hashCode =>
+      id.hashCode ^
+      scriptName.hashCode ^
+      findRegex.hashCode ^
+      replaceString.hashCode ^
+      placement.hashCode ^
+      disabled.hashCode ^
+      displayOnly.hashCode ^
+      promptOnly.hashCode ^
+      minDepth.hashCode ^
+      maxDepth.hashCode ^
+      extensionsJson.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is RegexScriptDto &&
+          runtimeType == other.runtimeType &&
+          id == other.id &&
+          scriptName == other.scriptName &&
+          findRegex == other.findRegex &&
+          replaceString == other.replaceString &&
+          placement == other.placement &&
+          disabled == other.disabled &&
+          displayOnly == other.displayOnly &&
+          promptOnly == other.promptOnly &&
+          minDepth == other.minDepth &&
+          maxDepth == other.maxDepth &&
+          extensionsJson == other.extensionsJson;
+}
+
+/// Result returned by `test_regex_script` sandbox testing.
+class RegexTestResultDto {
+  final String outputText;
+  final bool matched;
+  final BigInt elapsedUs;
+  final List<EngineDiagnosticDto> diagnostics;
+
+  const RegexTestResultDto({
+    required this.outputText,
+    required this.matched,
+    required this.elapsedUs,
+    required this.diagnostics,
+  });
+
+  @override
+  int get hashCode =>
+      outputText.hashCode ^
+      matched.hashCode ^
+      elapsedUs.hashCode ^
+      diagnostics.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is RegexTestResultDto &&
+          runtimeType == other.runtimeType &&
+          outputText == other.outputText &&
+          matched == other.matched &&
+          elapsedUs == other.elapsedUs &&
+          diagnostics == other.diagnostics;
+}
+
 enum RestoreModeDto { merge, replace }
 
 class RestoreReportDto {
@@ -2120,6 +3059,307 @@ class StorageReportDto {
           orphanBlobBytes == other.orphanBlobBytes;
 }
 
+/// Temporally suppressed World Info entry returned by the inspector.
+class SuppressedTemporalDto {
+  final String uid;
+  final String reason;
+  final int remainingTurns;
+
+  const SuppressedTemporalDto({
+    required this.uid,
+    required this.reason,
+    required this.remainingTurns,
+  });
+
+  @override
+  int get hashCode => uid.hashCode ^ reason.hashCode ^ remainingTurns.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is SuppressedTemporalDto &&
+          runtimeType == other.runtimeType &&
+          uid == other.uid &&
+          reason == other.reason &&
+          remainingTurns == other.remainingTurns;
+}
+
+/// Sync backend concurrency mode mirrored across FFI.
+enum SyncConcurrencyModeDto {
+  nativeCas,
+  immutableManifestLog,
+  singleWriterReadOnly,
+}
+
+/// Known synced device record surfaced in sync settings.
+class SyncDeviceDto {
+  final String deviceId;
+  final String deviceName;
+  final BigInt gcEpoch;
+  final String lastSeenAt;
+  final bool revoked;
+  final bool isLocal;
+
+  const SyncDeviceDto({
+    required this.deviceId,
+    required this.deviceName,
+    required this.gcEpoch,
+    required this.lastSeenAt,
+    required this.revoked,
+    required this.isLocal,
+  });
+
+  @override
+  int get hashCode =>
+      deviceId.hashCode ^
+      deviceName.hashCode ^
+      gcEpoch.hashCode ^
+      lastSeenAt.hashCode ^
+      revoked.hashCode ^
+      isLocal.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is SyncDeviceDto &&
+          runtimeType == other.runtimeType &&
+          deviceId == other.deviceId &&
+          deviceName == other.deviceName &&
+          gcEpoch == other.gcEpoch &&
+          lastSeenAt == other.lastSeenAt &&
+          revoked == other.revoked &&
+          isLocal == other.isLocal;
+}
+
+/// Non-secret remote sync endpoint configuration.
+class SyncEndpointDto {
+  final SyncProtocolDto protocol;
+  final String endpoint;
+  final String rootPrefix;
+  final String usernameOrAccessKeyId;
+  final WebDavAuthSchemeDto authScheme;
+  final int? maxConcurrency;
+  final String? region;
+  final String? bucket;
+  final bool pathStyle;
+  final BigInt? timeoutSecs;
+
+  const SyncEndpointDto({
+    required this.protocol,
+    required this.endpoint,
+    required this.rootPrefix,
+    required this.usernameOrAccessKeyId,
+    required this.authScheme,
+    this.maxConcurrency,
+    this.region,
+    this.bucket,
+    required this.pathStyle,
+    this.timeoutSecs,
+  });
+
+  @override
+  int get hashCode =>
+      protocol.hashCode ^
+      endpoint.hashCode ^
+      rootPrefix.hashCode ^
+      usernameOrAccessKeyId.hashCode ^
+      authScheme.hashCode ^
+      maxConcurrency.hashCode ^
+      region.hashCode ^
+      bucket.hashCode ^
+      pathStyle.hashCode ^
+      timeoutSecs.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is SyncEndpointDto &&
+          runtimeType == other.runtimeType &&
+          protocol == other.protocol &&
+          endpoint == other.endpoint &&
+          rootPrefix == other.rootPrefix &&
+          usernameOrAccessKeyId == other.usernameOrAccessKeyId &&
+          authScheme == other.authScheme &&
+          maxConcurrency == other.maxConcurrency &&
+          region == other.region &&
+          bucket == other.bucket &&
+          pathStyle == other.pathStyle &&
+          timeoutSecs == other.timeoutSecs;
+}
+
+/// Live progress event emitted by `start_sync`.
+class SyncProgressEventDto {
+  final SyncProgressKindDto kind;
+  final String jobId;
+  final int done;
+  final int total;
+  final String? path;
+  final String? conflictFile;
+  final SyncRunSummaryDto? summary;
+  final DuskError? error;
+
+  const SyncProgressEventDto({
+    required this.kind,
+    required this.jobId,
+    required this.done,
+    required this.total,
+    this.path,
+    this.conflictFile,
+    this.summary,
+    this.error,
+  });
+
+  @override
+  int get hashCode =>
+      kind.hashCode ^
+      jobId.hashCode ^
+      done.hashCode ^
+      total.hashCode ^
+      path.hashCode ^
+      conflictFile.hashCode ^
+      summary.hashCode ^
+      error.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is SyncProgressEventDto &&
+          runtimeType == other.runtimeType &&
+          kind == other.kind &&
+          jobId == other.jobId &&
+          done == other.done &&
+          total == other.total &&
+          path == other.path &&
+          conflictFile == other.conflictFile &&
+          summary == other.summary &&
+          error == other.error;
+}
+
+/// Discriminator for flat [`SyncProgressEventDto`] frames streamed over FRB `StreamSink`.
+enum SyncProgressKindDto {
+  scanning,
+  pulling,
+  pushing,
+  conflictDetected,
+  reindexing,
+  finished,
+  cancelled,
+  error,
+}
+
+/// Remote sync protocol selector mirrored across FFI.
+enum SyncProtocolDto { webDav, s3 }
+
+/// Request payload for `start_sync`.
+///
+/// `secret` is redacted in `Debug`, never serialized via Serde, and wiped via `Zeroizing`.
+class SyncRunRequestDto {
+  final SyncEndpointDto endpoint;
+  final String secret;
+  final String deviceName;
+  final SyncConcurrencyModeDto? concurrencyMode;
+  final int? maxCasRetries;
+
+  const SyncRunRequestDto({
+    required this.endpoint,
+    required this.secret,
+    required this.deviceName,
+    this.concurrencyMode,
+    this.maxCasRetries,
+  });
+
+  @override
+  int get hashCode =>
+      endpoint.hashCode ^
+      secret.hashCode ^
+      deviceName.hashCode ^
+      concurrencyMode.hashCode ^
+      maxCasRetries.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is SyncRunRequestDto &&
+          runtimeType == other.runtimeType &&
+          endpoint == other.endpoint &&
+          secret == other.secret &&
+          deviceName == other.deviceName &&
+          concurrencyMode == other.concurrencyMode &&
+          maxCasRetries == other.maxCasRetries;
+}
+
+/// Summary statistics emitted when a sync run completes.
+class SyncRunSummaryDto {
+  final int pulledBlobs;
+  final int pushedBlobs;
+  final int skippedBlobs;
+  final int pulledEntities;
+  final int pushedEntities;
+  final int mergedChats;
+  final int conflictsCreated;
+  final int casRetries;
+  final int gcDeleted;
+  final bool fullReconcileTriggered;
+  final bool readOnlyMode;
+  final BigInt remoteGcEpoch;
+  final String vaultId;
+  final List<String> changedPaths;
+
+  const SyncRunSummaryDto({
+    required this.pulledBlobs,
+    required this.pushedBlobs,
+    required this.skippedBlobs,
+    required this.pulledEntities,
+    required this.pushedEntities,
+    required this.mergedChats,
+    required this.conflictsCreated,
+    required this.casRetries,
+    required this.gcDeleted,
+    required this.fullReconcileTriggered,
+    required this.readOnlyMode,
+    required this.remoteGcEpoch,
+    required this.vaultId,
+    required this.changedPaths,
+  });
+
+  @override
+  int get hashCode =>
+      pulledBlobs.hashCode ^
+      pushedBlobs.hashCode ^
+      skippedBlobs.hashCode ^
+      pulledEntities.hashCode ^
+      pushedEntities.hashCode ^
+      mergedChats.hashCode ^
+      conflictsCreated.hashCode ^
+      casRetries.hashCode ^
+      gcDeleted.hashCode ^
+      fullReconcileTriggered.hashCode ^
+      readOnlyMode.hashCode ^
+      remoteGcEpoch.hashCode ^
+      vaultId.hashCode ^
+      changedPaths.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is SyncRunSummaryDto &&
+          runtimeType == other.runtimeType &&
+          pulledBlobs == other.pulledBlobs &&
+          pushedBlobs == other.pushedBlobs &&
+          skippedBlobs == other.skippedBlobs &&
+          pulledEntities == other.pulledEntities &&
+          pushedEntities == other.pushedEntities &&
+          mergedChats == other.mergedChats &&
+          conflictsCreated == other.conflictsCreated &&
+          casRetries == other.casRetries &&
+          gcDeleted == other.gcDeleted &&
+          fullReconcileTriggered == other.fullReconcileTriggered &&
+          readOnlyMode == other.readOnlyMode &&
+          remoteGcEpoch == other.remoteGcEpoch &&
+          vaultId == other.vaultId &&
+          changedPaths == other.changedPaths;
+}
+
 class UpdateAssetDto {
   final String platform;
   final String arch;
@@ -2264,6 +3504,62 @@ class UpdateDownloadProgressDto {
           done == other.done &&
           filePath == other.filePath &&
           error == other.error;
+}
+
+/// Request payload for `update_group_chat_meta`.
+class UpdateGroupChatMetaRequestDto {
+  final String groupId;
+  final String title;
+  final String? personaId;
+  final String? presetId;
+  final List<String> extraWorldInfoIds;
+  final List<GroupMemberDto> members;
+  final GroupActivationStrategyDto activationStrategy;
+  final bool allowSelfResponse;
+  final GroupGenerationModeDto generationMode;
+  final AuthorNoteDto authorNote;
+
+  const UpdateGroupChatMetaRequestDto({
+    required this.groupId,
+    required this.title,
+    this.personaId,
+    this.presetId,
+    required this.extraWorldInfoIds,
+    required this.members,
+    required this.activationStrategy,
+    required this.allowSelfResponse,
+    required this.generationMode,
+    required this.authorNote,
+  });
+
+  @override
+  int get hashCode =>
+      groupId.hashCode ^
+      title.hashCode ^
+      personaId.hashCode ^
+      presetId.hashCode ^
+      extraWorldInfoIds.hashCode ^
+      members.hashCode ^
+      activationStrategy.hashCode ^
+      allowSelfResponse.hashCode ^
+      generationMode.hashCode ^
+      authorNote.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is UpdateGroupChatMetaRequestDto &&
+          runtimeType == other.runtimeType &&
+          groupId == other.groupId &&
+          title == other.title &&
+          personaId == other.personaId &&
+          presetId == other.presetId &&
+          extraWorldInfoIds == other.extraWorldInfoIds &&
+          members == other.members &&
+          activationStrategy == other.activationStrategy &&
+          allowSelfResponse == other.allowSelfResponse &&
+          generationMode == other.generationMode &&
+          authorNote == other.authorNote;
 }
 
 class UpdateManifestDto {
@@ -2551,6 +3847,15 @@ class UsageTotalsDto {
           reasoningTokens == other.reasoningTokens &&
           estimatedCount == other.estimatedCount &&
           costs == other.costs;
+}
+
+/// WebDAV HTTP auth scheme mirrored across FFI.
+enum WebDavAuthSchemeDto {
+  basic,
+  bearer;
+
+  static Future<WebDavAuthSchemeDto> default_() =>
+      RustLib.instance.api.crateApiTypesWebDavAuthSchemeDtoDefault();
 }
 
 /// Full World Info (Lorebook) DTO persisted at `vault/world_info/<id>.json`.
