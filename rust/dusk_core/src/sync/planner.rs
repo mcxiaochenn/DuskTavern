@@ -1,0 +1,2100 @@
+//! Three-way incremental multi-device sync execution engine.
+//!
+//! Aligned with `docs/DATA_AND_SYNC_SPEC.md` §5.1–§5.4 and TASK 9:
+//! 1. Validates/initializes remote `vault/meta/vault.json` (hard v0.4 E2EE block gate + `vault_id` guard).
+//! 2. Checks `local_gc_epoch < remote_vault.gc_epoch` to force Full Reconcile mode (prevents
+//!    reconnected evicted devices from resurrecting garbage-collected entities).
+//! 3. Scans local `vault/` and remote index (`NativeCas` object listing or `ImmutableManifestLog`
+//!    per-device manifest aggregation).
+//! 4. Pulls missing immutable `blobs/` with strict SHA-256 verification before persisting.
+//! 5. Pulls and merges changed entities (`merge_entity_three_way`) and chats/group chats (strict
+//!    4-step `merge_chat_bundle` / `merge_group_chat_bundle`).
+//! 6. Pushes new immutable `blobs/` (skipping paths already present on remote for zero re-upload).
+//! 7. Pushes changed entities/chats (`NativeCas`: conditional `If-None-Match: *` / `If-Match` with
+//!    up to `max_cas_retries` 412/409 pull-merge-retry cycles; `ImmutableManifestLog`: content-
+//!    addressed snapshots + append-only delta manifest; `SingleWriterReadOnly`: skips pushes).
+//! 8. Updates `vault/meta/devices/<device_id>.json` heartbeat and optionally runs safe tombstone GC.
+//! 9. Incrementally refreshes `local/index.db` for changed paths only.
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::time::Duration;
+
+use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
+use tokio::sync::mpsc;
+use tokio_util::sync::CancellationToken;
+
+use crate::domain::{
+    derive_device_short, rfc3339_ms, ChatMeta, DuskError, DuskErrorCode, GroupChatMeta, Hlc,
+    Timestamp, CONTENT_HASH_PREFIX,
+};
+use crate::storage::blobs::validate_blob_rel_path;
+use crate::storage::vault::{
+    atomic_write_bytes, validate_safe_id, VaultMeta, DIR_BLOBS, DIR_CHARACTERS, DIR_CHATS,
+    DIR_GROUP_CHATS, DIR_PERSONAS, DIR_PRESETS, DIR_WORLD_INFO, FILE_CHAT_MESSAGES, FILE_CHAT_META,
+};
+use crate::storage::StorageEngine;
+use crate::sync::backend::{PutCondition, RemoteObjectMeta, SyncBackend, SyncConcurrencyMode};
+use crate::sync::conflict::{
+    merge_chat_bundle, merge_entity_three_way, merge_group_chat_bundle, write_conflict_archive,
+    EntityVersion, MessagesSide, ThreeWayMergeInput, ThreeWayMergeOutcome,
+};
+use crate::sync::envelope::{decode_payload, ensure_plaintext_vault_compatible};
+use crate::sync::gc::{
+    can_physically_gc_tombstone, device_ack_object_path, save_local_device_ack, DeviceAckRecord,
+    GcPolicy, TombstoneRecord, DEVICE_ACK_DIR_PREFIX,
+};
+use crate::sync::state::{
+    commit_entry_baseline, load_sync_state, manifest_object_path, merge_device_manifests,
+    remove_entry_baseline, save_sync_state_atomic, snapshot_object_path, DeviceDeltaManifest,
+    DeviceManifestEntry, SyncBaselineEntry, MANIFEST_DIR_PREFIX, MANIFEST_SCHEMA_VERSION,
+};
+
+const DEFAULT_MAX_CAS_RETRIES: usize = 3;
+const VAULT_META_REL: &str = "vault/meta/vault.json";
+
+/// Execution parameters for [`run_sync`].
+#[derive(Debug, Clone)]
+pub struct SyncOptions {
+    pub device_id: String,
+    pub device_name: String,
+    pub concurrency_mode: SyncConcurrencyMode,
+    pub max_cas_retries: usize,
+    pub gc_policy: Option<GcPolicy>,
+    /// Candidate tombstones eligible for safe wall-clock-free physical GC when `gc_policy` is set.
+    pub pending_tombstones: Vec<TombstoneRecord>,
+    pub now: Timestamp,
+}
+
+impl SyncOptions {
+    /// Creates default sync options for `device_id` using the given verified concurrency mode.
+    pub fn new(
+        device_id: impl Into<String>,
+        device_name: impl Into<String>,
+        concurrency_mode: SyncConcurrencyMode,
+    ) -> Self {
+        Self {
+            device_id: device_id.into(),
+            device_name: device_name.into(),
+            concurrency_mode,
+            max_cas_retries: DEFAULT_MAX_CAS_RETRIES,
+            gc_policy: None,
+            pending_tombstones: Vec::new(),
+            now: Timestamp::now(),
+        }
+    }
+}
+
+/// Live progress notifications emitted during [`run_sync`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SyncProgressEvent {
+    Scanning,
+    Pulling {
+        done: usize,
+        total: usize,
+        path: String,
+    },
+    Pushing {
+        done: usize,
+        total: usize,
+        path: String,
+    },
+    ConflictDetected {
+        path: String,
+        conflict_file: String,
+    },
+    Reindexing,
+    Finished(SyncRunSummary),
+    Cancelled,
+    Error(DuskError),
+}
+
+/// Structured summary returned at the end of a sync cycle.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct SyncRunSummary {
+    pub pulled_blobs: u32,
+    pub pushed_blobs: u32,
+    pub skipped_blobs: u32,
+    pub pulled_entities: u32,
+    pub pushed_entities: u32,
+    pub merged_chats: u32,
+    pub conflicts_created: u32,
+    pub cas_retries: u32,
+    pub gc_deleted: u32,
+    pub full_reconcile_triggered: bool,
+    pub read_only_mode: bool,
+    pub remote_gc_epoch: u64,
+    pub vault_id: String,
+    pub changed_paths: Vec<String>,
+}
+
+#[derive(Debug, Clone)]
+struct LocalFileMeta {
+    rel_path: String,
+    bytes: Vec<u8>,
+    content_hash: String,
+    hlc: String,
+}
+
+#[derive(Debug, Clone)]
+struct PushEntityTask {
+    rel_path: String,
+    entity_type: String,
+    entity_id: String,
+    bytes: Vec<u8>,
+    content_hash: String,
+    hlc: String,
+    expected_etag: Option<String>,
+}
+
+#[derive(Debug, Clone)]
+struct PushChatTask {
+    is_group: bool,
+    chat_id: String,
+    meta_rel: String,
+    msgs_rel: String,
+    meta_bytes: Vec<u8>,
+    meta_hash: String,
+    meta_hlc: String,
+    meta_expected_etag: Option<String>,
+    msgs_bytes: Vec<u8>,
+    msgs_hash: String,
+    msgs_hlc: String,
+    msgs_expected_etag: Option<String>,
+}
+
+#[derive(Debug, Clone)]
+struct PendingManifestUpload {
+    rel_path: String,
+    bytes: Vec<u8>,
+    content_hash: String,
+    hlc: String,
+    deleted: bool,
+}
+
+fn cancelled_err() -> DuskError {
+    DuskError::new(
+        DuskErrorCode::Cancelled,
+        "error.sync.cancelled",
+        "sync operation cancelled",
+        false,
+    )
+}
+
+async fn emit_progress(tx: &Option<mpsc::Sender<SyncProgressEvent>>, event: SyncProgressEvent) {
+    if let Some(sender) = tx {
+        let _ = sender.send(event).await;
+    }
+}
+
+fn check_cancelled(cancel: &CancellationToken) -> Result<(), DuskError> {
+    if cancel.is_cancelled() {
+        Err(cancelled_err())
+    } else {
+        Ok(())
+    }
+}
+
+fn sha256_prefixed(bytes: &[u8]) -> String {
+    format!(
+        "{CONTENT_HASH_PREFIX}{}",
+        hex::encode(Sha256::digest(bytes))
+    )
+}
+
+fn local_path_for_vault_rel(vault_root: &Path, rel_path: &str) -> PathBuf {
+    let sub = rel_path.strip_prefix("vault/").unwrap_or(rel_path);
+    vault_root.join(sub)
+}
+
+fn fallback_hlc(now: Timestamp, device_short: &str) -> String {
+    Hlc::new(now.as_millisecond().max(0), 0, device_short)
+        .map(|h| h.to_canonical_string())
+        .unwrap_or_else(|_| format!("{:013}-0000-{device_short}", now.as_millisecond().max(0)))
+}
+
+fn extract_entity_hash_and_hlc(bytes: &[u8], fallback_hlc: &str) -> (String, String, bool) {
+    if let Ok(val) = serde_json::from_slice::<serde_json::Value>(bytes) {
+        let hash = val
+            .get("content_hash")
+            .and_then(serde_json::Value::as_str)
+            .filter(|s| !s.is_empty())
+            .map(str::to_owned)
+            .unwrap_or_else(|| sha256_prefixed(bytes));
+        let hlc = val
+            .get("hlc")
+            .and_then(serde_json::Value::as_str)
+            .filter(|s| !s.is_empty())
+            .map(str::to_owned)
+            .unwrap_or_else(|| fallback_hlc.to_owned());
+        let deleted = val
+            .get("deleted")
+            .and_then(serde_json::Value::as_bool)
+            .unwrap_or(false);
+        return (hash, hlc, deleted);
+    }
+    (sha256_prefixed(bytes), fallback_hlc.to_owned(), false)
+}
+
+fn scan_local_ordinary_entities(
+    vault_root: &Path,
+    default_hlc: &str,
+) -> Result<BTreeMap<String, LocalFileMeta>, DuskError> {
+    let mut out = BTreeMap::new();
+    let dirs = [
+        (DIR_CHARACTERS, "character"),
+        (DIR_PERSONAS, "persona"),
+        (DIR_WORLD_INFO, "world_info"),
+        (DIR_PRESETS, "preset"),
+    ];
+    for (dir_name, entity_type) in dirs {
+        let dir = vault_root.join(dir_name);
+        let Ok(entries) = fs::read_dir(&dir) else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            let Ok(ft) = entry.file_type() else { continue };
+            if ft.is_symlink() || !ft.is_file() {
+                continue;
+            }
+            let Some(fname) = entry.file_name().to_str().map(str::to_owned) else {
+                continue;
+            };
+            if fname.starts_with('.') {
+                continue;
+            }
+            let Some(id) = fname.strip_suffix(".json") else {
+                continue;
+            };
+            if validate_safe_id(id, entity_type).is_err() {
+                continue;
+            }
+            let bytes = fs::read(entry.path()).map_err(|err| {
+                DuskError::new(
+                    DuskErrorCode::IoFailure,
+                    "error.sync.local_read_failed",
+                    format!("failed to read local {dir_name}/{fname}: {err}"),
+                    false,
+                )
+            })?;
+            let (content_hash, hlc, _) = extract_entity_hash_and_hlc(&bytes, default_hlc);
+            let rel_path = format!("vault/{dir_name}/{fname}");
+            out.insert(
+                rel_path.clone(),
+                LocalFileMeta {
+                    rel_path,
+                    bytes,
+                    content_hash,
+                    hlc,
+                },
+            );
+        }
+    }
+    Ok(out)
+}
+
+fn scan_local_blobs(vault_root: &Path) -> BTreeSet<String> {
+    let mut out = BTreeSet::new();
+    let blobs_dir = vault_root.join(DIR_BLOBS);
+    let Ok(shards) = fs::read_dir(&blobs_dir) else {
+        return out;
+    };
+    for shard_entry in shards.flatten() {
+        let Ok(sft) = shard_entry.file_type() else {
+            continue;
+        };
+        if sft.is_symlink() || !sft.is_dir() {
+            continue;
+        }
+        let Some(shard_name) = shard_entry.file_name().to_str().map(str::to_owned) else {
+            continue;
+        };
+        let Ok(files) = fs::read_dir(shard_entry.path()) else {
+            continue;
+        };
+        for file_entry in files.flatten() {
+            let Ok(fft) = file_entry.file_type() else {
+                continue;
+            };
+            if fft.is_symlink() || !fft.is_file() {
+                continue;
+            }
+            let Some(file_name) = file_entry.file_name().to_str().map(str::to_owned) else {
+                continue;
+            };
+            let rel_no_vault = format!("{DIR_BLOBS}/{shard_name}/{file_name}");
+            if validate_blob_rel_path(&rel_no_vault).is_ok() {
+                out.insert(format!("vault/{rel_no_vault}"));
+            }
+        }
+    }
+    out
+}
+
+fn scan_local_chat_ids(vault_root: &Path, is_group: bool) -> BTreeSet<String> {
+    let mut ids = BTreeSet::new();
+    let root = vault_root.join(if is_group { DIR_GROUP_CHATS } else { DIR_CHATS });
+    let Ok(entries) = fs::read_dir(&root) else {
+        return ids;
+    };
+    for entry in entries.flatten() {
+        let Ok(ft) = entry.file_type() else { continue };
+        if ft.is_symlink() || !ft.is_dir() {
+            continue;
+        }
+        let Some(id) = entry.file_name().to_str().map(str::to_owned) else {
+            continue;
+        };
+        if validate_safe_id(&id, "chat_id").is_ok() {
+            ids.insert(id);
+        }
+    }
+    ids
+}
+
+fn parse_ordinary_entity_rel(rel_path: &str) -> Option<(String, String)> {
+    let sub = rel_path.strip_prefix("vault/")?;
+    let (dir, file) = sub.split_once('/')?;
+    if file.contains('/') {
+        return None;
+    }
+    let id = file.strip_suffix(".json")?;
+    let entity_type = match dir {
+        DIR_CHARACTERS => "character",
+        DIR_PERSONAS => "persona",
+        DIR_WORLD_INFO => "world_info",
+        DIR_PRESETS => "preset",
+        _ => return None,
+    };
+    validate_safe_id(id, entity_type).ok()?;
+    Some((entity_type.to_owned(), id.to_owned()))
+}
+
+fn parse_chat_rel(rel_path: &str) -> Option<(bool, String)> {
+    let sub = rel_path.strip_prefix("vault/")?;
+    let mut parts = sub.split('/');
+    let dir = parts.next()?;
+    let id = parts.next()?;
+    let file = parts.next()?;
+    if parts.next().is_some() {
+        return None;
+    }
+    if file != FILE_CHAT_META && file != FILE_CHAT_MESSAGES {
+        return None;
+    }
+    let is_group = match dir {
+        DIR_CHATS => false,
+        DIR_GROUP_CHATS => true,
+        _ => return None,
+    };
+    validate_safe_id(id, "chat_id").ok()?;
+    Some((is_group, id.to_owned()))
+}
+
+fn is_blob_rel(rel_path: &str) -> bool {
+    rel_path
+        .strip_prefix("vault/")
+        .is_some_and(|sub| validate_blob_rel_path(sub).is_ok())
+}
+
+fn chat_paths(is_group: bool, chat_id: &str) -> (String, String) {
+    let dir = if is_group { DIR_GROUP_CHATS } else { DIR_CHATS };
+    (
+        format!("vault/{dir}/{chat_id}/{FILE_CHAT_META}"),
+        format!("vault/{dir}/{chat_id}/{FILE_CHAT_MESSAGES}"),
+    )
+}
+
+fn make_baseline_entry(
+    etag: Option<String>,
+    content_hash: String,
+    hlc: Option<String>,
+    now: Timestamp,
+) -> SyncBaselineEntry {
+    SyncBaselineEntry {
+        base_etag: etag,
+        base_content_hash: content_hash,
+        base_hlc: hlc,
+        last_synced_at: rfc3339_ms::format_rfc3339_ms(now),
+    }
+}
+
+/// Runs a full three-way incremental synchronization cycle against `backend`.
+pub async fn run_sync(
+    storage: &StorageEngine,
+    backend: &dyn SyncBackend,
+    options: SyncOptions,
+    cancel: CancellationToken,
+    progress: Option<mpsc::Sender<SyncProgressEvent>>,
+) -> Result<SyncRunSummary, DuskError> {
+    let result = run_sync_inner(storage, backend, options, cancel, &progress).await;
+    match &result {
+        Ok(summary) => emit_progress(&progress, SyncProgressEvent::Finished(summary.clone())).await,
+        Err(err) if err.code == DuskErrorCode::Cancelled => {
+            emit_progress(&progress, SyncProgressEvent::Cancelled).await
+        }
+        Err(err) => emit_progress(&progress, SyncProgressEvent::Error(err.clone())).await,
+    }
+    result
+}
+
+async fn run_sync_inner(
+    storage: &StorageEngine,
+    backend: &dyn SyncBackend,
+    options: SyncOptions,
+    cancel: CancellationToken,
+    progress: &Option<mpsc::Sender<SyncProgressEvent>>,
+) -> Result<SyncRunSummary, DuskError> {
+    validate_safe_id(&options.device_id, "device_id")?;
+    let device_short = derive_device_short(&options.device_id);
+    let default_hlc = fallback_hlc(options.now, &device_short);
+    let read_only = options.concurrency_mode == SyncConcurrencyMode::SingleWriterReadOnly;
+    let use_manifest_log = options.concurrency_mode == SyncConcurrencyMode::ImmutableManifestLog;
+
+    let mut summary = SyncRunSummary {
+        read_only_mode: read_only,
+        ..SyncRunSummary::default()
+    };
+
+    emit_progress(progress, SyncProgressEvent::Scanning).await;
+    check_cancelled(&cancel)?;
+
+    // -------------------------------------------------------------------------
+    // Step 1: Initialize / validate remote `vault/meta/vault.json`
+    // -------------------------------------------------------------------------
+    let local_root = storage.local_root();
+    let vault_root = storage.vault_root();
+    let mut sync_state = load_sync_state(local_root)?;
+    let local_vault_meta = storage.vault_meta()?;
+
+    let remote_vault_meta = match backend.head(VAULT_META_REL).await? {
+        Some(_) => {
+            let raw = backend.get(VAULT_META_REL).await?;
+            let decoded = decode_payload(0, &raw)?;
+            let parsed: VaultMeta = serde_json::from_slice(&decoded).map_err(|err| {
+                DuskError::new(
+                    DuskErrorCode::FormatCorrupted,
+                    "error.sync.invalid_vault_meta",
+                    format!("failed to parse remote vault.json: {err}"),
+                    false,
+                )
+            })?;
+            ensure_plaintext_vault_compatible(&parsed)?;
+            if let Some(ref bound_id) = sync_state.remote_vault_id {
+                if bound_id != &parsed.vault_id {
+                    return Err(DuskError::new(
+                        DuskErrorCode::SyncConflict,
+                        "error.sync.vault_id_mismatch",
+                        format!(
+                            "remote vault_id '{}' does not match bound vault_id '{bound_id}'",
+                            parsed.vault_id
+                        ),
+                        false,
+                    ));
+                }
+            }
+            parsed
+        }
+        None => {
+            if !read_only {
+                let bytes = serde_json::to_vec_pretty(&local_vault_meta).map_err(|err| {
+                    DuskError::new(
+                        DuskErrorCode::InternalError,
+                        "error.sync.serialize_failed",
+                        format!("failed to serialize vault.json: {err}"),
+                        false,
+                    )
+                })?;
+                let cond = if options.concurrency_mode == SyncConcurrencyMode::NativeCas {
+                    PutCondition::IfNoneMatchAny
+                } else {
+                    PutCondition::Unconditional
+                };
+                match backend.put(VAULT_META_REL, bytes, cond).await {
+                    Ok(_) => local_vault_meta.clone(),
+                    Err(err) if err.code == DuskErrorCode::SyncConflict => {
+                        let raw = backend.get(VAULT_META_REL).await?;
+                        let decoded = decode_payload(0, &raw)?;
+                        let parsed: VaultMeta = serde_json::from_slice(&decoded).map_err(|e| {
+                            DuskError::new(
+                                DuskErrorCode::FormatCorrupted,
+                                "error.sync.invalid_vault_meta",
+                                format!("failed to parse remote vault.json: {e}"),
+                                false,
+                            )
+                        })?;
+                        ensure_plaintext_vault_compatible(&parsed)?;
+                        parsed
+                    }
+                    Err(err) => return Err(err),
+                }
+            } else {
+                local_vault_meta.clone()
+            }
+        }
+    };
+
+    summary.vault_id = remote_vault_meta.vault_id.clone();
+    summary.remote_gc_epoch = remote_vault_meta.gc_epoch;
+    sync_state.remote_vault_id = Some(remote_vault_meta.vault_id.clone());
+    sync_state.concurrency_mode = options.concurrency_mode;
+
+    // -------------------------------------------------------------------------
+    // Step 2: Check `gc_epoch` anti-resurrection gate
+    // -------------------------------------------------------------------------
+    let full_reconcile = sync_state.local_gc_epoch < remote_vault_meta.gc_epoch;
+    summary.full_reconcile_triggered = full_reconcile;
+    let prev_baselines = sync_state.entries.clone();
+
+    if local_vault_meta.gc_epoch < remote_vault_meta.gc_epoch {
+        let mut updated_local_meta = local_vault_meta.clone();
+        updated_local_meta.gc_epoch = remote_vault_meta.gc_epoch;
+        storage.save_vault_meta(&updated_local_meta)?;
+    }
+
+    check_cancelled(&cancel)?;
+
+    // -------------------------------------------------------------------------
+    // Step 3: Three-way scan of local vault & remote listing / manifests
+    // -------------------------------------------------------------------------
+    let local_entities = scan_local_ordinary_entities(vault_root, &default_hlc)?;
+    let local_blobs = scan_local_blobs(vault_root);
+    let local_single_chats = scan_local_chat_ids(vault_root, false);
+    let local_group_chats = scan_local_chat_ids(vault_root, true);
+
+    let mut remote_objects: BTreeMap<String, RemoteObjectMeta> = BTreeMap::new();
+    let mut remote_blobs: BTreeSet<String> = BTreeSet::new();
+    let mut manifest_heads: BTreeMap<String, Vec<DeviceManifestEntry>> = BTreeMap::new();
+    let mut observed_device_seqs: BTreeMap<String, u64> = BTreeMap::new();
+
+    if use_manifest_log {
+        let manifest_objs = backend.list(MANIFEST_DIR_PREFIX).await?;
+        let mut manifests = Vec::new();
+        for obj in manifest_objs {
+            check_cancelled(&cancel)?;
+            let raw = backend.get(&obj.path).await?;
+            let decoded = decode_payload(0, &raw)?;
+            if let Ok(m) = serde_json::from_slice::<DeviceDeltaManifest>(&decoded) {
+                observed_device_seqs
+                    .entry(m.device_id.clone())
+                    .and_modify(|s| *s = (*s).max(m.seq))
+                    .or_insert(m.seq);
+                manifests.push(m);
+            }
+        }
+        manifest_heads = merge_device_manifests(&manifests);
+        for blob_obj in backend.list("vault/blobs").await? {
+            if is_blob_rel(&blob_obj.path) {
+                remote_blobs.insert(blob_obj.path.clone());
+                remote_objects.insert(blob_obj.path.clone(), blob_obj);
+            }
+        }
+    } else {
+        for obj in backend.list("vault").await? {
+            if is_blob_rel(&obj.path) {
+                remote_blobs.insert(obj.path.clone());
+            }
+            remote_objects.insert(obj.path.clone(), obj);
+        }
+    }
+
+    let mut changed_paths: BTreeSet<String> = BTreeSet::new();
+    let mut entity_push_queue: Vec<PushEntityTask> = Vec::new();
+    let mut chat_push_queue: Vec<PushChatTask> = Vec::new();
+    let mut manifest_uploads: Vec<PendingManifestUpload> = Vec::new();
+
+    // -------------------------------------------------------------------------
+    // Step 4: Pull missing immutable `blobs/` with strict SHA-256 verification
+    // -------------------------------------------------------------------------
+    let blobs_to_pull: Vec<String> = remote_blobs.difference(&local_blobs).cloned().collect();
+    for (idx, rel_path) in blobs_to_pull.iter().enumerate() {
+        check_cancelled(&cancel)?;
+        emit_progress(
+            progress,
+            SyncProgressEvent::Pulling {
+                done: idx + 1,
+                total: blobs_to_pull.len(),
+                path: rel_path.clone(),
+            },
+        )
+        .await;
+        let sub = rel_path.strip_prefix("vault/").unwrap_or(rel_path);
+        let (expected_hex, _) = validate_blob_rel_path(sub)?;
+        let bytes = backend.get(rel_path).await?;
+        let actual_hex = hex::encode(Sha256::digest(&bytes));
+        if actual_hex != expected_hex {
+            return Err(DuskError::new(
+                DuskErrorCode::FormatCorrupted,
+                "error.sync.blob_hash_mismatch",
+                format!(
+                    "pulled blob '{rel_path}' SHA-256 mismatch (expected {expected_hex}, got {actual_hex})"
+                ),
+                false,
+            ));
+        }
+        atomic_write_bytes(
+            &local_path_for_vault_rel(vault_root, rel_path),
+            &bytes,
+            rel_path,
+        )?;
+        summary.pulled_blobs = summary.pulled_blobs.saturating_add(1);
+    }
+
+    // -------------------------------------------------------------------------
+    // Step 5A: Pull & merge ordinary entities
+    // -------------------------------------------------------------------------
+    let mut all_entity_paths: BTreeSet<String> = local_entities.keys().cloned().collect();
+    if use_manifest_log {
+        for p in manifest_heads.keys() {
+            if parse_ordinary_entity_rel(p).is_some() {
+                all_entity_paths.insert(p.clone());
+            }
+        }
+    } else {
+        for p in remote_objects.keys() {
+            if parse_ordinary_entity_rel(p).is_some() {
+                all_entity_paths.insert(p.clone());
+            }
+        }
+    }
+
+    for rel_path in all_entity_paths {
+        check_cancelled(&cancel)?;
+        let Some((entity_type, entity_id)) = parse_ordinary_entity_rel(&rel_path) else {
+            continue;
+        };
+        let local_opt = local_entities.get(&rel_path);
+        let base_opt = prev_baselines.get(&rel_path);
+
+        if use_manifest_log {
+            let remote_cands = manifest_heads.get(&rel_path).cloned().unwrap_or_default();
+            match (local_opt, remote_cands.is_empty()) {
+                (None, true) => continue,
+                (Some(local), true) => {
+                    if full_reconcile && base_opt.is_some() {
+                        let _ = fs::remove_file(local_path_for_vault_rel(vault_root, &rel_path));
+                        remove_entry_baseline(local_root, &mut sync_state, &rel_path)?;
+                        changed_paths.insert(rel_path);
+                        continue;
+                    }
+                    let (_, _, deleted) = extract_entity_hash_and_hlc(&local.bytes, &default_hlc);
+                    manifest_uploads.push(PendingManifestUpload {
+                        rel_path: local.rel_path.clone(),
+                        bytes: local.bytes.clone(),
+                        content_hash: local.content_hash.clone(),
+                        hlc: local.hlc.clone(),
+                        deleted,
+                    });
+                }
+                (None, false) => {
+                    let cur_bytes_raw = backend.get(&remote_cands[0].snapshot_object_path).await?;
+                    let mut cur_bytes = decode_payload(0, &cur_bytes_raw)?;
+                    let (mut cur_hash, mut cur_hlc, _) =
+                        extract_entity_hash_and_hlc(&cur_bytes, &default_hlc);
+                    for extra in &remote_cands[1..] {
+                        let extra_bytes_raw = backend.get(&extra.snapshot_object_path).await?;
+                        let extra_bytes = decode_payload(0, &extra_bytes_raw)?;
+                        let (extra_hash, extra_hlc, _) =
+                            extract_entity_hash_and_hlc(&extra_bytes, &default_hlc);
+                        let outcome = merge_entity_three_way(ThreeWayMergeInput {
+                            entity_type: &entity_type,
+                            entity_id: &entity_id,
+                            base_hash: base_opt.map(|b| b.base_content_hash.as_str()),
+                            local: EntityVersion {
+                                bytes: &cur_bytes,
+                                content_hash: &cur_hash,
+                                hlc: &cur_hlc,
+                                device_id: "remote-a",
+                                device_short: hlc_device_short(&cur_hlc, &device_short),
+                            },
+                            remote: EntityVersion {
+                                bytes: &extra_bytes,
+                                content_hash: &extra_hash,
+                                hlc: &extra_hlc,
+                                device_id: "remote-b",
+                                device_short: hlc_device_short(&extra_hlc, &device_short),
+                            },
+                            ts_ms: options.now.as_millisecond(),
+                        })?;
+                        if let ThreeWayMergeOutcome::ResolvedConflict {
+                            winner_bytes,
+                            conflict_record,
+                            ..
+                        } = outcome
+                        {
+                            let saved = write_conflict_archive(vault_root, &conflict_record)?;
+                            emit_progress(
+                                progress,
+                                SyncProgressEvent::ConflictDetected {
+                                    path: rel_path.clone(),
+                                    conflict_file: saved.clone(),
+                                },
+                            )
+                            .await;
+                            changed_paths.insert(saved);
+                            summary.conflicts_created = summary.conflicts_created.saturating_add(1);
+                            cur_bytes = winner_bytes;
+                            let (h, c, _) = extract_entity_hash_and_hlc(&cur_bytes, &default_hlc);
+                            cur_hash = h;
+                            cur_hlc = c;
+                        }
+                    }
+                    atomic_write_bytes(
+                        &local_path_for_vault_rel(vault_root, &rel_path),
+                        &cur_bytes,
+                        &rel_path,
+                    )?;
+                    commit_entry_baseline(
+                        local_root,
+                        &mut sync_state,
+                        &rel_path,
+                        make_baseline_entry(None, cur_hash, Some(cur_hlc), options.now),
+                    )?;
+                    changed_paths.insert(rel_path);
+                    summary.pulled_entities = summary.pulled_entities.saturating_add(1);
+                }
+                (Some(local), false) => {
+                    let mut cur_bytes = local.bytes.clone();
+                    let mut cur_hash = local.content_hash.clone();
+                    let mut cur_hlc = local.hlc.clone();
+                    let mut need_push = false;
+                    let mut updated_local = false;
+                    for cand in &remote_cands {
+                        let remote_bytes_raw = backend.get(&cand.snapshot_object_path).await?;
+                        let remote_bytes = decode_payload(0, &remote_bytes_raw)?;
+                        let (remote_hash, remote_hlc, _) =
+                            extract_entity_hash_and_hlc(&remote_bytes, &default_hlc);
+                        let outcome = merge_entity_three_way(ThreeWayMergeInput {
+                            entity_type: &entity_type,
+                            entity_id: &entity_id,
+                            base_hash: base_opt.map(|b| b.base_content_hash.as_str()),
+                            local: EntityVersion {
+                                bytes: &cur_bytes,
+                                content_hash: &cur_hash,
+                                hlc: &cur_hlc,
+                                device_id: &options.device_id,
+                                device_short: &device_short,
+                            },
+                            remote: EntityVersion {
+                                bytes: &remote_bytes,
+                                content_hash: &remote_hash,
+                                hlc: &remote_hlc,
+                                device_id: hlc_device_short(&remote_hlc, "remote"),
+                                device_short: hlc_device_short(&remote_hlc, "remote"),
+                            },
+                            ts_ms: options.now.as_millisecond(),
+                        })?;
+                        match outcome {
+                            ThreeWayMergeOutcome::Converged => {}
+                            ThreeWayMergeOutcome::TakeLocal => need_push = true,
+                            ThreeWayMergeOutcome::TakeRemote => {
+                                cur_bytes = remote_bytes;
+                                cur_hash = remote_hash;
+                                cur_hlc = remote_hlc;
+                                updated_local = true;
+                            }
+                            ThreeWayMergeOutcome::ResolvedConflict {
+                                winner_is_local,
+                                winner_bytes,
+                                conflict_record,
+                            } => {
+                                let saved = write_conflict_archive(vault_root, &conflict_record)?;
+                                emit_progress(
+                                    progress,
+                                    SyncProgressEvent::ConflictDetected {
+                                        path: rel_path.clone(),
+                                        conflict_file: saved.clone(),
+                                    },
+                                )
+                                .await;
+                                changed_paths.insert(saved);
+                                summary.conflicts_created =
+                                    summary.conflicts_created.saturating_add(1);
+                                cur_bytes = winner_bytes;
+                                let (h, c, _) =
+                                    extract_entity_hash_and_hlc(&cur_bytes, &default_hlc);
+                                cur_hash = h;
+                                cur_hlc = c;
+                                if winner_is_local {
+                                    need_push = true;
+                                } else {
+                                    updated_local = true;
+                                }
+                            }
+                        }
+                    }
+                    if updated_local {
+                        atomic_write_bytes(
+                            &local_path_for_vault_rel(vault_root, &rel_path),
+                            &cur_bytes,
+                            &rel_path,
+                        )?;
+                        changed_paths.insert(rel_path.clone());
+                        summary.pulled_entities = summary.pulled_entities.saturating_add(1);
+                    }
+                    if need_push {
+                        let (_, _, deleted) = extract_entity_hash_and_hlc(&cur_bytes, &default_hlc);
+                        manifest_uploads.push(PendingManifestUpload {
+                            rel_path,
+                            bytes: cur_bytes,
+                            content_hash: cur_hash,
+                            hlc: cur_hlc,
+                            deleted,
+                        });
+                    } else {
+                        commit_entry_baseline(
+                            local_root,
+                            &mut sync_state,
+                            &rel_path,
+                            make_baseline_entry(None, cur_hash, Some(cur_hlc), options.now),
+                        )?;
+                    }
+                }
+            }
+            continue;
+        }
+
+        // NativeCas / SingleWriterReadOnly path.
+        let remote_opt = remote_objects.get(&rel_path);
+        match (local_opt, remote_opt) {
+            (None, None) => {}
+            (Some(local), None) => {
+                // Full-reconcile anti-resurrection gate: entity existed in old baseline but was
+                // garbage-collected after this device fell behind `gc_epoch`.
+                if full_reconcile && base_opt.is_some() {
+                    let _ = fs::remove_file(local_path_for_vault_rel(vault_root, &rel_path));
+                    remove_entry_baseline(local_root, &mut sync_state, &rel_path)?;
+                    changed_paths.insert(rel_path);
+                    continue;
+                }
+                entity_push_queue.push(PushEntityTask {
+                    rel_path: local.rel_path.clone(),
+                    entity_type,
+                    entity_id,
+                    bytes: local.bytes.clone(),
+                    content_hash: local.content_hash.clone(),
+                    hlc: local.hlc.clone(),
+                    expected_etag: None,
+                });
+            }
+            (None, Some(remote_meta)) => {
+                let remote_bytes_raw = backend.get(&rel_path).await?;
+                let remote_bytes = decode_payload(0, &remote_bytes_raw)?;
+                let (remote_hash, remote_hlc, _) =
+                    extract_entity_hash_and_hlc(&remote_bytes, &default_hlc);
+                atomic_write_bytes(
+                    &local_path_for_vault_rel(vault_root, &rel_path),
+                    &remote_bytes,
+                    &rel_path,
+                )?;
+                commit_entry_baseline(
+                    local_root,
+                    &mut sync_state,
+                    &rel_path,
+                    make_baseline_entry(
+                        remote_meta.etag.clone(),
+                        remote_hash,
+                        Some(remote_hlc),
+                        options.now,
+                    ),
+                )?;
+                changed_paths.insert(rel_path);
+                summary.pulled_entities = summary.pulled_entities.saturating_add(1);
+            }
+            (Some(local), Some(remote_meta)) => {
+                let unchanged_remote = base_opt
+                    .is_some_and(|b| b.base_etag.is_some() && b.base_etag == remote_meta.etag);
+                let unchanged_local =
+                    base_opt.is_some_and(|b| b.base_content_hash == local.content_hash);
+                if unchanged_remote && unchanged_local {
+                    continue;
+                }
+                if unchanged_remote && !unchanged_local {
+                    entity_push_queue.push(PushEntityTask {
+                        rel_path: local.rel_path.clone(),
+                        entity_type,
+                        entity_id,
+                        bytes: local.bytes.clone(),
+                        content_hash: local.content_hash.clone(),
+                        hlc: local.hlc.clone(),
+                        expected_etag: remote_meta.etag.clone(),
+                    });
+                    continue;
+                }
+
+                let remote_bytes_raw = backend.get(&rel_path).await?;
+                let remote_bytes = decode_payload(0, &remote_bytes_raw)?;
+                let (remote_hash, remote_hlc, _) =
+                    extract_entity_hash_and_hlc(&remote_bytes, &default_hlc);
+                let outcome = merge_entity_three_way(ThreeWayMergeInput {
+                    entity_type: &entity_type,
+                    entity_id: &entity_id,
+                    base_hash: base_opt.map(|b| b.base_content_hash.as_str()),
+                    local: EntityVersion {
+                        bytes: &local.bytes,
+                        content_hash: &local.content_hash,
+                        hlc: &local.hlc,
+                        device_id: &options.device_id,
+                        device_short: &device_short,
+                    },
+                    remote: EntityVersion {
+                        bytes: &remote_bytes,
+                        content_hash: &remote_hash,
+                        hlc: &remote_hlc,
+                        device_id: hlc_device_short(&remote_hlc, "remote"),
+                        device_short: hlc_device_short(&remote_hlc, "remote"),
+                    },
+                    ts_ms: options.now.as_millisecond(),
+                })?;
+
+                match outcome {
+                    ThreeWayMergeOutcome::Converged => {
+                        commit_entry_baseline(
+                            local_root,
+                            &mut sync_state,
+                            &rel_path,
+                            make_baseline_entry(
+                                remote_meta.etag.clone(),
+                                local.content_hash.clone(),
+                                Some(local.hlc.clone()),
+                                options.now,
+                            ),
+                        )?;
+                    }
+                    ThreeWayMergeOutcome::TakeLocal => {
+                        entity_push_queue.push(PushEntityTask {
+                            rel_path: local.rel_path.clone(),
+                            entity_type,
+                            entity_id,
+                            bytes: local.bytes.clone(),
+                            content_hash: local.content_hash.clone(),
+                            hlc: local.hlc.clone(),
+                            expected_etag: remote_meta.etag.clone(),
+                        });
+                    }
+                    ThreeWayMergeOutcome::TakeRemote => {
+                        atomic_write_bytes(
+                            &local_path_for_vault_rel(vault_root, &rel_path),
+                            &remote_bytes,
+                            &rel_path,
+                        )?;
+                        commit_entry_baseline(
+                            local_root,
+                            &mut sync_state,
+                            &rel_path,
+                            make_baseline_entry(
+                                remote_meta.etag.clone(),
+                                remote_hash,
+                                Some(remote_hlc),
+                                options.now,
+                            ),
+                        )?;
+                        changed_paths.insert(rel_path);
+                        summary.pulled_entities = summary.pulled_entities.saturating_add(1);
+                    }
+                    ThreeWayMergeOutcome::ResolvedConflict {
+                        winner_is_local,
+                        winner_bytes,
+                        conflict_record,
+                    } => {
+                        let saved = write_conflict_archive(vault_root, &conflict_record)?;
+                        emit_progress(
+                            progress,
+                            SyncProgressEvent::ConflictDetected {
+                                path: rel_path.clone(),
+                                conflict_file: saved.clone(),
+                            },
+                        )
+                        .await;
+                        changed_paths.insert(saved);
+                        summary.conflicts_created = summary.conflicts_created.saturating_add(1);
+                        if winner_is_local {
+                            entity_push_queue.push(PushEntityTask {
+                                rel_path: local.rel_path.clone(),
+                                entity_type,
+                                entity_id,
+                                bytes: local.bytes.clone(),
+                                content_hash: local.content_hash.clone(),
+                                hlc: local.hlc.clone(),
+                                expected_etag: remote_meta.etag.clone(),
+                            });
+                        } else {
+                            atomic_write_bytes(
+                                &local_path_for_vault_rel(vault_root, &rel_path),
+                                &winner_bytes,
+                                &rel_path,
+                            )?;
+                            commit_entry_baseline(
+                                local_root,
+                                &mut sync_state,
+                                &rel_path,
+                                make_baseline_entry(
+                                    remote_meta.etag.clone(),
+                                    remote_hash,
+                                    Some(remote_hlc),
+                                    options.now,
+                                ),
+                            )?;
+                            changed_paths.insert(rel_path);
+                            summary.pulled_entities = summary.pulled_entities.saturating_add(1);
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // -------------------------------------------------------------------------
+    // Step 5B: Pull & merge single chats and group chats (strict 4-step order)
+    // -------------------------------------------------------------------------
+    let mut all_chats: BTreeSet<(bool, String)> = BTreeSet::new();
+    for id in &local_single_chats {
+        all_chats.insert((false, id.clone()));
+    }
+    for id in &local_group_chats {
+        all_chats.insert((true, id.clone()));
+    }
+    let remote_keys_iter: Vec<String> = if use_manifest_log {
+        manifest_heads.keys().cloned().collect()
+    } else {
+        remote_objects.keys().cloned().collect()
+    };
+    for k in remote_keys_iter {
+        if let Some(pair) = parse_chat_rel(&k) {
+            all_chats.insert(pair);
+        }
+    }
+
+    let view_state = storage.load_view_state()?;
+    for (is_group, chat_id) in all_chats {
+        check_cancelled(&cancel)?;
+        let (meta_rel, msgs_rel) = chat_paths(is_group, &chat_id);
+        let local_meta_path = local_path_for_vault_rel(vault_root, &meta_rel);
+        let local_msgs_path = local_path_for_vault_rel(vault_root, &msgs_rel);
+        let local_meta_bytes = fs::read(&local_meta_path).ok();
+        let local_msgs_bytes = fs::read(&local_msgs_path).ok();
+        let local_vs = view_state.chat(&chat_id);
+        let local_leaf = local_vs.and_then(|v| v.active_leaf_msg_id.as_deref());
+        let local_swipes = local_vs.map(|v| &v.active_swipes);
+
+        let (remote_meta_bytes, remote_msgs_bytes, remote_meta_etag, remote_msgs_etag) =
+            if use_manifest_log {
+                let r_meta = match manifest_heads.get(&meta_rel).and_then(|v| v.first()) {
+                    Some(c) => Some(backend.get(&c.snapshot_object_path).await?),
+                    None => None,
+                };
+                let r_msgs = match manifest_heads.get(&msgs_rel).and_then(|v| v.first()) {
+                    Some(c) => Some(backend.get(&c.snapshot_object_path).await?),
+                    None => None,
+                };
+                (r_meta, r_msgs, None, None)
+            } else {
+                let r_meta_head = remote_objects.get(&meta_rel);
+                let r_msgs_head = remote_objects.get(&msgs_rel);
+                let base_meta = prev_baselines.get(&meta_rel);
+                let base_msgs = prev_baselines.get(&msgs_rel);
+
+                let local_meta_hash = local_meta_bytes
+                    .as_deref()
+                    .map(|b| extract_chat_meta_business_hash(is_group, b));
+                let local_msgs_hash = local_msgs_bytes.as_deref().map(sha256_prefixed);
+                let meta_same = base_meta.is_some_and(|b| {
+                    b.base_etag.is_some()
+                        && b.base_etag == r_meta_head.and_then(|h| h.etag.clone())
+                        && local_meta_hash.as_deref() == Some(b.base_content_hash.as_str())
+                });
+                let msgs_same = base_msgs.is_some_and(|b| {
+                    b.base_etag.is_some()
+                        && b.base_etag == r_msgs_head.and_then(|h| h.etag.clone())
+                        && local_msgs_hash.as_deref() == Some(b.base_content_hash.as_str())
+                });
+                if meta_same && msgs_same && r_meta_head.is_some() && r_msgs_head.is_some() {
+                    continue;
+                }
+
+                let r_meta = if r_meta_head.is_some() {
+                    Some(backend.get(&meta_rel).await?)
+                } else {
+                    None
+                };
+                let r_msgs = if r_msgs_head.is_some() {
+                    Some(backend.get(&msgs_rel).await?)
+                } else {
+                    None
+                };
+                (
+                    r_meta,
+                    r_msgs,
+                    r_meta_head.and_then(|h| h.etag.clone()),
+                    r_msgs_head.and_then(|h| h.etag.clone()),
+                )
+            };
+
+        if let Some(ref b) = remote_meta_bytes {
+            let _ = decode_payload(0, b)?;
+        }
+        if let Some(ref b) = remote_msgs_bytes {
+            let _ = decode_payload(0, b)?;
+        }
+
+        // Handle anti-resurrection when gc_epoch fell behind and chat vanished from remote.
+        if full_reconcile
+            && remote_meta_bytes.is_none()
+            && remote_msgs_bytes.is_none()
+            && prev_baselines.contains_key(&meta_rel)
+        {
+            let _ = fs::remove_dir_all(local_meta_path.parent().unwrap_or(vault_root));
+            remove_entry_baseline(local_root, &mut sync_state, &meta_rel)?;
+            remove_entry_baseline(local_root, &mut sync_state, &msgs_rel)?;
+            changed_paths.insert(meta_rel);
+            changed_paths.insert(msgs_rel);
+            continue;
+        }
+
+        let (
+            merged_meta_bytes,
+            merged_meta_hash,
+            merged_meta_hlc,
+            merged_msgs_bytes,
+            merged_msgs_hash,
+            merged_msgs_hlc,
+            conflict_records,
+        ) = match (local_meta_bytes.as_deref(), remote_meta_bytes.as_deref()) {
+            (Some(lm_raw), Some(rm_raw)) => {
+                let l_msgs = local_msgs_bytes.as_deref().unwrap_or(b"");
+                let r_msgs = remote_msgs_bytes.as_deref().unwrap_or(b"");
+                let base_meta_hash = prev_baselines
+                    .get(&meta_rel)
+                    .map(|b| b.base_content_hash.as_str());
+                if is_group {
+                    let l_meta: GroupChatMeta = serde_json::from_slice(lm_raw).map_err(|e| {
+                        DuskError::new(
+                            DuskErrorCode::FormatCorrupted,
+                            "error.sync.invalid_meta",
+                            format!("corrupt local group meta: {e}"),
+                            false,
+                        )
+                    })?;
+                    let r_meta: GroupChatMeta = serde_json::from_slice(rm_raw).map_err(|e| {
+                        DuskError::new(
+                            DuskErrorCode::FormatCorrupted,
+                            "error.sync.invalid_meta",
+                            format!("corrupt remote group meta: {e}"),
+                            false,
+                        )
+                    })?;
+                    let merged = merge_group_chat_bundle(
+                        &chat_id,
+                        base_meta_hash,
+                        &l_meta,
+                        &r_meta,
+                        MessagesSide {
+                            raw_jsonl: l_msgs,
+                            device_id: &options.device_id,
+                            device_short: &device_short,
+                        },
+                        MessagesSide {
+                            raw_jsonl: r_msgs,
+                            device_id: "remote",
+                            device_short: "remote00",
+                        },
+                        local_leaf,
+                        local_swipes,
+                        options.now.as_millisecond(),
+                    )?;
+                    let mb = serde_json::to_vec_pretty(&merged.meta).map_err(|e| {
+                        DuskError::new(
+                            DuskErrorCode::InternalError,
+                            "error.sync.serialize_failed",
+                            format!("serialize merged group meta: {e}"),
+                            false,
+                        )
+                    })?;
+                    let mh = merged.meta.compute_content_hash()?;
+                    let mhlc = merged.meta.meta.hlc.clone();
+                    let ms_hash = sha256_prefixed(&merged.messages_jsonl);
+                    let ms_hlc = merged
+                        .messages
+                        .last()
+                        .map(|m| m.hlc.clone())
+                        .unwrap_or_else(|| default_hlc.clone());
+                    (
+                        mb,
+                        mh,
+                        mhlc,
+                        merged.messages_jsonl,
+                        ms_hash,
+                        ms_hlc,
+                        merged.conflict_records,
+                    )
+                } else {
+                    let l_meta: ChatMeta = serde_json::from_slice(lm_raw).map_err(|e| {
+                        DuskError::new(
+                            DuskErrorCode::FormatCorrupted,
+                            "error.sync.invalid_meta",
+                            format!("corrupt local chat meta: {e}"),
+                            false,
+                        )
+                    })?;
+                    let r_meta: ChatMeta = serde_json::from_slice(rm_raw).map_err(|e| {
+                        DuskError::new(
+                            DuskErrorCode::FormatCorrupted,
+                            "error.sync.invalid_meta",
+                            format!("corrupt remote chat meta: {e}"),
+                            false,
+                        )
+                    })?;
+                    let merged = merge_chat_bundle(
+                        &chat_id,
+                        base_meta_hash,
+                        &l_meta,
+                        &r_meta,
+                        MessagesSide {
+                            raw_jsonl: l_msgs,
+                            device_id: &options.device_id,
+                            device_short: &device_short,
+                        },
+                        MessagesSide {
+                            raw_jsonl: r_msgs,
+                            device_id: "remote",
+                            device_short: "remote00",
+                        },
+                        local_leaf,
+                        local_swipes,
+                        options.now.as_millisecond(),
+                    )?;
+                    let mb = serde_json::to_vec_pretty(&merged.meta).map_err(|e| {
+                        DuskError::new(
+                            DuskErrorCode::InternalError,
+                            "error.sync.serialize_failed",
+                            format!("serialize merged chat meta: {e}"),
+                            false,
+                        )
+                    })?;
+                    let mh = merged.meta.compute_content_hash()?;
+                    let mhlc = merged.meta.meta.hlc.clone();
+                    let ms_hash = sha256_prefixed(&merged.messages_jsonl);
+                    let ms_hlc = merged
+                        .messages
+                        .last()
+                        .map(|m| m.hlc.clone())
+                        .unwrap_or_else(|| default_hlc.clone());
+                    (
+                        mb,
+                        mh,
+                        mhlc,
+                        merged.messages_jsonl,
+                        ms_hash,
+                        ms_hlc,
+                        merged.conflict_records,
+                    )
+                }
+            }
+            (Some(lm_raw), None) => {
+                let l_msgs = local_msgs_bytes.as_deref().unwrap_or(b"").to_vec();
+                let mh = extract_chat_meta_business_hash(is_group, lm_raw);
+                let (_, mhlc, _) = extract_entity_hash_and_hlc(lm_raw, &default_hlc);
+                let ms_hash = sha256_prefixed(&l_msgs);
+                (
+                    lm_raw.to_vec(),
+                    mh,
+                    mhlc,
+                    l_msgs,
+                    ms_hash,
+                    default_hlc.clone(),
+                    Vec::new(),
+                )
+            }
+            (None, Some(rm_raw)) => {
+                let r_msgs = remote_msgs_bytes.as_deref().unwrap_or(b"").to_vec();
+                let mh = extract_chat_meta_business_hash(is_group, rm_raw);
+                let (_, mhlc, _) = extract_entity_hash_and_hlc(rm_raw, &default_hlc);
+                let ms_hash = sha256_prefixed(&r_msgs);
+                (
+                    rm_raw.to_vec(),
+                    mh,
+                    mhlc,
+                    r_msgs,
+                    ms_hash,
+                    default_hlc.clone(),
+                    Vec::new(),
+                )
+            }
+            (None, None) => continue,
+        };
+
+        for rec in conflict_records {
+            let saved = write_conflict_archive(vault_root, &rec)?;
+            emit_progress(
+                progress,
+                SyncProgressEvent::ConflictDetected {
+                    path: meta_rel.clone(),
+                    conflict_file: saved.clone(),
+                },
+            )
+            .await;
+            changed_paths.insert(saved);
+            summary.conflicts_created = summary.conflicts_created.saturating_add(1);
+        }
+
+        let local_changed = local_meta_bytes.as_deref() != Some(merged_meta_bytes.as_slice())
+            || local_msgs_bytes.as_deref() != Some(merged_msgs_bytes.as_slice());
+        if local_changed {
+            atomic_write_bytes(&local_meta_path, &merged_meta_bytes, &meta_rel)?;
+            atomic_write_bytes(&local_msgs_path, &merged_msgs_bytes, &msgs_rel)?;
+            changed_paths.insert(meta_rel.clone());
+            changed_paths.insert(msgs_rel.clone());
+            summary.merged_chats = summary.merged_chats.saturating_add(1);
+        }
+
+        let remote_meta_same = remote_meta_bytes
+            .as_deref()
+            .is_some_and(|rm| rm == merged_meta_bytes.as_slice());
+        let remote_msgs_same = remote_msgs_bytes
+            .as_deref()
+            .is_some_and(|rm| rm == merged_msgs_bytes.as_slice());
+        // Compare message bytes / semantic hash to avoid needless pushes when remote already matches.
+        let need_push_meta = !remote_meta_same;
+        let need_push_msgs =
+            !(remote_msgs_same || remote_msgs_bytes.is_none() && merged_msgs_bytes.is_empty());
+
+        if need_push_meta || need_push_msgs {
+            if use_manifest_log {
+                if need_push_meta {
+                    let (_, _, deleted) =
+                        extract_entity_hash_and_hlc(&merged_meta_bytes, &default_hlc);
+                    manifest_uploads.push(PendingManifestUpload {
+                        rel_path: meta_rel.clone(),
+                        bytes: merged_meta_bytes,
+                        content_hash: merged_meta_hash,
+                        hlc: merged_meta_hlc,
+                        deleted,
+                    });
+                }
+                if need_push_msgs {
+                    manifest_uploads.push(PendingManifestUpload {
+                        rel_path: msgs_rel.clone(),
+                        bytes: merged_msgs_bytes,
+                        content_hash: merged_msgs_hash,
+                        hlc: merged_msgs_hlc,
+                        deleted: false,
+                    });
+                }
+            } else {
+                chat_push_queue.push(PushChatTask {
+                    is_group,
+                    chat_id,
+                    meta_rel,
+                    msgs_rel,
+                    meta_bytes: merged_meta_bytes,
+                    meta_hash: merged_meta_hash,
+                    meta_hlc: merged_meta_hlc,
+                    meta_expected_etag: remote_meta_etag,
+                    msgs_bytes: merged_msgs_bytes,
+                    msgs_hash: merged_msgs_hash,
+                    msgs_hlc: merged_msgs_hlc,
+                    msgs_expected_etag: remote_msgs_etag,
+                });
+            }
+        } else {
+            commit_entry_baseline(
+                local_root,
+                &mut sync_state,
+                &meta_rel,
+                make_baseline_entry(
+                    remote_meta_etag,
+                    merged_meta_hash,
+                    Some(merged_meta_hlc),
+                    options.now,
+                ),
+            )?;
+            commit_entry_baseline(
+                local_root,
+                &mut sync_state,
+                &msgs_rel,
+                make_baseline_entry(
+                    remote_msgs_etag,
+                    merged_msgs_hash,
+                    Some(merged_msgs_hlc),
+                    options.now,
+                ),
+            )?;
+        }
+    }
+
+    // -------------------------------------------------------------------------
+    // Step 6: Conditional push of new immutable `blobs/` (zero re-upload dedup)
+    // -------------------------------------------------------------------------
+    if !read_only {
+        let blobs_to_push: Vec<String> = local_blobs.difference(&remote_blobs).cloned().collect();
+        summary.skipped_blobs = local_blobs.intersection(&remote_blobs).count() as u32;
+        for (idx, rel_path) in blobs_to_push.iter().enumerate() {
+            check_cancelled(&cancel)?;
+            emit_progress(
+                progress,
+                SyncProgressEvent::Pushing {
+                    done: idx + 1,
+                    total: blobs_to_push.len(),
+                    path: rel_path.clone(),
+                },
+            )
+            .await;
+            let bytes =
+                fs::read(local_path_for_vault_rel(vault_root, rel_path)).map_err(|err| {
+                    DuskError::new(
+                        DuskErrorCode::IoFailure,
+                        "error.sync.local_read_failed",
+                        format!("failed to read local blob '{rel_path}': {err}"),
+                        false,
+                    )
+                })?;
+            let cond = if options.concurrency_mode == SyncConcurrencyMode::NativeCas {
+                PutCondition::IfNoneMatchAny
+            } else {
+                PutCondition::Unconditional
+            };
+            match backend.put(rel_path, bytes, cond).await {
+                Ok(_) => {
+                    summary.pushed_blobs = summary.pushed_blobs.saturating_add(1);
+                }
+                Err(err) if err.code == DuskErrorCode::SyncConflict => {
+                    // Immutable content-addressed blob already uploaded concurrently.
+                    summary.skipped_blobs = summary.skipped_blobs.saturating_add(1);
+                }
+                Err(err) => return Err(err),
+            }
+        }
+    }
+
+    // -------------------------------------------------------------------------
+    // Step 7: Conditional push of entities & chats
+    // -------------------------------------------------------------------------
+    if !read_only {
+        if use_manifest_log {
+            if !manifest_uploads.is_empty() {
+                let mut entries = Vec::with_capacity(manifest_uploads.len());
+                for item in &manifest_uploads {
+                    check_cancelled(&cancel)?;
+                    let snap_path = snapshot_object_path(&item.content_hash)?;
+                    if backend.head(&snap_path).await?.is_none() {
+                        backend
+                            .put(&snap_path, item.bytes.clone(), PutCondition::Unconditional)
+                            .await?;
+                    }
+                    entries.push(DeviceManifestEntry {
+                        rel_path: item.rel_path.clone(),
+                        snapshot_object_path: snap_path,
+                        content_hash: item.content_hash.clone(),
+                        hlc: item.hlc.clone(),
+                        deleted: item.deleted,
+                    });
+                }
+
+                let seq = sync_state.next_device_seq();
+                let manifest = DeviceDeltaManifest {
+                    schema_version: MANIFEST_SCHEMA_VERSION,
+                    device_id: options.device_id.clone(),
+                    seq,
+                    hlc: default_hlc.clone(),
+                    entries,
+                };
+                let manifest_path = manifest_object_path(&options.device_id, seq, &default_hlc)?;
+                let manifest_bytes = serde_json::to_vec_pretty(&manifest).map_err(|err| {
+                    DuskError::new(
+                        DuskErrorCode::InternalError,
+                        "error.sync.serialize_failed",
+                        format!("failed to serialize delta manifest: {err}"),
+                        false,
+                    )
+                })?;
+                backend
+                    .put(&manifest_path, manifest_bytes, PutCondition::Unconditional)
+                    .await?;
+                observed_device_seqs.insert(options.device_id.clone(), seq);
+
+                for item in &manifest_uploads {
+                    commit_entry_baseline(
+                        local_root,
+                        &mut sync_state,
+                        &item.rel_path,
+                        make_baseline_entry(
+                            None,
+                            item.content_hash.clone(),
+                            Some(item.hlc.clone()),
+                            options.now,
+                        ),
+                    )?;
+                    summary.pushed_entities = summary.pushed_entities.saturating_add(1);
+                }
+            }
+        } else {
+            let max_retries = options.max_cas_retries.max(1);
+
+            for (idx, mut task) in entity_push_queue.into_iter().enumerate() {
+                check_cancelled(&cancel)?;
+                emit_progress(
+                    progress,
+                    SyncProgressEvent::Pushing {
+                        done: idx + 1,
+                        total: idx + 1,
+                        path: task.rel_path.clone(),
+                    },
+                )
+                .await;
+
+                for attempt in 0..=max_retries {
+                    let cond = match &task.expected_etag {
+                        Some(etag) => PutCondition::IfMatch(etag.clone()),
+                        None => PutCondition::IfNoneMatchAny,
+                    };
+                    match backend.put(&task.rel_path, task.bytes.clone(), cond).await {
+                        Ok(meta) => {
+                            commit_entry_baseline(
+                                local_root,
+                                &mut sync_state,
+                                &task.rel_path,
+                                make_baseline_entry(
+                                    meta.etag,
+                                    task.content_hash.clone(),
+                                    Some(task.hlc.clone()),
+                                    options.now,
+                                ),
+                            )?;
+                            summary.pushed_entities = summary.pushed_entities.saturating_add(1);
+                            break;
+                        }
+                        Err(err)
+                            if err.code == DuskErrorCode::SyncConflict && attempt < max_retries =>
+                        {
+                            summary.cas_retries = summary.cas_retries.saturating_add(1);
+                            tokio::time::sleep(Duration::from_millis(20 * (1u64 << attempt))).await;
+                            // Pull fresh remote object, re-run three-way merge, update ETag, retry.
+                            let remote_head = backend.head(&task.rel_path).await?;
+                            let remote_bytes_raw = backend.get(&task.rel_path).await?;
+                            let remote_bytes = decode_payload(0, &remote_bytes_raw)?;
+                            let (remote_hash, remote_hlc, _) =
+                                extract_entity_hash_and_hlc(&remote_bytes, &default_hlc);
+                            let base_hash = sync_state
+                                .entries
+                                .get(&task.rel_path)
+                                .map(|b| b.base_content_hash.as_str());
+                            let outcome = merge_entity_three_way(ThreeWayMergeInput {
+                                entity_type: &task.entity_type,
+                                entity_id: &task.entity_id,
+                                base_hash,
+                                local: EntityVersion {
+                                    bytes: &task.bytes,
+                                    content_hash: &task.content_hash,
+                                    hlc: &task.hlc,
+                                    device_id: &options.device_id,
+                                    device_short: &device_short,
+                                },
+                                remote: EntityVersion {
+                                    bytes: &remote_bytes,
+                                    content_hash: &remote_hash,
+                                    hlc: &remote_hlc,
+                                    device_id: hlc_device_short(&remote_hlc, "remote"),
+                                    device_short: hlc_device_short(&remote_hlc, "remote"),
+                                },
+                                ts_ms: options.now.as_millisecond(),
+                            })?;
+                            match outcome {
+                                ThreeWayMergeOutcome::Converged => {
+                                    commit_entry_baseline(
+                                        local_root,
+                                        &mut sync_state,
+                                        &task.rel_path,
+                                        make_baseline_entry(
+                                            remote_head.and_then(|h| h.etag),
+                                            task.content_hash.clone(),
+                                            Some(task.hlc.clone()),
+                                            options.now,
+                                        ),
+                                    )?;
+                                    break;
+                                }
+                                ThreeWayMergeOutcome::TakeRemote => {
+                                    atomic_write_bytes(
+                                        &local_path_for_vault_rel(vault_root, &task.rel_path),
+                                        &remote_bytes,
+                                        &task.rel_path,
+                                    )?;
+                                    commit_entry_baseline(
+                                        local_root,
+                                        &mut sync_state,
+                                        &task.rel_path,
+                                        make_baseline_entry(
+                                            remote_head.and_then(|h| h.etag),
+                                            remote_hash,
+                                            Some(remote_hlc),
+                                            options.now,
+                                        ),
+                                    )?;
+                                    changed_paths.insert(task.rel_path.clone());
+                                    break;
+                                }
+                                ThreeWayMergeOutcome::TakeLocal => {
+                                    task.expected_etag = remote_head.and_then(|h| h.etag);
+                                }
+                                ThreeWayMergeOutcome::ResolvedConflict {
+                                    winner_is_local,
+                                    winner_bytes,
+                                    conflict_record,
+                                } => {
+                                    let saved =
+                                        write_conflict_archive(vault_root, &conflict_record)?;
+                                    emit_progress(
+                                        progress,
+                                        SyncProgressEvent::ConflictDetected {
+                                            path: task.rel_path.clone(),
+                                            conflict_file: saved.clone(),
+                                        },
+                                    )
+                                    .await;
+                                    changed_paths.insert(saved);
+                                    summary.conflicts_created =
+                                        summary.conflicts_created.saturating_add(1);
+                                    if winner_is_local {
+                                        task.expected_etag = remote_head.and_then(|h| h.etag);
+                                    } else {
+                                        atomic_write_bytes(
+                                            &local_path_for_vault_rel(vault_root, &task.rel_path),
+                                            &winner_bytes,
+                                            &task.rel_path,
+                                        )?;
+                                        commit_entry_baseline(
+                                            local_root,
+                                            &mut sync_state,
+                                            &task.rel_path,
+                                            make_baseline_entry(
+                                                remote_head.and_then(|h| h.etag),
+                                                remote_hash,
+                                                Some(remote_hlc),
+                                                options.now,
+                                            ),
+                                        )?;
+                                        changed_paths.insert(task.rel_path.clone());
+                                        break;
+                                    }
+                                }
+                            }
+                        }
+                        Err(err) => return Err(err),
+                    }
+                }
+            }
+
+            for mut chat_task in chat_push_queue {
+                check_cancelled(&cancel)?;
+                for attempt in 0..=max_retries {
+                    let msgs_cond = match &chat_task.msgs_expected_etag {
+                        Some(etag) => PutCondition::IfMatch(etag.clone()),
+                        None => PutCondition::IfNoneMatchAny,
+                    };
+                    let msgs_put = backend
+                        .put(&chat_task.msgs_rel, chat_task.msgs_bytes.clone(), msgs_cond)
+                        .await;
+                    let msgs_etag = match msgs_put {
+                        Ok(meta) => meta.etag,
+                        Err(err)
+                            if err.code == DuskErrorCode::SyncConflict && attempt < max_retries =>
+                        {
+                            summary.cas_retries = summary.cas_retries.saturating_add(1);
+                            tokio::time::sleep(Duration::from_millis(20 * (1u64 << attempt))).await;
+                            remake_chat_push_task(
+                                vault_root,
+                                backend,
+                                &options,
+                                &device_short,
+                                &default_hlc,
+                                view_state.chat(&chat_task.chat_id),
+                                sync_state
+                                    .entries
+                                    .get(&chat_task.meta_rel)
+                                    .map(|b| b.base_content_hash.as_str()),
+                                &mut chat_task,
+                                &mut changed_paths,
+                                &mut summary,
+                                progress,
+                            )
+                            .await?;
+                            continue;
+                        }
+                        Err(err) => return Err(err),
+                    };
+
+                    commit_entry_baseline(
+                        local_root,
+                        &mut sync_state,
+                        &chat_task.msgs_rel,
+                        make_baseline_entry(
+                            msgs_etag,
+                            chat_task.msgs_hash.clone(),
+                            Some(chat_task.msgs_hlc.clone()),
+                            options.now,
+                        ),
+                    )?;
+
+                    let meta_cond = match &chat_task.meta_expected_etag {
+                        Some(etag) => PutCondition::IfMatch(etag.clone()),
+                        None => PutCondition::IfNoneMatchAny,
+                    };
+                    match backend
+                        .put(&chat_task.meta_rel, chat_task.meta_bytes.clone(), meta_cond)
+                        .await
+                    {
+                        Ok(meta) => {
+                            commit_entry_baseline(
+                                local_root,
+                                &mut sync_state,
+                                &chat_task.meta_rel,
+                                make_baseline_entry(
+                                    meta.etag,
+                                    chat_task.meta_hash.clone(),
+                                    Some(chat_task.meta_hlc.clone()),
+                                    options.now,
+                                ),
+                            )?;
+                            summary.pushed_entities = summary.pushed_entities.saturating_add(1);
+                            break;
+                        }
+                        Err(err)
+                            if err.code == DuskErrorCode::SyncConflict && attempt < max_retries =>
+                        {
+                            summary.cas_retries = summary.cas_retries.saturating_add(1);
+                            tokio::time::sleep(Duration::from_millis(20 * (1u64 << attempt))).await;
+                            remake_chat_push_task(
+                                vault_root,
+                                backend,
+                                &options,
+                                &device_short,
+                                &default_hlc,
+                                view_state.chat(&chat_task.chat_id),
+                                sync_state
+                                    .entries
+                                    .get(&chat_task.meta_rel)
+                                    .map(|b| b.base_content_hash.as_str()),
+                                &mut chat_task,
+                                &mut changed_paths,
+                                &mut summary,
+                                progress,
+                            )
+                            .await?;
+                        }
+                        Err(err) => return Err(err),
+                    }
+                }
+            }
+        }
+    }
+
+    // Commit updated `local_gc_epoch` only after pull/merge/push reconciliation succeeded.
+    if sync_state.local_gc_epoch < remote_vault_meta.gc_epoch {
+        sync_state.local_gc_epoch = remote_vault_meta.gc_epoch;
+    }
+    save_sync_state_atomic(local_root, &sync_state)?;
+
+    // -------------------------------------------------------------------------
+    // Step 8: Update device acknowledgement heartbeat & optional safe tombstone GC
+    // -------------------------------------------------------------------------
+    if !read_only {
+        check_cancelled(&cancel)?;
+        let ack_path = device_ack_object_path(&options.device_id)?;
+        let mut my_ack = match backend.head(&ack_path).await? {
+            Some(_) => {
+                let raw = backend.get(&ack_path).await?;
+                serde_json::from_slice::<DeviceAckRecord>(&raw).unwrap_or(DeviceAckRecord {
+                    device_id: options.device_id.clone(),
+                    device_name: options.device_name.clone(),
+                    gc_epoch: remote_vault_meta.gc_epoch,
+                    applied_generations: BTreeMap::new(),
+                    last_seen_at: options.now,
+                    revoked: false,
+                })
+            }
+            None => DeviceAckRecord {
+                device_id: options.device_id.clone(),
+                device_name: options.device_name.clone(),
+                gc_epoch: remote_vault_meta.gc_epoch,
+                applied_generations: BTreeMap::new(),
+                last_seen_at: options.now,
+                revoked: false,
+            },
+        };
+        my_ack.gc_epoch = remote_vault_meta.gc_epoch;
+        my_ack.last_seen_at = options.now;
+        for (dev, seq) in observed_device_seqs {
+            my_ack
+                .applied_generations
+                .entry(dev)
+                .and_modify(|cur| *cur = (*cur).max(seq))
+                .or_insert(seq);
+        }
+        let ack_bytes = serde_json::to_vec_pretty(&my_ack).map_err(|err| {
+            DuskError::new(
+                DuskErrorCode::InternalError,
+                "error.sync.serialize_failed",
+                format!("failed to serialize device ack record: {err}"),
+                false,
+            )
+        })?;
+        let _ = backend
+            .put(&ack_path, ack_bytes, PutCondition::Unconditional)
+            .await?;
+        let _ = save_local_device_ack(vault_root, &my_ack);
+
+        if let Some(policy) = options.gc_policy {
+            if !options.pending_tombstones.is_empty() {
+                let mut devices = Vec::new();
+                for dev_obj in backend.list(DEVICE_ACK_DIR_PREFIX).await? {
+                    if let Ok(raw) = backend.get(&dev_obj.path).await {
+                        if let Ok(rec) = serde_json::from_slice::<DeviceAckRecord>(&raw) {
+                            devices.push(rec);
+                        }
+                    }
+                }
+                for tomb in &options.pending_tombstones {
+                    if can_physically_gc_tombstone(tomb, &devices, policy, options.now) {
+                        backend.delete(&tomb.rel_path, None).await?;
+                        let _ =
+                            fs::remove_file(local_path_for_vault_rel(vault_root, &tomb.rel_path));
+                        remove_entry_baseline(local_root, &mut sync_state, &tomb.rel_path)?;
+                        changed_paths.insert(tomb.rel_path.clone());
+                        summary.gc_deleted = summary.gc_deleted.saturating_add(1);
+                    }
+                }
+            }
+        }
+    }
+
+    // -------------------------------------------------------------------------
+    // Step 9: Incremental SQLite index refresh
+    // -------------------------------------------------------------------------
+    emit_progress(progress, SyncProgressEvent::Reindexing).await;
+    let changed_vec: Vec<String> = changed_paths.into_iter().collect();
+    if !changed_vec.is_empty() {
+        storage.refresh_index_for_paths(&changed_vec)?;
+    }
+    summary.changed_paths = changed_vec;
+
+    Ok(summary)
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn remake_chat_push_task(
+    vault_root: &Path,
+    backend: &dyn SyncBackend,
+    options: &SyncOptions,
+    device_short: &str,
+    default_hlc: &str,
+    local_vs: Option<&crate::storage::ChatViewState>,
+    base_meta_hash: Option<&str>,
+    chat_task: &mut PushChatTask,
+    changed_paths: &mut BTreeSet<String>,
+    summary: &mut SyncRunSummary,
+    progress: &Option<mpsc::Sender<SyncProgressEvent>>,
+) -> Result<(), DuskError> {
+    let remote_meta_head = backend.head(&chat_task.meta_rel).await?;
+    let remote_msgs_head = backend.head(&chat_task.msgs_rel).await?;
+    let remote_meta_bytes = if remote_meta_head.is_some() {
+        backend.get(&chat_task.meta_rel).await?
+    } else {
+        chat_task.meta_bytes.clone()
+    };
+    let remote_msgs_bytes = if remote_msgs_head.is_some() {
+        backend.get(&chat_task.msgs_rel).await?
+    } else {
+        Vec::new()
+    };
+    let _ = decode_payload(0, &remote_meta_bytes)?;
+    let _ = decode_payload(0, &remote_msgs_bytes)?;
+
+    let local_leaf = local_vs.and_then(|v| v.active_leaf_msg_id.as_deref());
+    let local_swipes = local_vs.map(|v| &v.active_swipes);
+
+    let (mb, mh, mhlc, msgs_b, msgs_h, msgs_hlc, conflicts) = if chat_task.is_group {
+        let lm: GroupChatMeta = serde_json::from_slice(&chat_task.meta_bytes).map_err(|e| {
+            DuskError::new(
+                DuskErrorCode::FormatCorrupted,
+                "error.sync.invalid_meta",
+                format!("corrupt local group meta: {e}"),
+                false,
+            )
+        })?;
+        let rm: GroupChatMeta = serde_json::from_slice(&remote_meta_bytes).map_err(|e| {
+            DuskError::new(
+                DuskErrorCode::FormatCorrupted,
+                "error.sync.invalid_meta",
+                format!("corrupt remote group meta: {e}"),
+                false,
+            )
+        })?;
+        let merged = merge_group_chat_bundle(
+            &chat_task.chat_id,
+            base_meta_hash,
+            &lm,
+            &rm,
+            MessagesSide {
+                raw_jsonl: &chat_task.msgs_bytes,
+                device_id: &options.device_id,
+                device_short,
+            },
+            MessagesSide {
+                raw_jsonl: &remote_msgs_bytes,
+                device_id: "remote",
+                device_short: "remote00",
+            },
+            local_leaf,
+            local_swipes,
+            options.now.as_millisecond(),
+        )?;
+        let mb = serde_json::to_vec_pretty(&merged.meta).map_err(|e| {
+            DuskError::new(
+                DuskErrorCode::InternalError,
+                "error.sync.serialize_failed",
+                format!("serialize merged group meta: {e}"),
+                false,
+            )
+        })?;
+        let mh = merged.meta.compute_content_hash()?;
+        let mhlc = merged.meta.meta.hlc.clone();
+        let msgs_h = sha256_prefixed(&merged.messages_jsonl);
+        let msgs_hlc = merged
+            .messages
+            .last()
+            .map(|m| m.hlc.clone())
+            .unwrap_or_else(|| default_hlc.to_owned());
+        (
+            mb,
+            mh,
+            mhlc,
+            merged.messages_jsonl,
+            msgs_h,
+            msgs_hlc,
+            merged.conflict_records,
+        )
+    } else {
+        let lm: ChatMeta = serde_json::from_slice(&chat_task.meta_bytes).map_err(|e| {
+            DuskError::new(
+                DuskErrorCode::FormatCorrupted,
+                "error.sync.invalid_meta",
+                format!("corrupt local chat meta: {e}"),
+                false,
+            )
+        })?;
+        let rm: ChatMeta = serde_json::from_slice(&remote_meta_bytes).map_err(|e| {
+            DuskError::new(
+                DuskErrorCode::FormatCorrupted,
+                "error.sync.invalid_meta",
+                format!("corrupt remote chat meta: {e}"),
+                false,
+            )
+        })?;
+        let merged = merge_chat_bundle(
+            &chat_task.chat_id,
+            base_meta_hash,
+            &lm,
+            &rm,
+            MessagesSide {
+                raw_jsonl: &chat_task.msgs_bytes,
+                device_id: &options.device_id,
+                device_short,
+            },
+            MessagesSide {
+                raw_jsonl: &remote_msgs_bytes,
+                device_id: "remote",
+                device_short: "remote00",
+            },
+            local_leaf,
+            local_swipes,
+            options.now.as_millisecond(),
+        )?;
+        let mb = serde_json::to_vec_pretty(&merged.meta).map_err(|e| {
+            DuskError::new(
+                DuskErrorCode::InternalError,
+                "error.sync.serialize_failed",
+                format!("serialize merged chat meta: {e}"),
+                false,
+            )
+        })?;
+        let mh = merged.meta.compute_content_hash()?;
+        let mhlc = merged.meta.meta.hlc.clone();
+        let msgs_h = sha256_prefixed(&merged.messages_jsonl);
+        let msgs_hlc = merged
+            .messages
+            .last()
+            .map(|m| m.hlc.clone())
+            .unwrap_or_else(|| default_hlc.to_owned());
+        (
+            mb,
+            mh,
+            mhlc,
+            merged.messages_jsonl,
+            msgs_h,
+            msgs_hlc,
+            merged.conflict_records,
+        )
+    };
+
+    for rec in conflicts {
+        let saved = write_conflict_archive(vault_root, &rec)?;
+        emit_progress(
+            progress,
+            SyncProgressEvent::ConflictDetected {
+                path: chat_task.meta_rel.clone(),
+                conflict_file: saved.clone(),
+            },
+        )
+        .await;
+        changed_paths.insert(saved);
+        summary.conflicts_created = summary.conflicts_created.saturating_add(1);
+    }
+
+    atomic_write_bytes(
+        &local_path_for_vault_rel(vault_root, &chat_task.meta_rel),
+        &mb,
+        &chat_task.meta_rel,
+    )?;
+    atomic_write_bytes(
+        &local_path_for_vault_rel(vault_root, &chat_task.msgs_rel),
+        &msgs_b,
+        &chat_task.msgs_rel,
+    )?;
+    changed_paths.insert(chat_task.meta_rel.clone());
+    changed_paths.insert(chat_task.msgs_rel.clone());
+
+    chat_task.meta_bytes = mb;
+    chat_task.meta_hash = mh;
+    chat_task.meta_hlc = mhlc;
+    chat_task.meta_expected_etag = remote_meta_head.and_then(|h| h.etag);
+    chat_task.msgs_bytes = msgs_b;
+    chat_task.msgs_hash = msgs_h;
+    chat_task.msgs_hlc = msgs_hlc;
+    chat_task.msgs_expected_etag = remote_msgs_head.and_then(|h| h.etag);
+    Ok(())
+}
+
+fn extract_chat_meta_business_hash(is_group: bool, bytes: &[u8]) -> String {
+    if is_group {
+        if let Ok(meta) = serde_json::from_slice::<GroupChatMeta>(bytes) {
+            if let Ok(h) = meta.compute_content_hash() {
+                return h;
+            }
+        }
+    } else if let Ok(meta) = serde_json::from_slice::<ChatMeta>(bytes) {
+        if let Ok(h) = meta.compute_content_hash() {
+            return h;
+        }
+    }
+    sha256_prefixed(bytes)
+}
+
+fn hlc_device_short<'a>(hlc: &'a str, fallback: &'a str) -> &'a str {
+    if hlc.len() == 27 && hlc.as_bytes()[13] == b'-' && hlc.as_bytes()[18] == b'-' {
+        &hlc[19..27]
+    } else {
+        fallback
+    }
+}

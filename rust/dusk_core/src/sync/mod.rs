@@ -14,11 +14,15 @@
 //! - [`state`]: Atomic local sync baseline (`local/sync_state.json`) and CAS-less
 //!   `ImmutableManifestLog` snapshot/manifest aggregation.
 //! - [`conflict`]: Non-destructive three-way entity merger and strict 4-step chat/group-chat merger.
+//! - [`gc`]: Device acknowledgement records and wall-clock-free safe tombstone GC.
+//! - [`planner`]: End-to-end three-way incremental sync executor with CAS retries and cancellation.
 
 pub mod backend;
 pub mod conflict;
 pub mod envelope;
+pub mod gc;
 pub(crate) mod http_util;
+pub mod planner;
 pub mod probe;
 pub mod s3;
 pub mod state;
@@ -39,6 +43,12 @@ pub use conflict::{
 pub use envelope::{
     decode_payload, encode_payload, ensure_plaintext_vault_compatible, ENVELOPE_MAGIC_V1,
 };
+pub use gc::{
+    can_physically_gc_tombstone, device_ack_object_path, revoke_sync_device, save_local_device_ack,
+    DeviceAckRecord, GcPolicy, TombstoneRecord, DEFAULT_DEVICE_INACTIVE_TTL_DAYS,
+    DEFAULT_TOMBSTONE_RETENTION_DAYS, DEVICE_ACK_DIR_PREFIX,
+};
+pub use planner::{run_sync, SyncOptions, SyncProgressEvent, SyncRunSummary};
 pub use probe::{is_strong_etag, probe_backend_capabilities, BackendCapabilityReport};
 pub use s3::{
     build_canonical_query_string, format_amz_timestamps, sign_aws_v4, S3Backend, S3Config,
