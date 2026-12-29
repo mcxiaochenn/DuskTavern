@@ -98,9 +98,17 @@ fn import_scrubs_secret_keys_recursively_without_dropping_token_limit_fields() {
         "openai_max_tokens": 2048,
         "max_context": 32768,
         "token_budget": 1024,
+        "custom_token_budget": 512,
         "api_key": "sk-MUST-NOT-SURVIVE",
         "secret": "top-secret",
         "authorization": "Bearer abc.def",
+        "auth_key": "ak-DROP",
+        "my_token_budget_secret": "bypass-1",
+        "token_budget_api_key": "bypass-2",
+        "token_limit_password": "bypass-3",
+        "token_count_authorization": "bypass-4",
+        "token_budget_access_token": "bypass-5",
+        "token_limit_bearer": "bypass-6",
         "nested": {
             "secret_key": "nested-secret",
             "safe_note": "keep this"
@@ -120,12 +128,23 @@ fn import_scrubs_secret_keys_recursively_without_dropping_token_limit_fields() {
         bundle.preset.extensions.get("token_budget"),
         Some(&json!(1024))
     );
+    assert_eq!(
+        bundle.preset.extensions.get("custom_token_budget"),
+        Some(&json!(512))
+    );
 
     // Every secret key path must be reported and absent from extensions and exported JSON.
     for expected_key in [
         "api_key",
         "secret",
         "authorization",
+        "auth_key",
+        "my_token_budget_secret",
+        "token_budget_api_key",
+        "token_limit_password",
+        "token_count_authorization",
+        "token_budget_access_token",
+        "token_limit_bearer",
         "nested.secret_key",
         "custom_list[0].access_token",
     ] {
@@ -139,11 +158,26 @@ fn import_scrubs_secret_keys_recursively_without_dropping_token_limit_fields() {
         );
     }
     let exported = export_external_preset_json(&bundle.preset).expect("export");
-    assert!(!exported.contains("sk-MUST-NOT-SURVIVE"));
-    assert!(!exported.contains("top-secret"));
-    assert!(!exported.contains("Bearer abc.def"));
-    assert!(!exported.contains("nested-secret"));
-    assert!(!exported.contains("ghp_SHOULD_DROP"));
+    for leaked in [
+        "sk-MUST-NOT-SURVIVE",
+        "top-secret",
+        "Bearer abc.def",
+        "ak-DROP",
+        "bypass-1",
+        "bypass-2",
+        "bypass-3",
+        "bypass-4",
+        "bypass-5",
+        "bypass-6",
+        "nested-secret",
+        "ghp_SHOULD_DROP",
+    ] {
+        assert!(!exported.contains(leaked), "secret leaked: {leaked}");
+    }
+    for w in &bundle.warnings {
+        assert!(!w.contains("bypass-"), "warning leaked value: {w}");
+        assert!(!w.contains("sk-MUST-NOT-SURVIVE"));
+    }
     assert_eq!(
         bundle.preset.extensions["nested"]["safe_note"],
         json!("keep this")

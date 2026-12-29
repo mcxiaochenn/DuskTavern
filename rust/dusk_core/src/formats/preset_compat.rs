@@ -105,7 +105,7 @@ pub fn import_external_preset_json(
 
     let mut warnings = Vec::new();
     let mut scrubbed_secret_keys = Vec::new();
-    scrub_secret_keys_in_object(root_obj, "", &mut scrubbed_secret_keys);
+    scrub_secret_keys_in_object(root_obj, "", Some(&mut scrubbed_secret_keys));
     for key_path in &scrubbed_secret_keys {
         warnings.push(format!(
             "Stripped sensitive credential field '{key_path}' during preset import."
@@ -213,8 +213,7 @@ pub fn import_external_preset_json(
 /// public identifiers.
 pub fn export_external_preset_json(preset: &PresetData) -> Result<String, DuskError> {
     let mut root = restore_clean_extensions(&preset.extensions);
-    let mut _scrubbed = Vec::new();
-    scrub_secret_keys_in_object(&mut root, "", &mut _scrubbed);
+    scrub_secret_keys_in_object(&mut root, "", None);
 
     root.insert("name".to_string(), Value::String(preset.name.clone()));
     root.insert(
@@ -321,7 +320,7 @@ fn normalize_key_for_secret_check(raw: &str) -> String {
         .collect()
 }
 
-fn is_safe_parameter_key(norm: &str) -> bool {
+fn is_safe_token_parameter_key(norm: &str) -> bool {
     matches!(
         norm,
         "maxtokens"
@@ -337,16 +336,20 @@ fn is_safe_parameter_key(norm: &str) -> bool {
             | "prompttokens"
             | "completiontokens"
             | "contexttokens"
-    ) || norm.contains("tokenlimit")
-        || norm.contains("tokencount")
-        || norm.contains("tokenbudget")
+    ) || norm.ends_with("tokenlimit")
+        || norm.ends_with("tokencount")
+        || norm.ends_with("tokenbudget")
 }
 
+/// Returns `true` when `raw` looks like a credential/secret key.
+///
+/// Explicit high-risk substrings and exact credential names are evaluated FIRST so no safe
+/// token-parameter pattern can ever bypass scrubbing (e.g. `token_budget_api_key` or
+/// `my_token_budget_secret` are always stripped).
 fn is_sensitive_secret_key(raw: &str) -> bool {
     let norm = normalize_key_for_secret_check(raw);
-    if is_safe_parameter_key(&norm) {
-        return false;
-    }
+
+    // 1. High-risk exact credential names (fail-closed: includes bare `key` across nested objects).
     if matches!(
         norm.as_str(),
         "apikey"
@@ -358,6 +361,9 @@ fn is_sensitive_secret_key(raw: &str) -> bool {
             | "secretaccesskey"
             | "authorization"
             | "auth"
+            | "authkey"
+            | "clientauth"
+            | "proxyauth"
             | "bearer"
             | "password"
             | "passwd"
@@ -376,7 +382,9 @@ fn is_sensitive_secret_key(raw: &str) -> bool {
     ) {
         return true;
     }
-    norm.contains("apikey")
+
+    // 2. High-risk substrings (cannot be shadowed by any parameter allowlist).
+    if norm.contains("apikey")
         || norm.contains("secret")
         || norm.contains("authorization")
         || norm.contains("bearer")
@@ -384,13 +392,29 @@ fn is_sensitive_secret_key(raw: &str) -> bool {
         || norm.contains("passwd")
         || norm.contains("privatekey")
         || norm.contains("accesskey")
-        || norm.ends_with("token")
+        || norm.contains("authkey")
+        || norm.contains("authtoken")
+        || norm.contains("accesstoken")
+        || norm.contains("refreshtoken")
+        || norm.contains("bearertoken")
+        || norm.contains("sessiontoken")
+        || norm.contains("apitoken")
+    {
+        return true;
+    }
+
+    // 3. Explicit safe token-parameter names/suffixes before the generic `*token` catch-all.
+    if is_safe_token_parameter_key(&norm) {
+        return false;
+    }
+
+    norm.ends_with("token")
 }
 
 fn scrub_secret_keys_in_object(
     obj: &mut Map<String, Value>,
     prefix: &str,
-    scrubbed: &mut Vec<String>,
+    mut scrubbed: Option<&mut Vec<String>>,
 ) {
     let keys_to_remove: Vec<String> = obj
         .keys()
@@ -399,12 +423,14 @@ fn scrub_secret_keys_in_object(
         .collect();
     for key in keys_to_remove {
         obj.remove(&key);
-        let path = if prefix.is_empty() {
-            key
-        } else {
-            format!("{prefix}.{key}")
-        };
-        scrubbed.push(path);
+        if let Some(list) = scrubbed.as_deref_mut() {
+            let path = if prefix.is_empty() {
+                key
+            } else {
+                format!("{prefix}.{key}")
+            };
+            list.push(path);
+        }
     }
 
     for (key, value) in obj.iter_mut() {
@@ -413,17 +439,21 @@ fn scrub_secret_keys_in_object(
         } else {
             format!("{prefix}.{key}")
         };
-        scrub_secret_keys_in_value(value, &next_prefix, scrubbed);
+        scrub_secret_keys_in_value(value, &next_prefix, scrubbed.as_deref_mut());
     }
 }
 
-fn scrub_secret_keys_in_value(value: &mut Value, prefix: &str, scrubbed: &mut Vec<String>) {
+fn scrub_secret_keys_in_value(
+    value: &mut Value,
+    prefix: &str,
+    mut scrubbed: Option<&mut Vec<String>>,
+) {
     match value {
         Value::Object(map) => scrub_secret_keys_in_object(map, prefix, scrubbed),
         Value::Array(items) => {
             for (idx, item) in items.iter_mut().enumerate() {
                 let item_prefix = format!("{prefix}[{idx}]");
-                scrub_secret_keys_in_value(item, &item_prefix, scrubbed);
+                scrub_secret_keys_in_value(item, &item_prefix, scrubbed.as_deref_mut());
             }
         }
         _ => {}
