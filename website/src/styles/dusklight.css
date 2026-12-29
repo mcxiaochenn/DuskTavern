@@ -1,0 +1,172 @@
+@import "tailwindcss";
+
+:root {
+  /* Dusklight Light Mode Tokens (Hue 170) */
+  --dusk-brand-primary: #007e58;
+  --dusk-brand-hover: #00724f;
+  --dusk-brand-deep: #00694b;
+  --dusk-brand-secondary: #147b5e;
+  --dusk-brand-tint: rgba(0, 126, 88, 0.1);
+
+  --dusk-surface-canvas: #eaf5f0;
+  --dusk-surface-base: #f2faf6;
+  --dusk-surface-elevated1: #ffffff;
+  --dusk-surface-elevated2: #e1f0e9;
+  --dusk-surface-elevated3: #d5e9e0;
+
+  --dusk-glass-fill: rgba(242, 250, 246, 0.72);
+  --dusk-glass-heavy: rgba(255, 255, 255, 0.82);
+  --dusk-glass-highlight: rgba(255, 255, 255, 0.88);
+  --dusk-glass-shadow: 0 8px 28px rgba(5, 28, 20, 0.08);
+
+  --dusk-border-subtle: rgba(11, 20, 17, 0.08);
+  --dusk-border-strong: rgba(11, 20, 17, 0.16);
+
+  --dusk-text-primary: #0b1411;
+  --dusk-text-secondary: #3d564e;
+  --dusk-text-muted: #516961;
+  --dusk-text-on-primary: #ffffff;
+
+  --dusk-semantic-success: #046c4b;
+  --dusk-semantic-success-bg: rgba(4, 108, 75, 0.1);
+
+  --dusk-glow-a: rgba(0, 126, 88, 0.14);
+  --dusk-glow-b: rgba(90, 214, 188, 0.18);
+  color-scheme: light;
+}
+
+:root.dark {
+  /* Dusklight Dark Mode Tokens (Hue 170 Default) */
+  --dusk-brand-primary: #13c097;
+  --dusk-brand-hover: #1ed4a9;
+  --dusk-brand-deep: #0e9474;
+  --dusk-brand-secondary: #5ad6bc;
+  --dusk-brand-tint: rgba(19, 192, 151, 0.14);
+
+  --dusk-surface-canvas: #050b08;
+  --dusk-surface-base: #0a1410;
+  --dusk-surface-elevated1: #101e19;
+  --dusk-surface-elevated2: #162922;
+  --dusk-surface-elevated3: #1e362d;
+
+  --dusk-glass-fill: rgba(16, 30, 25, 0.68);
+  --dusk-glass-heavy: rgba(10, 20, 16, 0.8);
+  --dusk-glass-highlight: rgba(210, 255, 244, 0.14);
+  --dusk-glass-shadow: 0 10px 32px rgba(0, 0, 0, 0.36);
+
+  --dusk-border-subtle: rgba(165, 214, 198, 0.1);
+  --dusk-border-strong: rgba(165, 214, 198, 0.22);
+
+  --dusk-text-primary: #eaf6f1;
+  --dusk-text-secondary: #a4beb5;
+  --dusk-text-muted: #85a097;
+  --dusk-text-on-primary: #041510;
+
+  --dusk-semantic-success: #34d399;
+  --dusk-semantic-success-bg: rgba(52, 211, 153, 0.14);
+
+  --dusk-glow-a: rgba(19, 192, 151, 0.16);
+  --dusk-glow-b: rgba(90, 214, 188, 0.1);
+  color-scheme: dark;
+}
+
+html {
+  scroll-behavior: smooth;
+  font-family:
+    system-ui,
+    -apple-system,
+    BlinkMacSystemFont,
+    "Segoe UI",
+    "PingFang SC",
+    "Microsoft YaHei UI",
+    sans-serif;
+}
+
+body {
+  margin: 0;
+  min-height: 100vh;
+  background-color: var(--dusk-surface-canvas);
+  color: var(--dusk-text-primary);
+  -webkit-font-smoothing: antialiased;
+  overflow-x: hidden;
+}
+
+.dusk-backdrop {
+  background-image:
+    radial-gradient(640px 420px at 14% -6%, var(--dusk-glow-a), transparent 70%),
+    radial-gradient(560px 380px at 88% 8%, var(--dusk-glow-b), transparent 72%);
+}
+
+.dusk-glass {
+  background: var(--dusk-glass-fill);
+  backdrop-filter: blur(14px) saturate(1.15);
+  -webkit-backdrop-filter: blur(14px) saturate(1.15);
+  border: 1px solid var(--dusk-border-subtle);
+  box-shadow:
+    inset 0 1px 0 var(--dusk-glass-highlight),
+    var(--dusk-glass-shadow);
+}
+
+.dusk-card {
+  background: var(--dusk-surface-elevated1);
+  border: 1px solid var(--dusk-border-subtle);
+  border-radius: 24px;
+  box-shadow: 0 4px 20px rgba(0, 0, 0, 0.04);
+  transition:
+    border-color 180ms ease,
+    transform 220ms cubic-bezier(0.2, 0.8, 0.2, 1),
+    background-color 180ms ease;
+}
+
+.dusk-card:hover {
+  border-color: var(--dusk-border-strong);
+}
+
+.dusk-pill-primary {
+  background: var(--dusk-brand-primary);
+  color: var(--dusk-text-on-primary);
+  border-radius: 9999px;
+  transition:
+    background-color 160ms ease,
+    transform 160ms ease;
+}
+
+.dusk-pill-primary:hover {
+  background: var(--dusk-brand-hover);
+}
+
+.dusk-pill-secondary {
+  background: var(--dusk-surface-elevated2);
+  color: var(--dusk-text-primary);
+  border: 1px solid var(--dusk-border-subtle);
+  border-radius: 9999px;
+  transition:
+    background-color 160ms ease,
+    border-color 160ms ease;
+}
+
+.dusk-pill-secondary:hover {
+  background: var(--dusk-surface-elevated3);
+  border-color: var(--dusk-border-strong);
+}
+
+.dusk-mono {
+  font-family:
+    "SFMono-Regular",
+    "JetBrains Mono",
+    "Cascadia Code",
+    "Roboto Mono",
+    monospace;
+  font-variant-numeric: tabular-nums;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html {
+    scroll-behavior: auto;
+  }
+  .dusk-card,
+  .dusk-pill-primary,
+  .dusk-pill-secondary {
+    transition: none;
+  }
+}

@@ -27,6 +27,20 @@ const String kAppBuildChannel = String.fromEnvironment(
   defaultValue: 'dev',
 );
 
+/// Default EdgeOne / Pages update mirror base URL injected by CI via
+/// `--dart-define=DUSK_UPDATE_BASE_URL=https://...`.
+const String kDefaultUpdateMirrorBaseUrl = String.fromEnvironment(
+  'DUSK_UPDATE_BASE_URL',
+  defaultValue: 'https://dusktavern.mcxiaochen.top',
+);
+
+/// GitHub repository slug (`owner/repo`) injected by CI via
+/// `--dart-define=DUSK_GITHUB_REPO=owner/repo`.
+const String kGithubRepository = String.fromEnvironment(
+  'DUSK_GITHUB_REPO',
+  defaultValue: 'mcxiaochenn/DuskTavern',
+);
+
 /// Formatted display version string for the About screen, e.g.
 /// `0.1.1+72-a1b2c3d | release` or `0.1.1+71 | dev`.
 String formatDisplayAppVersion() {

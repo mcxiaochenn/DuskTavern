@@ -315,6 +315,8 @@ jobs:
           BUILD_NUMBER: ${{ needs.prepare-meta.outputs.build_number }}
           GIT_SHA: ${{ needs.prepare-meta.outputs.git_sha }}
           BUILD_CHANNEL: ${{ needs.prepare-meta.outputs.build_channel }}
+          DUSK_UPDATE_BASE_URL: ${{ vars.DUSK_UPDATE_BASE_URL || 'https://dusktavern.mcxiaochen.top' }}
+          DUSK_GITHUB_REPO: ${{ github.repository }}
           ANDROID_CI_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_CI_KEYSTORE_PASSWORD }}
           ANDROID_CI_KEY_ALIAS: ${{ secrets.ANDROID_CI_KEY_ALIAS }}
           ANDROID_CI_KEY_PASSWORD: ${{ secrets.ANDROID_CI_KEY_PASSWORD }}
@@ -324,7 +326,9 @@ jobs:
             --build-number="$BUILD_NUMBER" \
             --dart-define="DUSK_BUILD_NUMBER=$BUILD_NUMBER" \
             --dart-define="DUSK_GIT_SHA=$GIT_SHA" \
-            --dart-define="DUSK_BUILD_CHANNEL=$BUILD_CHANNEL"
+            --dart-define="DUSK_BUILD_CHANNEL=$BUILD_CHANNEL" \
+            --dart-define="DUSK_UPDATE_BASE_URL=$DUSK_UPDATE_BASE_URL" \
+            --dart-define="DUSK_GITHUB_REPO=$DUSK_GITHUB_REPO"
           APK_SRC="build/app/outputs/flutter-apk/app-release.apk"
           test -s "$APK_SRC"
           APK_ENTRIES="$(unzip -Z1 "$APK_SRC")"
@@ -450,13 +454,17 @@ jobs:
           BUILD_NUMBER: ${{ needs.prepare-meta.outputs.build_number }}
           GIT_SHA: ${{ needs.prepare-meta.outputs.git_sha }}
           BUILD_CHANNEL: ${{ needs.prepare-meta.outputs.build_channel }}
+          DUSK_UPDATE_BASE_URL: ${{ vars.DUSK_UPDATE_BASE_URL || 'https://dusktavern.mcxiaochen.top' }}
+          DUSK_GITHUB_REPO: ${{ github.repository }}
         run: |
           $ErrorActionPreference = 'Stop'
           flutter build windows --release `
             --build-number="$($env:BUILD_NUMBER)" `
             --dart-define="DUSK_BUILD_NUMBER=$($env:BUILD_NUMBER)" `
             --dart-define="DUSK_GIT_SHA=$($env:GIT_SHA)" `
-            --dart-define="DUSK_BUILD_CHANNEL=$($env:BUILD_CHANNEL)"
+            --dart-define="DUSK_BUILD_CHANNEL=$($env:BUILD_CHANNEL)" `
+            --dart-define="DUSK_UPDATE_BASE_URL=$($env:DUSK_UPDATE_BASE_URL)" `
+            --dart-define="DUSK_GITHUB_REPO=$($env:DUSK_GITHUB_REPO)"
 
       - name: Package Windows x64 ZIP
         shell: pwsh
@@ -572,13 +580,17 @@ jobs:
           BUILD_NUMBER: ${{ needs.prepare-meta.outputs.build_number }}
           GIT_SHA: ${{ needs.prepare-meta.outputs.git_sha }}
           BUILD_CHANNEL: ${{ needs.prepare-meta.outputs.build_channel }}
+          DUSK_UPDATE_BASE_URL: ${{ vars.DUSK_UPDATE_BASE_URL || 'https://dusktavern.mcxiaochen.top' }}
+          DUSK_GITHUB_REPO: ${{ github.repository }}
         run: |
           set -euo pipefail
           flutter build linux --release \
             --build-number="$BUILD_NUMBER" \
             --dart-define="DUSK_BUILD_NUMBER=$BUILD_NUMBER" \
             --dart-define="DUSK_GIT_SHA=$GIT_SHA" \
-            --dart-define="DUSK_BUILD_CHANNEL=$BUILD_CHANNEL"
+            --dart-define="DUSK_BUILD_CHANNEL=$BUILD_CHANNEL" \
+            --dart-define="DUSK_UPDATE_BASE_URL=$DUSK_UPDATE_BASE_URL" \
+            --dart-define="DUSK_GITHUB_REPO=$DUSK_GITHUB_REPO"
 
       - name: Package Linux x64 tar.gz
         env:
@@ -750,4 +762,81 @@ jobs:
               --generate-notes \
               "${EXTRA_FLAGS[@]}" \
               "${ASSETS[@]}"
+          fi
+
+      - name: Checkout repository for website and publisher script
+        if: needs.prepare-meta.outputs.is_tag == 'true'
+        uses: actions/checkout@v4
+        with:
+          path: repo-src
+
+      - name: Setup Node.js 24
+        if: needs.prepare-meta.outputs.is_tag == 'true'
+        uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: 'npm'
+          cache-dependency-path: repo-src/website/package-lock.json
+
+      - name: Build DuskTavern website
+        if: needs.prepare-meta.outputs.is_tag == 'true'
+        working-directory: repo-src/website
+        env:
+          VITE_SITE_URL: ${{ vars.DUSK_UPDATE_BASE_URL || 'https://dusktavern.mcxiaochen.top' }}
+          VITE_GITHUB_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          npm ci
+          npm run build
+
+      - name: Sync website and release binaries to pages branch
+        if: needs.prepare-meta.outputs.is_tag == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG_NAME: ${{ needs.prepare-meta.outputs.version_label }}
+          BUILD_NUMBER: ${{ needs.prepare-meta.outputs.build_number }}
+          GIT_SHA: ${{ needs.prepare-meta.outputs.git_sha }}
+          BUILD_CHANNEL: ${{ needs.prepare-meta.outputs.build_channel }}
+          DUSK_SITE_DOMAIN: ${{ vars.DUSK_SITE_DOMAIN || 'dusktavern.mcxiaochen.top' }}
+        run: |
+          set -euo pipefail
+          git config --global user.name "github-actions[bot]"
+          git config --global user.email "41898282+github-actions[bot]@users.noreply.github.com"
+
+          PAGES_CHANNEL="stable"
+          if [ "${BUILD_CHANNEL:-release}" != "release" ]; then
+            PAGES_CHANNEL="dev"
+          fi
+          VERSION="${TAG_NAME#v}"
+
+          REMOTE_URL="https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git"
+          rm -rf pages-work
+          if git ls-remote --exit-code --heads "$REMOTE_URL" pages >/dev/null 2>&1; then
+            git clone --depth 1 --branch pages --single-branch "$REMOTE_URL" pages-work
+          else
+            mkdir -p pages-work
+            git -C pages-work init -b pages
+            git -C pages-work remote add origin "$REMOTE_URL"
+          fi
+
+          node repo-src/scripts/publish_pages.mjs \
+            --pages-dir pages-work \
+            --website-dist repo-src/website/dist \
+            --site-domain "${DUSK_SITE_DOMAIN}" \
+            --channel "$PAGES_CHANNEL" \
+            --assets-dir release-assets \
+            --version "$VERSION" \
+            --build "$BUILD_NUMBER" \
+            --git-sha "$GIT_SHA" \
+            --tag "$TAG_NAME" \
+            --notes "DuskTavern ${TAG_NAME}" \
+            --html-url "https://github.com/${GITHUB_REPOSITORY}/releases/tag/${TAG_NAME}"
+
+          cd pages-work
+          git add -A
+          if ! git diff --cached --quiet; then
+            git commit -m "chore(pages): publish website & ${PAGES_CHANNEL} ${TAG_NAME} (#${BUILD_NUMBER})"
+            git push -u origin pages
+          else
+            echo "No changes to publish on pages branch."
           fi

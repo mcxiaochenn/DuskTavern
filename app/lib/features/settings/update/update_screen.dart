@@ -29,7 +29,7 @@ String _formatBytes(int bytes) {
   return '$bytes B';
 }
 
-/// Dual-channel auto-update screen (`/settings/update`).
+/// Dual-channel, dual-route auto-update screen (`/settings/update`).
 class UpdateScreen extends ConsumerStatefulWidget {
   const UpdateScreen({super.key});
 
@@ -77,6 +77,28 @@ class _UpdateScreenState extends ConsumerState<UpdateScreen> {
     });
   }
 
+  Future<void> _selectSource(UpdateSourceKindDto sourceKind) async {
+    final current = ref.read(updateSettingsProvider).sourceKind;
+    if (current == sourceKind) return;
+    await ref.read(updateSettingsProvider.notifier).setSourceKind(sourceKind);
+    if (!mounted) return;
+    setState(() {
+      _downloadedPath = null;
+      _downloadError = null;
+    });
+  }
+
+  Future<void> _switchRouteAndRetry() async {
+    final current = ref.read(updateSettingsProvider).sourceKind;
+    final next =
+        current == UpdateSourceKindDto.edgeOne
+            ? UpdateSourceKindDto.github
+            : UpdateSourceKindDto.edgeOne;
+    await _selectSource(next);
+    if (!mounted) return;
+    await _checkNow();
+  }
+
   Future<void> _checkNow() async {
     setState(() {
       _downloadedPath = null;
@@ -96,7 +118,7 @@ class _UpdateScreenState extends ConsumerState<UpdateScreen> {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           content: Text(
-            formatUserFriendlyError(err, fallback: '检查更新失败，请检查网络后重试。'),
+            formatUserFriendlyError(err, fallback: '检查更新失败，请检查网络或切换线路后重试。'),
           ),
         ),
       );
@@ -105,6 +127,11 @@ class _UpdateScreenState extends ConsumerState<UpdateScreen> {
 
   Future<void> _downloadAndInstall(UpdateAssetDto asset) async {
     if (_downloading) return;
+    final settings = ref.read(updateSettingsProvider);
+    final allowedMirror =
+        settings.sourceKind == UpdateSourceKindDto.edgeOne
+            ? settings.effectiveMirrorBaseUrl
+            : null;
     setState(() {
       _downloading = true;
       _received = 0;
@@ -116,7 +143,7 @@ class _UpdateScreenState extends ConsumerState<UpdateScreen> {
     try {
       await for (final evt in ref
           .read(updateRepositoryProvider)
-          .streamDownload(asset)) {
+          .streamDownload(asset, allowedMirrorBase: allowedMirror)) {
         if (!mounted) break;
         if (evt.error != null) {
           logSilentWidgetError(
@@ -129,7 +156,7 @@ class _UpdateScreenState extends ConsumerState<UpdateScreen> {
           setState(() {
             _downloadError = formatUserFriendlyError(
               evt.error!,
-              fallback: '下载更新失败，请稍后重试。',
+              fallback: '下载更新失败，可切换下载线路后重试。',
             );
             _downloading = false;
           });
@@ -160,7 +187,7 @@ class _UpdateScreenState extends ConsumerState<UpdateScreen> {
       setState(() {
         _downloadError = formatUserFriendlyError(
           err,
-          fallback: '下载更新失败，请检查网络后重试。',
+          fallback: '下载更新失败，请检查网络或切换线路后重试。',
         );
         _downloading = false;
       });
@@ -220,6 +247,10 @@ class _UpdateScreenState extends ConsumerState<UpdateScreen> {
     final isAndroid = !kIsWeb && Platform.isAndroid;
     final bottomPadding =
         MediaQuery.paddingOf(context).bottom + DuskSpacing.space6;
+    final alternateRouteLabel =
+        settings.sourceKind == UpdateSourceKindDto.edgeOne
+            ? '切换至全球（GitHub）重试'
+            : '切换至中国大陆（加速）重试';
 
     return Scaffold(
       appBar: AppBar(
@@ -293,6 +324,46 @@ class _UpdateScreenState extends ConsumerState<UpdateScreen> {
                               onTap: () => _selectChannel(UpdateChannelDto.dev),
                             ),
                           ],
+                        ),
+                        const SizedBox(height: DuskSpacing.space4),
+                        Text(
+                          '下载线路',
+                          style: DuskTypography.caption(colors.textSecondary),
+                        ),
+                        const SizedBox(height: DuskSpacing.space2),
+                        Wrap(
+                          spacing: DuskSpacing.space2,
+                          runSpacing: DuskSpacing.space2,
+                          children: <Widget>[
+                            DuskOptionPill(
+                              key: const Key('update_source_edgeone'),
+                              label: '中国大陆（加速）',
+                              selected:
+                                  settings.sourceKind ==
+                                  UpdateSourceKindDto.edgeOne,
+                              onTap:
+                                  () => _selectSource(
+                                    UpdateSourceKindDto.edgeOne,
+                                  ),
+                            ),
+                            DuskOptionPill(
+                              key: const Key('update_source_github'),
+                              label: '全球（GitHub）',
+                              selected:
+                                  settings.sourceKind ==
+                                  UpdateSourceKindDto.github,
+                              onTap:
+                                  () =>
+                                      _selectSource(UpdateSourceKindDto.github),
+                            ),
+                          ],
+                        ),
+                        const SizedBox(height: DuskSpacing.space2),
+                        Text(
+                          settings.sourceKind == UpdateSourceKindDto.edgeOne
+                              ? '优先从国内边缘节点直连获取更新并自动校验安装包完整性。'
+                              : '直接从 GitHub 官方发布源获取更新并自动校验安装包完整性。',
+                          style: DuskTypography.caption(colors.textSecondary),
                         ),
                         const SizedBox(height: DuskSpacing.space3),
                         SwitchListTile.adaptive(
@@ -403,6 +474,12 @@ class _UpdateScreenState extends ConsumerState<UpdateScreen> {
                                   colors.semanticDanger,
                                 ),
                               ),
+                              const SizedBox(height: DuskSpacing.space2),
+                              TextButton.icon(
+                                onPressed: _switchRouteAndRetry,
+                                icon: const Icon(Icons.swap_horiz_rounded),
+                                label: Text(alternateRouteLabel),
+                              ),
                             ],
                             const SizedBox(height: DuskSpacing.space4),
                             if (isAndroid && asset != null) ...<Widget>[
@@ -458,37 +535,30 @@ class _UpdateScreenState extends ConsumerState<UpdateScreen> {
                         (err, _) => SquircleCard(
                           borderRadius: DuskRadius.lg,
                           padding: const EdgeInsets.all(DuskSpacing.space4),
-                          child: Text(
-                            formatUserFriendlyError(
-                              err,
-                              fallback: '检查更新失败，请检查网络连接后重试。',
-                            ),
-                            style: DuskTypography.bodyCompact(
-                              colors.semanticDanger,
-                            ),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.stretch,
+                            children: <Widget>[
+                              Text(
+                                formatUserFriendlyError(
+                                  err,
+                                  fallback: '检查更新失败，请检查网络连接或切换线路后重试。',
+                                ),
+                                style: DuskTypography.bodyCompact(
+                                  colors.semanticDanger,
+                                ),
+                              ),
+                              const SizedBox(height: DuskSpacing.space3),
+                              DuskPillButton(
+                                key: const Key('update_switch_route_retry'),
+                                label: alternateRouteLabel,
+                                icon: Icons.swap_horiz_rounded,
+                                variant: DuskPillButtonVariant.secondary,
+                                expanded: true,
+                                onPressed: _switchRouteAndRetry,
+                              ),
+                            ],
                           ),
                         ),
-                  ),
-                  const SizedBox(height: DuskSpacing.space4),
-                  SquircleCard(
-                    borderRadius: DuskRadius.lg,
-                    padding: const EdgeInsets.all(DuskSpacing.space4),
-                    child: ListTile(
-                      contentPadding: EdgeInsets.zero,
-                      enabled: false,
-                      leading: Icon(
-                        Icons.speed_rounded,
-                        color: colors.textMuted,
-                      ),
-                      title: Text(
-                        '下载加速 — 即将推出',
-                        style: DuskTypography.subtitle(colors.textMuted),
-                      ),
-                      subtitle: Text(
-                        '当前版本从官方渠道直接下载更新并自动校验安装包完整性，后续将支持更多加速线路。',
-                        style: DuskTypography.caption(colors.textMuted),
-                      ),
-                    ),
                   ),
                 ],
               ),

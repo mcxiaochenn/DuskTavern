@@ -1,0 +1,76 @@
+name: Deploy Website to Pages
+
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - 'website/**'
+      - 'scripts/publish_pages.mjs'
+      - '.github/workflows/deploy-pages.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: pages-branch-publish
+  cancel-in-progress: false
+
+jobs:
+  deploy-pages:
+    name: Build Website & Sync to pages Branch
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 24
+        uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: 'npm'
+          cache-dependency-path: website/package-lock.json
+
+      - name: Build DuskTavern website
+        working-directory: website
+        env:
+          VITE_SITE_URL: ${{ vars.DUSK_UPDATE_BASE_URL || 'https://dusktavern.mcxiaochen.top' }}
+          VITE_GITHUB_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          npm ci
+          npm run build
+
+      - name: Sync static website to pages branch (preserving files/)
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DUSK_SITE_DOMAIN: ${{ vars.DUSK_SITE_DOMAIN || 'dusktavern.mcxiaochen.top' }}
+        run: |
+          set -euo pipefail
+          git config --global user.name "github-actions[bot]"
+          git config --global user.email "41898282+github-actions[bot]@users.noreply.github.com"
+
+          REMOTE_URL="https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git"
+          rm -rf pages-work
+          if git ls-remote --exit-code --heads "$REMOTE_URL" pages >/dev/null 2>&1; then
+            git clone --depth 1 --branch pages --single-branch "$REMOTE_URL" pages-work
+          else
+            mkdir -p pages-work
+            git -C pages-work init -b pages
+            git -C pages-work remote add origin "$REMOTE_URL"
+          fi
+
+          node scripts/publish_pages.mjs \
+            --pages-dir pages-work \
+            --website-dist website/dist \
+            --site-domain "${DUSK_SITE_DOMAIN}"
+
+          cd pages-work
+          git add -A
+          if ! git diff --cached --quiet; then
+            git commit -m "chore(pages): deploy website (${GITHUB_SHA::7})"
+            git push -u origin pages
+          else
+            echo "No website changes to publish on pages branch."
+          fi

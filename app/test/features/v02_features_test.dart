@@ -269,8 +269,11 @@ class _FakeGalleryRepo implements GalleryRepository {
 }
 
 class _FakeUpdateRepo implements UpdateRepository {
+  UpdateCheckRequestDto? lastRequest;
+
   @override
   Future<UpdateCheckResultDto> checkForUpdate(UpdateCheckRequestDto req) async {
+    lastRequest = req;
     return UpdateCheckResultDto(
       hasUpdate: true,
       channel: req.channel,
@@ -292,8 +295,10 @@ class _FakeUpdateRepo implements UpdateRepository {
   }
 
   @override
-  Stream<UpdateDownloadProgressDto> streamDownload(UpdateAssetDto asset) =>
-      const Stream<UpdateDownloadProgressDto>.empty();
+  Stream<UpdateDownloadProgressDto> streamDownload(
+    UpdateAssetDto asset, {
+    String? allowedMirrorBase,
+  }) => const Stream<UpdateDownloadProgressDto>.empty();
 }
 
 class _FakePlatformBridge implements PlatformBridge {
@@ -480,23 +485,38 @@ void main() {
     expect(find.text('测试长对话'), findsOneWidget);
   });
 
-  testWidgets('UpdateScreen checks for updates and shows release title', (
+  testWidgets('UpdateScreen checks for updates and switches update routes', (
     tester,
   ) async {
+    final repo = _FakeUpdateRepo();
     await tester.pumpWidget(
       ProviderScope(
         overrides: [
-          updateRepositoryProvider.overrideWithValue(_FakeUpdateRepo()),
+          updateRepositoryProvider.overrideWithValue(repo),
           platformBridgeProvider.overrideWithValue(_FakePlatformBridge()),
         ],
         child: MaterialApp(theme: DuskTheme.dark(), home: const UpdateScreen()),
       ),
     );
     await tester.pumpAndSettle();
+
+    // Select EdgeOne mirror explicitly and check
+    await tester.tap(find.byKey(const Key('update_source_edgeone')));
+    await tester.pumpAndSettle();
     await tester.tap(find.byKey(const Key('update_check_button')));
     await tester.pumpAndSettle();
     expect(find.byKey(const Key('update_available_title')), findsOneWidget);
     expect(find.text('发现新版本 0.2.1+100'), findsOneWidget);
+    expect(repo.lastRequest?.sourceKind, UpdateSourceKindDto.edgeOne);
+    expect(repo.lastRequest?.mirrorBaseUrl, isNotEmpty);
+
+    // Switch to GitHub route and verify request switches accordingly
+    await tester.tap(find.byKey(const Key('update_source_github')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('update_check_button')));
+    await tester.pumpAndSettle();
+    expect(repo.lastRequest?.sourceKind, UpdateSourceKindDto.github);
+    expect(repo.lastRequest?.mirrorBaseUrl, isNull);
   });
 
   test(
@@ -604,7 +624,7 @@ void main() {
       final resetFinder = find.byKey(
         const Key('developer_glass_refraction_reset'),
       );
-      await tester.drag(find.byType(ListView), const Offset(0, 180));
+      await tester.ensureVisible(resetFinder);
       await tester.pumpAndSettle();
       await tester.tap(resetFinder);
       await tester.pumpAndSettle();
