@@ -14,6 +14,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 const String kProviderProfilesMetaKey = 'settings.provider_profiles.v1';
 
 const String _kSecretKeyPrefix = 'dusk.provider.api_key.';
+const String _kSyncSecretKeyPrefix = 'dusk.sync.secret.';
 
 /// Non-sensitive metadata for a configured LLM provider endpoint.
 ///
@@ -265,6 +266,93 @@ class CredentialStore {
 
   static String secretKeyFor(String profileId) =>
       '$_kSecretKeyPrefix${profileId.trim()}';
+
+  /// Secure storage key for a sync endpoint credential.
+  ///
+  /// Uses the `dusk.sync.secret.` prefix and `sync_secret_<profile_id>` slot.
+  static String syncSecretKeyFor(String profileId) {
+    final trimmed = profileId.trim();
+    final slot =
+        trimmed.startsWith('sync_secret_') ? trimmed : 'sync_secret_$trimmed';
+    return '$_kSyncSecretKeyPrefix$slot';
+  }
+
+  /// Validates a sync server endpoint URL so credentials are never embedded in
+  /// userinfo, query strings, or URL fragments.
+  static String validateSyncEndpointUrl(String rawUrl) {
+    final trimmed = rawUrl.trim();
+    if (trimmed.isEmpty) {
+      throw ArgumentError.value(rawUrl, 'endpoint', '同步服务地址不能为空');
+    }
+    final uri = Uri.tryParse(trimmed);
+    if (uri == null ||
+        (uri.scheme != 'http' && uri.scheme != 'https') ||
+        uri.host.isEmpty) {
+      throw ArgumentError.value(
+        rawUrl,
+        'endpoint',
+        '请输入合法的 http:// 或 https:// 同步服务地址',
+      );
+    }
+    if (uri.userInfo.isNotEmpty) {
+      throw ArgumentError.value(rawUrl, 'endpoint', '同步地址中禁止包含账号或密码');
+    }
+    if (uri.hasQuery || uri.query.isNotEmpty) {
+      throw ArgumentError.value(
+        rawUrl,
+        'endpoint',
+        '同步地址禁止携带查询参数，请将密钥填写在专用密钥框中',
+      );
+    }
+    if (uri.hasFragment || uri.fragment.isNotEmpty) {
+      throw ArgumentError.value(rawUrl, 'endpoint', '同步地址禁止包含 URL 片段');
+    }
+    return trimmed;
+  }
+
+  /// Reads a sync secret (WebDAV password or S3 SecretAccessKey) from platform
+  /// secure storage. Never touches `SharedPreferences` or `vault/`.
+  Future<String?> readSyncSecret(String profileId) async {
+    final trimmed = profileId.trim();
+    if (trimmed.isEmpty) {
+      return null;
+    }
+    final secret = await _secretBackend.read(syncSecretKeyFor(trimmed));
+    if (secret == null || secret.trim().isEmpty) {
+      return null;
+    }
+    return secret.trim();
+  }
+
+  /// Writes or clears a sync secret exclusively in platform secure storage.
+  Future<void> writeSyncSecret(String profileId, String secret) async {
+    final trimmedId = profileId.trim();
+    if (trimmedId.isEmpty) {
+      throw ArgumentError.value(profileId, 'profileId', '同步配置标识不能为空');
+    }
+    final trimmedSecret = secret.trim();
+    final key = syncSecretKeyFor(trimmedId);
+    if (trimmedSecret.isEmpty) {
+      await _secretBackend.delete(key);
+      return;
+    }
+    await _secretBackend.write(key, trimmedSecret);
+  }
+
+  /// Deletes the stored sync secret for [profileId].
+  Future<void> deleteSyncSecret(String profileId) async {
+    final trimmed = profileId.trim();
+    if (trimmed.isEmpty) {
+      return;
+    }
+    await _secretBackend.delete(syncSecretKeyFor(trimmed));
+  }
+
+  /// Returns `true` when a non-empty sync secret exists in secure storage.
+  Future<bool> hasSyncSecret(String profileId) async {
+    final secret = await readSyncSecret(profileId);
+    return secret != null;
+  }
 
   /// Validates and normalizes an HTTP/HTTPS base URL without embedded userinfo,
   /// query string parameters, or URL fragments.

@@ -6,6 +6,7 @@ import 'package:dusk_tavern/core/providers/core_provider.dart';
 import 'package:dusk_tavern/core/providers/developer_mode_provider.dart';
 import 'package:dusk_tavern/core/providers/preset_provider.dart';
 import 'package:dusk_tavern/core/providers/settings_providers.dart';
+import 'package:dusk_tavern/core/providers/sync_provider.dart';
 import 'package:dusk_tavern/core/providers/update_provider.dart';
 import 'package:dusk_tavern/core/router/app_router.dart';
 import 'package:dusk_tavern/design_system/theme/dusk_theme.dart';
@@ -73,7 +74,7 @@ class SettingsScreen extends ConsumerWidget {
                     colors: colors,
                   ),
                   const SizedBox(height: DuskSpacing.space4),
-                  _buildDataCard(context: context, colors: colors),
+                  _buildDataCard(context: context, ref: ref, colors: colors),
                   const SizedBox(height: DuskSpacing.space4),
                   _buildMoreCard(
                     context: context,
@@ -214,8 +215,12 @@ class SettingsScreen extends ConsumerWidget {
 
   Widget _buildDataCard({
     required BuildContext context,
+    required WidgetRef ref,
     required DuskThemeColors colors,
   }) {
+    final syncConfig = ref.watch(syncControllerProvider).config;
+    final syncSubtitle =
+        syncConfig.isConfigured ? '已配置 · 点击管理同步与设备' : '跨设备同步对话、角色卡与设定';
     return SquircleCard(
       borderRadius: DuskRadius.lg,
       padding: const EdgeInsets.all(DuskSpacing.space5),
@@ -224,6 +229,14 @@ class SettingsScreen extends ConsumerWidget {
         children: <Widget>[
           Text('数据与用量', style: DuskTypography.title(colors.textPrimary)),
           const SizedBox(height: DuskSpacing.space3),
+          DuskNavTile(
+            key: const Key('settings_nav_sync'),
+            icon: Icons.cloud_sync_outlined,
+            title: '多端同步',
+            subtitle: syncSubtitle,
+            onTap: () => context.go(AppRoutes.settingsSync),
+          ),
+          const SizedBox(height: DuskSpacing.space2),
           DuskNavTile(
             key: const Key('settings_nav_usage'),
             icon: Icons.bar_chart_rounded,

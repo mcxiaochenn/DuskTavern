@@ -6,6 +6,7 @@ import 'package:dusk_tavern/core/providers/appearance_provider.dart';
 import 'package:dusk_tavern/core/providers/backup_storage_provider.dart';
 import 'package:dusk_tavern/core/providers/core_provider.dart';
 import 'package:dusk_tavern/core/providers/font_loader_provider.dart';
+import 'package:dusk_tavern/core/providers/sync_provider.dart';
 import 'package:dusk_tavern/core/providers/update_provider.dart';
 import 'package:dusk_tavern/core/router/app_router.dart';
 import 'package:dusk_tavern/design_system/motion/dusk_page_transitions.dart';
@@ -34,6 +35,7 @@ class DuskTavernApp extends ConsumerStatefulWidget {
 class _DuskTavernAppState extends ConsumerState<DuskTavernApp> {
   Timer? _startupBackupTimer;
   Timer? _startupUpdateTimer;
+  Timer? _startupSyncTimer;
   bool _startupTasksScheduled = false;
 
   bool get _isRuntimeApp =>
@@ -100,12 +102,22 @@ class _DuskTavernAppState extends ConsumerState<DuskTavernApp> {
             .catchError((_) {}),
       );
     });
+    _startupSyncTimer = Timer(const Duration(seconds: 6), () {
+      if (!mounted) return;
+      unawaited(
+        ref
+            .read(syncControllerProvider.notifier)
+            .triggerStartupSync()
+            .catchError((_) {}),
+      );
+    });
   }
 
   @override
   void dispose() {
     _startupBackupTimer?.cancel();
     _startupUpdateTimer?.cancel();
+    _startupSyncTimer?.cancel();
     super.dispose();
   }
 
