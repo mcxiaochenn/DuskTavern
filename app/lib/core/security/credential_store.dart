@@ -279,33 +279,28 @@ class CredentialStore {
 
   /// Validates a sync server endpoint URL so credentials are never embedded in
   /// userinfo, query strings, or URL fragments.
+  ///
+  /// Deliberately omits the raw URL from thrown [ArgumentError] instances so
+  /// accidentally pasted credentials never leak into diagnostic or audit logs.
   static String validateSyncEndpointUrl(String rawUrl) {
     final trimmed = rawUrl.trim();
     if (trimmed.isEmpty) {
-      throw ArgumentError.value(rawUrl, 'endpoint', '同步服务地址不能为空');
+      throw ArgumentError('同步服务地址不能为空');
     }
     final uri = Uri.tryParse(trimmed);
     if (uri == null ||
         (uri.scheme != 'http' && uri.scheme != 'https') ||
         uri.host.isEmpty) {
-      throw ArgumentError.value(
-        rawUrl,
-        'endpoint',
-        '请输入合法的 http:// 或 https:// 同步服务地址',
-      );
+      throw ArgumentError('请输入合法的 http:// 或 https:// 同步服务地址');
     }
     if (uri.userInfo.isNotEmpty) {
-      throw ArgumentError.value(rawUrl, 'endpoint', '同步地址中禁止包含账号或密码');
+      throw ArgumentError('同步地址中禁止包含账号或密码');
     }
     if (uri.hasQuery || uri.query.isNotEmpty) {
-      throw ArgumentError.value(
-        rawUrl,
-        'endpoint',
-        '同步地址禁止携带查询参数，请将密钥填写在专用密钥框中',
-      );
+      throw ArgumentError('同步地址禁止携带查询参数，请将密钥填写在专用密钥框中');
     }
     if (uri.hasFragment || uri.fragment.isNotEmpty) {
-      throw ArgumentError.value(rawUrl, 'endpoint', '同步地址禁止包含 URL 片段');
+      throw ArgumentError('同步地址禁止包含 URL 片段');
     }
     return trimmed;
   }

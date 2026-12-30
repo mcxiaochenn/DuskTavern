@@ -210,6 +210,26 @@ class SyncSettingsConfig {
     return trimmed.isEmpty ? defaultLocalDeviceName() : trimmed;
   }
 
+  String get endpointFingerprint {
+    final r = (region ?? '').trim();
+    final b = (bucket ?? '').trim();
+    return [
+      profileId.trim(),
+      protocol.name,
+      endpoint.trim(),
+      rootPrefix.trim(),
+      usernameOrAccessKeyId.trim(),
+      authScheme.name,
+      r,
+      b,
+      pathStyle.toString(),
+    ].join('\x00');
+  }
+
+  /// True when both configs point to the exact same remote endpoint identity.
+  bool sameEndpointAs(SyncSettingsConfig other) =>
+      endpointFingerprint == other.endpointFingerprint;
+
   /// True when enough non-secret endpoint fields are filled to attempt a probe or sync.
   bool get isConfigured {
     if (endpoint.trim().isEmpty) {
@@ -590,6 +610,17 @@ String formatSyncDuration(int durationMs) {
   return '${(durationMs / 1000).toStringAsFixed(1)} 秒';
 }
 
+/// Formats an ISO/RFC 3339 timestamp string into local `YYYY-MM-DD HH:mm`.
+String formatSyncTimestampLabel(String iso) {
+  final parsed = DateTime.tryParse(iso)?.toLocal();
+  if (parsed == null) {
+    return iso;
+  }
+  String two(int n) => n.toString().padLeft(2, '0');
+  return '${parsed.year}-${two(parsed.month)}-${two(parsed.day)} '
+      '${two(parsed.hour)}:${two(parsed.minute)}';
+}
+
 /// Overridable Rust FFI gateway for sync operations (mockable in tests).
 abstract class SyncRepository {
   Future<BackendCapabilityDto> probeSyncBackend({
@@ -663,12 +694,17 @@ final syncPostReplyDebounceDurationProvider = Provider<Duration>((ref) {
 /// hydration, capability probing, live progress streaming, and auto-sync hooks.
 class SyncControllerNotifier extends Notifier<SyncControllerState> {
   StreamSubscription<SyncProgressEventDto>? _streamSub;
+  Completer<void>? _activeCompleter;
   Timer? _postReplyDebounceTimer;
   SyncRepository? _activeRepoForDispose;
   String? _activeJobIdForDispose;
   bool _isStartingSync = false;
+  bool _isStartingProbe = false;
   bool _cancelRequestedBeforeJobId = false;
   bool _startupSyncTriggered = false;
+  int _secretMutationVersion = 0;
+  String? _lastProbedFingerprint;
+  SyncConcurrencyModeDto? _lastProbedMode;
 
   @override
   SyncControllerState build() {
@@ -683,8 +719,11 @@ class SyncControllerNotifier extends Notifier<SyncControllerState> {
   void _disposeResources() {
     _postReplyDebounceTimer?.cancel();
     _postReplyDebounceTimer = null;
-    _streamSub?.cancel();
+    final sub = _streamSub;
     _streamSub = null;
+    if (sub != null) {
+      unawaited(sub.cancel());
+    }
     final repo = _activeRepoForDispose;
     final jobId = _activeJobIdForDispose;
     _activeRepoForDispose = null;
@@ -692,7 +731,13 @@ class SyncControllerNotifier extends Notifier<SyncControllerState> {
     if (repo != null && jobId != null && jobId.isNotEmpty) {
       unawaited(repo.cancelJob(jobId).catchError((_) => false));
     }
+    final pendingCompleter = _activeCompleter;
+    _activeCompleter = null;
+    if (pendingCompleter != null && !pendingCompleter.isCompleted) {
+      pendingCompleter.complete();
+    }
     _isStartingSync = false;
+    _isStartingProbe = false;
     _cancelRequestedBeforeJobId = false;
   }
 
@@ -734,14 +779,17 @@ class SyncControllerNotifier extends Notifier<SyncControllerState> {
   }
 
   Future<void> _hydrateHasSecret(String profileId) async {
+    final versionAtStart = _secretMutationVersion;
     try {
-      final hasSecret = await ref
-          .read(credentialStoreProvider)
-          .hasSyncSecret(profileId);
-      if (ref.mounted) {
+      final store = ref.read(credentialStoreProvider);
+      final hasSecret = await store.hasSyncSecret(profileId);
+      if (ref.mounted && versionAtStart == _secretMutationVersion) {
         state = state.copyWith(hasSecret: hasSecret);
       }
     } catch (err) {
+      if (!ref.mounted) {
+        return;
+      }
       logSilentDiagnostic(
         ref,
         category: 'sync',
@@ -755,6 +803,25 @@ class SyncControllerNotifier extends Notifier<SyncControllerState> {
   /// Refreshes the secret presence indicator from platform secure storage.
   Future<void> refreshSecretStatus() =>
       _hydrateHasSecret(state.config.profileId);
+
+  /// Clears transient probe badge/error state when the user switches templates.
+  void clearProbeFeedback() {
+    _lastProbedFingerprint = null;
+    _lastProbedMode = null;
+    state = state.copyWith(probeCapability: null, probeErrorMessage: null);
+  }
+
+  /// Deletes the stored sync secret without modifying or validating draft fields.
+  Future<void> clearSecret() async {
+    final profileId = state.config.profileId;
+    final store = ref.read(credentialStoreProvider);
+    _secretMutationVersion++;
+    await store.deleteSyncSecret(profileId);
+    if (!ref.mounted) {
+      return;
+    }
+    state = state.copyWith(hasSecret: false, probeErrorMessage: null);
+  }
 
   /// Persists non-secret endpoint settings to `SharedPreferences` and stores or
   /// clears the sync secret exclusively inside [SecretStorageBackend].
@@ -770,10 +837,11 @@ class SyncControllerNotifier extends Notifier<SyncControllerState> {
     if (next.protocol == SyncProtocolDto.s3 &&
         normalizedEndpoint.isNotEmpty &&
         (next.bucket == null || next.bucket!.trim().isEmpty)) {
-      throw ArgumentError.value(next.bucket, 'bucket', '请填写存储桶名称');
+      throw ArgumentError('请填写存储桶名称');
     }
 
-    final cleanConfig = next.copyWith(
+    final previous = state.config;
+    var cleanConfig = next.copyWith(
       endpoint: normalizedEndpoint,
       rootPrefix:
           next.rootPrefix.trim().isEmpty
@@ -791,14 +859,45 @@ class SyncControllerNotifier extends Notifier<SyncControllerState> {
       deviceName: next.deviceName.trim(),
     );
 
-    final store = ref.read(credentialStoreProvider);
-    if (clearSecret) {
-      await store.deleteSyncSecret(cleanConfig.profileId);
-    } else if (secret != null && secret.trim().isNotEmpty) {
-      await store.writeSyncSecret(cleanConfig.profileId, secret.trim());
+    final sameAsSaved = cleanConfig.sameEndpointAs(previous);
+    final matchesLastProbe =
+        _lastProbedFingerprint == cleanConfig.endpointFingerprint;
+    BackendCapabilityDto? nextProbeCapability;
+    if (sameAsSaved) {
+      nextProbeCapability = state.probeCapability;
+    } else if (matchesLastProbe && _lastProbedMode != null) {
+      cleanConfig = cleanConfig.copyWith(lastCapabilityMode: _lastProbedMode);
+      nextProbeCapability = state.probeCapability;
+    } else {
+      cleanConfig = cleanConfig.copyWith(lastCapabilityMode: null);
+      nextProbeCapability = null;
+      _lastProbedFingerprint = null;
+      _lastProbedMode = null;
     }
 
-    await _persistConfig(cleanConfig);
+    final store = ref.read(credentialStoreProvider);
+    final prefs = ref.read(sharedPreferencesProvider);
+    if (clearSecret) {
+      _secretMutationVersion++;
+      await store.deleteSyncSecret(cleanConfig.profileId);
+    } else if (secret != null && secret.trim().isNotEmpty) {
+      _secretMutationVersion++;
+      await store.writeSyncSecret(cleanConfig.profileId, secret.trim());
+    }
+    if (!ref.mounted) {
+      return;
+    }
+
+    if (prefs != null) {
+      await prefs.setString(
+        kSyncConfigPrefsKey,
+        jsonEncode(cleanConfig.toJson()),
+      );
+    }
+    if (!ref.mounted) {
+      return;
+    }
+
     final hasSecret = await store.hasSyncSecret(cleanConfig.profileId);
     if (!ref.mounted) {
       return;
@@ -806,9 +905,9 @@ class SyncControllerNotifier extends Notifier<SyncControllerState> {
     state = state.copyWith(
       config: cleanConfig,
       hasSecret: hasSecret,
+      probeCapability: nextProbeCapability,
       probeErrorMessage: null,
     );
-    ref.invalidate(syncDevicesProvider);
   }
 
   /// Updates automatic sync switches without touching stored credentials.
@@ -824,10 +923,17 @@ class SyncControllerNotifier extends Notifier<SyncControllerState> {
   }
 
   /// Probes remote endpoint concurrency capability and updates friendly status badge.
+  ///
+  /// Only persists `lastCapabilityMode` onto `state.config` when [draftConfig]
+  /// matches the currently saved endpoint identity; draft probe results remain
+  /// transient until that exact configuration is saved.
   Future<BackendCapabilityDto?> probeConnection({
     SyncSettingsConfig? draftConfig,
     String? draftSecret,
   }) async {
+    if (state.isProbing || _isStartingProbe) {
+      return null;
+    }
     final targetConfig = draftConfig ?? state.config;
     if (targetConfig.endpoint.trim().isEmpty) {
       state = state.copyWith(probeErrorMessage: '请先填写同步服务地址。');
@@ -850,15 +956,40 @@ class SyncControllerNotifier extends Notifier<SyncControllerState> {
       return null;
     }
 
+    _isStartingProbe = true;
     final store = ref.read(credentialStoreProvider);
+    final repo = ref.read(syncRepositoryProvider);
+    final prefs = ref.read(sharedPreferencesProvider);
+
     final trimmedDraftSecret = draftSecret?.trim() ?? '';
     String? resolvedSecret;
-    if (trimmedDraftSecret.isNotEmpty) {
-      resolvedSecret = trimmedDraftSecret;
-    } else {
-      resolvedSecret = await store.readSyncSecret(targetConfig.profileId);
+    try {
+      if (trimmedDraftSecret.isNotEmpty) {
+        resolvedSecret = trimmedDraftSecret;
+      } else {
+        resolvedSecret = await store.readSyncSecret(targetConfig.profileId);
+      }
+    } catch (err) {
+      _isStartingProbe = false;
+      if (!ref.mounted) {
+        return null;
+      }
+      logSilentDiagnostic(
+        ref,
+        category: 'sync',
+        action: 'probe_read_secret',
+        detail: '探测时读取同步密钥失败：${err.runtimeType}',
+        outcome: 'error',
+      );
+      state = state.copyWith(probeErrorMessage: '无法读取本机安全存储中的同步密钥，请重新填写后重试。');
+      return null;
+    }
+    if (!ref.mounted) {
+      _isStartingProbe = false;
+      return null;
     }
     if (resolvedSecret == null || resolvedSecret.isEmpty) {
+      _isStartingProbe = false;
       state = state.copyWith(probeErrorMessage: '请先填写访问密钥或应用密码。');
       return null;
     }
@@ -870,30 +1001,49 @@ class SyncControllerNotifier extends Notifier<SyncControllerState> {
     );
 
     try {
-      final cap = await ref
-          .read(syncRepositoryProvider)
-          .probeSyncBackend(
-            config: targetConfig.toEndpointDto(),
-            secret: resolvedSecret,
+      final cap = await repo.probeSyncBackend(
+        config: targetConfig.toEndpointDto(),
+        secret: resolvedSecret,
+      );
+      if (!ref.mounted) {
+        return cap;
+      }
+      final targetFingerprint = targetConfig.endpointFingerprint;
+      _lastProbedFingerprint = targetFingerprint;
+      _lastProbedMode = cap.recommendedMode;
+
+      final matchesSaved = targetConfig.sameEndpointAs(state.config);
+      if (matchesSaved) {
+        final persisted = state.config.copyWith(
+          lastCapabilityMode: cap.recommendedMode,
+        );
+        if (prefs != null) {
+          await prefs.setString(
+            kSyncConfigPrefsKey,
+            jsonEncode(persisted.toJson()),
           );
-      if (!ref.mounted) {
-        return cap;
+        }
+        if (!ref.mounted) {
+          return cap;
+        }
+        state = state.copyWith(
+          config: persisted,
+          isProbing: false,
+          probeCapability: cap,
+          probeErrorMessage: null,
+        );
+      } else {
+        state = state.copyWith(
+          isProbing: false,
+          probeCapability: cap,
+          probeErrorMessage: null,
+        );
       }
-      final persisted = state.config.copyWith(
-        lastCapabilityMode: cap.recommendedMode,
-      );
-      await _persistConfig(persisted);
-      if (!ref.mounted) {
-        return cap;
-      }
-      state = state.copyWith(
-        config: persisted,
-        isProbing: false,
-        probeCapability: cap,
-        probeErrorMessage: null,
-      );
       return cap;
     } catch (err) {
+      if (!ref.mounted) {
+        return null;
+      }
       logSilentDiagnostic(
         ref,
         category: 'sync',
@@ -901,17 +1051,17 @@ class SyncControllerNotifier extends Notifier<SyncControllerState> {
         detail: '同步连接探测失败：${err.runtimeType}',
         outcome: 'error',
       );
-      if (ref.mounted) {
-        state = state.copyWith(
-          isProbing: false,
-          probeCapability: null,
-          probeErrorMessage: formatUserFriendlyError(
-            err,
-            fallback: '连接同步服务失败，请检查地址、网络与密钥后重试。',
-          ),
-        );
-      }
+      state = state.copyWith(
+        isProbing: false,
+        probeCapability: null,
+        probeErrorMessage: formatUserFriendlyError(
+          err,
+          fallback: '连接同步服务失败，请检查地址、网络与密钥后重试。',
+        ),
+      );
       return null;
+    } finally {
+      _isStartingProbe = false;
     }
   }
 
@@ -934,13 +1084,18 @@ class SyncControllerNotifier extends Notifier<SyncControllerState> {
     _isStartingSync = true;
     _cancelRequestedBeforeJobId = false;
 
+    final store = ref.read(credentialStoreProvider);
+    final repo = ref.read(syncRepositoryProvider);
+    final prefs = ref.read(sharedPreferencesProvider);
+
     String? secret;
     try {
-      secret = await ref
-          .read(credentialStoreProvider)
-          .readSyncSecret(config.profileId);
+      secret = await store.readSyncSecret(config.profileId);
     } catch (err) {
       _isStartingSync = false;
+      if (!ref.mounted) {
+        return;
+      }
       logSilentDiagnostic(
         ref,
         category: 'sync',
@@ -948,21 +1103,10 @@ class SyncControllerNotifier extends Notifier<SyncControllerState> {
         detail: '读取同步密钥失败：${err.runtimeType}',
         outcome: 'error',
       );
-      if (!silent && ref.mounted) {
+      if (!silent) {
         state = state.copyWith(
           phase: SyncRunPhase.error,
           lastErrorMessage: '无法读取本机安全存储中的同步密钥，请重新保存后再试。',
-        );
-      }
-      return;
-    }
-
-    if (secret == null || secret.isEmpty) {
-      _isStartingSync = false;
-      if (!silent && ref.mounted) {
-        state = state.copyWith(
-          phase: SyncRunPhase.error,
-          lastErrorMessage: '尚未保存同步密钥，请先填写并保存。',
         );
       }
       return;
@@ -973,14 +1117,30 @@ class SyncControllerNotifier extends Notifier<SyncControllerState> {
       return;
     }
 
-    await _streamSub?.cancel();
-    _streamSub = null;
+    if (secret == null || secret.isEmpty) {
+      _isStartingSync = false;
+      if (!silent) {
+        state = state.copyWith(
+          phase: SyncRunPhase.error,
+          lastErrorMessage: '尚未保存同步密钥，请先填写并保存。',
+        );
+      }
+      return;
+    }
 
-    final repo = ref.read(syncRepositoryProvider);
+    final previousSub = _streamSub;
+    _streamSub = null;
+    await previousSub?.cancel();
+    if (!ref.mounted) {
+      _isStartingSync = false;
+      return;
+    }
+
     _activeRepoForDispose = repo;
     _activeJobIdForDispose = null;
     final stopwatch = Stopwatch()..start();
     final completer = Completer<void>();
+    _activeCompleter = completer;
 
     state = state.copyWith(
       phase: SyncRunPhase.scanning,
@@ -992,13 +1152,30 @@ class SyncControllerNotifier extends Notifier<SyncControllerState> {
       lastErrorMessage: null,
     );
 
+    StreamSubscription<SyncProgressEventDto>? sub;
+    var finished = false;
+
     void finish() {
+      if (finished) {
+        return;
+      }
+      finished = true;
       stopwatch.stop();
-      _streamSub = null;
-      _activeRepoForDispose = null;
-      _activeJobIdForDispose = null;
-      _isStartingSync = false;
-      _cancelRequestedBeforeJobId = false;
+      final subToCancel = sub;
+      sub = null;
+      if (subToCancel != null) {
+        unawaited(subToCancel.cancel());
+      }
+      if (subToCancel == null || identical(_streamSub, subToCancel)) {
+        _streamSub = null;
+        _activeRepoForDispose = null;
+        _activeJobIdForDispose = null;
+        _isStartingSync = false;
+        _cancelRequestedBeforeJobId = false;
+      }
+      if (identical(_activeCompleter, completer)) {
+        _activeCompleter = null;
+      }
       if (!completer.isCompleted) {
         completer.complete();
       }
@@ -1009,23 +1186,29 @@ class SyncControllerNotifier extends Notifier<SyncControllerState> {
         endpoint: config.toEndpointDto(),
         secret: secret,
         deviceName: config.effectiveDeviceName,
-        concurrencyMode:
-            state.probeCapability?.recommendedMode ?? config.lastCapabilityMode,
+        // Never use a transient draft probe capability for the saved endpoint.
+        concurrencyMode: config.lastCapabilityMode,
       );
-      _streamSub = repo
+      sub = repo
           .startSync(req)
           .listen(
             (event) {
-              if (!ref.mounted) {
+              if (finished || !ref.mounted) {
                 return;
               }
+              final isTerminal =
+                  event.kind == SyncProgressKindDto.finished ||
+                  event.kind == SyncProgressKindDto.cancelled ||
+                  event.kind == SyncProgressKindDto.error;
               if (event.jobId.isNotEmpty) {
                 _activeJobIdForDispose = event.jobId;
                 if (_cancelRequestedBeforeJobId) {
                   _cancelRequestedBeforeJobId = false;
-                  unawaited(
-                    repo.cancelJob(event.jobId).catchError((_) => false),
-                  );
+                  if (!isTerminal) {
+                    unawaited(
+                      repo.cancelJob(event.jobId).catchError((_) => false),
+                    );
+                  }
                 }
               }
               switch (event.kind) {
@@ -1075,11 +1258,18 @@ class SyncControllerNotifier extends Notifier<SyncControllerState> {
                             summary,
                             stopwatch.elapsedMilliseconds,
                           );
-                  final finishedAt = DateTime.now().toIso8601String();
+                  final finishedAt = DateTime.now().toUtc().toIso8601String();
                   final nextConfig = state.config.copyWith(
                     lastSyncedAt: finishedAt,
                   );
-                  unawaited(_persistConfig(nextConfig));
+                  if (prefs != null) {
+                    unawaited(
+                      prefs.setString(
+                        kSyncConfigPrefsKey,
+                        jsonEncode(nextConfig.toJson()),
+                      ),
+                    );
+                  }
                   state = state.copyWith(
                     config: nextConfig,
                     phase: SyncRunPhase.finished,
@@ -1131,14 +1321,17 @@ class SyncControllerNotifier extends Notifier<SyncControllerState> {
               }
             },
             onError: (Object err, StackTrace _) {
-              logSilentDiagnostic(
-                ref,
-                category: 'sync',
-                action: 'run_sync_stream',
-                detail: '同步进度流中断：${err.runtimeType}',
-                outcome: 'error',
-              );
+              if (finished) {
+                return;
+              }
               if (ref.mounted) {
+                logSilentDiagnostic(
+                  ref,
+                  category: 'sync',
+                  action: 'run_sync_stream',
+                  detail: '同步进度流中断：${err.runtimeType}',
+                  outcome: 'error',
+                );
                 state = state.copyWith(
                   phase: SyncRunPhase.error,
                   activeJobId: null,
@@ -1152,7 +1345,7 @@ class SyncControllerNotifier extends Notifier<SyncControllerState> {
               finish();
             },
             onDone: () {
-              if (ref.mounted && state.isRunning) {
+              if (!finished && ref.mounted && state.isRunning) {
                 state = state.copyWith(
                   phase: SyncRunPhase.idle,
                   activeJobId: null,
@@ -1163,15 +1356,16 @@ class SyncControllerNotifier extends Notifier<SyncControllerState> {
             },
             cancelOnError: true,
           );
+      _streamSub = sub;
     } catch (err) {
-      logSilentDiagnostic(
-        ref,
-        category: 'sync',
-        action: 'open_sync_stream',
-        detail: '无法启动同步任务：${err.runtimeType}',
-        outcome: 'error',
-      );
       if (ref.mounted) {
+        logSilentDiagnostic(
+          ref,
+          category: 'sync',
+          action: 'open_sync_stream',
+          detail: '无法启动同步任务：${err.runtimeType}',
+          outcome: 'error',
+        );
         state = state.copyWith(
           phase: SyncRunPhase.error,
           activeJobId: null,
@@ -1253,17 +1447,33 @@ class SyncDevicesNotifier extends AsyncNotifier<List<SyncDeviceDto>> {
   Future<List<SyncDeviceDto>> build() async {
     await ref.watch(coreStatusProvider.future);
     final repo = ref.watch(syncRepositoryProvider);
+    final store = ref.watch(credentialStoreProvider);
+    final endpointKey = ref.watch(
+      syncControllerProvider.select((s) => s.config.endpointFingerprint),
+    );
+    ref.watch(syncControllerProvider.select((s) => s.hasSecret));
     final config = ref.read(syncControllerProvider).config;
-    if (!config.isConfigured) {
+    // Keep dependency alive even when returning early.
+    if (endpointKey.isEmpty || !config.isConfigured) {
       return repo.listSyncDevices();
     }
     String? secret;
     try {
-      secret = await ref
-          .read(credentialStoreProvider)
-          .readSyncSecret(config.profileId);
-    } catch (_) {
-      secret = null;
+      secret = await store.readSyncSecret(config.profileId);
+    } catch (err) {
+      if (ref.mounted) {
+        logSilentDiagnostic(
+          ref,
+          category: 'sync',
+          action: 'list_devices_read_secret',
+          detail: '读取同步密钥失败，已回退本地设备记录：${err.runtimeType}',
+          outcome: 'fallback',
+        );
+      }
+      return repo.listSyncDevices();
+    }
+    if (!ref.mounted) {
+      return const <SyncDeviceDto>[];
     }
     if (secret == null || secret.isEmpty) {
       return repo.listSyncDevices();
@@ -1274,13 +1484,15 @@ class SyncDevicesNotifier extends AsyncNotifier<List<SyncDeviceDto>> {
         secret: secret,
       );
     } catch (err) {
-      logSilentDiagnostic(
-        ref,
-        category: 'sync',
-        action: 'list_remote_devices',
-        detail: '获取远端设备列表失败，已回退本地记录：${err.runtimeType}',
-        outcome: 'fallback',
-      );
+      if (ref.mounted) {
+        logSilentDiagnostic(
+          ref,
+          category: 'sync',
+          action: 'list_remote_devices',
+          detail: '获取远端设备列表失败，已回退本地记录：${err.runtimeType}',
+          outcome: 'fallback',
+        );
+      }
       return repo.listSyncDevices();
     }
   }
@@ -1297,19 +1509,23 @@ class SyncDevicesNotifier extends AsyncNotifier<List<SyncDeviceDto>> {
     if (!config.isConfigured) {
       throw ArgumentError('请先配置同步服务后再移除设备。');
     }
-    final secret = await ref
-        .read(credentialStoreProvider)
-        .readSyncSecret(config.profileId);
+    final store = ref.read(credentialStoreProvider);
+    final repo = ref.read(syncRepositoryProvider);
+    final secret = await store.readSyncSecret(config.profileId);
+    if (!ref.mounted) {
+      return 0;
+    }
     if (secret == null || secret.isEmpty) {
       throw ArgumentError('尚未保存同步密钥，无法执行设备移除。');
     }
-    final repo = ref.read(syncRepositoryProvider);
     final newEpoch = await repo.revokeSyncDevice(
       config: config.toEndpointDto(),
       secret: secret,
       deviceId: deviceId,
     );
-    await refresh();
+    if (ref.mounted) {
+      await refresh();
+    }
     return newEpoch.toInt();
   }
 }

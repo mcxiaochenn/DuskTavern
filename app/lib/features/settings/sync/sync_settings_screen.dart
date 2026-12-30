@@ -107,6 +107,7 @@ class _SyncSettingsScreenState extends ConsumerState<SyncSettingsScreen> {
       _bucketCtrl.text = template.bucket ?? '';
       _templateHint = template.helperHint;
     });
+    ref.read(syncControllerProvider.notifier).clearProbeFeedback();
   }
 
   Future<void> _saveConfig() async {
@@ -148,11 +149,11 @@ class _SyncSettingsScreenState extends ConsumerState<SyncSettingsScreen> {
   }
 
   Future<void> _clearSecret() async {
+    if (_isSaving) return;
     final messenger = ScaffoldMessenger.of(context);
+    setState(() => _isSaving = true);
     try {
-      await ref
-          .read(syncControllerProvider.notifier)
-          .saveConfig(_buildDraftConfig(), clearSecret: true);
+      await ref.read(syncControllerProvider.notifier).clearSecret();
       if (!mounted) return;
       _secretCtrl.clear();
       messenger.showSnackBar(const SnackBar(content: Text('已清除本机保存的同步密钥')));
@@ -172,6 +173,10 @@ class _SyncSettingsScreenState extends ConsumerState<SyncSettingsScreen> {
           ),
         ),
       );
+    } finally {
+      if (mounted) {
+        setState(() => _isSaving = false);
+      }
     }
   }
 
@@ -462,7 +467,7 @@ class _SyncSettingsScreenState extends ConsumerState<SyncSettingsScreen> {
               alignment: Alignment.centerRight,
               child: TextButton(
                 key: const Key('sync_clear_secret_button'),
-                onPressed: _clearSecret,
+                onPressed: _isSaving ? null : _clearSecret,
                 child: const Text('清除已存密钥'),
               ),
             ),
@@ -552,7 +557,7 @@ class _SyncSettingsScreenState extends ConsumerState<SyncSettingsScreen> {
           if (lastSyncedAt != null && !running) ...<Widget>[
             const SizedBox(height: DuskSpacing.space2),
             Text(
-              '上次同步：${_formatTimestampLabel(lastSyncedAt)}',
+              '上次同步：${formatSyncTimestampLabel(lastSyncedAt)}',
               style: DuskTypography.caption(colors.textSecondary),
             ),
           ],
@@ -657,7 +662,7 @@ class _SyncSettingsScreenState extends ConsumerState<SyncSettingsScreen> {
               style: DuskTypography.subtitle(colors.textPrimary),
             ),
             subtitle: Text(
-              '回复落盘且短暂空闲后，自动在后台增量上传。',
+              '回复保存且短暂空闲后，自动在后台增量上传。',
               style: DuskTypography.caption(colors.textSecondary),
             ),
             value: config.autoSyncAfterReply,
@@ -766,16 +771,6 @@ class _SyncSettingsScreenState extends ConsumerState<SyncSettingsScreen> {
       ),
     );
   }
-
-  String _formatTimestampLabel(String iso) {
-    final parsed = DateTime.tryParse(iso)?.toLocal();
-    if (parsed == null) {
-      return iso;
-    }
-    String two(int n) => n.toString().padLeft(2, '0');
-    return '${parsed.year}-${two(parsed.month)}-${two(parsed.day)} '
-        '${two(parsed.hour)}:${two(parsed.minute)}';
-  }
 }
 
 class _CapabilityBadge extends StatelessWidget {
@@ -834,7 +829,8 @@ class _DeviceRow extends StatelessWidget {
         device.deviceName.trim().isEmpty ? '未命名设备' : device.deviceName;
     final tags = <String>[if (device.isLocal) '本机', if (device.revoked) '已移除'];
     final subtitleParts = <String>[
-      if (device.lastSeenAt.trim().isNotEmpty) '最近同步：${device.lastSeenAt}',
+      if (device.lastSeenAt.trim().isNotEmpty)
+        '最近同步：${formatSyncTimestampLabel(device.lastSeenAt)}',
       if (tags.isNotEmpty) tags.join(' · '),
     ];
 

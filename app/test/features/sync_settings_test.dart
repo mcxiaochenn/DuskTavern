@@ -1,12 +1,15 @@
 import 'dart:async';
 
 import 'package:dusk_tavern/core/providers/appearance_provider.dart';
+import 'package:dusk_tavern/core/providers/audit_log_provider.dart';
 import 'package:dusk_tavern/core/providers/core_provider.dart';
 import 'package:dusk_tavern/core/providers/sync_provider.dart';
 import 'package:dusk_tavern/core/security/credential_store.dart';
+import 'package:dusk_tavern/core/utils/user_error_formatter.dart';
 import 'package:dusk_tavern/design_system/theme/dusk_theme.dart';
 import 'package:dusk_tavern/features/settings/sync/sync_settings_screen.dart';
 import 'package:dusk_tavern/src/rust/api/types.dart';
+import 'package:dusk_tavern/src/rust/domain/common.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -118,6 +121,37 @@ class _FakeSyncRepository implements SyncRepository {
   }
 }
 
+class _NoopAuditLogRepository implements AuditLogRepository {
+  @override
+  Future<bool> appendClientLog(ClientAuditLogInputDto entry) async => true;
+
+  @override
+  Future<AuditLogPolicyDto> getPolicy() async =>
+      const AuditLogPolicyDto(enabled: false);
+
+  @override
+  Future<AuditLogPolicyDto> updatePolicy(AuditLogPolicyDto policy) async =>
+      policy;
+
+  @override
+  Future<AuditLogPageDto> listLogs({
+    String? category,
+    int limit = 100,
+    int offset = 0,
+  }) async =>
+      const AuditLogPageDto(entries: <AuditLogEntryDto>[], totalCount: 0);
+
+  @override
+  Future<AuditLogPruneResultDto> pruneLogs() async =>
+      const AuditLogPruneResultDto(removedCount: 0, remainingCount: 0);
+
+  @override
+  Future<int> clearLogs() async => 0;
+
+  @override
+  Future<String> exportJsonl() async => '';
+}
+
 class _FakeCoreStatusNotifier extends CoreStatusNotifier {
   @override
   Future<CoreStatus> build() async => const CoreStatus(
@@ -145,6 +179,7 @@ Future<void> _pumpSyncScreen(
         sharedPreferencesProvider.overrideWithValue(prefs),
         secretStorageBackendProvider.overrideWithValue(secretBackend),
         coreStatusProvider.overrideWith(_FakeCoreStatusNotifier.new),
+        auditLogRepositoryProvider.overrideWithValue(_NoopAuditLogRepository()),
         syncRepositoryProvider.overrideWithValue(repo),
         syncPostReplyDebounceDurationProvider.overrideWithValue(debounce),
       ],
@@ -190,13 +225,37 @@ void main() {
         () => CredentialStore.validateSyncEndpointUrl(
           'https://user:pass@dav.example.com/dav/',
         ),
-        throwsArgumentError,
+        throwsA(
+          isA<ArgumentError>().having(
+            (e) => e.toString(),
+            'does not leak password',
+            isNot(contains('pass')),
+          ),
+        ),
       );
       expect(
         () => CredentialStore.validateSyncEndpointUrl(
-          'https://dav.example.com/dav/?token=abc',
+          'https://dav.example.com/dav/?token=SECRET_Q',
         ),
-        throwsArgumentError,
+        throwsA(
+          isA<ArgumentError>().having(
+            (e) => e.toString(),
+            'does not leak query token',
+            isNot(contains('SECRET_Q')),
+          ),
+        ),
+      );
+      expect(
+        () => CredentialStore.validateSyncEndpointUrl(
+          'https://dav.example.com/dav/#frag_secret',
+        ),
+        throwsA(
+          isA<ArgumentError>().having(
+            (e) => e.toString(),
+            'does not leak fragment',
+            isNot(contains('frag_secret')),
+          ),
+        ),
       );
     },
   );
@@ -465,6 +524,278 @@ void main() {
     await tester.tap(find.text('确认移除'));
     await tester.pumpAndSettle();
     expect(repo.revokedDeviceIds, <String>['dev-old-phone']);
+    expect(find.textContaining('已移除'), findsOneWidget);
+    expect(find.byKey(const Key('sync_revoke_dev-old-phone')), findsNothing);
+  });
+
+  testWidgets(
+    'saving invalid URL with embedded password does not leak secret to logs',
+    (tester) async {
+      DuskDiagnosticLog.clearForTest();
+      SharedPreferences.setMockInitialValues(<String, Object>{});
+      final prefs = await SharedPreferences.getInstance();
+      final secretBackend = InMemorySecretBackend();
+      final repo = _FakeSyncRepository();
+
+      await _pumpSyncScreen(
+        tester,
+        prefs: prefs,
+        secretBackend: secretBackend,
+        repo: repo,
+      );
+
+      const leakedPw = 'SUPER_LEAK_GUARD_PW';
+      await tester.enterText(
+        find.byKey(const Key('sync_endpoint_field')),
+        'https://alice:$leakedPw@dav.example.com/dav/',
+      );
+      await tester.tap(find.byKey(const Key('sync_save_button')));
+      await tester.pumpAndSettle();
+
+      for (final entry in DuskDiagnosticLog.entries) {
+        expect(entry.detail, isNot(contains(leakedPw)));
+      }
+    },
+  );
+
+  testWidgets(
+    'clear secret works even with invalid draft URL and preserves saved config',
+    (tester) async {
+      SharedPreferences.setMockInitialValues(<String, Object>{});
+      final prefs = await SharedPreferences.getInstance();
+      final secretBackend = InMemorySecretBackend(<String, String>{
+        'dusk.sync.secret.sync_secret_default': 'pw-to-clear',
+      });
+      final repo = _FakeSyncRepository();
+
+      await _pumpSyncScreen(
+        tester,
+        prefs: prefs,
+        secretBackend: secretBackend,
+        repo: repo,
+      );
+
+      await tester.tap(find.byKey(const Key('sync_template_jianguoyun')));
+      await tester.tap(find.byKey(const Key('sync_save_button')));
+      await tester.pumpAndSettle();
+
+      // Put an invalid draft URL, then clear the saved secret.
+      await tester.enterText(
+        find.byKey(const Key('sync_endpoint_field')),
+        'not-a-valid-url',
+      );
+      await tester.tap(find.byKey(const Key('sync_clear_secret_button')));
+      await tester.pumpAndSettle();
+
+      expect(
+        secretBackend.debugSnapshot.containsKey(
+          'dusk.sync.secret.sync_secret_default',
+        ),
+        isFalse,
+      );
+      expect(prefs.getString(kSyncConfigPrefsKey), contains('jianguoyun'));
+    },
+  );
+
+  test(
+    'draft probe does not overwrite saved capability mode, and changing endpoint clears stale mode',
+    () async {
+      SharedPreferences.setMockInitialValues(<String, Object>{});
+      final prefs = await SharedPreferences.getInstance();
+      final secretBackend = InMemorySecretBackend(<String, String>{
+        'dusk.sync.secret.sync_secret_default': 'pw-123',
+      });
+      final repo = _FakeSyncRepository()..autoEmitEmptyFinish = true;
+
+      final container = ProviderContainer(
+        overrides: [
+          sharedPreferencesProvider.overrideWithValue(prefs),
+          secretStorageBackendProvider.overrideWithValue(secretBackend),
+          coreStatusProvider.overrideWith(_FakeCoreStatusNotifier.new),
+          syncRepositoryProvider.overrideWithValue(repo),
+        ],
+      );
+      addTearDown(container.dispose);
+
+      final notifier = container.read(syncControllerProvider.notifier);
+      repo.capability = const BackendCapabilityDto(
+        supportsStrongEtag: false,
+        supportsIfNoneMatch: false,
+        supportsIfMatch: false,
+        recommendedMode: SyncConcurrencyModeDto.immutableManifestLog,
+        detail: 'manifest log',
+      );
+      await notifier.saveConfig(
+        const SyncSettingsConfig(
+          protocol: SyncProtocolDto.webDav,
+          endpoint: 'https://dav-a.example.com/dav/',
+        ),
+      );
+      await notifier.probeConnection();
+      expect(
+        container.read(syncControllerProvider).config.lastCapabilityMode,
+        SyncConcurrencyModeDto.immutableManifestLog,
+      );
+
+      // Probe a different draft endpoint returning nativeCas.
+      repo.capability = const BackendCapabilityDto(
+        supportsStrongEtag: true,
+        supportsIfNoneMatch: true,
+        supportsIfMatch: true,
+        recommendedMode: SyncConcurrencyModeDto.nativeCas,
+        detail: 'draft native CAS',
+      );
+      await notifier.probeConnection(
+        draftConfig: const SyncSettingsConfig(
+          protocol: SyncProtocolDto.webDav,
+          endpoint: 'https://dav-b.example.com/dav/',
+        ),
+      );
+
+      // Saved config must still keep immutableManifestLog.
+      expect(
+        container.read(syncControllerProvider).config.lastCapabilityMode,
+        SyncConcurrencyModeDto.immutableManifestLog,
+      );
+      await notifier.startManualSync();
+      expect(
+        repo.startedRequests.last.concurrencyMode,
+        SyncConcurrencyModeDto.immutableManifestLog,
+      );
+
+      // Saving a completely different endpoint C clears stale capability mode.
+      await notifier.saveConfig(
+        const SyncSettingsConfig(
+          protocol: SyncProtocolDto.webDav,
+          endpoint: 'https://dav-c.example.com/dav/',
+        ),
+      );
+      expect(
+        container.read(syncControllerProvider).config.lastCapabilityMode,
+        isNull,
+      );
+      expect(container.read(syncControllerProvider).probeCapability, isNull);
+    },
+  );
+
+  test(
+    'triggerStartupSync runs once, cancel-before-jobId cancels on non-terminal event, and error/conflict states work',
+    () async {
+      SharedPreferences.setMockInitialValues(<String, Object>{});
+      final prefs = await SharedPreferences.getInstance();
+      final secretBackend = InMemorySecretBackend(<String, String>{
+        'dusk.sync.secret.sync_secret_default': 'pw-123',
+      });
+      final repo = _FakeSyncRepository();
+
+      final container = ProviderContainer(
+        overrides: [
+          sharedPreferencesProvider.overrideWithValue(prefs),
+          secretStorageBackendProvider.overrideWithValue(secretBackend),
+          coreStatusProvider.overrideWith(_FakeCoreStatusNotifier.new),
+          syncRepositoryProvider.overrideWithValue(repo),
+        ],
+      );
+      addTearDown(container.dispose);
+
+      final notifier = container.read(syncControllerProvider.notifier);
+      await notifier.saveConfig(
+        const SyncSettingsConfig(
+          protocol: SyncProtocolDto.webDav,
+          endpoint: 'https://dav.jianguoyun.com/dav/',
+          autoSyncOnStartup: true,
+        ),
+      );
+
+      // Start via triggerStartupSync (first call) and cancel before jobId arrives.
+      final startupFuture = notifier.triggerStartupSync();
+      await Future<void>.delayed(Duration.zero);
+      await notifier.cancelActiveSync();
+      repo.activeStream!.add(
+        const SyncProgressEventDto(
+          kind: SyncProgressKindDto.conflictDetected,
+          jobId: 'job-early',
+          done: 0,
+          total: 2,
+          conflictFile: 'alice.conflict.json',
+        ),
+      );
+      repo.activeStream!.add(
+        const SyncProgressEventDto(
+          kind: SyncProgressKindDto.error,
+          jobId: 'job-early',
+          done: 0,
+          total: 2,
+          error: DuskError(
+            code: DuskErrorCode.networkUnreachable,
+            messageKey: 'error.network',
+            detail: 'raw socket error',
+            retryable: true,
+          ),
+        ),
+      );
+      await startupFuture;
+
+      expect(repo.cancelledJobIds, <String>['job-early']);
+      expect(container.read(syncControllerProvider).detectedConflicts, 1);
+      expect(container.read(syncControllerProvider).phase, SyncRunPhase.error);
+      expect(
+        container.read(syncControllerProvider).lastErrorMessage,
+        isNot(contains('raw socket')),
+      );
+
+      // Second triggerStartupSync is a one-shot no-op.
+      final beforeCount = repo.startedRequests.length;
+      await notifier.triggerStartupSync();
+      expect(repo.startedRequests.length, beforeCount);
+    },
+  );
+
+  testWidgets('light theme renders readonly capability badge cleanly', (
+    tester,
+  ) async {
+    SharedPreferences.setMockInitialValues(<String, Object>{});
+    final prefs = await SharedPreferences.getInstance();
+    final secretBackend = InMemorySecretBackend();
+    final repo = _FakeSyncRepository(
+      capability: const BackendCapabilityDto(
+        supportsStrongEtag: false,
+        supportsIfNoneMatch: false,
+        supportsIfMatch: false,
+        recommendedMode: SyncConcurrencyModeDto.singleWriterReadOnly,
+        detail: 'readonly',
+      ),
+    );
+
+    tester.view.physicalSize = const Size(1280, 1800);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          sharedPreferencesProvider.overrideWithValue(prefs),
+          secretStorageBackendProvider.overrideWithValue(secretBackend),
+          coreStatusProvider.overrideWith(_FakeCoreStatusNotifier.new),
+          syncRepositoryProvider.overrideWithValue(repo),
+        ],
+        child: MaterialApp(
+          theme: DuskTheme.light(),
+          home: const SyncSettingsScreen(),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.byKey(const Key('sync_template_jianguoyun')));
+    await tester.enterText(
+      find.byKey(const Key('sync_secret_field')),
+      'pw-readonly',
+    );
+    await tester.tap(find.byKey(const Key('sync_probe_button')));
+    await tester.pumpAndSettle();
+
+    expect(find.text('已连接 · 只读保护模式'), findsOneWidget);
   });
 
   test(
