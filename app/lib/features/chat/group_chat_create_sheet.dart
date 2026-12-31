@@ -6,6 +6,7 @@ import 'package:dusk_tavern/design_system/theme/dusk_theme.dart';
 import 'package:dusk_tavern/design_system/tokens/dusk_radius.dart';
 import 'package:dusk_tavern/design_system/tokens/dusk_spacing.dart';
 import 'package:dusk_tavern/design_system/tokens/dusk_typography.dart';
+import 'package:dusk_tavern/design_system/widgets/dusk_glass_surface.dart';
 import 'package:dusk_tavern/design_system/widgets/dusk_option_pill.dart';
 import 'package:dusk_tavern/design_system/widgets/dusk_pill_button.dart';
 import 'package:dusk_tavern/src/rust/api/types.dart';
@@ -95,141 +96,198 @@ class _GroupChatCreateSheetState extends ConsumerState<GroupChatCreateSheet> {
     };
     final canSubmit = _selectedIds.length >= 2 && !_isSubmitting;
 
-    return SafeArea(
-      child: Padding(
-        padding: EdgeInsets.fromLTRB(
-          DuskSpacing.space4,
-          DuskSpacing.space4,
-          DuskSpacing.space4,
-          DuskSpacing.space3 + MediaQuery.viewInsetsOf(context).bottom,
-        ),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: <Widget>[
-            Text('发起群聊', style: DuskTypography.title(colors.textPrimary)),
-            const SizedBox(height: DuskSpacing.space1),
-            Text(
-              '至少选择 2 位角色，群聊标题可留空（自动使用角色名）。',
-              style: DuskTypography.caption(colors.textSecondary),
-            ),
-            const SizedBox(height: DuskSpacing.space3),
-            TextField(
-              key: const Key('group_create_title_input'),
-              controller: _titleController,
-              style: DuskTypography.body(colors.textPrimary),
-              decoration: InputDecoration(
-                isDense: true,
-                hintText: '群聊标题（可选）',
-                hintStyle: DuskTypography.bodyCompact(colors.textMuted),
-                filled: true,
-                fillColor: colors.surfaceBase,
-                border: OutlineInputBorder(
-                  borderRadius: BorderRadius.circular(DuskRadius.sm),
-                  borderSide: BorderSide(color: colors.borderSubtle),
+    final maxSheetHeight = MediaQuery.sizeOf(context).height * 0.88;
+    final bottomInset = MediaQuery.viewInsetsOf(context).bottom;
+
+    return Padding(
+      padding: EdgeInsets.only(bottom: bottomInset),
+      child: ConstrainedBox(
+        constraints: BoxConstraints(maxHeight: maxSheetHeight),
+        child: DuskGlassSurface(
+          tier: GlassTier.heavy,
+          borderRadius: DuskRadius.xl,
+          padding: EdgeInsets.zero,
+          child: Material(
+            type: MaterialType.transparency,
+            child: SafeArea(
+              top: false,
+              child: SingleChildScrollView(
+                padding: const EdgeInsets.fromLTRB(
+                  DuskSpacing.space4,
+                  DuskSpacing.space3,
+                  DuskSpacing.space4,
+                  DuskSpacing.space4,
                 ),
-              ),
-            ),
-            const SizedBox(height: DuskSpacing.space3),
-            ConstrainedBox(
-              constraints: const BoxConstraints(maxHeight: 280),
-              child:
-                  characters.isEmpty
-                      ? Center(
-                        child: Text(
-                          '角色库暂无可用角色',
-                          style: DuskTypography.bodyCompact(
-                            colors.textSecondary,
-                          ),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: <Widget>[
+                    Center(
+                      child: Container(
+                        width: 36,
+                        height: 4,
+                        margin: const EdgeInsets.only(
+                          bottom: DuskSpacing.space3,
                         ),
-                      )
-                      : ListView.builder(
-                        key: const Key('group_create_character_list'),
-                        shrinkWrap: true,
-                        itemCount: characters.length,
-                        itemBuilder: (context, index) {
-                          final character = characters[index];
-                          final selected = _selectedIds.contains(character.id);
-                          return CheckboxListTile(
-                            key: Key('group_create_member_${character.id}'),
-                            value: selected,
-                            contentPadding: EdgeInsets.zero,
-                            controlAffinity: ListTileControlAffinity.leading,
-                            title: Text(
-                              character.name,
-                              style: DuskTypography.subtitle(
-                                colors.textPrimary,
+                        decoration: ShapeDecoration(
+                          color: colors.borderStrong,
+                          shape: DuskRadius.pillShape(),
+                        ),
+                      ),
+                    ),
+                    Text(
+                      '发起群聊',
+                      style: DuskTypography.title(colors.textPrimary),
+                    ),
+                    const SizedBox(height: DuskSpacing.space1),
+                    Text(
+                      '至少选择 2 位角色，群聊标题可留空（自动使用角色名）。',
+                      style: DuskTypography.caption(colors.textSecondary),
+                    ),
+                    const SizedBox(height: DuskSpacing.space3),
+                    TextField(
+                      key: const Key('group_create_title_input'),
+                      controller: _titleController,
+                      textInputAction: TextInputAction.done,
+                      style: DuskTypography.body(colors.textPrimary),
+                      decoration: InputDecoration(
+                        isDense: true,
+                        hintText: '群聊标题（可选）',
+                        hintStyle: DuskTypography.bodyCompact(colors.textMuted),
+                        filled: true,
+                        fillColor: colors.surfaceBase,
+                        border: OutlineInputBorder(
+                          borderRadius: BorderRadius.circular(DuskRadius.sm),
+                          borderSide: BorderSide(color: colors.borderSubtle),
+                        ),
+                      ),
+                    ),
+                    const SizedBox(height: DuskSpacing.space3),
+                    ConstrainedBox(
+                      constraints: const BoxConstraints(maxHeight: 260),
+                      child:
+                          characters.isEmpty
+                              ? Center(
+                                child: Padding(
+                                  padding: const EdgeInsets.symmetric(
+                                    vertical: DuskSpacing.space4,
+                                  ),
+                                  child: Text(
+                                    '角色库暂无可用角色',
+                                    style: DuskTypography.bodyCompact(
+                                      colors.textSecondary,
+                                    ),
+                                  ),
+                                ),
+                              )
+                              : ListView.builder(
+                                key: const Key('group_create_character_list'),
+                                shrinkWrap: true,
+                                itemCount: characters.length,
+                                itemBuilder: (context, index) {
+                                  final character = characters[index];
+                                  final selected = _selectedIds.contains(
+                                    character.id,
+                                  );
+                                  return CheckboxListTile(
+                                    key: Key(
+                                      'group_create_member_${character.id}',
+                                    ),
+                                    value: selected,
+                                    contentPadding: EdgeInsets.zero,
+                                    controlAffinity:
+                                        ListTileControlAffinity.leading,
+                                    title: Text(
+                                      character.name,
+                                      style: DuskTypography.subtitle(
+                                        colors.textPrimary,
+                                      ),
+                                    ),
+                                    onChanged: (next) {
+                                      setState(() {
+                                        if (next ?? false) {
+                                          _selectedIds.add(character.id);
+                                        } else {
+                                          _selectedIds.remove(character.id);
+                                        }
+                                      });
+                                    },
+                                  );
+                                },
                               ),
-                            ),
-                            onChanged: (next) {
-                              setState(() {
-                                if (next ?? false) {
-                                  _selectedIds.add(character.id);
-                                } else {
-                                  _selectedIds.remove(character.id);
-                                }
-                              });
-                            },
-                          );
-                        },
+                    ),
+                    const SizedBox(height: DuskSpacing.space3),
+                    Text(
+                      '调度方式',
+                      style: DuskTypography.caption(colors.textSecondary),
+                    ),
+                    const SizedBox(height: DuskSpacing.space2),
+                    Wrap(
+                      spacing: DuskSpacing.space2,
+                      runSpacing: DuskSpacing.space2,
+                      children: <Widget>[
+                        DuskOptionPill(
+                          key: const Key('group_create_strategy_natural'),
+                          label: '自然触发',
+                          selected:
+                              _strategy == GroupActivationStrategyDto.natural,
+                          onTap:
+                              () => setState(
+                                () =>
+                                    _strategy =
+                                        GroupActivationStrategyDto.natural,
+                              ),
+                        ),
+                        DuskOptionPill(
+                          key: const Key('group_create_strategy_list'),
+                          label: '列表轮询',
+                          selected:
+                              _strategy == GroupActivationStrategyDto.list,
+                          onTap:
+                              () => setState(
+                                () =>
+                                    _strategy = GroupActivationStrategyDto.list,
+                              ),
+                        ),
+                        DuskOptionPill(
+                          key: const Key('group_create_strategy_manual'),
+                          label: '手动点名',
+                          selected:
+                              _strategy == GroupActivationStrategyDto.manual,
+                          onTap:
+                              () => setState(
+                                () =>
+                                    _strategy =
+                                        GroupActivationStrategyDto.manual,
+                              ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: DuskSpacing.space3),
+                    if (_selectedIds.length < 2)
+                      Padding(
+                        padding: const EdgeInsets.only(
+                          bottom: DuskSpacing.space2,
+                        ),
+                        child: Text(
+                          '还需选择 ${2 - _selectedIds.length} 位角色',
+                          key: const Key('group_create_hint'),
+                          style: DuskTypography.caption(colors.semanticWarning),
+                        ),
                       ),
-            ),
-            const SizedBox(height: DuskSpacing.space3),
-            Text('调度方式', style: DuskTypography.caption(colors.textSecondary)),
-            const SizedBox(height: DuskSpacing.space2),
-            Wrap(
-              spacing: DuskSpacing.space2,
-              runSpacing: DuskSpacing.space2,
-              children: <Widget>[
-                DuskOptionPill(
-                  key: const Key('group_create_strategy_natural'),
-                  label: '自然触发',
-                  selected: _strategy == GroupActivationStrategyDto.natural,
-                  onTap:
-                      () => setState(
-                        () => _strategy = GroupActivationStrategyDto.natural,
-                      ),
-                ),
-                DuskOptionPill(
-                  key: const Key('group_create_strategy_list'),
-                  label: '列表轮询',
-                  selected: _strategy == GroupActivationStrategyDto.list,
-                  onTap:
-                      () => setState(
-                        () => _strategy = GroupActivationStrategyDto.list,
-                      ),
-                ),
-                DuskOptionPill(
-                  key: const Key('group_create_strategy_manual'),
-                  label: '手动点名',
-                  selected: _strategy == GroupActivationStrategyDto.manual,
-                  onTap:
-                      () => setState(
-                        () => _strategy = GroupActivationStrategyDto.manual,
-                      ),
-                ),
-              ],
-            ),
-            const SizedBox(height: DuskSpacing.space2),
-            if (_selectedIds.length < 2)
-              Padding(
-                padding: const EdgeInsets.only(bottom: DuskSpacing.space2),
-                child: Text(
-                  '还需选择 ${2 - _selectedIds.length} 位角色',
-                  key: const Key('group_create_hint'),
-                  style: DuskTypography.caption(colors.semanticWarning),
+                    DuskPillButton(
+                      key: const Key('group_create_submit_button'),
+                      label: '创建群聊',
+                      icon: Icons.group_add_outlined,
+                      expanded: true,
+                      isLoading: _isSubmitting,
+                      onPressed: canSubmit ? _submit : null,
+                    ),
+                  ],
                 ),
               ),
-            DuskPillButton(
-              key: const Key('group_create_submit_button'),
-              label: '创建群聊',
-              icon: Icons.group_add_outlined,
-              expanded: true,
-              isLoading: _isSubmitting,
-              onPressed: canSubmit ? _submit : null,
             ),
-            const SizedBox(height: DuskSpacing.space2),
-          ],
+          ),
         ),
       ),
     );

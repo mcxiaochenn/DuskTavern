@@ -347,7 +347,7 @@ void main() {
       // Standard concurrent mode badge
       await tester.tap(find.byKey(const Key('sync_probe_button')));
       await tester.pumpAndSettle();
-      expect(find.text('已就绪 · 标准并发同步'), findsOneWidget);
+      expect(find.text('已就绪 · 标准模式'), findsOneWidget);
       expect(find.textContaining('ETag'), findsNothing);
       expect(find.textContaining('CAS'), findsNothing);
       expect(find.textContaining('412'), findsNothing);
@@ -362,7 +362,7 @@ void main() {
       );
       await tester.tap(find.byKey(const Key('sync_probe_button')));
       await tester.pumpAndSettle();
-      expect(find.text('已就绪 · 兼容安全队列模式'), findsOneWidget);
+      expect(find.text('已就绪 · 兼容安全模式'), findsOneWidget);
       expect(find.textContaining('ETag'), findsNothing);
       expect(find.textContaining('CAS'), findsNothing);
     },
@@ -516,7 +516,7 @@ void main() {
     expect(
       find.descendant(
         of: find.byType(AlertDialog),
-        matching: find.textContaining('全量核对数据'),
+        matching: find.textContaining('完整核对数据'),
       ),
       findsOneWidget,
     );

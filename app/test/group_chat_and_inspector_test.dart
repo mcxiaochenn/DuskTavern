@@ -983,10 +983,12 @@ void main() {
         expect(find.byKey(const Key('chat_workbench_sidebar')), findsOneWidget);
         expect(find.byKey(const Key('chat_workbench_inspector')), findsNothing);
 
+        // At 1024x768 with the sidebar open, the inline inspector pane does
+        // not fit, so the toggle stays active and falls back to a modal sheet.
         final toggle = tester.widget<IconButton>(
           find.byKey(const Key('chat_inspector_toggle_button')),
         );
-        expect(toggle.onPressed, isNull);
+        expect(toggle.onPressed, isNotNull);
 
         // Collapsing the sidebar frees enough width for the inspector pane.
         await tester.tap(find.byKey(const Key('chat_sidebar_toggle_button')));

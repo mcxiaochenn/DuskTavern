@@ -62,11 +62,14 @@ class GroupSpeakerBar extends StatelessWidget {
           constraints: const BoxConstraints(
             maxWidth: DuskSpacing.maxReadingWidth,
           ),
-          child: DuskGlassSurface(
+          child: Container(
             key: const Key('group_speaker_bar'),
-            tier: GlassTier.subtle,
-            quality: quality,
-            isPill: true,
+            decoration: ShapeDecoration(
+              color: colors.surfaceElevated1.withValues(alpha: 0.92),
+              shape: DuskRadius.pillShape(
+                side: BorderSide(color: colors.borderSubtle),
+              ),
+            ),
             padding: const EdgeInsets.symmetric(
               horizontal: DuskSpacing.space2,
               vertical: DuskSpacing.space1,
@@ -116,16 +119,15 @@ class GroupSpeakerBar extends StatelessWidget {
                 ),
                 const SizedBox(width: DuskSpacing.space2),
                 if (isStreaming)
-                  DuskPillButton(
-                    key: const Key('group_stop_button'),
-                    label: '停止生成',
-                    icon: Icons.stop_rounded,
-                    variant: DuskPillButtonVariant.danger,
+                  Padding(
+                    key: const Key('group_streaming_indicator'),
                     padding: const EdgeInsets.symmetric(
-                      horizontal: DuskSpacing.space3,
-                      vertical: DuskSpacing.space1,
+                      horizontal: DuskSpacing.space2,
                     ),
-                    onPressed: onStop,
+                    child: Text(
+                      '发言中…',
+                      style: DuskTypography.caption(colors.brandPrimary),
+                    ),
                   )
                 else if (canAutoSchedule)
                   DuskPillButton(

@@ -459,6 +459,9 @@ class _WorldInfoEditorScreenState extends ConsumerState<WorldInfoEditorScreen> {
                           onChanged:
                               (value) => setState(() {
                                 _recursiveScanning = value;
+                                if (value && _maxRecursionSteps <= 0) {
+                                  _maxRecursionSteps = 3;
+                                }
                                 _dirty = true;
                               }),
                           title: Text(
@@ -472,9 +475,15 @@ class _WorldInfoEditorScreenState extends ConsumerState<WorldInfoEditorScreen> {
                         ),
                         const SizedBox(height: DuskSpacing.space2),
                         Text(
-                          '最多继续查找 $_displayRecursionSteps 步',
+                          _recursiveScanning
+                              ? '最多继续查找 $_displayRecursionSteps 步'
+                              : '最多继续查找 $_displayRecursionSteps 步（未启用）',
                           key: const Key('world_info_max_recursion_label'),
-                          style: DuskTypography.subtitle(colors.textPrimary),
+                          style: DuskTypography.subtitle(
+                            _recursiveScanning
+                                ? colors.textPrimary
+                                : colors.textMuted,
+                          ),
                         ),
                         Slider(
                           key: const Key('world_info_max_recursion_slider'),
@@ -484,10 +493,12 @@ class _WorldInfoEditorScreenState extends ConsumerState<WorldInfoEditorScreen> {
                           divisions: 9,
                           label: '$_displayRecursionSteps 步',
                           onChanged:
-                              (value) => setState(() {
-                                _maxRecursionSteps = value.round();
-                                _dirty = true;
-                              }),
+                              _recursiveScanning
+                                  ? (value) => setState(() {
+                                    _maxRecursionSteps = value.round();
+                                    _dirty = true;
+                                  })
+                                  : null,
                         ),
                       ],
                     ),
@@ -865,12 +876,12 @@ class _WorldInfoEntryDialogState extends State<_WorldInfoEntryDialog> {
     }
     final order = int.tryParse(_orderController.text.trim());
     if (order == null || order < _kMinI32 || order > _kMaxI32) {
-      setState(() => _validationError = '排序值必须为合法 32 位整数');
+      setState(() => _validationError = '排序值请填写合法整数，数值过大时请调小。');
       return;
     }
     final priority = int.tryParse(_priorityController.text.trim());
     if (priority == null || priority < _kMinI32 || priority > _kMaxI32) {
-      setState(() => _validationError = '优先级必须为合法 32 位整数');
+      setState(() => _validationError = '优先级请填写合法整数，数值过大时请调小。');
       return;
     }
 
@@ -1052,37 +1063,34 @@ class _WorldInfoEntryDialogState extends State<_WorldInfoEntryDialog> {
                 ],
               ),
               const SizedBox(height: DuskSpacing.space3),
+              DropdownButtonFormField<MessageRoleDto>(
+                initialValue: _role,
+                dropdownColor: colors.surfaceElevated2,
+                decoration: _fieldDecoration(colors, '注入角色'),
+                items: const <DropdownMenuItem<MessageRoleDto>>[
+                  DropdownMenuItem(
+                    value: MessageRoleDto.system,
+                    child: Text('系统'),
+                  ),
+                  DropdownMenuItem(
+                    value: MessageRoleDto.user,
+                    child: Text('用户'),
+                  ),
+                  DropdownMenuItem(
+                    value: MessageRoleDto.assistant,
+                    child: Text('助手'),
+                  ),
+                ],
+                onChanged: (v) {
+                  if (v != null) {
+                    setState(() => _role = v);
+                  }
+                },
+              ),
+              const SizedBox(height: DuskSpacing.space3),
               Row(
                 children: <Widget>[
                   Expanded(
-                    child: DropdownButtonFormField<MessageRoleDto>(
-                      initialValue: _role,
-                      dropdownColor: colors.surfaceElevated2,
-                      decoration: _fieldDecoration(colors, '注入角色'),
-                      items: const <DropdownMenuItem<MessageRoleDto>>[
-                        DropdownMenuItem(
-                          value: MessageRoleDto.system,
-                          child: Text('System'),
-                        ),
-                        DropdownMenuItem(
-                          value: MessageRoleDto.user,
-                          child: Text('User'),
-                        ),
-                        DropdownMenuItem(
-                          value: MessageRoleDto.assistant,
-                          child: Text('Assistant'),
-                        ),
-                      ],
-                      onChanged: (v) {
-                        if (v != null) {
-                          setState(() => _role = v);
-                        }
-                      },
-                    ),
-                  ),
-                  const SizedBox(width: DuskSpacing.space2),
-                  SizedBox(
-                    width: 88,
                     child: TextField(
                       key: const Key('wi_entry_order_field'),
                       controller: _orderController,
@@ -1091,9 +1099,8 @@ class _WorldInfoEntryDialogState extends State<_WorldInfoEntryDialog> {
                       decoration: _fieldDecoration(colors, '排序'),
                     ),
                   ),
-                  const SizedBox(width: DuskSpacing.space2),
-                  SizedBox(
-                    width: 88,
+                  const SizedBox(width: DuskSpacing.space3),
+                  Expanded(
                     child: TextField(
                       key: const Key('wi_entry_priority_field'),
                       controller: _priorityController,
@@ -1266,10 +1273,10 @@ InputDecoration _fieldDecoration(DuskThemeColors colors, String label) {
 
 String _selectiveLogicLabel(SelectiveLogicDto logic) {
   return switch (logic) {
-    SelectiveLogicDto.andAny => 'AND ANY（命中任一次词）',
-    SelectiveLogicDto.andAll => 'AND ALL（命中全部次词）',
-    SelectiveLogicDto.notAny => 'NOT ANY（排除任一次词）',
-    SelectiveLogicDto.notAll => 'NOT ALL（排除全部次词）',
+    SelectiveLogicDto.andAny => '命中任一次词',
+    SelectiveLogicDto.andAll => '命中全部次词',
+    SelectiveLogicDto.notAny => '排除任一次词',
+    SelectiveLogicDto.notAll => '排除全部次词',
   };
 }
 

@@ -189,12 +189,14 @@ class _DisplayProjectionEntry {
     required this.output,
     required this.contextKey,
     required this.rulesVersion,
+    required this.depth,
   });
 
   final String source;
   final String output;
   final String contextKey;
   final String rulesVersion;
+  final int depth;
 }
 
 /// Content signature of a regex script list, so an in-place script edit is
@@ -1084,7 +1086,8 @@ class GroupChatSessionNotifier extends AsyncNotifier<GroupChatSessionState> {
             cached != null &&
             cached.source == source &&
             cached.contextKey == contextKey &&
-            cached.rulesVersion == rulesVersion) {
+            cached.rulesVersion == rulesVersion &&
+            cached.depth == depth) {
           results[key] = cached.output;
           continue;
         }
@@ -1123,11 +1126,15 @@ class GroupChatSessionNotifier extends AsyncNotifier<GroupChatSessionState> {
           if (rulesVersion == null) {
             continue;
           }
+          if (_displayCache.length >= 512) {
+            _displayCache.clear();
+          }
           _displayCache[item.id] = _DisplayProjectionEntry(
             source: item.text,
             output: projected,
             contextKey: '${tree.meta.presetId ?? ''}|${entry.key ?? ''}',
             rulesVersion: rulesVersion,
+            depth: item.depth,
           );
         }
       } catch (error) {

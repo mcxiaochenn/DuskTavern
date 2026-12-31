@@ -47,7 +47,7 @@ Future<RegexScriptDto?> showRegexScriptEditorSheet(
     useSafeArea: true,
     backgroundColor: colors.surfaceElevated1,
     shape: DuskRadius.squircleTop(
-      DuskRadius.lg,
+      DuskRadius.xl,
       side: BorderSide(color: colors.borderStrong),
     ),
     builder:
@@ -293,6 +293,8 @@ class _RegexScriptEditorSheetState
     setState(() {
       if (!_placements.remove(placement)) {
         _placements.add(placement);
+      } else if (_sandboxPlacement == placement && _placements.isNotEmpty) {
+        _sandboxPlacement = _placements.first;
       }
     });
   }
@@ -301,230 +303,278 @@ class _RegexScriptEditorSheetState
   Widget build(BuildContext context) {
     final colors = DuskThemeColors.of(context);
     final bottomInset = MediaQuery.viewInsetsOf(context).bottom;
+    final maxSheetHeight = MediaQuery.sizeOf(context).height * 0.9;
 
     return Padding(
       padding: EdgeInsets.only(bottom: bottomInset),
-      child: SingleChildScrollView(
-        padding: const EdgeInsets.fromLTRB(
-          DuskSpacing.pagePaddingHorizontal,
-          DuskSpacing.space4,
-          DuskSpacing.pagePaddingHorizontal,
-          DuskSpacing.space5,
-        ),
+      child: ConstrainedBox(
+        constraints: BoxConstraints(maxHeight: maxSheetHeight),
         child: Column(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: <Widget>[
-            Text(
-              widget.initial == null
-                  ? '新增${widget.title}'
-                  : '编辑${widget.title}',
-              style: DuskTypography.title(colors.textPrimary),
-            ),
-            const SizedBox(height: DuskSpacing.space1),
-            Text(
-              '规则会按顺序对命中的文本做替换，可随时用下方测试区预览效果。',
-              style: DuskTypography.caption(colors.textSecondary),
-            ),
-            const SizedBox(height: DuskSpacing.space4),
-            TextField(
-              key: const Key('regex_sheet_name_field'),
-              controller: _nameController,
-              style: DuskTypography.bodyCompact(colors.textPrimary),
-              decoration: _fieldDecoration(colors, '规则名称'),
-            ),
-            SwitchListTile(
-              key: const Key('regex_sheet_enabled_switch'),
-              contentPadding: EdgeInsets.zero,
-              value: _enabled,
-              onChanged: (value) => setState(() => _enabled = value),
-              title: Text(
-                '启用这条规则',
-                style: DuskTypography.bodyCompact(colors.textPrimary),
-              ),
-              subtitle: Text(
-                '停用后规则会保留，但不会参与任何替换。',
-                style: DuskTypography.caption(colors.textSecondary),
-              ),
-            ),
-            TextField(
-              key: const Key('regex_sheet_find_field'),
-              controller: _findController,
-              style: DuskTypography.mono(colors.textPrimary),
-              decoration: _fieldDecoration(
-                colors,
-                '匹配规则',
-                hintText: '例如 /你好/gi 或直接填写文本',
-              ),
-            ),
-            const SizedBox(height: DuskSpacing.space3),
-            TextField(
-              key: const Key('regex_sheet_replace_field'),
-              controller: _replaceController,
-              style: DuskTypography.bodyCompact(colors.textPrimary),
-              decoration: _fieldDecoration(
-                colors,
-                '替换为',
-                hintText: '留空表示删除匹配到的内容',
-              ),
-            ),
-            const SizedBox(height: DuskSpacing.space4),
-            Text(
-              '作用范围（可多选）',
-              style: DuskTypography.subtitle(colors.textPrimary),
-            ),
-            const SizedBox(height: DuskSpacing.space2),
-            Wrap(
-              spacing: DuskSpacing.space2,
-              runSpacing: DuskSpacing.space2,
-              children: <Widget>[
-                for (final placement in RegexPlacementDto.values)
-                  DuskOptionPill(
-                    key: Key('regex_sheet_placement_${placement.name}'),
-                    label: regexPlacementLabel(placement),
-                    selected: _placements.contains(placement),
-                    onTap: () => _togglePlacement(placement),
-                  ),
-              ],
-            ),
-            const SizedBox(height: DuskSpacing.space4),
-            Text('生效方式', style: DuskTypography.subtitle(colors.textPrimary)),
-            const SizedBox(height: DuskSpacing.space2),
-            Wrap(
-              spacing: DuskSpacing.space2,
-              runSpacing: DuskSpacing.space2,
-              children: <Widget>[
-                for (final track in RegexScriptTrack.values)
-                  DuskOptionPill(
-                    key: Key('regex_sheet_track_${track.name}'),
-                    label: _trackLabel(track),
-                    selected: _track == track,
-                    onTap: () => setState(() => _track = track),
-                  ),
-              ],
-            ),
-            const SizedBox(height: DuskSpacing.space2),
-            Text(
-              _trackDescription(_track),
-              style: DuskTypography.caption(colors.textSecondary),
-            ),
-            const SizedBox(height: DuskSpacing.space4),
-            Text(
-              '作用轮次（留空表示不限）',
-              style: DuskTypography.subtitle(colors.textPrimary),
-            ),
-            const SizedBox(height: DuskSpacing.space2),
-            Row(
-              children: <Widget>[
-                Expanded(
-                  child: TextField(
-                    key: const Key('regex_sheet_min_depth_field'),
-                    controller: _minDepthController,
-                    keyboardType: TextInputType.number,
-                    style: DuskTypography.mono(colors.textPrimary),
-                    decoration: _fieldDecoration(colors, '起始轮次'),
-                  ),
+            Center(
+              child: Container(
+                width: 36,
+                height: 4,
+                margin: const EdgeInsets.only(
+                  top: DuskSpacing.space3,
+                  bottom: DuskSpacing.space2,
                 ),
-                const SizedBox(width: DuskSpacing.space3),
-                Expanded(
-                  child: TextField(
-                    key: const Key('regex_sheet_max_depth_field'),
-                    controller: _maxDepthController,
-                    keyboardType: TextInputType.number,
-                    style: DuskTypography.mono(colors.textPrimary),
-                    decoration: _fieldDecoration(colors, '结束轮次'),
+                decoration: ShapeDecoration(
+                  color: colors.borderStrong,
+                  shape: DuskRadius.pillShape(),
+                ),
+              ),
+            ),
+            Flexible(
+              child: SingleChildScrollView(
+                padding: const EdgeInsets.fromLTRB(
+                  DuskSpacing.pagePaddingHorizontal,
+                  DuskSpacing.space2,
+                  DuskSpacing.pagePaddingHorizontal,
+                  DuskSpacing.space4,
+                ),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: <Widget>[
+                    Text(
+                      widget.initial == null
+                          ? '新增${widget.title}'
+                          : '编辑${widget.title}',
+                      style: DuskTypography.title(colors.textPrimary),
+                    ),
+                    const SizedBox(height: DuskSpacing.space1),
+                    Text(
+                      '规则会按顺序对命中的文本做替换，可随时用下方测试区预览效果。',
+                      style: DuskTypography.caption(colors.textSecondary),
+                    ),
+                    const SizedBox(height: DuskSpacing.space4),
+                    TextField(
+                      key: const Key('regex_sheet_name_field'),
+                      controller: _nameController,
+                      style: DuskTypography.bodyCompact(colors.textPrimary),
+                      decoration: _fieldDecoration(colors, '规则名称'),
+                    ),
+                    SwitchListTile(
+                      key: const Key('regex_sheet_enabled_switch'),
+                      contentPadding: EdgeInsets.zero,
+                      value: _enabled,
+                      onChanged: (value) => setState(() => _enabled = value),
+                      title: Text(
+                        '启用这条规则',
+                        style: DuskTypography.bodyCompact(colors.textPrimary),
+                      ),
+                      subtitle: Text(
+                        '停用后规则会保留，但不会参与任何替换。',
+                        style: DuskTypography.caption(colors.textSecondary),
+                      ),
+                    ),
+                    TextField(
+                      key: const Key('regex_sheet_find_field'),
+                      controller: _findController,
+                      style: DuskTypography.mono(colors.textPrimary),
+                      decoration: _fieldDecoration(
+                        colors,
+                        '匹配规则',
+                        hintText: '例如 /你好/gi 或直接填写文本',
+                      ),
+                    ),
+                    const SizedBox(height: DuskSpacing.space3),
+                    TextField(
+                      key: const Key('regex_sheet_replace_field'),
+                      controller: _replaceController,
+                      style: DuskTypography.bodyCompact(colors.textPrimary),
+                      decoration: _fieldDecoration(
+                        colors,
+                        '替换为',
+                        hintText: '留空表示删除匹配到的内容',
+                      ),
+                    ),
+                    const SizedBox(height: DuskSpacing.space4),
+                    Text(
+                      '作用范围（可多选）',
+                      style: DuskTypography.subtitle(colors.textPrimary),
+                    ),
+                    const SizedBox(height: DuskSpacing.space2),
+                    Wrap(
+                      spacing: DuskSpacing.space2,
+                      runSpacing: DuskSpacing.space2,
+                      children: <Widget>[
+                        for (final placement in RegexPlacementDto.values)
+                          DuskOptionPill(
+                            key: Key('regex_sheet_placement_${placement.name}'),
+                            label: regexPlacementLabel(placement),
+                            selected: _placements.contains(placement),
+                            onTap: () => _togglePlacement(placement),
+                          ),
+                      ],
+                    ),
+                    const SizedBox(height: DuskSpacing.space4),
+                    Text(
+                      '生效方式',
+                      style: DuskTypography.subtitle(colors.textPrimary),
+                    ),
+                    const SizedBox(height: DuskSpacing.space2),
+                    Wrap(
+                      spacing: DuskSpacing.space2,
+                      runSpacing: DuskSpacing.space2,
+                      children: <Widget>[
+                        for (final track in RegexScriptTrack.values)
+                          DuskOptionPill(
+                            key: Key('regex_sheet_track_${track.name}'),
+                            label: _trackLabel(track),
+                            selected: _track == track,
+                            onTap: () => setState(() => _track = track),
+                          ),
+                      ],
+                    ),
+                    const SizedBox(height: DuskSpacing.space2),
+                    Text(
+                      _trackDescription(_track),
+                      style: DuskTypography.caption(colors.textSecondary),
+                    ),
+                    const SizedBox(height: DuskSpacing.space4),
+                    Text(
+                      '作用轮次（留空表示不限）',
+                      style: DuskTypography.subtitle(colors.textPrimary),
+                    ),
+                    const SizedBox(height: DuskSpacing.space2),
+                    Row(
+                      children: <Widget>[
+                        Expanded(
+                          child: TextField(
+                            key: const Key('regex_sheet_min_depth_field'),
+                            controller: _minDepthController,
+                            keyboardType: TextInputType.number,
+                            style: DuskTypography.mono(colors.textPrimary),
+                            decoration: _fieldDecoration(colors, '起始轮次'),
+                          ),
+                        ),
+                        const SizedBox(width: DuskSpacing.space3),
+                        Expanded(
+                          child: TextField(
+                            key: const Key('regex_sheet_max_depth_field'),
+                            controller: _maxDepthController,
+                            keyboardType: TextInputType.number,
+                            style: DuskTypography.mono(colors.textPrimary),
+                            decoration: _fieldDecoration(colors, '结束轮次'),
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: DuskSpacing.space5),
+                    Divider(color: colors.borderSubtle, height: 1),
+                    const SizedBox(height: DuskSpacing.space4),
+                    Text(
+                      '实时测试',
+                      style: DuskTypography.title(colors.textPrimary),
+                    ),
+                    const SizedBox(height: DuskSpacing.space1),
+                    Text(
+                      '输入一段文本，立即查看这条规则会把它改成什么样子。',
+                      style: DuskTypography.caption(colors.textSecondary),
+                    ),
+                    const SizedBox(height: DuskSpacing.space3),
+                    TextField(
+                      key: const Key('regex_sheet_sample_field'),
+                      controller: _sampleController,
+                      minLines: 2,
+                      maxLines: 6,
+                      style: DuskTypography.bodyCompact(colors.textPrimary),
+                      decoration: _fieldDecoration(colors, '测试文本'),
+                    ),
+                    const SizedBox(height: DuskSpacing.space3),
+                    Text(
+                      '按哪个范围测试',
+                      style: DuskTypography.caption(colors.textSecondary),
+                    ),
+                    const SizedBox(height: DuskSpacing.space2),
+                    Wrap(
+                      spacing: DuskSpacing.space2,
+                      runSpacing: DuskSpacing.space2,
+                      children: <Widget>[
+                        for (final placement in RegexPlacementDto.values)
+                          DuskOptionPill(
+                            key: Key(
+                              'regex_sandbox_placement_${placement.name}',
+                            ),
+                            label: regexPlacementLabel(placement),
+                            selected: _sandboxPlacement == placement,
+                            onTap:
+                                () => setState(
+                                  () => _sandboxPlacement = placement,
+                                ),
+                          ),
+                      ],
+                    ),
+                    const SizedBox(height: DuskSpacing.space3),
+                    Align(
+                      alignment: Alignment.centerLeft,
+                      child: DuskPillButton(
+                        key: const Key('regex_sheet_run_button'),
+                        label: '测试一下',
+                        icon: Icons.play_arrow_rounded,
+                        variant: DuskPillButtonVariant.secondary,
+                        isLoading: _isTesting,
+                        onPressed: _runSandbox,
+                      ),
+                    ),
+                    if (_sandboxError != null) ...<Widget>[
+                      const SizedBox(height: DuskSpacing.space3),
+                      _SandboxBanner(
+                        key: const Key('regex_sheet_sandbox_error'),
+                        message: _sandboxError!,
+                        foreground: colors.semanticDanger,
+                        background: colors.semanticDangerTint,
+                      ),
+                    ],
+                    if (_result != null) ...<Widget>[
+                      const SizedBox(height: DuskSpacing.space3),
+                      _SandboxResultPanel(
+                        result: _result!,
+                        ruleDisabled: !_enabled,
+                      ),
+                    ],
+                    if (_validationError != null) ...<Widget>[
+                      const SizedBox(height: DuskSpacing.space3),
+                      Text(
+                        _validationError!,
+                        key: const Key('regex_sheet_error'),
+                        style: DuskTypography.caption(colors.semanticDanger),
+                      ),
+                    ],
+                  ],
+                ),
+              ),
+            ),
+            Divider(height: 1, color: colors.borderSubtle),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(
+                DuskSpacing.pagePaddingHorizontal,
+                DuskSpacing.space3,
+                DuskSpacing.pagePaddingHorizontal,
+                DuskSpacing.space4,
+              ),
+              child: Row(
+                mainAxisAlignment: MainAxisAlignment.end,
+                children: <Widget>[
+                  DuskPillButton(
+                    key: const Key('regex_sheet_cancel_button'),
+                    label: '取消',
+                    variant: DuskPillButtonVariant.subtle,
+                    onPressed: () => Navigator.of(context).pop(),
                   ),
-                ),
-              ],
-            ),
-            const SizedBox(height: DuskSpacing.space5),
-            Divider(color: colors.borderSubtle, height: 1),
-            const SizedBox(height: DuskSpacing.space4),
-            Text('实时测试', style: DuskTypography.title(colors.textPrimary)),
-            const SizedBox(height: DuskSpacing.space1),
-            Text(
-              '输入一段文本，立即查看这条规则会把它改成什么样子。',
-              style: DuskTypography.caption(colors.textSecondary),
-            ),
-            const SizedBox(height: DuskSpacing.space3),
-            TextField(
-              key: const Key('regex_sheet_sample_field'),
-              controller: _sampleController,
-              minLines: 2,
-              maxLines: 6,
-              style: DuskTypography.bodyCompact(colors.textPrimary),
-              decoration: _fieldDecoration(colors, '测试文本'),
-            ),
-            const SizedBox(height: DuskSpacing.space3),
-            Text(
-              '按哪个范围测试',
-              style: DuskTypography.caption(colors.textSecondary),
-            ),
-            const SizedBox(height: DuskSpacing.space2),
-            Wrap(
-              spacing: DuskSpacing.space2,
-              runSpacing: DuskSpacing.space2,
-              children: <Widget>[
-                for (final placement in RegexPlacementDto.values)
-                  DuskOptionPill(
-                    key: Key('regex_sandbox_placement_${placement.name}'),
-                    label: regexPlacementLabel(placement),
-                    selected: _sandboxPlacement == placement,
-                    onTap: () => setState(() => _sandboxPlacement = placement),
+                  const SizedBox(width: DuskSpacing.space3),
+                  DuskPillButton(
+                    key: const Key('regex_sheet_save_button'),
+                    label: '保存规则',
+                    icon: Icons.check_rounded,
+                    onPressed: _submit,
                   ),
-              ],
-            ),
-            const SizedBox(height: DuskSpacing.space3),
-            Align(
-              alignment: Alignment.centerLeft,
-              child: DuskPillButton(
-                key: const Key('regex_sheet_run_button'),
-                label: '测试一下',
-                icon: Icons.play_arrow_rounded,
-                variant: DuskPillButtonVariant.secondary,
-                isLoading: _isTesting,
-                onPressed: _runSandbox,
+                ],
               ),
-            ),
-            if (_sandboxError != null) ...<Widget>[
-              const SizedBox(height: DuskSpacing.space3),
-              _SandboxBanner(
-                key: const Key('regex_sheet_sandbox_error'),
-                message: _sandboxError!,
-                foreground: colors.semanticDanger,
-                background: colors.semanticDangerTint,
-              ),
-            ],
-            if (_result != null) ...<Widget>[
-              const SizedBox(height: DuskSpacing.space3),
-              _SandboxResultPanel(result: _result!, ruleDisabled: !_enabled),
-            ],
-            if (_validationError != null) ...<Widget>[
-              const SizedBox(height: DuskSpacing.space3),
-              Text(
-                _validationError!,
-                key: const Key('regex_sheet_error'),
-                style: DuskTypography.caption(colors.semanticDanger),
-              ),
-            ],
-            const SizedBox(height: DuskSpacing.space5),
-            Row(
-              mainAxisAlignment: MainAxisAlignment.end,
-              children: <Widget>[
-                DuskPillButton(
-                  key: const Key('regex_sheet_cancel_button'),
-                  label: '取消',
-                  variant: DuskPillButtonVariant.subtle,
-                  onPressed: () => Navigator.of(context).pop(),
-                ),
-                const SizedBox(width: DuskSpacing.space3),
-                DuskPillButton(
-                  key: const Key('regex_sheet_save_button'),
-                  label: '保存规则',
-                  icon: Icons.check_rounded,
-                  onPressed: _submit,
-                ),
-              ],
             ),
           ],
         ),

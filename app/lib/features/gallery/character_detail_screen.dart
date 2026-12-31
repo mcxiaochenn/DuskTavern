@@ -1018,15 +1018,19 @@ class _CharacterDetailScreenState extends ConsumerState<CharacterDetailScreen> {
                                   backgroundColor: colors.surfaceElevated2,
                                   side: BorderSide(color: colors.borderSubtle),
                                   label: Text(
-                                    bookById[bookId]?.name ?? bookId,
+                                    bookById[bookId]?.name ?? '已移除的世界书',
                                     style: DuskTypography.bodyCompact(
-                                      colors.textPrimary,
+                                      bookById[bookId] != null
+                                          ? colors.textPrimary
+                                          : colors.textMuted,
                                     ),
                                   ),
                                   onPressed:
-                                      () => context.go(
-                                        AppRoutes.worldInfoDetail(bookId),
-                                      ),
+                                      bookById[bookId] == null
+                                          ? null
+                                          : () => context.go(
+                                            AppRoutes.worldInfoDetail(bookId),
+                                          ),
                                 ),
                             ],
                           ),

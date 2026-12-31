@@ -1,6 +1,7 @@
 import 'package:dusk_tavern/core/providers/chat_session_provider.dart';
 import 'package:dusk_tavern/core/providers/core_provider.dart';
 import 'package:dusk_tavern/core/providers/gallery_provider.dart';
+import 'package:dusk_tavern/core/providers/group_chat_provider.dart';
 import 'package:dusk_tavern/core/providers/preset_provider.dart';
 import 'package:dusk_tavern/core/providers/settings_providers.dart';
 import 'package:dusk_tavern/core/providers/world_info_provider.dart';
@@ -92,12 +93,19 @@ class ConflictListNotifier extends AsyncNotifier<List<ConflictSummaryDto>> {
       return;
     }
     ref.invalidate(conflictDetailProvider(fileName));
-    ref.invalidateSelf();
-    await future;
-    if (!ref.mounted) {
-      return;
-    }
     _invalidateRelatedEntityLists();
+    ref.invalidateSelf();
+    try {
+      await future;
+    } catch (err) {
+      logSilentDiagnostic(
+        ref,
+        category: 'sync',
+        action: 'reload_conflicts_after_resolve',
+        detail: '处理冲突后刷新列表失败：${err.runtimeType}',
+        outcome: 'fallback',
+      );
+    }
   }
 
   void _invalidateRelatedEntityLists() {
@@ -109,6 +117,7 @@ class ConflictListNotifier extends AsyncNotifier<List<ConflictSummaryDto>> {
     ref.invalidate(presetListProvider);
     ref.invalidate(personaListProvider);
     ref.invalidate(chatListProvider);
+    ref.invalidate(groupChatListProvider);
   }
 }
 
@@ -189,56 +198,69 @@ class ConflictOriginChatNotifier
   Future<List<ConflictOriginChat>> build() async {
     await ref.watch(coreStatusProvider.future);
     final repo = ref.watch(chatRepositoryProvider);
-    final chats = await repo.listChats();
+    List<ChatSummaryDto> chats;
+    try {
+      chats = await repo.listChats();
+    } catch (err) {
+      logSilentDiagnostic(
+        ref,
+        category: 'sync',
+        action: 'list_chats_for_conflict_origin',
+        detail: '扫描合并候选回复列表失败：${err.runtimeType}',
+        outcome: 'error',
+      );
+      return const <ConflictOriginChat>[];
+    }
     if (!ref.mounted) {
       return const <ConflictOriginChat>[];
     }
 
     final recent = chats.toList(growable: false)
       ..sort((a, b) => b.updatedHlc.compareTo(a.updatedHlc));
+    final candidates = recent
+        .take(kConflictOriginChatScanLimit)
+        .where((c) => c.messageCount > BigInt.zero)
+        .toList(growable: false);
 
-    final found = <ConflictOriginChat>[];
-    for (final chat in recent.take(kConflictOriginChatScanLimit)) {
-      if (!ref.mounted) {
-        return const <ConflictOriginChat>[];
-      }
-      if (chat.messageCount <= BigInt.zero) {
-        continue;
-      }
-      try {
-        final tree = await repo.getChatTree(chat.id);
-        var mergedCount = 0;
-        String? latestOrigin;
-        for (final message in tree.messages) {
-          for (final swipe in message.swipes) {
-            final origin = swipe.conflictOrigin?.trim();
-            if (origin != null && origin.isNotEmpty) {
-              mergedCount++;
-              latestOrigin = origin;
+    final results = await Future.wait<ConflictOriginChat?>(
+      candidates.map((chat) async {
+        try {
+          final tree = await repo.getChatTree(chat.id);
+          var mergedCount = 0;
+          String? latestOrigin;
+          for (final message in tree.messages) {
+            for (final swipe in message.swipes) {
+              final origin = swipe.conflictOrigin?.trim();
+              if (origin != null && origin.isNotEmpty) {
+                mergedCount++;
+                latestOrigin = origin;
+              }
             }
           }
-        }
-        if (mergedCount > 0 && latestOrigin != null) {
-          found.add(
-            ConflictOriginChat(
+          if (mergedCount > 0 && latestOrigin != null) {
+            return ConflictOriginChat(
               chatId: chat.id,
               title: chat.title.trim().isEmpty ? '未命名对话' : chat.title,
               mergedReplyCount: mergedCount,
               latestOrigin: latestOrigin,
-            ),
+            );
+          }
+        } catch (err) {
+          logSilentDiagnostic(
+            ref,
+            category: 'sync',
+            action: 'scan_conflict_origin_chats',
+            detail: '读取对话合并候选回复失败：${err.runtimeType}',
+            outcome: 'fallback',
           );
         }
-      } catch (err) {
-        logSilentDiagnostic(
-          ref,
-          category: 'sync',
-          action: 'scan_conflict_origin_chats',
-          detail: '读取对话合并候选回复失败：${err.runtimeType}',
-          outcome: 'fallback',
-        );
-      }
+        return null;
+      }),
+    );
+    if (!ref.mounted) {
+      return const <ConflictOriginChat>[];
     }
-    return found;
+    return results.whereType<ConflictOriginChat>().toList(growable: false);
   }
 
   /// Reloads the merged candidate reply scan.

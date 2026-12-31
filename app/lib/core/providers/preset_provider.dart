@@ -142,7 +142,7 @@ class FilePickerPresetTransfer implements PresetFileTransfer {
       bytes = picked.bytes;
     }
     if (bytes == null) {
-      throw StateError('无法读取所选文件内容，请确认文件可读后重试');
+      throw const FormatException('无法读取所选文件内容，请确认文件可读后重试');
     }
     final filename = picked.name.trim().isEmpty ? 'preset.json' : picked.name;
     return PickedPresetJson(

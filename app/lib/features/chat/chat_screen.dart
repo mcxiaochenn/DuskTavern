@@ -41,7 +41,7 @@ import 'package:share_plus/share_plus.dart';
 
 /// Desktop workbench pane widths (`docs/DESIGN_SYSTEM.md` §6).
 const double _kWorkbenchSidebarWidth = 280.0;
-const double _kWorkbenchInspectorWidth = 350.0;
+const double _kWorkbenchInspectorWidth = 320.0;
 
 /// Minimum central reading width preserved before a pane is auto-hidden.
 const double _kWorkbenchMinCenterWidth = 480.0;
@@ -396,9 +396,9 @@ List<Widget> buildWorkbenchTopBarButtons(
     ),
     _WorkbenchToggleButton(
       buttonKey: Key('${keyPrefix}_inspector_toggle_button'),
-      tooltip: fits ? (inspectorOpen ? '收起检查器' : '展开检查器') : '窗口较窄，先收起侧栏再展开检查器',
+      tooltip: fits ? (inspectorOpen ? '收起检查器' : '展开检查器') : '打开检查器',
       icon: Icons.fact_check_outlined,
-      onPressed: fits ? onToggleInspector : null,
+      onPressed: fits ? onToggleInspector : onOpenInspectorSheet,
     ),
   ];
 }
@@ -454,17 +454,27 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
       context: context,
       isScrollControlled: true,
       backgroundColor: colors.surfaceBase,
-      shape: DuskRadius.squircleTop(DuskRadius.lg),
+      shape: DuskRadius.squircleTop(DuskRadius.xl),
       builder:
           (sheetContext) => SafeArea(
             child: SizedBox(
               height: MediaQuery.sizeOf(sheetContext).height * 0.82,
-              child: PromptInspectorPanel(
-                chatId: widget.chatId,
-                isGroup: false,
-                composerController: _composerController,
-                reasoningOverride: session.reasoningOverride,
-                sessionSignature: _sessionSignature(session),
+              child: Consumer(
+                builder: (context, sheetRef, _) {
+                  final liveSession = switch (sheetRef.watch(
+                    chatSessionProvider(widget.chatId),
+                  )) {
+                    AsyncData(:final value) => value,
+                    _ => session,
+                  };
+                  return PromptInspectorPanel(
+                    chatId: widget.chatId,
+                    isGroup: false,
+                    composerController: _composerController,
+                    reasoningOverride: liveSession.reasoningOverride,
+                    sessionSignature: _sessionSignature(liveSession),
+                  );
+                },
               ),
             ),
           ),
@@ -721,11 +731,11 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
                   subtitle: const Text('将同时启用本会话的思考模式'),
                 ),
                 for (final (effort, label) in <(ReasoningEffortDto, String)>[
-                  (ReasoningEffortDto.minimal, '极简 (minimal)'),
-                  (ReasoningEffortDto.low, '低 (low)'),
-                  (ReasoningEffortDto.medium, '中 (medium)'),
-                  (ReasoningEffortDto.high, '高 (high)'),
-                  (ReasoningEffortDto.max, '最大 (max)'),
+                  (ReasoningEffortDto.minimal, '极简'),
+                  (ReasoningEffortDto.low, '低'),
+                  (ReasoningEffortDto.medium, '中'),
+                  (ReasoningEffortDto.high, '高'),
+                  (ReasoningEffortDto.max, '最大'),
                 ])
                   ListTile(
                     title: Text(label),
@@ -2199,34 +2209,61 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen> {
 
   Future<void> _openInspectorSheet(GroupChatSessionState session) async {
     final colors = DuskThemeColors.of(context);
-    final members = session.presentMembers;
-    final characters = switch (ref.read(galleryProvider)) {
-      AsyncData(:final value) => value,
-      _ => const <CharacterSummaryDto>[],
-    };
-    final names = <String, String>{
-      for (final character in characters) character.id: character.name,
-    };
     await showModalBottomSheet<void>(
       context: context,
       isScrollControlled: true,
       backgroundColor: colors.surfaceBase,
-      shape: DuskRadius.squircleTop(DuskRadius.lg),
+      shape: DuskRadius.squircleTop(DuskRadius.xl),
       builder:
           (sheetContext) => SafeArea(
             child: SizedBox(
               height: MediaQuery.sizeOf(sheetContext).height * 0.82,
-              child: PromptInspectorPanel(
-                chatId: widget.groupId,
-                isGroup: true,
-                composerController: _composerController,
-                sessionSignature: _groupSessionSignature(session),
-                groupMembers: members,
-                memberNames: names,
+              child: Consumer(
+                builder: (context, sheetRef, _) {
+                  final liveSession = switch (sheetRef.watch(
+                    groupChatSessionProvider(widget.groupId),
+                  )) {
+                    AsyncData(:final value) => value,
+                    _ => session,
+                  };
+                  final characters = switch (sheetRef.watch(galleryProvider)) {
+                    AsyncData(:final value) => value,
+                    _ => const <CharacterSummaryDto>[],
+                  };
+                  final names = <String, String>{
+                    for (final character in characters)
+                      character.id: character.name,
+                  };
+                  return PromptInspectorPanel(
+                    chatId: widget.groupId,
+                    isGroup: true,
+                    composerController: _composerController,
+                    sessionSignature: _groupSessionSignature(liveSession),
+                    groupMembers: liveSession.presentMembers,
+                    memberNames: names,
+                  );
+                },
               ),
             ),
           ),
     );
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || _hasPerformedInitialScroll) {
+        return;
+      }
+      final current = ref.read(groupChatSessionProvider(widget.groupId));
+      if (current case AsyncData(
+        :final value,
+      ) when value.activePathMessages.isNotEmpty) {
+        _hasPerformedInitialScroll = true;
+        _jumpToBottomNow(settleOnceMore: true);
+      }
+    });
   }
 
   @override
@@ -2329,6 +2366,23 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen> {
           AsyncData(:final value) => value.activePathMessages.length,
           _ => 0,
         };
+        final prevAlert = switch (prev) {
+          AsyncData(:final value) => value.lastBudgetAlertLevel,
+          _ => null,
+        };
+        final nextAlert = nextData.lastBudgetAlertLevel;
+        if (nextAlert != null &&
+            nextAlert != prevAlert &&
+            (nextAlert == 'warn_80' || nextAlert == 'exceeded_100') &&
+            mounted) {
+          final msg =
+              nextAlert == 'exceeded_100'
+                  ? '本月模型用量已超出设定预算 (100%)'
+                  : '本月模型用量已达到设定预算的 80%';
+          ScaffoldMessenger.of(
+            context,
+          ).showSnackBar(SnackBar(content: Text(msg)));
+        }
         if (!_hasPerformedInitialScroll &&
             nextData.activePathMessages.isNotEmpty) {
           _hasPerformedInitialScroll = true;

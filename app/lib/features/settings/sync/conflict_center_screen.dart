@@ -10,6 +10,7 @@ import 'package:dusk_tavern/design_system/tokens/dusk_radius.dart';
 import 'package:dusk_tavern/design_system/tokens/dusk_spacing.dart';
 import 'package:dusk_tavern/design_system/tokens/dusk_typography.dart';
 import 'package:dusk_tavern/design_system/widgets/dusk_count_badge.dart';
+import 'package:dusk_tavern/design_system/widgets/dusk_floating_top_bar.dart';
 import 'package:dusk_tavern/design_system/widgets/dusk_pill_button.dart';
 import 'package:dusk_tavern/design_system/widgets/squircle_card.dart';
 import 'package:dusk_tavern/src/rust/api/types.dart';
@@ -104,7 +105,44 @@ String _formatFieldValue(Object? value) {
   }
 }
 
-String _truncateForDisplay(String value) {
+const Map<String, String> _kFriendlyFieldLabels = <String, String>{
+  'name': '名称',
+  'title': '标题',
+  'description': '简介',
+  'personality': '性格设定',
+  'scenario': '背景场景',
+  'first_mes': '开场白',
+  'mes_example': '对话示例',
+  'system_prompt': '系统提示词',
+  'post_history_instructions': '后置指令',
+  'creator_notes': '作者备注',
+  'tags': '标签',
+  'entries': '词条列表',
+  'data': '主体内容',
+  'prompts': '提示词编排',
+  'regex_scripts': '正则规则',
+  'members': '群聊成员',
+  'author_note': '作者注释',
+  'updated_at': '更新时间',
+  'created_at': '创建时间',
+};
+
+const Set<String> _kInternalMetaFields = <String>{
+  'schema_version',
+  'updated_hlc',
+  'content_hash',
+  'id',
+  'extensions',
+};
+
+String _friendlyConflictFieldLabel(String rawField) {
+  return _kFriendlyFieldLabels[rawField] ?? rawField;
+}
+
+String _truncateForDisplay(String value, {bool expanded = false}) {
+  if (expanded) {
+    return value;
+  }
   const maxRunes = 160;
   final runes = value.runes.toList(growable: false);
   if (runes.length <= maxRunes) {
@@ -149,6 +187,8 @@ class _ConflictCenterScreenState extends ConsumerState<ConflictCenterScreen> {
   String? _expandedFileName;
   String? _resolvingFileName;
   ConflictResolutionDto? _resolvingChoice;
+  final Set<String> _expandedFullFields = <String>{};
+  bool _showUnchangedFields = false;
 
   @override
   Widget build(BuildContext context) {
@@ -157,24 +197,26 @@ class _ConflictCenterScreenState extends ConsumerState<ConflictCenterScreen> {
     final bottomPadding =
         MediaQuery.paddingOf(context).bottom + DuskSpacing.space6;
 
-    return Scaffold(
-      appBar: AppBar(
-        leading: IconButton(
-          key: const Key('conflict_center_back'),
-          tooltip: '返回多端同步',
-          onPressed: () => context.go(AppRoutes.settingsSync),
-          icon: const Icon(Icons.arrow_back_rounded),
+    return DuskSubPageScaffold(
+      title: '冲突中心',
+      backButtonKey: const Key('conflict_center_back'),
+      backTooltip: '返回多端同步',
+      onBack:
+          () =>
+              context.canPop()
+                  ? context.pop()
+                  : context.go(AppRoutes.settingsSync),
+      actions: <Widget>[
+        IconButton(
+          key: const Key('conflict_center_refresh'),
+          tooltip: '刷新冲突列表',
+          onPressed:
+              conflictsAsync.isLoading
+                  ? null
+                  : () => ref.read(conflictListProvider.notifier).refresh(),
+          icon: const Icon(Icons.refresh_rounded),
         ),
-        title: const Text('冲突中心'),
-        actions: <Widget>[
-          IconButton(
-            key: const Key('conflict_center_refresh'),
-            tooltip: '刷新冲突列表',
-            onPressed: () => ref.read(conflictListProvider.notifier).refresh(),
-            icon: const Icon(Icons.refresh_rounded),
-          ),
-        ],
-      ),
+      ],
       body: ListView(
         key: const Key('conflict_center_list'),
         padding: EdgeInsets.fromLTRB(
@@ -408,43 +450,50 @@ class _ConflictCenterScreenState extends ConsumerState<ConflictCenterScreen> {
       key: Key('conflict_item_${conflict.fileName}'),
       borderRadius: DuskRadius.lg,
       padding: const EdgeInsets.all(DuskSpacing.space4),
-      onTap: () => _toggleExpanded(conflict.fileName),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: <Widget>[
-          Row(
-            children: <Widget>[
-              Icon(
-                Icons.warning_amber_rounded,
-                color: colors.semanticWarning,
-                size: 20,
-              ),
-              const SizedBox(width: DuskSpacing.space3),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: <Widget>[
-                    Text(
-                      '${conflictEntityTypeLabel(conflict.entityType)} · ${conflict.entityId}',
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: DuskTypography.subtitle(colors.textPrimary),
+          InkWell(
+            key: Key('conflict_header_${conflict.fileName}'),
+            borderRadius: BorderRadius.circular(DuskRadius.sm),
+            onTap: () => _toggleExpanded(conflict.fileName),
+            child: Padding(
+              padding: const EdgeInsets.symmetric(vertical: DuskSpacing.space1),
+              child: Row(
+                children: <Widget>[
+                  Icon(
+                    Icons.warning_amber_rounded,
+                    color: colors.semanticWarning,
+                    size: 20,
+                  ),
+                  const SizedBox(width: DuskSpacing.space3),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: <Widget>[
+                        Text(
+                          '${conflictEntityTypeLabel(conflict.entityType)}冲突',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: DuskTypography.subtitle(colors.textPrimary),
+                        ),
+                        const SizedBox(height: 2),
+                        Text(
+                          '发现于 ${formatSyncTimestampLabel(conflict.detectedAt)}',
+                          style: DuskTypography.caption(colors.textSecondary),
+                        ),
+                      ],
                     ),
-                    const SizedBox(height: 2),
-                    Text(
-                      '发现于 ${formatSyncTimestampLabel(conflict.detectedAt)}',
-                      style: DuskTypography.caption(colors.textSecondary),
-                    ),
-                  ],
-                ),
+                  ),
+                  Icon(
+                    expanded
+                        ? Icons.expand_less_rounded
+                        : Icons.expand_more_rounded,
+                    color: colors.textMuted,
+                  ),
+                ],
               ),
-              Icon(
-                expanded
-                    ? Icons.expand_less_rounded
-                    : Icons.expand_more_rounded,
-                color: colors.textMuted,
-              ),
-            ],
+            ),
           ),
           if (expanded) _buildExpandedPanel(colors, conflict),
         ],
@@ -462,9 +511,11 @@ class _ConflictCenterScreenState extends ConsumerState<ConflictCenterScreen> {
       child: detailAsync.when(
         data: (detail) => _buildComparePanel(colors, detail),
         loading:
-            () => const Padding(
-              padding: EdgeInsets.symmetric(vertical: DuskSpacing.space3),
-              child: LinearProgressIndicator(),
+            () => Padding(
+              padding: const EdgeInsets.symmetric(vertical: DuskSpacing.space3),
+              child: LinearProgressIndicator(
+                borderRadius: BorderRadius.circular(999),
+              ),
             ),
         error:
             (err, _) => Column(
@@ -494,35 +545,64 @@ class _ConflictCenterScreenState extends ConsumerState<ConflictCenterScreen> {
   }
 
   Widget _buildComparePanel(DuskThemeColors colors, ConflictDetailDto detail) {
-    final diffs = computeConflictFieldDiffs(
+    final allDiffs = computeConflictFieldDiffs(
       currentJson: detail.currentJson,
       incomingJson: detail.incomingJson,
     );
-    final changedCount = diffs.where((diff) => diff.isChanged).length;
+    final readableDiffs = allDiffs
+        .where((d) => !_kInternalMetaFields.contains(d.field))
+        .toList(growable: false);
+    final baseDiffs = readableDiffs.isNotEmpty ? readableDiffs : allDiffs;
+    final changedDiffs = baseDiffs
+        .where((d) => d.isChanged)
+        .toList(growable: false);
+    final visibleDiffs =
+        (_showUnchangedFields || changedDiffs.isEmpty)
+            ? baseDiffs
+            : changedDiffs;
+    final changedCount = changedDiffs.length;
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: <Widget>[
         Divider(height: 1, color: colors.borderSubtle),
         const SizedBox(height: DuskSpacing.space3),
-        Text(
-          '共 $changedCount 处字段差异',
-          key: const Key('conflict_diff_summary'),
-          style: DuskTypography.caption(colors.textSecondary),
+        Row(
+          children: <Widget>[
+            Expanded(
+              child: Text(
+                '共 $changedCount 处内容不同',
+                key: const Key('conflict_diff_summary'),
+                style: DuskTypography.caption(colors.textSecondary),
+              ),
+            ),
+            if (baseDiffs.length > changedDiffs.length &&
+                changedDiffs.isNotEmpty)
+              TextButton(
+                onPressed:
+                    () => setState(
+                      () => _showUnchangedFields = !_showUnchangedFields,
+                    ),
+                style: TextButton.styleFrom(
+                  visualDensity: VisualDensity.compact,
+                ),
+                child: Text(_showUnchangedFields ? '仅看不同项' : '查看全部项'),
+              ),
+          ],
         ),
-        const SizedBox(height: DuskSpacing.space3),
+        const SizedBox(height: DuskSpacing.space2),
         LayoutBuilder(
           builder: (context, constraints) {
             final currentPane = _buildVersionPane(
               colors,
               detail: detail,
-              diffs: diffs,
+              diffs: visibleDiffs,
               isCurrent: true,
             );
             final incomingPane = _buildVersionPane(
               colors,
               detail: detail,
-              diffs: diffs,
+              diffs: visibleDiffs,
               isCurrent: false,
             );
             if (constraints.maxWidth >= 600) {
@@ -558,8 +638,8 @@ class _ConflictCenterScreenState extends ConsumerState<ConflictCenterScreen> {
     required bool isCurrent,
   }) {
     final accent = isCurrent ? colors.semanticInfo : colors.semanticWarning;
-    final tint =
-        isCurrent ? colors.semanticInfoTint : colors.semanticWarningTint;
+    final paneBg =
+        isCurrent ? colors.surfaceElevated2 : colors.surfaceElevated2;
     final title = isCurrent ? '本机当前生效版本' : '同步归档副本';
     final name = isCurrent ? detail.currentName : detail.incomingName;
     final updatedAt =
@@ -570,10 +650,10 @@ class _ConflictCenterScreenState extends ConsumerState<ConflictCenterScreen> {
       key: Key(isCurrent ? 'conflict_pane_current' : 'conflict_pane_incoming'),
       padding: const EdgeInsets.all(DuskSpacing.space3),
       decoration: ShapeDecoration(
-        color: tint,
+        color: paneBg,
         shape: DuskRadius.squircle(
           DuskRadius.md,
-          side: BorderSide(color: accent.withValues(alpha: 0.35)),
+          side: BorderSide(color: accent.withValues(alpha: 0.4)),
         ),
       ),
       child: Column(
@@ -640,10 +720,11 @@ class _ConflictCenterScreenState extends ConsumerState<ConflictCenterScreen> {
     required bool isCurrent,
   }) {
     final value = isCurrent ? diff.currentValue : diff.incomingValue;
+    final fieldKey = '${diff.field}_${isCurrent ? 'current' : 'incoming'}';
+    final isExpanded = _expandedFullFields.contains(fieldKey);
+    final isLong = value.runes.length > 160;
     return Container(
-      key: Key(
-        'conflict_field_${diff.field}_${isCurrent ? 'current' : 'incoming'}',
-      ),
+      key: Key('conflict_field_$fieldKey'),
       margin: const EdgeInsets.only(bottom: DuskSpacing.space1),
       padding: const EdgeInsets.symmetric(
         horizontal: DuskSpacing.space2,
@@ -656,13 +737,36 @@ class _ConflictCenterScreenState extends ConsumerState<ConflictCenterScreen> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: <Widget>[
-          Text(diff.field, style: DuskTypography.caption(colors.textMuted)),
           Text(
-            _truncateForDisplay(value),
+            _friendlyConflictFieldLabel(diff.field),
+            style: DuskTypography.caption(colors.textMuted),
+          ),
+          Text(
+            _truncateForDisplay(value, expanded: isExpanded),
             style: DuskTypography.bodyCompact(
               diff.isChanged ? colors.textPrimary : colors.textSecondary,
             ),
           ),
+          if (isLong)
+            Align(
+              alignment: Alignment.centerRight,
+              child: TextButton(
+                onPressed: () {
+                  setState(() {
+                    if (isExpanded) {
+                      _expandedFullFields.remove(fieldKey);
+                    } else {
+                      _expandedFullFields.add(fieldKey);
+                    }
+                  });
+                },
+                style: TextButton.styleFrom(
+                  visualDensity: VisualDensity.compact,
+                  padding: EdgeInsets.zero,
+                ),
+                child: Text(isExpanded ? '收起' : '展开全文'),
+              ),
+            ),
         ],
       ),
     );
@@ -758,6 +862,47 @@ class _ConflictCenterScreenState extends ConsumerState<ConflictCenterScreen> {
   ) async {
     if (_resolvingFileName != null) {
       return;
+    }
+    if (resolution != ConflictResolutionDto.duplicateAsNew) {
+      final colors = DuskThemeColors.of(context);
+      final isKeepCurrent = resolution == ConflictResolutionDto.keepCurrent;
+      final confirmed = await showDialog<bool>(
+        context: context,
+        builder:
+            (ctx) => AlertDialog(
+              backgroundColor: colors.surfaceElevated2,
+              shape: DuskRadius.squircle(DuskRadius.lg),
+              title: Text(
+                isKeepCurrent ? '确认保留本机版本？' : '确认采用同步副本？',
+                style: DuskTypography.title(colors.textPrimary),
+              ),
+              content: Text(
+                isKeepCurrent
+                    ? '将保留本机当前内容并清理同步归档副本，此操作无法撤销。'
+                    : '将使用同步归档副本覆盖本机当前内容，此操作无法撤销。若需同时保留两份，请选择「另存为新项目」。',
+                style: DuskTypography.bodyCompact(colors.textSecondary),
+              ),
+              actions: <Widget>[
+                TextButton(
+                  onPressed: () => Navigator.of(ctx).pop(false),
+                  child: const Text('取消'),
+                ),
+                TextButton(
+                  onPressed: () => Navigator.of(ctx).pop(true),
+                  style: TextButton.styleFrom(
+                    foregroundColor:
+                        isKeepCurrent
+                            ? colors.brandPrimary
+                            : colors.semanticWarning,
+                  ),
+                  child: Text(isKeepCurrent ? '确认保留' : '确认采用'),
+                ),
+              ],
+            ),
+      );
+      if (confirmed != true || !mounted) {
+        return;
+      }
     }
     final messenger = ScaffoldMessenger.of(context);
     setState(() {

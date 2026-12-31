@@ -7,6 +7,7 @@ import 'package:dusk_tavern/design_system/tokens/dusk_radius.dart';
 import 'package:dusk_tavern/design_system/tokens/dusk_spacing.dart';
 import 'package:dusk_tavern/design_system/tokens/dusk_typography.dart';
 import 'package:dusk_tavern/design_system/widgets/dusk_count_badge.dart';
+import 'package:dusk_tavern/design_system/widgets/dusk_floating_top_bar.dart';
 import 'package:dusk_tavern/design_system/widgets/dusk_option_pill.dart';
 import 'package:dusk_tavern/design_system/widgets/dusk_pill_button.dart';
 import 'package:dusk_tavern/design_system/widgets/squircle_card.dart';
@@ -39,6 +40,7 @@ class _SyncSettingsScreenState extends ConsumerState<SyncSettingsScreen> {
   bool _pathStyle = false;
   bool _obscureSecret = true;
   bool _isSaving = false;
+  String? _revokingDeviceId;
   String? _templateHint;
 
   @override
@@ -192,15 +194,35 @@ class _SyncSettingsScreenState extends ConsumerState<SyncSettingsScreen> {
         );
   }
 
+  void _onDraftChanged() {
+    setState(() {});
+  }
+
+  void _selectProtocol(SyncProtocolDto next) {
+    if (_protocol == next) return;
+    setState(() {
+      _protocol = next;
+      _selectedTemplateId = null;
+      _templateHint = null;
+    });
+    ref.read(syncControllerProvider.notifier).clearProbeFeedback();
+  }
+
   Future<void> _confirmRevokeDevice(SyncDeviceDto device) async {
+    if (_revokingDeviceId != null) return;
     final colors = DuskThemeColors.of(context);
     final confirmed = await showDialog<bool>(
       context: context,
       builder:
           (ctx) => AlertDialog(
-            title: const Text('移除旧设备'),
+            backgroundColor: colors.surfaceElevated2,
+            shape: DuskRadius.squircle(DuskRadius.lg),
+            title: Text(
+              '移除旧设备',
+              style: DuskTypography.title(colors.textPrimary),
+            ),
             content: Text(
-              '确定移除「${device.deviceName}」吗？\n\n移除后，该旧设备下次重新连接时将自动全量核对数据。',
+              '确定移除「${device.deviceName}」吗？\n\n移除后，该旧设备下次重新连接时将自动完整核对数据。',
               style: DuskTypography.bodyCompact(colors.textSecondary),
             ),
             actions: <Widget>[
@@ -221,6 +243,7 @@ class _SyncSettingsScreenState extends ConsumerState<SyncSettingsScreen> {
     if (confirmed != true || !mounted) return;
 
     final messenger = ScaffoldMessenger.of(context);
+    setState(() => _revokingDeviceId = device.deviceId);
     try {
       await ref
           .read(syncDevicesProvider.notifier)
@@ -243,6 +266,10 @@ class _SyncSettingsScreenState extends ConsumerState<SyncSettingsScreen> {
           ),
         ),
       );
+    } finally {
+      if (mounted) {
+        setState(() => _revokingDeviceId = null);
+      }
     }
   }
 
@@ -254,15 +281,12 @@ class _SyncSettingsScreenState extends ConsumerState<SyncSettingsScreen> {
     final bottomPadding =
         MediaQuery.paddingOf(context).bottom + DuskSpacing.space6;
 
-    return Scaffold(
-      appBar: AppBar(
-        leading: IconButton(
-          tooltip: '返回设置',
-          onPressed: () => context.go(AppRoutes.settings),
-          icon: const Icon(Icons.arrow_back_rounded),
-        ),
-        title: const Text('多端同步'),
-      ),
+    return DuskSubPageScaffold(
+      title: '多端同步',
+      backTooltip: '返回设置',
+      onBack:
+          () =>
+              context.canPop() ? context.pop() : context.go(AppRoutes.settings),
       body: ListView(
         padding: EdgeInsets.fromLTRB(
           DuskSpacing.pagePaddingHorizontal,
@@ -279,17 +303,17 @@ class _SyncSettingsScreenState extends ConsumerState<SyncSettingsScreen> {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: <Widget>[
-                  _sectionLabel(colors, '快捷服务模板'),
-                  _buildTemplatesCard(colors),
-                  const SizedBox(height: DuskSpacing.space4),
-                  _sectionLabel(colors, '服务与凭据配置'),
-                  _buildConfigCard(colors, syncState),
-                  const SizedBox(height: DuskSpacing.space4),
                   _sectionLabel(colors, '同步进度'),
                   _buildProgressCard(colors, syncState),
                   const SizedBox(height: DuskSpacing.space4),
                   _sectionLabel(colors, '冲突处理'),
                   _buildConflictCenterCard(colors),
+                  const SizedBox(height: DuskSpacing.space4),
+                  _sectionLabel(colors, '快捷服务模板'),
+                  _buildTemplatesCard(colors),
+                  const SizedBox(height: DuskSpacing.space4),
+                  _sectionLabel(colors, '服务与凭据配置'),
+                  _buildConfigCard(colors, syncState),
                   const SizedBox(height: DuskSpacing.space4),
                   _sectionLabel(colors, '自动同步策略'),
                   _buildAutoSyncCard(colors, syncState.config),
@@ -369,13 +393,13 @@ class _SyncSettingsScreenState extends ConsumerState<SyncSettingsScreen> {
                 key: const Key('sync_protocol_webdav'),
                 label: 'WebDAV',
                 selected: _protocol == SyncProtocolDto.webDav,
-                onTap: () => setState(() => _protocol = SyncProtocolDto.webDav),
+                onTap: () => _selectProtocol(SyncProtocolDto.webDav),
               ),
               DuskOptionPill(
                 key: const Key('sync_protocol_s3'),
                 label: 'S3 对象存储',
                 selected: _protocol == SyncProtocolDto.s3,
-                onTap: () => setState(() => _protocol = SyncProtocolDto.s3),
+                onTap: () => _selectProtocol(SyncProtocolDto.s3),
               ),
             ],
           ),
@@ -384,9 +408,11 @@ class _SyncSettingsScreenState extends ConsumerState<SyncSettingsScreen> {
             key: const Key('sync_endpoint_field'),
             controller: _endpointCtrl,
             keyboardType: TextInputType.url,
+            textInputAction: TextInputAction.next,
             autocorrect: false,
+            onChanged: (_) => _onDraftChanged(),
             decoration: const InputDecoration(
-              labelText: '服务端点地址',
+              labelText: '服务器地址',
               hintText: 'https://dav.example.com/dav/',
             ),
           ),
@@ -394,7 +420,9 @@ class _SyncSettingsScreenState extends ConsumerState<SyncSettingsScreen> {
           TextField(
             key: const Key('sync_prefix_field'),
             controller: _prefixCtrl,
+            textInputAction: TextInputAction.next,
             autocorrect: false,
+            onChanged: (_) => _onDraftChanged(),
             decoration: const InputDecoration(
               labelText: '远端同步目录',
               hintText: 'DuskTavern',
@@ -405,7 +433,9 @@ class _SyncSettingsScreenState extends ConsumerState<SyncSettingsScreen> {
             TextField(
               key: const Key('sync_bucket_field'),
               controller: _bucketCtrl,
+              textInputAction: TextInputAction.next,
               autocorrect: false,
+              onChanged: (_) => _onDraftChanged(),
               decoration: const InputDecoration(
                 labelText: '存储桶名称',
                 hintText: 'my-dusk-vault',
@@ -415,7 +445,9 @@ class _SyncSettingsScreenState extends ConsumerState<SyncSettingsScreen> {
             TextField(
               key: const Key('sync_region_field'),
               controller: _regionCtrl,
+              textInputAction: TextInputAction.next,
               autocorrect: false,
+              onChanged: (_) => _onDraftChanged(),
               decoration: const InputDecoration(
                 labelText: '地域标识（选填）',
                 hintText: 'auto / us-east-1',
@@ -441,7 +473,9 @@ class _SyncSettingsScreenState extends ConsumerState<SyncSettingsScreen> {
           TextField(
             key: const Key('sync_username_field'),
             controller: _usernameCtrl,
+            textInputAction: TextInputAction.next,
             autocorrect: false,
+            onChanged: (_) => _onDraftChanged(),
             decoration: InputDecoration(
               labelText:
                   _protocol == SyncProtocolDto.webDav ? '账号 / 用户名' : '访问标识',
@@ -454,6 +488,8 @@ class _SyncSettingsScreenState extends ConsumerState<SyncSettingsScreen> {
             obscureText: _obscureSecret,
             enableSuggestions: false,
             autocorrect: false,
+            textInputAction: TextInputAction.next,
+            onChanged: (_) => _onDraftChanged(),
             decoration: InputDecoration(
               labelText:
                   _protocol == SyncProtocolDto.webDav ? '应用密码 / 令牌' : '访问密钥',
@@ -486,11 +522,21 @@ class _SyncSettingsScreenState extends ConsumerState<SyncSettingsScreen> {
           TextField(
             key: const Key('sync_device_name_field'),
             controller: _deviceNameCtrl,
+            textInputAction: TextInputAction.done,
+            onChanged: (_) => _onDraftChanged(),
             decoration: InputDecoration(
               labelText: '本机设备名称',
               hintText: defaultLocalDeviceName(),
             ),
           ),
+          if (!draftConfig.sameEndpointAs(syncState.config) ||
+              _secretCtrl.text.trim().isNotEmpty) ...<Widget>[
+            const SizedBox(height: DuskSpacing.space2),
+            Text(
+              '配置有未保存修改，请先保存后再执行同步。',
+              style: DuskTypography.caption(colors.semanticWarning),
+            ),
+          ],
           if (capMode != null) ...<Widget>[
             const SizedBox(height: DuskSpacing.space3),
             _CapabilityBadge(mode: capMode),
@@ -517,7 +563,7 @@ class _SyncSettingsScreenState extends ConsumerState<SyncSettingsScreen> {
               ),
               DuskPillButton(
                 key: const Key('sync_probe_button'),
-                label: '测试连接并探测能力',
+                label: '测试连接',
                 icon: Icons.wifi_tethering_rounded,
                 variant: DuskPillButtonVariant.subtle,
                 isLoading: syncState.isProbing,
@@ -562,7 +608,10 @@ class _SyncSettingsScreenState extends ConsumerState<SyncSettingsScreen> {
           ),
           if (running) ...<Widget>[
             const SizedBox(height: DuskSpacing.space3),
-            LinearProgressIndicator(value: syncState.progressRatio),
+            LinearProgressIndicator(
+              value: syncState.progressRatio,
+              borderRadius: BorderRadius.circular(999),
+            ),
           ],
           if (lastSyncedAt != null && !running) ...<Widget>[
             const SizedBox(height: DuskSpacing.space2),
@@ -736,7 +785,7 @@ class _SyncSettingsScreenState extends ConsumerState<SyncSettingsScreen> {
               style: DuskTypography.subtitle(colors.textPrimary),
             ),
             subtitle: Text(
-              '回复保存且短暂空闲后，自动在后台增量上传。',
+              '回复保存且短暂空闲后，自动在后台同步更新。',
               style: DuskTypography.caption(colors.textSecondary),
             ),
             value: config.autoSyncAfterReply,
@@ -764,7 +813,7 @@ class _SyncSettingsScreenState extends ConsumerState<SyncSettingsScreen> {
             children: <Widget>[
               Expanded(
                 child: Text(
-                  '管理已参与同步的设备。移除旧设备后，若其再次连接将自动全量核对数据。',
+                  '管理已参与同步的设备。移除旧设备后，若其再次连接将自动完整核对数据。',
                   style: DuskTypography.caption(colors.textSecondary),
                 ),
               ),
@@ -797,6 +846,7 @@ class _SyncSettingsScreenState extends ConsumerState<SyncSettingsScreen> {
                     if (i > 0) Divider(height: 1, color: colors.borderSubtle),
                     _DeviceRow(
                       device: devices[i],
+                      isRevoking: _revokingDeviceId == devices[i].deviceId,
                       onRevoke: () => _confirmRevokeDevice(devices[i]),
                     ),
                   ],
@@ -804,9 +854,13 @@ class _SyncSettingsScreenState extends ConsumerState<SyncSettingsScreen> {
               );
             },
             loading:
-                () => const Padding(
-                  padding: EdgeInsets.symmetric(vertical: DuskSpacing.space3),
-                  child: LinearProgressIndicator(),
+                () => Padding(
+                  padding: const EdgeInsets.symmetric(
+                    vertical: DuskSpacing.space3,
+                  ),
+                  child: LinearProgressIndicator(
+                    borderRadius: BorderRadius.circular(999),
+                  ),
                 ),
             error:
                 (err, _) => Column(
@@ -891,10 +945,15 @@ class _CapabilityBadge extends StatelessWidget {
 }
 
 class _DeviceRow extends StatelessWidget {
-  const _DeviceRow({required this.device, required this.onRevoke});
+  const _DeviceRow({
+    required this.device,
+    required this.onRevoke,
+    this.isRevoking = false,
+  });
 
   final SyncDeviceDto device;
   final VoidCallback onRevoke;
+  final bool isRevoking;
 
   @override
   Widget build(BuildContext context) {
@@ -924,10 +983,17 @@ class _DeviceRow extends StatelessWidget {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: <Widget>[
-                Text(title, style: DuskTypography.subtitle(colors.textPrimary)),
+                Text(
+                  title,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: DuskTypography.subtitle(colors.textPrimary),
+                ),
                 if (subtitleParts.isNotEmpty)
                   Text(
                     subtitleParts.join(' · '),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
                     style: DuskTypography.caption(colors.textSecondary),
                   ),
               ],
@@ -936,11 +1002,11 @@ class _DeviceRow extends StatelessWidget {
           if (!device.isLocal && !device.revoked)
             TextButton(
               key: Key('sync_revoke_${device.deviceId}'),
-              onPressed: onRevoke,
+              onPressed: isRevoking ? null : onRevoke,
               style: TextButton.styleFrom(
                 foregroundColor: colors.semanticDanger,
               ),
-              child: const Text('移除旧设备'),
+              child: Text(isRevoking ? '移除中…' : '移除旧设备'),
             ),
         ],
       ),

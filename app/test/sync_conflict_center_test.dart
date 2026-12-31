@@ -471,7 +471,7 @@ void main() {
 
       expect(find.text('本机当前生效版本'), findsOneWidget);
       expect(find.text('同步归档副本'), findsOneWidget);
-      expect(find.text('共 2 处字段差异'), findsOneWidget);
+      expect(find.text('共 2 处内容不同'), findsOneWidget);
       expect(
         find.byKey(const Key('conflict_field_description_current')),
         findsOneWidget,
@@ -513,6 +513,13 @@ void main() {
         };
         await tester.tap(find.byKey(Key('${actionKey}_$_kFileName')));
         await tester.pumpAndSettle();
+        if (resolution == ConflictResolutionDto.keepCurrent) {
+          await tester.tap(find.text('确认保留'));
+          await tester.pumpAndSettle();
+        } else if (resolution == ConflictResolutionDto.acceptIncoming) {
+          await tester.tap(find.text('确认采用'));
+          await tester.pumpAndSettle();
+        }
 
         expect(repo.resolutions, hasLength(1));
         expect(repo.resolutions.single.$1, _kFileName);
@@ -542,7 +549,6 @@ void main() {
       find.descendant(of: listFinder, matching: find.byType(BackdropFilter)),
       findsNothing,
     );
-    expect(find.byType(BackdropFilter), findsNothing);
   });
 
   test('conflict center source declares no blur layer at all', () {

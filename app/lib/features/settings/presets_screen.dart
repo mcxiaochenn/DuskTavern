@@ -86,7 +86,7 @@ class _PresetsScreenState extends ConsumerState<PresetsScreen> {
       useSafeArea: true,
       backgroundColor: colors.surfaceElevated1,
       shape: DuskRadius.squircleTop(
-        DuskRadius.lg,
+        DuskRadius.xl,
         side: BorderSide(color: colors.borderStrong),
       ),
       builder: (sheetContext) => _PromptManagerSheet(initial: preset),
@@ -802,7 +802,7 @@ class _PresetEditorDialogState extends State<_PresetEditorDialog> {
     }
     final parsed = int.tryParse(trimmed);
     if (parsed == null || parsed < 0 || parsed > _kMaxU32) {
-      errors.add('$label 必须为 0–$_kMaxU32 之间的整数');
+      errors.add('$label 请填写 0 或正整数，数值过大时请调小');
       return null;
     }
     return parsed;
@@ -1103,23 +1103,23 @@ class _PresetEditorDialogState extends State<_PresetEditorDialog> {
                 DropdownMenuItem(value: null, child: Text('默认')),
                 DropdownMenuItem(
                   value: ReasoningEffortDto.minimal,
-                  child: Text('极简 (minimal)'),
+                  child: Text('极简'),
                 ),
                 DropdownMenuItem(
                   value: ReasoningEffortDto.low,
-                  child: Text('低 (low)'),
+                  child: Text('低'),
                 ),
                 DropdownMenuItem(
                   value: ReasoningEffortDto.medium,
-                  child: Text('中 (medium)'),
+                  child: Text('中'),
                 ),
                 DropdownMenuItem(
                   value: ReasoningEffortDto.high,
-                  child: Text('高 (high)'),
+                  child: Text('高'),
                 ),
                 DropdownMenuItem(
                   value: ReasoningEffortDto.max,
-                  child: Text('最大 (max)'),
+                  child: Text('最大'),
                 ),
               ],
               onChanged: (v) => setState(() => _reasoningEffort = v),
@@ -1150,7 +1150,7 @@ class _PresetEditorDialogState extends State<_PresetEditorDialog> {
                 ),
                 DropdownMenuItem(
                   value: ReasoningDialectDto.openAiEffort,
-                  child: Text('OpenAI reasoning_effort'),
+                  child: Text('OpenAI 思考强度'),
                 ),
                 DropdownMenuItem(
                   value: ReasoningDialectDto.openRouter,
@@ -1158,11 +1158,11 @@ class _PresetEditorDialogState extends State<_PresetEditorDialog> {
                 ),
                 DropdownMenuItem(
                   value: ReasoningDialectDto.qwenEnableThinking,
-                  child: Text('Qwen enable_thinking'),
+                  child: Text('通义千问思考开关'),
                 ),
                 DropdownMenuItem(
                   value: ReasoningDialectDto.glmThinking,
-                  child: Text('GLM thinking'),
+                  child: Text('智谱思考开关'),
                 ),
                 DropdownMenuItem(
                   value: ReasoningDialectDto.none,
@@ -1486,6 +1486,7 @@ class _PromptManagerSheetState extends State<_PromptManagerSheet> {
                       ? _buildOrderTab(colors, blockKeys)
                       : _buildRegexTab(colors),
             ),
+            Divider(height: 1, color: colors.borderSubtle),
             Padding(
               padding: const EdgeInsets.fromLTRB(
                 DuskSpacing.pagePaddingHorizontal,
@@ -1564,6 +1565,14 @@ class _PromptManagerSheetState extends State<_PromptManagerSheet> {
               horizontal: DuskSpacing.pagePaddingHorizontal,
             ),
             buildDefaultDragHandles: false,
+            proxyDecorator: (child, index, animation) {
+              return Material(
+                color: Colors.transparent,
+                elevation: 4,
+                shape: DuskRadius.squircle(DuskRadius.sm),
+                child: child,
+              );
+            },
             itemCount: _promptOrder.length,
             onReorderItem: _reorderPromptBlock,
             itemBuilder: (context, index) {
@@ -1671,16 +1680,19 @@ class _PromptBlockRow extends StatelessWidget {
         children: <Widget>[
           ReorderableDragStartListener(
             index: index,
-            child: Padding(
-              padding: const EdgeInsets.symmetric(
-                horizontal: DuskSpacing.space1,
-                vertical: DuskSpacing.space2,
-              ),
-              child: Icon(
-                Icons.drag_indicator_rounded,
-                key: Key('${rowKey}_drag'),
-                size: 20,
-                color: colors.textSecondary,
+            child: MouseRegion(
+              cursor: SystemMouseCursors.grab,
+              child: SizedBox(
+                width: DuskSpacing.minTouchTarget,
+                height: DuskSpacing.minTouchTarget,
+                child: Center(
+                  child: Icon(
+                    Icons.drag_indicator_rounded,
+                    key: Key('${rowKey}_drag'),
+                    size: 20,
+                    color: colors.textSecondary,
+                  ),
+                ),
               ),
             ),
           ),

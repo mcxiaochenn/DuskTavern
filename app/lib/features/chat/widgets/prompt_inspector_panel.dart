@@ -72,13 +72,24 @@ class _PromptInspectorPanelState extends ConsumerState<PromptInspectorPanel> {
   bool _loading = true;
   Timer? _debounce;
   int _requestSeq = 0;
+  String _lastComposerText = '';
   final Set<String> _expandedBlocks = <String>{};
 
   @override
   void initState() {
     super.initState();
-    widget.composerController?.addListener(_scheduleRefresh);
+    _lastComposerText = widget.composerController?.text.trim() ?? '';
+    widget.composerController?.addListener(_onComposerChanged);
     unawaited(_refresh());
+  }
+
+  void _onComposerChanged() {
+    final nextText = widget.composerController?.text.trim() ?? '';
+    if (nextText == _lastComposerText) {
+      return;
+    }
+    _lastComposerText = nextText;
+    _scheduleRefresh();
   }
 
   @override
@@ -87,8 +98,9 @@ class _PromptInspectorPanelState extends ConsumerState<PromptInspectorPanel> {
     final composerChanged =
         !identical(widget.composerController, oldWidget.composerController);
     if (composerChanged) {
-      oldWidget.composerController?.removeListener(_scheduleRefresh);
-      widget.composerController?.addListener(_scheduleRefresh);
+      oldWidget.composerController?.removeListener(_onComposerChanged);
+      _lastComposerText = widget.composerController?.text.trim() ?? '';
+      widget.composerController?.addListener(_onComposerChanged);
     }
     final sessionChanged =
         widget.chatId != oldWidget.chatId ||
@@ -108,7 +120,7 @@ class _PromptInspectorPanelState extends ConsumerState<PromptInspectorPanel> {
 
   @override
   void dispose() {
-    widget.composerController?.removeListener(_scheduleRefresh);
+    widget.composerController?.removeListener(_onComposerChanged);
     _debounce?.cancel();
     _debounce = null;
     super.dispose();
@@ -404,7 +416,10 @@ class _PromptInspectorPanelState extends ConsumerState<PromptInspectorPanel> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: <Widget>[
-        if (_loading) const LinearProgressIndicator(minHeight: 2),
+        SizedBox(
+          height: 2,
+          child: _loading ? const LinearProgressIndicator(minHeight: 2) : null,
+        ),
         if (_error != null) _buildStaleNotice(context),
         Expanded(child: content),
       ],

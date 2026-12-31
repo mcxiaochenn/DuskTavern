@@ -3,7 +3,14 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:dusk_tavern/core/providers/appearance_provider.dart';
+import 'package:dusk_tavern/core/providers/chat_session_provider.dart';
+import 'package:dusk_tavern/core/providers/conflict_provider.dart';
 import 'package:dusk_tavern/core/providers/core_provider.dart';
+import 'package:dusk_tavern/core/providers/gallery_provider.dart';
+import 'package:dusk_tavern/core/providers/group_chat_provider.dart';
+import 'package:dusk_tavern/core/providers/preset_provider.dart';
+import 'package:dusk_tavern/core/providers/settings_providers.dart';
+import 'package:dusk_tavern/core/providers/world_info_provider.dart';
 import 'package:dusk_tavern/core/security/credential_store.dart';
 import 'package:dusk_tavern/core/utils/user_error_formatter.dart';
 import 'package:dusk_tavern/src/rust/api/lifecycle.dart' as rust_lifecycle;
@@ -582,8 +589,8 @@ class SyncControllerState {
   SyncConcurrencyModeDto mode,
 ) {
   return switch (mode) {
-    SyncConcurrencyModeDto.nativeCas => ('已就绪 · 标准并发同步', true),
-    SyncConcurrencyModeDto.immutableManifestLog => ('已就绪 · 兼容安全队列模式', false),
+    SyncConcurrencyModeDto.nativeCas => ('已就绪 · 标准模式', true),
+    SyncConcurrencyModeDto.immutableManifestLog => ('已就绪 · 兼容安全模式', false),
     SyncConcurrencyModeDto.singleWriterReadOnly => ('已连接 · 只读保护模式', false),
   };
 }
@@ -1268,10 +1275,12 @@ class SyncControllerNotifier extends Notifier<SyncControllerState> {
                             stopwatch.elapsedMilliseconds,
                           );
                   final finishedAt = DateTime.now().toUtc().toIso8601String();
-                  final nextConfig = state.config.copyWith(
-                    lastSyncedAt: finishedAt,
-                  );
-                  if (prefs != null) {
+                  final sameEndpoint = state.config.sameEndpointAs(config);
+                  final nextConfig =
+                      sameEndpoint
+                          ? state.config.copyWith(lastSyncedAt: finishedAt)
+                          : state.config;
+                  if (sameEndpoint && prefs != null) {
                     unawaited(
                       prefs.setString(
                         kSyncConfigPrefsKey,
@@ -1292,6 +1301,14 @@ class SyncControllerNotifier extends Notifier<SyncControllerState> {
                     lastErrorMessage: null,
                   );
                   ref.invalidate(syncDevicesProvider);
+                  ref.invalidate(conflictListProvider);
+                  ref.invalidate(conflictOriginChatsProvider);
+                  ref.invalidate(galleryProvider);
+                  ref.invalidate(worldInfoListProvider);
+                  ref.invalidate(presetListProvider);
+                  ref.invalidate(personaListProvider);
+                  ref.invalidate(chatListProvider);
+                  ref.invalidate(groupChatListProvider);
                   finish();
                 case SyncProgressKindDto.cancelled:
                   state = state.copyWith(
