@@ -174,21 +174,52 @@ pub struct MemoryMount {
     pub enabled: bool,
 }
 
-/// Enforces the `1 R/W + N R/O` guardrail and rejects empty or duplicate `bank_id` entries.
+const MAX_MOUNT_BANK_ID_LEN: usize = 128;
+
+const WINDOWS_RESERVED_BANK_NAMES: &[&str] = &[
+    "CON", "PRN", "AUX", "NUL", "COM1", "COM2", "COM3", "COM4", "COM5", "COM6", "COM7", "COM8",
+    "COM9", "LPT1", "LPT2", "LPT3", "LPT4", "LPT5", "LPT6", "LPT7", "LPT8", "LPT9",
+];
+
+fn validate_safe_bank_id(id: &str) -> Result<(), DuskError> {
+    if id.is_empty() || id.len() > MAX_MOUNT_BANK_ID_LEN {
+        return Err(DuskError::new(
+            DuskErrorCode::InvalidInput,
+            "error.memory.invalid_mount_bank_id",
+            format!("memory mount bank_id length must be within 1..={MAX_MOUNT_BANK_ID_LEN}"),
+            false,
+        ));
+    }
+    if !id
+        .bytes()
+        .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+    {
+        return Err(DuskError::new(
+            DuskErrorCode::InvalidInput,
+            "error.memory.invalid_mount_bank_id",
+            format!("memory mount bank_id '{id}' contains disallowed path characters"),
+            false,
+        ));
+    }
+    let upper = id.to_ascii_uppercase();
+    if WINDOWS_RESERVED_BANK_NAMES.contains(&upper.as_str()) {
+        return Err(DuskError::new(
+            DuskErrorCode::InvalidInput,
+            "error.memory.invalid_mount_bank_id",
+            format!("memory mount bank_id '{id}' is a reserved filename"),
+            false,
+        ));
+    }
+    Ok(())
+}
+
+/// Enforces the `1 R/W + N R/O` guardrail and rejects empty, unsafe, or duplicate `bank_id` entries.
 pub fn validate_memory_mounts(mounts: &[MemoryMount]) -> Result<(), DuskError> {
     let mut seen_banks = HashSet::with_capacity(mounts.len());
     let mut active_rw_count = 0usize;
 
     for mount in mounts {
-        let trimmed = mount.bank_id.trim();
-        if trimmed.is_empty() || trimmed != mount.bank_id {
-            return Err(DuskError::new(
-                DuskErrorCode::InvalidInput,
-                "error.memory.invalid_mount_bank_id",
-                "memory mount bank_id must be non-empty without surrounding whitespace",
-                false,
-            ));
-        }
+        validate_safe_bank_id(&mount.bank_id)?;
         if !seen_banks.insert(mount.bank_id.as_str()) {
             return Err(DuskError::new(
                 DuskErrorCode::InvalidInput,
@@ -222,32 +253,52 @@ pub fn resolve_effective_mounts<'a>(
     session_override.unwrap_or(character_defaults)
 }
 
-/// Rejects sensitive HTTP header names so credentials can never leak into `vault/`.
+/// Rejects sensitive HTTP header names or malformed keys so credentials can never leak into `vault/`.
 pub fn validate_non_secret_headers(headers: &BTreeMap<String, String>) -> Result<(), DuskError> {
-    for key in headers.keys() {
-        let lower = key.trim().to_ascii_lowercase();
-        if lower.is_empty() {
+    for (key, value) in headers {
+        if key.is_empty()
+            || key.chars().any(|c| c.is_control() || c.is_whitespace())
+            || !key
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.'))
+        {
             return Err(DuskError::new(
                 DuskErrorCode::InvalidInput,
                 "error.memory.invalid_header",
-                "memory backend header name must not be empty",
+                "memory backend header name must be a non-empty valid HTTP header token",
                 false,
             ));
         }
+        if value.chars().any(char::is_control) {
+            return Err(DuskError::new(
+                DuskErrorCode::InvalidInput,
+                "error.memory.invalid_header",
+                format!("memory backend header '{key}' value contains control characters"),
+                false,
+            ));
+        }
+        let lower = key.to_ascii_lowercase();
+        let compact: String = lower
+            .chars()
+            .filter(|c| *c != '-' && *c != '_' && *c != '.')
+            .collect();
         if matches!(
-            lower.as_str(),
+            compact.as_str(),
             "authorization"
-                | "proxy-authorization"
-                | "x-api-key"
-                | "api-key"
+                | "proxyauthorization"
+                | "xapikey"
                 | "apikey"
-                | "x-auth-token"
+                | "xauthtoken"
                 | "cookie"
-                | "set-cookie"
-        ) || lower.contains("token")
-            || lower.contains("secret")
-            || lower.contains("password")
-            || lower.contains("api-key")
+                | "setcookie"
+        ) || compact.contains("apikey")
+            || compact.contains("token")
+            || compact.contains("secret")
+            || compact.contains("password")
+            || compact.contains("passwd")
+            || compact.contains("auth")
+            || compact.contains("credential")
+            || compact.contains("cookie")
         {
             return Err(DuskError::new(
                 DuskErrorCode::InvalidInput,
@@ -329,11 +380,39 @@ impl MemoryBackendProfileData {
                         false,
                     )
                 })?;
-            if !(url.starts_with("http://") || url.starts_with("https://")) {
+            let rest = url
+                .strip_prefix("http://")
+                .or_else(|| url.strip_prefix("https://"))
+                .ok_or_else(|| {
+                    DuskError::new(
+                        DuskErrorCode::InvalidInput,
+                        "error.memory.invalid_base_url",
+                        "remote memory backend base_url must start with http:// or https://",
+                        false,
+                    )
+                })?;
+            if url.chars().any(|c| c.is_control() || c.is_whitespace()) {
                 return Err(DuskError::new(
                     DuskErrorCode::InvalidInput,
                     "error.memory.invalid_base_url",
-                    "remote memory backend base_url must start with http:// or https://",
+                    "remote memory backend base_url must not contain whitespace or control characters",
+                    false,
+                ));
+            }
+            if rest.contains('?') || rest.contains('#') {
+                return Err(DuskError::new(
+                    DuskErrorCode::InvalidInput,
+                    "error.memory.secret_url_disallowed",
+                    "remote memory backend base_url must not contain query parameters or fragments",
+                    false,
+                ));
+            }
+            let authority = rest.split('/').next().unwrap_or("");
+            if authority.is_empty() || authority.contains('@') {
+                return Err(DuskError::new(
+                    DuskErrorCode::InvalidInput,
+                    "error.memory.secret_url_disallowed",
+                    "remote memory backend base_url must contain a valid host without embedded credentials",
                     false,
                 ));
             }

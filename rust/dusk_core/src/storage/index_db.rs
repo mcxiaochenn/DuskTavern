@@ -1416,7 +1416,54 @@ pub fn clear_fts_memory_episodes_keeping_map(
     Ok(())
 }
 
-/// Searches `fts_memory_episodes` within a single bank using BM25 ranking.
+/// Builds a safe FTS5 `OR` query for natural-language memory recall.
+///
+/// Splits on non-alphanumeric boundaries, deduplicates terms case-insensitively, caps term count
+/// at `max_terms`, quotes each term safely, and joins with `" OR "` so BM25 ranks partial
+/// natural-language and multi-turn matches instead of requiring every word to co-occur.
+pub fn build_fts5_or_query(raw: &str, max_terms: usize) -> Option<String> {
+    if max_terms == 0 {
+        return None;
+    }
+    let mut seen = std::collections::HashSet::new();
+    let mut terms = Vec::new();
+    let mut buf = String::new();
+
+    let flush = |buf: &mut String,
+                 seen: &mut std::collections::HashSet<String>,
+                 terms: &mut Vec<String>| {
+        if buf.is_empty() || terms.len() >= max_terms {
+            buf.clear();
+            return;
+        }
+        let lower = buf.to_lowercase();
+        if seen.insert(lower) {
+            let escaped = buf.replace('"', "\"\"");
+            terms.push(format!("\"{escaped}\""));
+        }
+        buf.clear();
+    };
+
+    for ch in raw.chars() {
+        if ch.is_alphanumeric() {
+            buf.push(ch);
+        } else {
+            flush(&mut buf, &mut seen, &mut terms);
+            if terms.len() >= max_terms {
+                break;
+            }
+        }
+    }
+    flush(&mut buf, &mut seen, &mut terms);
+
+    if terms.is_empty() {
+        None
+    } else {
+        Some(terms.join(" OR "))
+    }
+}
+
+/// Searches `fts_memory_episodes` within a single bank using BM25 ranking with `OR` semantics.
 pub fn search_memory_episodes_fts(
     conn: &Connection,
     bank_id: &str,
@@ -1426,7 +1473,7 @@ pub fn search_memory_episodes_fts(
     if limit == 0 {
         return Ok(Vec::new());
     }
-    let Some(fts_query) = build_fts5_query(query) else {
+    let Some(fts_query) = build_fts5_or_query(query, 24) else {
         return Ok(Vec::new());
     };
     let limit_i64 = i64::try_from(limit).unwrap_or(i64::MAX);

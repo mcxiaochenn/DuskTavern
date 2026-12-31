@@ -57,6 +57,10 @@ pub struct SyncBaselineEntry {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub base_hlc: Option<String>,
     pub last_synced_at: String,
+    /// Snapshot hashes already absorbed in `ImmutableManifestLog` mode to guarantee idempotent
+    /// convergence without re-merging stale peer heads or generating duplicate manifests.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub absorbed_snapshot_hashes: Vec<String>,
 }
 
 /// Local non-synced synchronization baseline persisted at `local/sync_state.json`.

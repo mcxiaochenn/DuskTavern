@@ -1217,14 +1217,17 @@ fn merge_single_episode_pair(
     }
 
     // Concurrent divergent edits on the same episode ID: keep HLC winner and archive loser.
-    let (mut winner, loser, loser_short) = if local_wins_hlc {
+    let (mut winner, loser, fallback_loser_short) = if local_wins_hlc {
         (local.clone(), remote, remote_device_short)
     } else {
         (remote.clone(), local, local_device_short)
     };
+    let loser_short = Hlc::parse(&loser.hlc)
+        .map(|h| h.device_short().to_owned())
+        .unwrap_or_else(|_| fallback_loser_short.to_owned());
     winner.refresh_content_hash()?;
     let loser_bytes = serialize_json_bytes(loser, "conflicting memory episode")?;
-    let file_name = format_conflict_filename("memory_episodes", &loser.id, loser_short, ts_ms)?;
+    let file_name = format_conflict_filename("memory_episodes", &loser.id, &loser_short, ts_ms)?;
     let conflict_rec = ConflictArchiveRecord {
         rel_path: format!("{DIR_CONFLICTS}/{file_name}"),
         file_name,

@@ -15,6 +15,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
 use jiff::Timestamp;
+use sha2::{Digest, Sha256};
 
 use crate::domain::{
     new_uuid_v7, rfc3339_ms, CoreFact, DuskError, DuskErrorCode, ExtractionMode, HlcClock,
@@ -34,11 +35,29 @@ const MS_PER_DAY: f64 = 86_400_000.0;
 pub struct LocalVaultBackend {
     storage: Arc<StorageEngine>,
     clock: Arc<Mutex<HlcClock>>,
+    /// Serializes read-modify-write mutations (`apply_extracted`, `mutate_entry`) on local banks
+    /// so concurrent background extraction and manual edits never drop updates.
+    write_lock: Mutex<()>,
 }
 
 impl LocalVaultBackend {
     pub fn new(storage: Arc<StorageEngine>, clock: Arc<Mutex<HlcClock>>) -> Self {
-        Self { storage, clock }
+        Self {
+            storage,
+            clock,
+            write_lock: Mutex::new(()),
+        }
+    }
+
+    fn lock_write(&self) -> Result<std::sync::MutexGuard<'_, ()>, DuskError> {
+        self.write_lock.lock().map_err(|_| {
+            DuskError::new(
+                DuskErrorCode::InternalError,
+                "error.memory.write_lock_poisoned",
+                "memory backend write mutex poisoned",
+                false,
+            )
+        })
     }
 
     fn next_hlc(&self, now: Timestamp) -> Result<String, DuskError> {
@@ -101,6 +120,9 @@ impl MemoryBackend for LocalVaultBackend {
         bank: &'a MemoryBankMeta,
     ) -> BoxFuture<'a, Result<Vec<CoreFact>, DuskError>> {
         Box::pin(async move {
+            if bank.meta.deleted {
+                return Ok(Vec::new());
+            }
             match self.storage.load_memory_core_doc(&bank.meta.id) {
                 Ok(doc) if !doc.meta.deleted => {
                     Ok(doc.active_facts().into_iter().cloned().collect())
@@ -118,7 +140,7 @@ impl MemoryBackend for LocalVaultBackend {
         req: RecallRequest,
     ) -> BoxFuture<'a, Result<Vec<RecalledMemory>, DuskError>> {
         Box::pin(async move {
-            if req.max_items == 0 || req.token_budget == 0 {
+            if bank.meta.deleted || req.max_items == 0 || req.token_budget == 0 {
                 return Ok(Vec::new());
             }
 
@@ -149,12 +171,13 @@ impl MemoryBackend for LocalVaultBackend {
 
             let mut bm25_boost: HashMap<String, f64> = HashMap::with_capacity(fts_hits.len());
             for hit in fts_hits {
-                // SQLite bm25() returns more negative values for better matches.
-                let normalized = 1.0 / (1.0 + (-hit.rank).max(0.0).recip().min(10.0));
-                let score = if hit.rank < 0.0 {
+                // SQLite bm25() returns more negative values for stronger matches.
+                let score = if hit.rank.is_nan() {
+                    0.0
+                } else if hit.rank < 0.0 {
                     1.0 + (-hit.rank).ln_1p()
                 } else {
-                    normalized
+                    1.0 / (1.0 + hit.rank)
                 };
                 bm25_boost.insert(hit.episode_id, score);
             }
@@ -230,12 +253,13 @@ impl MemoryBackend for LocalVaultBackend {
         batch: ExtractedBatch,
     ) -> BoxFuture<'a, Result<ApplyResult, DuskError>> {
         Box::pin(async move {
+            let _write_guard = self.lock_write()?;
             let now = rfc3339_ms::truncate_to_millis(Timestamp::now());
             let mut result = ApplyResult::default();
 
             if !batch.core_ops.is_empty() {
                 let (mut core_doc, existed) = self.load_or_init_core(&bank.meta.id, now)?;
-                let mut mutated = !existed;
+                let mut mutated = false;
 
                 for op in batch.core_ops {
                     match op {
@@ -255,8 +279,13 @@ impl MemoryBackend for LocalVaultBackend {
                             } else {
                                 category.trim().to_owned()
                             };
+                            let normalized_id = id
+                                .as_deref()
+                                .map(str::trim)
+                                .filter(|s| !s.is_empty())
+                                .map(str::to_owned);
 
-                            let existing_pos = if let Some(ref target_id) = id {
+                            let existing_pos = if let Some(ref target_id) = normalized_id {
                                 core_doc.data.facts.iter().position(|f| f.id == *target_id)
                             } else {
                                 core_doc.data.facts.iter().position(|f| {
@@ -266,6 +295,14 @@ impl MemoryBackend for LocalVaultBackend {
 
                             if let Some(pos) = existing_pos {
                                 let fact = &mut core_doc.data.facts[pos];
+                                let unchanged = !fact.deleted
+                                    && fact.key == clean_key
+                                    && fact.content == clean_content
+                                    && fact.category == clean_cat
+                                    && !core_doc.meta.deleted;
+                                if unchanged {
+                                    continue;
+                                }
                                 fact.key = clean_key;
                                 fact.content = clean_content;
                                 fact.category = clean_cat;
@@ -273,9 +310,7 @@ impl MemoryBackend for LocalVaultBackend {
                                 fact.deleted = false;
                             } else {
                                 core_doc.data.facts.push(CoreFact {
-                                    id: id
-                                        .filter(|s| !s.trim().is_empty())
-                                        .unwrap_or_else(new_uuid_v7),
+                                    id: normalized_id.unwrap_or_else(new_uuid_v7),
                                     key: clean_key,
                                     content: clean_content,
                                     category: clean_cat,
@@ -283,10 +318,17 @@ impl MemoryBackend for LocalVaultBackend {
                                     deleted: false,
                                 });
                             }
+                            if core_doc.meta.deleted {
+                                core_doc.meta.deleted = false;
+                                core_doc.meta.deleted_at = None;
+                            }
                             result.core_upserted = result.core_upserted.saturating_add(1);
                             mutated = true;
                         }
                         CoreFactOp::Delete { id } => {
+                            if !existed || core_doc.meta.deleted {
+                                continue;
+                            }
                             if let Some(fact) = core_doc
                                 .data
                                 .facts
@@ -303,44 +345,101 @@ impl MemoryBackend for LocalVaultBackend {
                 }
 
                 if mutated {
-                    let hlc = self.next_hlc(now)?;
-                    let hash = core_doc.compute_content_hash()?;
-                    core_doc.meta.bump_revision(hlc, now, hash);
+                    if existed {
+                        let hlc = self.next_hlc(now)?;
+                        let hash = core_doc.compute_content_hash()?;
+                        core_doc.meta.bump_revision(hlc, now, hash);
+                    } else {
+                        core_doc.refresh_content_hash()?;
+                    }
                     self.storage.save_memory_core_doc(&core_doc)?;
                 }
             }
 
-            for ep_in in batch.episodes {
-                let clean_content = ep_in.content.trim().to_owned();
-                if clean_content.is_empty() {
-                    continue;
-                }
-                let hlc = self.next_hlc(now)?;
-                let mut episode = MemoryEpisode {
-                    schema_version: CURRENT_SCHEMA_VERSION,
-                    id: new_uuid_v7(),
-                    rev: 1,
-                    hlc,
-                    created_at: now,
-                    updated_at: now,
-                    content_hash: String::new(),
-                    deleted: false,
-                    deleted_at: None,
-                    content: clean_content,
-                    tags: ep_in
-                        .tags
-                        .into_iter()
-                        .map(|t| t.trim().to_owned())
-                        .filter(|t| !t.is_empty())
-                        .collect(),
-                    importance: ep_in.importance.clamp(1, 10),
-                    source_chat_id: ep_in.source_chat_id,
-                    source_msg_id: ep_in.source_msg_id,
+            if !batch.episodes.is_empty() {
+                let existing_episodes = match self.storage.load_memory_episodes(&bank.meta.id) {
+                    Ok(list) => list,
+                    Err(err) if err.code == DuskErrorCode::NotFound => Vec::new(),
+                    Err(err) => return Err(err),
                 };
-                episode.refresh_content_hash()?;
-                self.storage
-                    .append_memory_episode(&bank.meta.id, &episode)?;
-                result.episodes_added = result.episodes_added.saturating_add(1);
+                let mut seen_ids: HashSet<String> =
+                    existing_episodes.iter().map(|e| e.id.clone()).collect();
+                let mut seen_active_tuples: HashSet<(String, String, String)> = existing_episodes
+                    .iter()
+                    .filter(|e| !e.deleted)
+                    .filter_map(|e| {
+                        Some((
+                            e.source_chat_id.clone()?,
+                            e.source_msg_id.clone()?,
+                            e.content.clone(),
+                        ))
+                    })
+                    .collect();
+
+                let idem_key = batch
+                    .idempotency_key
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty());
+
+                for (idx, ep_in) in batch.episodes.into_iter().enumerate() {
+                    let clean_content = ep_in.content.trim().to_owned();
+                    if clean_content.is_empty() {
+                        continue;
+                    }
+
+                    // Deterministic ID when `idempotency_key` is present guarantees safe retries
+                    // across restarts and `index.db` rebuilds without duplicating episodes.
+                    let episode_id = if let Some(ik) = idem_key {
+                        let digest =
+                            Sha256::digest(format!("{ik}:{idx}:{clean_content}").as_bytes());
+                        let hex_str = hex::encode(digest);
+                        format!("idem-{}", &hex_str[..24])
+                    } else {
+                        new_uuid_v7()
+                    };
+
+                    if seen_ids.contains(&episode_id) {
+                        continue;
+                    }
+                    if let (Some(chat_id), Some(msg_id)) =
+                        (&ep_in.source_chat_id, &ep_in.source_msg_id)
+                    {
+                        let tuple = (chat_id.clone(), msg_id.clone(), clean_content.clone());
+                        if seen_active_tuples.contains(&tuple) {
+                            continue;
+                        }
+                        seen_active_tuples.insert(tuple);
+                    }
+
+                    let hlc = self.next_hlc(now)?;
+                    let mut episode = MemoryEpisode {
+                        schema_version: CURRENT_SCHEMA_VERSION,
+                        id: episode_id.clone(),
+                        rev: 1,
+                        hlc,
+                        created_at: now,
+                        updated_at: now,
+                        content_hash: String::new(),
+                        deleted: false,
+                        deleted_at: None,
+                        content: clean_content,
+                        tags: ep_in
+                            .tags
+                            .into_iter()
+                            .map(|t| t.trim().to_owned())
+                            .filter(|t| !t.is_empty())
+                            .collect(),
+                        importance: ep_in.importance.clamp(1, 10),
+                        source_chat_id: ep_in.source_chat_id,
+                        source_msg_id: ep_in.source_msg_id,
+                    };
+                    episode.refresh_content_hash()?;
+                    self.storage
+                        .append_memory_episode(&bank.meta.id, &episode)?;
+                    seen_ids.insert(episode_id);
+                    result.episodes_added = result.episodes_added.saturating_add(1);
+                }
             }
 
             Ok(result)
@@ -368,6 +467,9 @@ impl MemoryBackend for LocalVaultBackend {
         filter: EntryFilter,
     ) -> BoxFuture<'a, Result<EntryListPage, DuskError>> {
         Box::pin(async move {
+            if bank.meta.deleted {
+                return Ok(EntryListPage::default());
+            }
             let query_lower = filter
                 .query
                 .as_deref()
@@ -459,6 +561,7 @@ impl MemoryBackend for LocalVaultBackend {
         op: EntryMutation,
     ) -> BoxFuture<'a, Result<(), DuskError>> {
         Box::pin(async move {
+            let _write_guard = self.lock_write()?;
             let now = rfc3339_ms::truncate_to_millis(Timestamp::now());
             match op {
                 EntryMutation::UpsertCore(mut fact) => {
@@ -479,26 +582,49 @@ impl MemoryBackend for LocalVaultBackend {
                     } else {
                         fact.category = fact.category.trim().to_owned();
                     }
-                    if fact.id.trim().is_empty() {
-                        fact.id = new_uuid_v7();
-                    }
+                    let explicit_id = {
+                        let trimmed = fact.id.trim();
+                        if trimmed.is_empty() {
+                            None
+                        } else {
+                            Some(trimmed.to_owned())
+                        }
+                    };
                     fact.updated_at = now;
                     fact.deleted = false;
 
-                    let (mut doc, _) = self.load_or_init_core(&bank.meta.id, now)?;
-                    if let Some(pos) = doc.data.facts.iter().position(|f| f.id == fact.id) {
+                    let (mut doc, existed) = self.load_or_init_core(&bank.meta.id, now)?;
+                    let existing_pos = if let Some(ref target_id) = explicit_id {
+                        doc.data.facts.iter().position(|f| f.id == *target_id)
+                    } else {
+                        doc.data
+                            .facts
+                            .iter()
+                            .position(|f| !f.deleted && f.key.eq_ignore_ascii_case(&fact.key))
+                    };
+                    if let Some(pos) = existing_pos {
+                        fact.id = doc.data.facts[pos].id.clone();
                         doc.data.facts[pos] = fact;
                     } else {
+                        fact.id = explicit_id.unwrap_or_else(new_uuid_v7);
                         doc.data.facts.push(fact);
                     }
-                    let hlc = self.next_hlc(now)?;
-                    let hash = doc.compute_content_hash()?;
-                    doc.meta.bump_revision(hlc, now, hash);
+                    if doc.meta.deleted {
+                        doc.meta.deleted = false;
+                        doc.meta.deleted_at = None;
+                    }
+                    if existed {
+                        let hlc = self.next_hlc(now)?;
+                        let hash = doc.compute_content_hash()?;
+                        doc.meta.bump_revision(hlc, now, hash);
+                    } else {
+                        doc.refresh_content_hash()?;
+                    }
                     self.storage.save_memory_core_doc(&doc)
                 }
                 EntryMutation::DeleteCore { id } => {
                     let (mut doc, existed) = self.load_or_init_core(&bank.meta.id, now)?;
-                    if !existed {
+                    if !existed || doc.meta.deleted {
                         return Err(DuskError::new(
                             DuskErrorCode::NotFound,
                             "error.memory.core_fact_not_found",

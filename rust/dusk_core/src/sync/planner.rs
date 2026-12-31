@@ -189,6 +189,7 @@ struct PendingManifestUpload {
     content_hash: String,
     hlc: String,
     deleted: bool,
+    absorbed_snapshot_hashes: Vec<String>,
 }
 
 fn cancelled_err() -> DuskError {
@@ -560,8 +561,8 @@ struct LocalTombstoneCandidate {
     deleted_at: Timestamp,
 }
 
-/// Scans local single-file entities (`characters/`, `personas/`, `world_info/`, `presets/`)
-/// for soft-deleted tombstones.
+/// Scans local single-file entities (`characters/`, `personas/`, `world_info/`, `presets/`,
+/// `memory_backends/`) for soft-deleted tombstones.
 ///
 /// Chat bundles are intentionally excluded: their remote representation spans `meta.json` plus
 /// `messages.jsonl`, so a single-object tombstone delete would leave a half-removed chat. Such
@@ -676,11 +677,22 @@ fn make_baseline_entry(
     hlc: Option<String>,
     now: Timestamp,
 ) -> SyncBaselineEntry {
+    make_baseline_entry_with_absorbed(etag, content_hash, hlc, now, Vec::new())
+}
+
+fn make_baseline_entry_with_absorbed(
+    etag: Option<String>,
+    content_hash: String,
+    hlc: Option<String>,
+    now: Timestamp,
+    absorbed_snapshot_hashes: Vec<String>,
+) -> SyncBaselineEntry {
     SyncBaselineEntry {
         base_etag: etag,
         base_content_hash: content_hash,
         base_hlc: hlc,
         last_synced_at: rfc3339_ms::format_rfc3339_ms(now),
+        absorbed_snapshot_hashes,
     }
 }
 
@@ -986,6 +998,7 @@ async fn run_sync_inner(
                         content_hash: local.content_hash.clone(),
                         hlc: local.hlc.clone(),
                         deleted,
+                        absorbed_snapshot_hashes: Vec::new(),
                     });
                 }
                 (None, false) => {
@@ -1151,6 +1164,7 @@ async fn run_sync_inner(
                             content_hash: cur_hash,
                             hlc: cur_hlc,
                             deleted,
+                            absorbed_snapshot_hashes: Vec::new(),
                         });
                     } else {
                         commit_entry_baseline(
@@ -1652,6 +1666,7 @@ async fn run_sync_inner(
                         content_hash: merged_meta_hash,
                         hlc: merged_meta_hlc,
                         deleted,
+                        absorbed_snapshot_hashes: Vec::new(),
                     });
                 }
                 if need_push_msgs {
@@ -1661,6 +1676,7 @@ async fn run_sync_inner(
                         content_hash: merged_msgs_hash,
                         hlc: merged_msgs_hlc,
                         deleted: false,
+                        absorbed_snapshot_hashes: Vec::new(),
                     });
                 }
             } else {
@@ -1725,62 +1741,70 @@ async fn run_sync_inner(
         let ep_rel = format!("vault/{DIR_MEMORY_BANKS}/{bank_id}/{FILE_MEMORY_EPISODES}");
         let local_ep_path = local_path_for_vault_rel(vault_root, &ep_rel);
         let local_ep_bytes = fs::read(&local_ep_path).ok();
+        let base_ep = prev_baselines.get(&ep_rel);
+        let local_ep_hash = local_ep_bytes.as_deref().map(sha256_prefixed);
+        let unchanged_local =
+            base_ep.is_some_and(|b| local_ep_hash.as_deref() == Some(b.base_content_hash.as_str()));
 
-        let (remote_ep_cands, remote_ep_etag) = if use_manifest_log {
-            let mut list = Vec::new();
-            if let Some(cands) = manifest_heads.get(&ep_rel) {
-                for c in cands {
-                    let raw = backend.get(&c.snapshot_object_path).await?;
-                    list.push(decode_payload(0, &raw)?);
+        if use_manifest_log {
+            let head_entries = manifest_heads.get(&ep_rel).cloned().unwrap_or_default();
+            if full_reconcile && head_entries.is_empty() && base_ep.is_some() {
+                let _ = fs::remove_file(&local_ep_path);
+                if let Some(parent) = local_ep_path.parent() {
+                    let _ = fs::remove_dir(parent);
                 }
-            }
-            (list, None)
-        } else {
-            let r_head = remote_objects.get(&ep_rel);
-            let base_ep = prev_baselines.get(&ep_rel);
-            let local_ep_hash = local_ep_bytes.as_deref().map(sha256_prefixed);
-            let ep_same = base_ep.is_some_and(|b| {
-                b.base_etag.is_some()
-                    && b.base_etag == r_head.and_then(|h| h.etag.clone())
-                    && local_ep_hash.as_deref() == Some(b.base_content_hash.as_str())
-            });
-            if ep_same && r_head.is_some() {
+                remove_entry_baseline(local_root, &mut sync_state, &ep_rel)?;
+                changed_paths.insert(ep_rel);
                 continue;
             }
-            let mut list = Vec::new();
-            if r_head.is_some() {
-                let raw = backend.get(&ep_rel).await?;
-                list.push(decode_payload(0, &raw)?);
+            if local_ep_bytes.is_none() && head_entries.is_empty() {
+                continue;
             }
-            (list, r_head.and_then(|h| h.etag.clone()))
-        };
 
-        if full_reconcile && remote_ep_cands.is_empty() && prev_baselines.contains_key(&ep_rel) {
-            let _ = fs::remove_file(&local_ep_path);
-            remove_entry_baseline(local_root, &mut sync_state, &ep_rel)?;
-            changed_paths.insert(ep_rel);
-            continue;
-        }
+            let mut already_absorbed: BTreeSet<String> = BTreeSet::new();
+            if let Some(b) = base_ep {
+                already_absorbed.insert(b.base_content_hash.clone());
+                for h in &b.absorbed_snapshot_hashes {
+                    already_absorbed.insert(h.clone());
+                }
+            }
 
-        if local_ep_bytes.is_none() && remote_ep_cands.is_empty() {
-            continue;
-        }
+            let mut current_remote_hashes: BTreeSet<String> = BTreeSet::new();
+            let mut unseen_remote_cands: Vec<Vec<u8>> = Vec::new();
+            for entry in &head_entries {
+                current_remote_hashes.insert(entry.content_hash.clone());
+                if already_absorbed.contains(&entry.content_hash) {
+                    continue;
+                }
+                let raw = backend.get(&entry.snapshot_object_path).await?;
+                let decoded = decode_payload(0, &raw)?;
+                let decoded_hash = sha256_prefixed(&decoded);
+                current_remote_hashes.insert(decoded_hash.clone());
+                if already_absorbed.contains(&decoded_hash) {
+                    continue;
+                }
+                unseen_remote_cands.push(decoded);
+            }
 
-        let mut cur_bytes = local_ep_bytes.clone().unwrap_or_default();
-        let mut merged_hlc = default_hlc.clone();
-        let mut all_conflicts = Vec::new();
+            // All remote manifest heads are already absorbed AND local is unchanged -> idempotent no-op.
+            if unchanged_local && unseen_remote_cands.is_empty() {
+                continue;
+            }
 
-        if !remote_ep_cands.is_empty() {
-            for r_bytes in &remote_ep_cands {
+            let mut merged_hlc = default_hlc.clone();
+            let mut all_conflicts = Vec::new();
+            let cur_bytes = if unseen_remote_cands.is_empty() {
+                // Local-only change: canonicalize local alone (never re-merge absorbed stale heads).
+                let raw_local = local_ep_bytes.as_deref().unwrap_or(b"");
                 let merged = merge_memory_episodes_jsonl(
                     &bank_id,
                     MessagesSide {
-                        raw_jsonl: &cur_bytes,
+                        raw_jsonl: raw_local,
                         device_id: &options.device_id,
                         device_short: &device_short,
                     },
                     MessagesSide {
-                        raw_jsonl: r_bytes,
+                        raw_jsonl: b"",
                         device_id: "remote",
                         device_short: "remote00",
                     },
@@ -1789,15 +1813,169 @@ async fn run_sync_inner(
                 if let Some(last) = merged.episodes.last() {
                     merged_hlc = last.hlc.clone();
                 }
-                cur_bytes = merged.jsonl_bytes;
                 all_conflicts.extend(merged.conflict_records);
+                merged.jsonl_bytes
+            } else if unchanged_local || local_ep_bytes.is_none() {
+                // Remote-only change(s): fold unseen remote heads without re-merging stale local.
+                let mut folded = unseen_remote_cands[0].clone();
+                let init = merge_memory_episodes_jsonl(
+                    &bank_id,
+                    MessagesSide {
+                        raw_jsonl: &folded,
+                        device_id: "remote",
+                        device_short: "remote00",
+                    },
+                    MessagesSide {
+                        raw_jsonl: b"",
+                        device_id: "remote",
+                        device_short: "remote00",
+                    },
+                    options.now.as_millisecond(),
+                )?;
+                if let Some(last) = init.episodes.last() {
+                    merged_hlc = last.hlc.clone();
+                }
+                folded = init.jsonl_bytes;
+                all_conflicts.extend(init.conflict_records);
+                for extra in &unseen_remote_cands[1..] {
+                    let merged = merge_memory_episodes_jsonl(
+                        &bank_id,
+                        MessagesSide {
+                            raw_jsonl: &folded,
+                            device_id: "remote-a",
+                            device_short: "remote0a",
+                        },
+                        MessagesSide {
+                            raw_jsonl: extra,
+                            device_id: "remote-b",
+                            device_short: "remote0b",
+                        },
+                        options.now.as_millisecond(),
+                    )?;
+                    if let Some(last) = merged.episodes.last() {
+                        merged_hlc = last.hlc.clone();
+                    }
+                    folded = merged.jsonl_bytes;
+                    all_conflicts.extend(merged.conflict_records);
+                }
+                folded
+            } else {
+                // True concurrent divergence: merge local with unseen remote head(s).
+                let mut folded = local_ep_bytes.clone().unwrap_or_default();
+                for extra in &unseen_remote_cands {
+                    let merged = merge_memory_episodes_jsonl(
+                        &bank_id,
+                        MessagesSide {
+                            raw_jsonl: &folded,
+                            device_id: &options.device_id,
+                            device_short: &device_short,
+                        },
+                        MessagesSide {
+                            raw_jsonl: extra,
+                            device_id: "remote",
+                            device_short: "remote00",
+                        },
+                        options.now.as_millisecond(),
+                    )?;
+                    if let Some(last) = merged.episodes.last() {
+                        merged_hlc = last.hlc.clone();
+                    }
+                    folded = merged.jsonl_bytes;
+                    all_conflicts.extend(merged.conflict_records);
+                }
+                folded
+            };
+
+            for rec in all_conflicts {
+                let saved = write_conflict_archive(vault_root, &rec)?;
+                emit_progress(
+                    progress,
+                    SyncProgressEvent::ConflictDetected {
+                        path: ep_rel.clone(),
+                        conflict_file: saved.clone(),
+                    },
+                )
+                .await;
+                changed_paths.insert(saved);
+                summary.conflicts_created = summary.conflicts_created.saturating_add(1);
             }
-        } else {
-            // Local-only episodes: canonicalize through merger against empty remote so HLC/order match.
+
+            let merged_hash = sha256_prefixed(&cur_bytes);
+            let local_changed = local_ep_bytes.as_deref() != Some(cur_bytes.as_slice());
+            if local_changed && !(local_ep_bytes.is_none() && cur_bytes.is_empty()) {
+                atomic_write_bytes(&local_ep_path, &cur_bytes, &ep_rel)?;
+                changed_paths.insert(ep_rel.clone());
+                if !unseen_remote_cands.is_empty() {
+                    summary.pulled_entities = summary.pulled_entities.saturating_add(1);
+                }
+            }
+
+            let mut next_absorbed: BTreeSet<String> = current_remote_hashes;
+            next_absorbed.insert(merged_hash.clone());
+            let absorbed_vec: Vec<String> = next_absorbed.into_iter().collect();
+
+            let already_present_remotely =
+                head_entries.iter().any(|h| h.content_hash == merged_hash);
+            let need_push =
+                !(already_present_remotely || (head_entries.is_empty() && cur_bytes.is_empty()));
+
+            if need_push {
+                manifest_uploads.push(PendingManifestUpload {
+                    rel_path: ep_rel,
+                    bytes: cur_bytes,
+                    content_hash: merged_hash,
+                    hlc: merged_hlc,
+                    deleted: false,
+                    absorbed_snapshot_hashes: absorbed_vec,
+                });
+            } else {
+                commit_entry_baseline(
+                    local_root,
+                    &mut sync_state,
+                    &ep_rel,
+                    make_baseline_entry_with_absorbed(
+                        None,
+                        merged_hash,
+                        Some(merged_hlc),
+                        options.now,
+                        absorbed_vec,
+                    ),
+                )?;
+            }
+            continue;
+        }
+
+        // NativeCas / SingleWriterReadOnly path with full three-way fast-forward.
+        let r_head = remote_objects.get(&ep_rel);
+        let remote_ep_etag = r_head.and_then(|h| h.etag.clone());
+        let unchanged_remote =
+            base_ep.is_some_and(|b| b.base_etag.is_some() && b.base_etag == remote_ep_etag);
+
+        if unchanged_remote && unchanged_local && r_head.is_some() {
+            continue;
+        }
+
+        if full_reconcile && r_head.is_none() && base_ep.is_some() {
+            let _ = fs::remove_file(&local_ep_path);
+            if let Some(parent) = local_ep_path.parent() {
+                let _ = fs::remove_dir(parent);
+            }
+            remove_entry_baseline(local_root, &mut sync_state, &ep_rel)?;
+            changed_paths.insert(ep_rel);
+            continue;
+        }
+
+        if local_ep_bytes.is_none() && r_head.is_none() {
+            continue;
+        }
+
+        // Fast-forward Case 1: Only local changed (remote ETag matches baseline) -> push directly.
+        if unchanged_remote && !unchanged_local && r_head.is_some() {
+            let raw_local = local_ep_bytes.as_deref().unwrap_or(b"");
             let merged = merge_memory_episodes_jsonl(
                 &bank_id,
                 MessagesSide {
-                    raw_jsonl: &cur_bytes,
+                    raw_jsonl: raw_local,
                     device_id: &options.device_id,
                     device_short: &device_short,
                 },
@@ -1808,14 +1986,135 @@ async fn run_sync_inner(
                 },
                 options.now.as_millisecond(),
             )?;
-            if let Some(last) = merged.episodes.last() {
-                merged_hlc = last.hlc.clone();
+            for rec in merged.conflict_records {
+                let saved = write_conflict_archive(vault_root, &rec)?;
+                emit_progress(
+                    progress,
+                    SyncProgressEvent::ConflictDetected {
+                        path: ep_rel.clone(),
+                        conflict_file: saved.clone(),
+                    },
+                )
+                .await;
+                changed_paths.insert(saved);
+                summary.conflicts_created = summary.conflicts_created.saturating_add(1);
             }
-            cur_bytes = merged.jsonl_bytes;
-            all_conflicts.extend(merged.conflict_records);
+            let merged_hlc = merged
+                .episodes
+                .last()
+                .map(|e| e.hlc.clone())
+                .unwrap_or_else(|| default_hlc.clone());
+            let merged_hash = sha256_prefixed(&merged.jsonl_bytes);
+            if local_ep_bytes.as_deref() != Some(merged.jsonl_bytes.as_slice()) {
+                atomic_write_bytes(&local_ep_path, &merged.jsonl_bytes, &ep_rel)?;
+                changed_paths.insert(ep_rel.clone());
+            }
+            episodes_push_queue.push(PushEpisodesTask {
+                bank_id,
+                rel_path: ep_rel,
+                bytes: merged.jsonl_bytes,
+                content_hash: merged_hash,
+                hlc: merged_hlc,
+                expected_etag: remote_ep_etag,
+            });
+            continue;
         }
 
-        for rec in all_conflicts {
+        // Fast-forward Case 2: Only remote changed (or local absent) -> accept remote directly.
+        if let Some(_remote_meta) = r_head {
+            if unchanged_local || local_ep_bytes.is_none() {
+                let raw = backend.get(&ep_rel).await?;
+                let remote_bytes = decode_payload(0, &raw)?;
+                let merged = merge_memory_episodes_jsonl(
+                    &bank_id,
+                    MessagesSide {
+                        raw_jsonl: &remote_bytes,
+                        device_id: "remote",
+                        device_short: "remote00",
+                    },
+                    MessagesSide {
+                        raw_jsonl: b"",
+                        device_id: "remote",
+                        device_short: "remote00",
+                    },
+                    options.now.as_millisecond(),
+                )?;
+                for rec in merged.conflict_records {
+                    let saved = write_conflict_archive(vault_root, &rec)?;
+                    emit_progress(
+                        progress,
+                        SyncProgressEvent::ConflictDetected {
+                            path: ep_rel.clone(),
+                            conflict_file: saved.clone(),
+                        },
+                    )
+                    .await;
+                    changed_paths.insert(saved);
+                    summary.conflicts_created = summary.conflicts_created.saturating_add(1);
+                }
+                let merged_hlc = merged
+                    .episodes
+                    .last()
+                    .map(|e| e.hlc.clone())
+                    .unwrap_or_else(|| default_hlc.clone());
+                let merged_hash = sha256_prefixed(&merged.jsonl_bytes);
+                if local_ep_bytes.as_deref() != Some(merged.jsonl_bytes.as_slice()) {
+                    atomic_write_bytes(&local_ep_path, &merged.jsonl_bytes, &ep_rel)?;
+                    changed_paths.insert(ep_rel.clone());
+                    summary.pulled_entities = summary.pulled_entities.saturating_add(1);
+                }
+                if remote_bytes.as_slice() == merged.jsonl_bytes.as_slice() {
+                    commit_entry_baseline(
+                        local_root,
+                        &mut sync_state,
+                        &ep_rel,
+                        make_baseline_entry(
+                            remote_ep_etag,
+                            merged_hash,
+                            Some(merged_hlc),
+                            options.now,
+                        ),
+                    )?;
+                } else {
+                    episodes_push_queue.push(PushEpisodesTask {
+                        bank_id,
+                        rel_path: ep_rel,
+                        bytes: merged.jsonl_bytes,
+                        content_hash: merged_hash,
+                        hlc: merged_hlc,
+                        expected_etag: remote_ep_etag,
+                    });
+                }
+                continue;
+            }
+        }
+
+        // Case 3: Local-only initial upload (remote absent) OR true concurrent divergence.
+        let remote_bytes_opt = if r_head.is_some() {
+            let raw = backend.get(&ep_rel).await?;
+            Some(decode_payload(0, &raw)?)
+        } else {
+            None
+        };
+        let raw_local = local_ep_bytes.as_deref().unwrap_or(b"");
+        let raw_remote = remote_bytes_opt.as_deref().unwrap_or(b"");
+
+        let merged = merge_memory_episodes_jsonl(
+            &bank_id,
+            MessagesSide {
+                raw_jsonl: raw_local,
+                device_id: &options.device_id,
+                device_short: &device_short,
+            },
+            MessagesSide {
+                raw_jsonl: raw_remote,
+                device_id: "remote",
+                device_short: "remote00",
+            },
+            options.now.as_millisecond(),
+        )?;
+
+        for rec in merged.conflict_records {
             let saved = write_conflict_archive(vault_root, &rec)?;
             emit_progress(
                 progress,
@@ -1829,39 +2128,36 @@ async fn run_sync_inner(
             summary.conflicts_created = summary.conflicts_created.saturating_add(1);
         }
 
-        let merged_hash = sha256_prefixed(&cur_bytes);
-        let local_changed = local_ep_bytes.as_deref() != Some(cur_bytes.as_slice());
-        if local_changed && !(local_ep_bytes.is_none() && cur_bytes.is_empty()) {
-            atomic_write_bytes(&local_ep_path, &cur_bytes, &ep_rel)?;
+        let merged_hlc = merged
+            .episodes
+            .last()
+            .map(|e| e.hlc.clone())
+            .unwrap_or_else(|| default_hlc.clone());
+        let merged_hash = sha256_prefixed(&merged.jsonl_bytes);
+        let local_changed = local_ep_bytes.as_deref() != Some(merged.jsonl_bytes.as_slice());
+        if local_changed && !(local_ep_bytes.is_none() && merged.jsonl_bytes.is_empty()) {
+            atomic_write_bytes(&local_ep_path, &merged.jsonl_bytes, &ep_rel)?;
             changed_paths.insert(ep_rel.clone());
-            summary.pulled_entities = summary.pulled_entities.saturating_add(1);
+            if remote_bytes_opt.is_some() {
+                summary.pulled_entities = summary.pulled_entities.saturating_add(1);
+            }
         }
 
-        let remote_same = remote_ep_cands.len() == 1
-            && remote_ep_cands
-                .first()
-                .is_some_and(|r| r.as_slice() == cur_bytes.as_slice());
-        let need_push = !(remote_same || (remote_ep_cands.is_empty() && cur_bytes.is_empty()));
+        let remote_same = remote_bytes_opt
+            .as_deref()
+            .is_some_and(|r| r == merged.jsonl_bytes.as_slice());
+        let need_push =
+            !(remote_same || (remote_bytes_opt.is_none() && merged.jsonl_bytes.is_empty()));
 
         if need_push {
-            if use_manifest_log {
-                manifest_uploads.push(PendingManifestUpload {
-                    rel_path: ep_rel,
-                    bytes: cur_bytes,
-                    content_hash: merged_hash,
-                    hlc: merged_hlc,
-                    deleted: false,
-                });
-            } else {
-                episodes_push_queue.push(PushEpisodesTask {
-                    bank_id,
-                    rel_path: ep_rel,
-                    bytes: cur_bytes,
-                    content_hash: merged_hash,
-                    hlc: merged_hlc,
-                    expected_etag: remote_ep_etag,
-                });
-            }
+            episodes_push_queue.push(PushEpisodesTask {
+                bank_id,
+                rel_path: ep_rel,
+                bytes: merged.jsonl_bytes,
+                content_hash: merged_hash,
+                hlc: merged_hlc,
+                expected_etag: remote_ep_etag,
+            });
         } else {
             commit_entry_baseline(
                 local_root,
@@ -1967,11 +2263,12 @@ async fn run_sync_inner(
                         local_root,
                         &mut sync_state,
                         &item.rel_path,
-                        make_baseline_entry(
+                        make_baseline_entry_with_absorbed(
                             None,
                             item.content_hash.clone(),
                             Some(item.hlc.clone()),
                             options.now,
+                            item.absorbed_snapshot_hashes.clone(),
                         ),
                     )?;
                     summary.pushed_entities = summary.pushed_entities.saturating_add(1);

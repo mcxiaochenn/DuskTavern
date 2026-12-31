@@ -179,6 +179,7 @@ fn sync_state_atomic_roundtrip_and_single_entry_commit() {
             base_content_hash: "sha256:aaa".to_string(),
             base_hlc: Some("1766100000001-0000-aaaaaaaa".to_string()),
             last_synced_at: "2026-12-29T07:00:00.000Z".to_string(),
+            absorbed_snapshot_hashes: Vec::new(),
         },
     )
     .expect("commit char-1");
@@ -192,6 +193,7 @@ fn sync_state_atomic_roundtrip_and_single_entry_commit() {
             base_content_hash: "sha256:bbb".to_string(),
             base_hlc: None,
             last_synced_at: "2026-12-29T07:00:01.000Z".to_string(),
+            absorbed_snapshot_hashes: Vec::new(),
         },
     )
     .expect("commit p-1");
@@ -225,6 +227,7 @@ fn sync_state_atomic_roundtrip_and_single_entry_commit() {
             base_content_hash: "sha256:ccc".to_string(),
             base_hlc: None,
             last_synced_at: "2026-12-29T07:00:02.000Z".to_string(),
+            absorbed_snapshot_hashes: Vec::new(),
         },
     )
     .expect_err("must reject traversal");

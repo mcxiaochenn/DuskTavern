@@ -437,3 +437,275 @@ async fn two_devices_sync_memory_backends_and_concurrent_episodes_without_loss()
     assert_eq!(banks_b[0].episode_count, 3);
     assert_eq!(banks_b[0].core_count, 1);
 }
+
+#[tokio::test]
+async fn single_device_edit_and_remote_edit_then_delete_propagate_without_false_conflict() {
+    let remote = Arc::new(InMemoryRemote::default());
+    let dir_a = TempDir::new().unwrap();
+    let dir_b = TempDir::new().unwrap();
+    let storage_a =
+        StorageEngine::open(dir_a.path().join("vault"), dir_a.path().join("local")).unwrap();
+    let storage_b =
+        StorageEngine::open(dir_b.path().join("vault"), dir_b.path().join("local")).unwrap();
+
+    let mut clock_a = HlcClock::new("device-ff-a".to_owned());
+    let now = Timestamp::now();
+    let bank_id = new_uuid_v7();
+    let mut bank_meta = MemoryBankMeta {
+        meta: EntityMeta::new(
+            bank_id.clone(),
+            clock_a
+                .send_local(now.as_millisecond())
+                .unwrap()
+                .to_canonical_string(),
+            now,
+            "",
+        ),
+        data: MemoryBankMetaData {
+            name: "快进同步验证".to_owned(),
+            ..MemoryBankMetaData::default()
+        },
+    };
+    bank_meta.refresh_content_hash().unwrap();
+    storage_a.save_memory_bank_meta(&bank_meta).unwrap();
+
+    // 1. Device A creates ep-1 (v1) and syncs to Remote, Device B pulls v1.
+    let ep_id = new_uuid_v7();
+    let mut ep = make_episode(
+        &ep_id,
+        &clock_a
+            .send_local(now.as_millisecond() + 10)
+            .unwrap()
+            .to_canonical_string(),
+        "原始版本 v1",
+        now,
+    );
+    storage_a.append_memory_episode(&bank_id, &ep).unwrap();
+
+    run_sync(
+        &storage_a,
+        remote.as_ref(),
+        SyncOptions::new("device-ff-a", "A", SyncConcurrencyMode::NativeCas),
+        CancellationToken::new(),
+        None,
+    )
+    .await
+    .unwrap();
+    run_sync(
+        &storage_b,
+        remote.as_ref(),
+        SyncOptions::new("device-ff-b", "B", SyncConcurrencyMode::NativeCas),
+        CancellationToken::new(),
+        None,
+    )
+    .await
+    .unwrap();
+
+    // 2. Single-device edit: Device A updates ep-1 to v2 and syncs -> MUST produce 0 conflicts!
+    ep.content = "单端修改后的 v2".to_owned();
+    ep.rev = 2;
+    ep.hlc = clock_a
+        .send_local(now.as_millisecond() + 20)
+        .unwrap()
+        .to_canonical_string();
+    ep.refresh_content_hash().unwrap();
+    storage_a.append_memory_episode(&bank_id, &ep).unwrap();
+
+    let sum_a_v2 = run_sync(
+        &storage_a,
+        remote.as_ref(),
+        SyncOptions::new("device-ff-a", "A", SyncConcurrencyMode::NativeCas),
+        CancellationToken::new(),
+        None,
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        sum_a_v2.conflicts_created, 0,
+        "single-device edit must not create false conflict"
+    );
+
+    // 3. Unmodified Device B pulls v2 -> MUST produce 0 conflicts and receive v2!
+    let sum_b_v2 = run_sync(
+        &storage_b,
+        remote.as_ref(),
+        SyncOptions::new("device-ff-b", "B", SyncConcurrencyMode::NativeCas),
+        CancellationToken::new(),
+        None,
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        sum_b_v2.conflicts_created, 0,
+        "unmodified peer pull must not create false conflict"
+    );
+    let b_eps = storage_b.load_memory_episodes(&bank_id).unwrap();
+    assert_eq!(b_eps.len(), 1);
+    assert_eq!(b_eps[0].content, "单端修改后的 v2");
+
+    // 4. Device A edits ep-1 to v3 AND soft-deletes it (v4), then syncs;
+    //    unmodified Device B (holding v2) syncs -> MUST accept tombstone, NOT resurrect v2!
+    ep.content = "删除前的 v3".to_owned();
+    ep.rev = 3;
+    ep.hlc = clock_a
+        .send_local(now.as_millisecond() + 30)
+        .unwrap()
+        .to_canonical_string();
+    ep.refresh_content_hash().unwrap();
+    let del_hlc = clock_a
+        .send_local(now.as_millisecond() + 40)
+        .unwrap()
+        .to_canonical_string();
+    ep.mark_deleted(del_hlc, now).unwrap();
+    storage_a.append_memory_episode(&bank_id, &ep).unwrap();
+
+    let sum_a_del = run_sync(
+        &storage_a,
+        remote.as_ref(),
+        SyncOptions::new("device-ff-a", "A", SyncConcurrencyMode::NativeCas),
+        CancellationToken::new(),
+        None,
+    )
+    .await
+    .unwrap();
+    assert_eq!(sum_a_del.conflicts_created, 0);
+
+    let sum_b_del = run_sync(
+        &storage_b,
+        remote.as_ref(),
+        SyncOptions::new("device-ff-b", "B", SyncConcurrencyMode::NativeCas),
+        CancellationToken::new(),
+        None,
+    )
+    .await
+    .unwrap();
+    assert_eq!(sum_b_del.conflicts_created, 0);
+    let b_after_del = storage_b.load_memory_episodes(&bank_id).unwrap();
+    assert_eq!(b_after_del.len(), 1);
+    assert!(
+        b_after_del[0].deleted,
+        "remote edit-then-delete must propagate tombstone without resurrection"
+    );
+}
+
+#[tokio::test]
+async fn immutable_manifest_log_episodes_sync_is_idempotent_without_manifest_storm() {
+    let remote = Arc::new(InMemoryRemote::default());
+    let dir_a = TempDir::new().unwrap();
+    let dir_b = TempDir::new().unwrap();
+    let storage_a =
+        StorageEngine::open(dir_a.path().join("vault"), dir_a.path().join("local")).unwrap();
+    let storage_b =
+        StorageEngine::open(dir_b.path().join("vault"), dir_b.path().join("local")).unwrap();
+
+    let mut clock_a = HlcClock::new("device-mlog-a".to_owned());
+    let mut clock_b = HlcClock::new("device-mlog-b".to_owned());
+    let now = Timestamp::now();
+    let bank_id = new_uuid_v7();
+    let mut bank_meta = MemoryBankMeta {
+        meta: EntityMeta::new(
+            bank_id.clone(),
+            clock_a
+                .send_local(now.as_millisecond())
+                .unwrap()
+                .to_canonical_string(),
+            now,
+            "",
+        ),
+        data: MemoryBankMetaData {
+            name: "清单模式幂等验证".to_owned(),
+            ..MemoryBankMetaData::default()
+        },
+    };
+    bank_meta.refresh_content_hash().unwrap();
+    storage_a.save_memory_bank_meta(&bank_meta).unwrap();
+
+    let ep_id = new_uuid_v7();
+    let ep_v1 = make_episode(
+        &ep_id,
+        &clock_a
+            .send_local(now.as_millisecond() + 10)
+            .unwrap()
+            .to_canonical_string(),
+        "A 初始版本 v1",
+        now,
+    );
+    storage_a.append_memory_episode(&bank_id, &ep_v1).unwrap();
+
+    // A pushes v1, B pulls v1 in ImmutableManifestLog mode.
+    run_sync(
+        &storage_a,
+        remote.as_ref(),
+        SyncOptions::new(
+            "device-mlog-a",
+            "A",
+            SyncConcurrencyMode::ImmutableManifestLog,
+        ),
+        CancellationToken::new(),
+        None,
+    )
+    .await
+    .unwrap();
+    run_sync(
+        &storage_b,
+        remote.as_ref(),
+        SyncOptions::new(
+            "device-mlog-b",
+            "B",
+            SyncConcurrencyMode::ImmutableManifestLog,
+        ),
+        CancellationToken::new(),
+        None,
+    )
+    .await
+    .unwrap();
+
+    // B edits ep to v2 and pushes.
+    let mut ep_v2 = ep_v1.clone();
+    ep_v2.content = "B 更新版本 v2".to_owned();
+    ep_v2.rev = 2;
+    ep_v2.hlc = clock_b
+        .send_local(now.as_millisecond() + 20)
+        .unwrap()
+        .to_canonical_string();
+    ep_v2.refresh_content_hash().unwrap();
+    storage_b.append_memory_episode(&bank_id, &ep_v2).unwrap();
+
+    let b_push = run_sync(
+        &storage_b,
+        remote.as_ref(),
+        SyncOptions::new(
+            "device-mlog-b",
+            "B",
+            SyncConcurrencyMode::ImmutableManifestLog,
+        ),
+        CancellationToken::new(),
+        None,
+    )
+    .await
+    .unwrap();
+    assert_eq!(b_push.conflicts_created, 0);
+
+    // B syncs AGAIN with zero local changes before A syncs -> MUST be 0 conflicts & 0 pushes!
+    let b_noop = run_sync(
+        &storage_b,
+        remote.as_ref(),
+        SyncOptions::new(
+            "device-mlog-b",
+            "B",
+            SyncConcurrencyMode::ImmutableManifestLog,
+        ),
+        CancellationToken::new(),
+        None,
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        b_noop.conflicts_created, 0,
+        "repeated ImmutableManifestLog sync must not generate conflict storm"
+    );
+    assert_eq!(
+        b_noop.pushed_entities, 0,
+        "repeated ImmutableManifestLog sync must not re-upload duplicate manifests"
+    );
+}

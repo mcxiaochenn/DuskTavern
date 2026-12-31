@@ -8,10 +8,11 @@ use std::sync::{Arc, Mutex};
 
 use dusk_core::domain::{
     new_uuid_v7, resolve_effective_mounts, validate_memory_mounts, validate_non_secret_headers,
-    CoreFact, DuskErrorCode, EntityMeta, ExtractionMode, HlcClock, MemoryBackendKind,
-    MemoryBackendProfile, MemoryBackendProfileData, MemoryBankMeta, MemoryBankMetaData,
-    MemoryCoreDoc, MemoryEpisode, MemoryMount, MemoryMountAccess, Timestamp,
-    BUILTIN_LOCAL_VAULT_BACKEND_ID, CURRENT_SCHEMA_VERSION, DEFAULT_MEMORY_TIMEOUT_MS,
+    Character, CharacterData, ChatMeta, ChatMetaData, CoreFact, DuskErrorCode, EntityMeta,
+    ExtractionMode, HlcClock, MemoryBackendKind, MemoryBackendProfile, MemoryBackendProfileData,
+    MemoryBankMeta, MemoryBankMetaData, MemoryCoreDoc, MemoryEpisode, MemoryMount,
+    MemoryMountAccess, Timestamp, BUILTIN_LOCAL_VAULT_BACKEND_ID, CURRENT_SCHEMA_VERSION,
+    DEFAULT_MEMORY_TIMEOUT_MS,
 };
 use dusk_core::engine::tokenizer::estimate_tokens;
 use dusk_core::memory::{
@@ -453,4 +454,251 @@ fn index_db_schema_v2_rebuilds_memory_tables_losslessly_from_vault() {
         .unwrap();
     assert_eq!(hits.len(), 1);
     assert!(hits[0].content.contains("lantern key"));
+}
+
+#[test]
+fn secret_headers_url_credentials_and_path_traversal_bank_ids_are_rejected() {
+    for bad_header in [
+        "X-Mem0-ApiKey",
+        "X-Zep-API_Key",
+        "X-Custom-Auth",
+        "X-Credentials",
+        "Bad Header",
+    ] {
+        let mut h = BTreeMap::new();
+        h.insert(bad_header.to_owned(), "val".to_owned());
+        assert!(
+            validate_non_secret_headers(&h).is_err(),
+            "header '{bad_header}' must be rejected"
+        );
+    }
+
+    for bad_url in [
+        "https://user:pass@nas.local:8443",
+        "https://nas.local:8443/api?api_key=sk-123",
+        "https://nas.local/api#token=abc",
+    ] {
+        let profile = MemoryBackendProfileData {
+            name: "Bad Remote".to_owned(),
+            kind: MemoryBackendKind::HttpCustom,
+            base_url: Some(bad_url.to_owned()),
+            timeout_ms: DEFAULT_MEMORY_TIMEOUT_MS,
+            extra_headers: BTreeMap::new(),
+            enabled: true,
+        };
+        assert!(
+            profile.validate().is_err(),
+            "url '{bad_url}' must be rejected"
+        );
+    }
+
+    let traversal_mount = vec![MemoryMount {
+        bank_id: "../escape".to_owned(),
+        access: MemoryMountAccess::ReadOnly,
+        enabled: true,
+    }];
+    assert!(validate_memory_mounts(&traversal_mount).is_err());
+}
+
+#[tokio::test]
+async fn local_vault_fts_or_recall_idempotency_dedup_and_deleted_core_revival() {
+    let (_dir, storage, clock) = open_test_storage();
+    let bank = create_local_bank(&storage, &clock, "回归验证记忆库");
+    let backend = LocalVaultBackend::new(Arc::clone(&storage), Arc::clone(&clock));
+
+    // No-op empty core op should NOT create core.json.
+    let noop = backend
+        .apply_extracted(
+            &bank,
+            ExtractedBatch {
+                core_ops: vec![CoreFactOp::Upsert {
+                    id: None,
+                    key: "   ".to_owned(),
+                    content: "".to_owned(),
+                    category: "general".to_owned(),
+                }],
+                episodes: Vec::new(),
+                idempotency_key: None,
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(noop.core_upserted, 0);
+    assert_eq!(
+        storage
+            .load_memory_core_doc(&bank.meta.id)
+            .unwrap_err()
+            .code,
+        DuskErrorCode::NotFound
+    );
+
+    // First apply creates core.json at rev = 1 and inserts episode with idempotency key.
+    let batch = ExtractedBatch {
+        core_ops: vec![CoreFactOp::Upsert {
+            id: Some("   ".to_owned()),
+            key: "alias".to_owned(),
+            content: "守夜人".to_owned(),
+            category: "profile".to_owned(),
+        }],
+        episodes: vec![NewEpisodeInput {
+            content: "Found the silver compass near the harbor clocktower.".to_owned(),
+            tags: vec!["compass".to_owned()],
+            importance: 8,
+            source_chat_id: Some("chat-99".to_owned()),
+            source_msg_id: Some("msg-1".to_owned()),
+        }],
+        idempotency_key: Some("chat-99:1..2".to_owned()),
+    };
+    let first = backend.apply_extracted(&bank, batch.clone()).await.unwrap();
+    assert_eq!(first.core_upserted, 1);
+    assert_eq!(first.episodes_added, 1);
+    assert_eq!(
+        storage
+            .load_memory_core_doc(&bank.meta.id)
+            .unwrap()
+            .meta
+            .rev,
+        1
+    );
+
+    // Re-applying identical batch with same idempotency key is 100% idempotent.
+    let second = backend.apply_extracted(&bank, batch).await.unwrap();
+    assert_eq!(second.core_upserted, 0);
+    assert_eq!(second.episodes_added, 0);
+    assert_eq!(
+        storage.load_memory_episodes(&bank.meta.id).unwrap().len(),
+        1
+    );
+
+    // Upserting same key with empty id updates in place without duplicating key.
+    backend
+        .mutate_entry(
+            &bank,
+            EntryMutation::UpsertCore(CoreFact {
+                id: " ".to_owned(),
+                key: "ALIAS".to_owned(),
+                content: "暮光守夜人".to_owned(),
+                category: "profile".to_owned(),
+                updated_at: Timestamp::now(),
+                deleted: false,
+            }),
+        )
+        .await
+        .unwrap();
+    let core_facts = backend.get_core(&bank).await.unwrap();
+    assert_eq!(core_facts.len(), 1);
+    assert_eq!(core_facts[0].content, "暮光守夜人");
+
+    // Natural-language query with unrelated extra words + recent_messages still hits FTS5 OR search!
+    let fts_hits = storage
+        .search_memory_episodes_fts(
+            &bank.meta.id,
+            "Hey do you still remember where we found the silver compass yesterday?",
+            5,
+        )
+        .unwrap();
+    assert_eq!(fts_hits.len(), 1);
+    let recalled = backend
+        .recall(
+            &bank,
+            RecallRequest {
+                query: "Tell me about the silver compass".to_owned(),
+                recent_messages: vec!["Let's walk down the street tonight.".to_owned()],
+                token_budget: 512,
+                max_items: 5,
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(recalled.len(), 1);
+
+    // Soft-deleted core.json revives when a new fact is written.
+    let mut core_doc = storage.load_memory_core_doc(&bank.meta.id).unwrap();
+    let now = Timestamp::now();
+    let del_hlc = clock
+        .lock()
+        .unwrap()
+        .send_local(now.as_millisecond())
+        .unwrap()
+        .to_canonical_string();
+    core_doc.mark_deleted(del_hlc, now).unwrap();
+    storage.save_memory_core_doc(&core_doc).unwrap();
+    assert!(backend.get_core(&bank).await.unwrap().is_empty());
+
+    backend
+        .mutate_entry(
+            &bank,
+            EntryMutation::UpsertCore(CoreFact {
+                id: String::new(),
+                key: "revived_key".to_owned(),
+                content: "复活的记忆".to_owned(),
+                category: "general".to_owned(),
+                updated_at: now,
+                deleted: false,
+            }),
+        )
+        .await
+        .unwrap();
+    let revived = backend.get_core(&bank).await.unwrap();
+    assert!(revived.iter().any(|f| f.key == "revived_key"));
+
+    // Soft-deleted bank returns empty from read APIs.
+    let mut deleted_bank = bank.clone();
+    deleted_bank.meta.deleted = true;
+    assert!(backend.get_core(&deleted_bank).await.unwrap().is_empty());
+    assert!(backend
+        .recall(
+            &deleted_bank,
+            RecallRequest {
+                query: "compass".to_owned(),
+                recent_messages: Vec::new(),
+                token_budget: 512,
+                max_items: 5,
+            },
+        )
+        .await
+        .unwrap()
+        .is_empty());
+    assert_eq!(
+        backend
+            .list_entries(&deleted_bank, EntryFilter::default())
+            .await
+            .unwrap()
+            .total_episodes,
+        0
+    );
+}
+
+#[test]
+fn empty_memory_mounts_preserve_legacy_entity_content_hash() {
+    let now = Timestamp::from_millisecond(1_766_100_000_000).unwrap();
+    let ch = Character {
+        meta: EntityMeta::new("char-legacy-1", "1766100000000-0000-aaaaaaaa", now, ""),
+        data: CharacterData {
+            name: "艾琳".to_owned(),
+            ..CharacterData::default()
+        },
+    };
+    let hash_new = ch.compute_content_hash().unwrap();
+    let serialized = serde_json::to_string(&ch).unwrap();
+    assert!(
+        !serialized.contains("default_memory_mounts"),
+        "empty default_memory_mounts must be omitted from JSON"
+    );
+    let reparsed: Character = serde_json::from_str(&serialized).unwrap();
+    assert_eq!(reparsed.compute_content_hash().unwrap(), hash_new);
+
+    let chat = ChatMeta {
+        meta: EntityMeta::new("chat-legacy-1", "1766100000000-0000-aaaaaaaa", now, ""),
+        data: ChatMetaData {
+            title: "旧会话".to_owned(),
+            character_id: "char-legacy-1".to_owned(),
+            ..ChatMetaData::default()
+        },
+    };
+    let chat_json = serde_json::to_string(&chat).unwrap();
+    assert!(
+        !chat_json.contains("memory_mounts_override"),
+        "None memory_mounts_override must be omitted from JSON"
+    );
 }
