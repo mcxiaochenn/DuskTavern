@@ -69,6 +69,9 @@ abstract final class AppRoutes {
   static String chatDetail(String chatId) =>
       '$chat/${Uri.encodeComponent(chatId)}';
 
+  static String groupChatDetail(String groupId) =>
+      '$chat/group/${Uri.encodeComponent(groupId)}';
+
   static String worldInfoDetail(String bookId) =>
       '$worldInfo/${Uri.encodeComponent(bookId)}';
 }
@@ -149,6 +152,16 @@ GoRouter createAppRouter({String initialLocation = AppRoutes.gallery}) {
                 path: AppRoutes.chat,
                 builder: (context, state) => const ChatListScreen(),
                 routes: <RouteBase>[
+                  GoRoute(
+                    path: 'group/:groupId',
+                    builder: (context, state) {
+                      final groupId = state.pathParameters['groupId'] ?? '';
+                      return GroupChatScreen(
+                        key: ValueKey<String>(groupId),
+                        groupId: groupId,
+                      );
+                    },
+                  ),
                   GoRoute(
                     path: ':chatId',
                     builder: (context, state) {

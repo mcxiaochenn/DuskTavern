@@ -91,6 +91,7 @@ class MessageBubble extends ConsumerStatefulWidget {
     this.avatarBlob,
     this.activeSwipe = 0,
     this.swipeCount = 1,
+    this.mergedSwipeIndexes = const <int>[],
     this.siblingBranches = const <ChatBranchOption>[],
     this.isStreaming = false,
     this.actionsDisabled = false,
@@ -119,6 +120,9 @@ class MessageBubble extends ConsumerStatefulWidget {
   final String? avatarBlob;
   final int activeSwipe;
   final int swipeCount;
+
+  /// Candidate indices carrying a synchronization merge origin.
+  final List<int> mergedSwipeIndexes;
   final List<ChatBranchOption> siblingBranches;
   final bool isStreaming;
   final bool actionsDisabled;
@@ -325,6 +329,16 @@ class _MessageBubbleState extends ConsumerState<MessageBubble> {
           const SizedBox(height: DuskSpacing.space2),
         ],
         constrainedBubble,
+        if (widget.mergedSwipeIndexes.isNotEmpty) ...<Widget>[
+          const SizedBox(height: DuskSpacing.space2),
+          _MergedCandidatesBadge(
+            msgId: widget.msgId,
+            activeSwipe: widget.activeSwipe,
+            swipeCount: widget.swipeCount,
+            mergedIndexes: widget.mergedSwipeIndexes,
+            onSelect: widget.onSwitchSwipe,
+          ),
+        ],
         if (hasAnyAction) ...<Widget>[
           const SizedBox(height: 2),
           SwipeBranchBar(
@@ -763,6 +777,102 @@ class _StandaloneReasoningCard extends StatelessWidget {
                     : const SizedBox.shrink(),
           ),
         ],
+      ),
+    );
+  }
+}
+
+/// Lightweight "merged version" badge shown when a message carries
+/// synchronization merge candidates.
+///
+/// Tapping the badge opens the candidate list so the user can inspect every
+/// reply; switching stays view-only and never rewrites stored content.
+class _MergedCandidatesBadge extends StatelessWidget {
+  const _MergedCandidatesBadge({
+    required this.msgId,
+    required this.activeSwipe,
+    required this.swipeCount,
+    required this.mergedIndexes,
+    this.onSelect,
+  });
+
+  final String msgId;
+  final int activeSwipe;
+  final int swipeCount;
+  final List<int> mergedIndexes;
+  final ValueChanged<int>? onSelect;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = DuskThemeColors.of(context);
+    final background = Color.alphaBlend(
+      colors.brandTintSubtle,
+      colors.surfaceElevated2,
+    );
+
+    return PopupMenuButton<int>(
+      key: Key('merged_badge_$msgId'),
+      tooltip: '查看各候选回复',
+      onSelected: (index) => onSelect?.call(index),
+      itemBuilder:
+          (ctx) => <PopupMenuEntry<int>>[
+            for (var i = 0; i < swipeCount; i++)
+              PopupMenuItem<int>(
+                key: Key('merged_candidate_${msgId}_$i'),
+                value: i,
+                child: Row(
+                  children: <Widget>[
+                    Icon(
+                      i == activeSwipe
+                          ? Icons.check_rounded
+                          : Icons.circle_outlined,
+                      size: 16,
+                      color:
+                          i == activeSwipe
+                              ? colors.brandPrimary
+                              : colors.textMuted,
+                    ),
+                    const SizedBox(width: DuskSpacing.space2),
+                    Text(
+                      mergedIndexes.contains(i)
+                          ? '候选 ${i + 1}（同步合并）'
+                          : '候选 ${i + 1}',
+                      style: DuskTypography.bodyCompact(colors.textPrimary),
+                    ),
+                  ],
+                ),
+              ),
+          ],
+      child: DecoratedBox(
+        decoration: ShapeDecoration(
+          color: background,
+          shape: DuskRadius.pillShape(
+            side: BorderSide(color: colors.brandSecondary),
+          ),
+        ),
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(
+            minHeight: DuskSpacing.minTouchTarget,
+          ),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: DuskSpacing.space3),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: <Widget>[
+                Icon(
+                  Icons.merge_rounded,
+                  size: 16,
+                  color: colors.brandSecondary,
+                ),
+                const SizedBox(width: DuskSpacing.space1),
+                Text(
+                  '已合并版本',
+                  style: DuskTypography.caption(colors.brandSecondary),
+                ),
+              ],
+            ),
+          ),
+        ),
       ),
     );
   }
