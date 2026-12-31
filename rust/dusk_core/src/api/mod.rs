@@ -24,7 +24,7 @@ pub use chat::{
     get_group_chat, list_chats, list_group_chats, preview_chat_prompt, set_active_branch,
     set_active_swipe, set_chat_generation_override, set_message_hidden, stream_continue_message,
     stream_group_chat_turn, stream_impersonate, stream_regenerate_swipe, stream_send_message,
-    update_author_note, update_group_chat_meta,
+    stream_summarize_chat, update_author_note, update_chat_summary, update_group_chat_meta,
 };
 pub use entities::{
     apply_display_regex_batch, delete_character, delete_persona, delete_preset, delete_world_info,

@@ -19,9 +19,9 @@ pub use character::{
     Character, CharacterAsset, CharacterData, CharacterEntity, RegexPlacement, RegexScript,
 };
 pub use chat::{
-    AuthorNote, ChatMessage, ChatMeta, ChatMetaData, ChatMetaEntity, GroupActivationStrategy,
-    GroupChatMeta, GroupChatMetaData, GroupChatMetaEntity, GroupGenerationMode, GroupMember,
-    MessageSwipe,
+    AuthorNote, ChatMessage, ChatMeta, ChatMetaData, ChatMetaEntity, ChatSummary,
+    GroupActivationStrategy, GroupChatMeta, GroupChatMetaData, GroupChatMetaEntity,
+    GroupGenerationMode, GroupMember, MessageSwipe,
 };
 pub use common::{DuskError, DuskErrorCode};
 pub use hash::{

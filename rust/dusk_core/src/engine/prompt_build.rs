@@ -11,7 +11,7 @@ use rand::rngs::StdRng;
 use rand::SeedableRng;
 
 use crate::domain::character::{CharacterData, RegexPlacement};
-use crate::domain::chat::{AuthorNote, ChatMessage, GroupGenerationMode, GroupMember};
+use crate::domain::chat::{AuthorNote, ChatMessage, ChatSummary, GroupGenerationMode, GroupMember};
 use crate::domain::common::{DuskError, DuskErrorCode};
 use crate::domain::persona::{PersonaData, PersonaInjectionPosition};
 use crate::domain::preset::{PresetData, PromptBlockKind};
@@ -136,6 +136,10 @@ pub struct PromptAssemblyInput {
     pub persona: Option<PersonaData>,
     pub world_infos: Vec<WorldInfoData>,
     pub author_note: Option<AuthorNote>,
+    /// Optional rolling story summary injected at its configured depth when anchored on the active branch.
+    pub summary: Option<ChatSummary>,
+    /// Optional full active-branch ancestor message IDs (including hidden nodes) for summary anchor validation.
+    pub active_branch_msg_ids: Vec<String>,
     /// Active branch conversation turns ordered oldest-to-newest.
     pub history: Vec<PromptHistoryMessage>,
     pub world_info_config: WorldInfoScanConfig,
@@ -155,6 +159,8 @@ impl Default for PromptAssemblyInput {
             persona: None,
             world_infos: Vec::new(),
             author_note: None,
+            summary: None,
+            active_branch_msg_ids: Vec::new(),
             history: Vec::new(),
             world_info_config: WorldInfoScanConfig::default(),
             now: Timestamp::UNIX_EPOCH,
@@ -201,6 +207,7 @@ pub struct GroupSwapPromptInput {
     /// Combined world info books (active character's bound books + group `extra_world_info_ids`).
     pub world_infos: Vec<WorldInfoData>,
     pub author_note: Option<AuthorNote>,
+    pub summary: Option<ChatSummary>,
     /// Active branch conversation turns ordered oldest-to-newest.
     pub history: Vec<ChatMessage>,
     pub world_info_config: WorldInfoScanConfig,
@@ -264,12 +271,21 @@ pub fn build_group_swap_prompt(
         input.include_reasoning,
     );
 
+    let active_branch_msg_ids: Vec<String> = input
+        .history
+        .iter()
+        .filter(|m| !m.deleted)
+        .map(|m| m.id.clone())
+        .collect();
+
     let single_input = PromptAssemblyInput {
         preset: input.preset.clone(),
         character: active_character.clone(),
         persona: input.persona.clone(),
         world_infos: input.world_infos.clone(),
         author_note: input.author_note.clone(),
+        summary: input.summary.clone(),
+        active_branch_msg_ids,
         history: mapped_history,
         world_info_config: input.world_info_config.clone(),
         now: input.now,
@@ -736,6 +752,47 @@ fn build_prompt_internal(
         next_seq += 1;
     }
 
+    let mut summary_diagnostics: Vec<EngineDiagnostic> = Vec::new();
+    if let Some(summary) = input.summary.as_ref().filter(|s| s.enabled) {
+        if let Some(expanded_summary) = expand_non_empty(&summary.content, &macro_ctx, &mut rng) {
+            let anchor_valid = match summary
+                .covered_until_msg_id
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+            {
+                None => true,
+                Some(anchor_id) => {
+                    if !input.active_branch_msg_ids.is_empty() {
+                        input.active_branch_msg_ids.iter().any(|id| id == anchor_id)
+                    } else {
+                        input.history.iter().any(|m| m.id == anchor_id)
+                    }
+                }
+            };
+            if anchor_valid {
+                depth_injections.push(DepthInjection {
+                    depth: summary.inject_depth,
+                    category_rank: 0,
+                    order: -100,
+                    seq: next_seq,
+                    message: AssembledMessage {
+                        role: PromptRole::System,
+                        content: format!("[前情提要]\n{expanded_summary}"),
+                        source_tag: "chat_summary".to_owned(),
+                    },
+                });
+                next_seq += 1;
+            } else {
+                summary_diagnostics.push(EngineDiagnostic::new(
+                    DuskErrorCode::InvalidInput,
+                    "chat_summary_branch_mismatch",
+                    "story summary anchor is not on the active branch and was skipped",
+                ));
+            }
+        }
+    }
+
     // 4. Materialize all non-history prompt slots in `Preset.prompt_order`.
     enum PromptSlot {
         Messages(Vec<AssembledMessage>),
@@ -982,6 +1039,7 @@ fn build_prompt_internal(
     let mut diagnostics = extra_diagnostics;
     diagnostics.extend(wi_eval.diagnostics);
     diagnostics.extend(wi_regex_diagnostics);
+    diagnostics.extend(summary_diagnostics);
     let history_budget = available_prompt_budget.saturating_sub(fixed_tokens);
     let (kept_history, trimmed_history_count) = if has_chat_history_marker {
         let max_msgs = input
@@ -1289,4 +1347,62 @@ pub fn merge_continued_text(existing: &str, continuation: &str) -> String {
     out.push_str(existing);
     out.push_str(continuation);
     out
+}
+
+/// Builds a concise, deterministic summarization prompt for either incremental or full
+/// rolling story summary generation.
+pub fn build_summary_prompt(
+    chat_title: &str,
+    existing_summary: Option<&str>,
+    turns: &[(String, String)],
+) -> Vec<AssembledMessage> {
+    let system_prompt = "你是一个精准、克制的角色扮演剧情记录官。请用简洁客观的中文第三人称整理前情提要，重点保留：\n\
+1. 核心事件进展与当前场景状态；\n\
+2. 人物关系变化、关键承诺与情绪转折；\n\
+3. 重要物品、地点、时间线与尚未解决的伏笔。\n\
+要求：只输出整理后的前情提要正文，不要添加标题、寒暄、元评论或代码块；篇幅控制在 200~450 字内。";
+
+    let mut user_body = String::new();
+    let title = chat_title.trim();
+    if !title.is_empty() {
+        user_body.push_str(&format!("对话主题：{title}\n\n"));
+    }
+    if let Some(prev) = existing_summary.map(str::trim).filter(|s| !s.is_empty()) {
+        user_body.push_str("【已有前情提要】\n");
+        user_body.push_str(prev);
+        user_body.push_str("\n\n【新增对话记录】\n");
+    } else {
+        user_body.push_str("【对话记录】\n");
+    }
+
+    for (speaker, content) in turns {
+        let label = if speaker.trim().is_empty() {
+            "角色"
+        } else {
+            speaker.trim()
+        };
+        let text = content.trim();
+        if !text.is_empty() {
+            user_body.push_str(&format!("{label}：{text}\n"));
+        }
+    }
+
+    if existing_summary.is_some_and(|s| !s.trim().is_empty()) {
+        user_body.push_str("\n请将新增对话融合进已有前情提要，输出一份完整、连贯的最新前情提要。");
+    } else {
+        user_body.push_str("\n请根据以上对话整理一份清晰连贯的前情提要。");
+    }
+
+    vec![
+        AssembledMessage {
+            role: PromptRole::System,
+            content: system_prompt.to_owned(),
+            source_tag: "summary_system".to_owned(),
+        },
+        AssembledMessage {
+            role: PromptRole::User,
+            content: user_body,
+            source_tag: "summary_transcript".to_owned(),
+        },
+    ]
 }
