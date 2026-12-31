@@ -21,6 +21,7 @@ import 'package:dusk_tavern/features/settings/presets_screen.dart';
 import 'package:dusk_tavern/features/settings/provider_profiles_screen.dart';
 import 'package:dusk_tavern/features/settings/settings_screen.dart';
 import 'package:dusk_tavern/features/settings/storage/storage_screen.dart';
+import 'package:dusk_tavern/features/settings/sync/conflict_center_screen.dart';
 import 'package:dusk_tavern/features/settings/sync/sync_settings_screen.dart';
 import 'package:dusk_tavern/features/settings/update/update_screen.dart';
 import 'package:dusk_tavern/features/settings/usage/pricing_rules_screen.dart';
@@ -52,6 +53,7 @@ abstract final class AppRoutes {
   static const usagePricing = '/settings/usage/pricing';
   static const settingsBackup = '/settings/backup';
   static const settingsSync = '/settings/sync';
+  static const settingsSyncConflicts = '/settings/sync/conflicts';
   static const settingsStorage = '/settings/storage';
   static const settingsUpdate = '/settings/update';
   static const settingsLogs = '/settings/logs';
@@ -258,6 +260,13 @@ GoRouter createAppRouter({String initialLocation = AppRoutes.gallery}) {
                   GoRoute(
                     path: 'sync',
                     builder: (context, state) => const SyncSettingsScreen(),
+                    routes: <RouteBase>[
+                      GoRoute(
+                        path: 'conflicts',
+                        builder:
+                            (context, state) => const ConflictCenterScreen(),
+                      ),
+                    ],
                   ),
                   GoRoute(
                     path: 'storage',

@@ -2,6 +2,7 @@ import 'package:dusk_tavern/core/providers/appearance/glass_settings_provider.da
 import 'package:dusk_tavern/core/providers/appearance/theme_settings_provider.dart';
 import 'package:dusk_tavern/core/providers/appearance/typography_settings_provider.dart';
 import 'package:dusk_tavern/core/providers/audit_log_provider.dart';
+import 'package:dusk_tavern/core/providers/conflict_provider.dart';
 import 'package:dusk_tavern/core/providers/core_provider.dart';
 import 'package:dusk_tavern/core/providers/developer_mode_provider.dart';
 import 'package:dusk_tavern/core/providers/preset_provider.dart';
@@ -13,6 +14,7 @@ import 'package:dusk_tavern/design_system/theme/dusk_theme.dart';
 import 'package:dusk_tavern/design_system/tokens/dusk_radius.dart';
 import 'package:dusk_tavern/design_system/tokens/dusk_spacing.dart';
 import 'package:dusk_tavern/design_system/tokens/dusk_typography.dart';
+import 'package:dusk_tavern/design_system/widgets/dusk_count_badge.dart';
 import 'package:dusk_tavern/design_system/widgets/dusk_nav_tile.dart';
 import 'package:dusk_tavern/design_system/widgets/squircle_card.dart';
 import 'package:flutter/material.dart';
@@ -219,8 +221,13 @@ class SettingsScreen extends ConsumerWidget {
     required DuskThemeColors colors,
   }) {
     final syncConfig = ref.watch(syncControllerProvider).config;
+    final unresolvedConflicts = ref.watch(unresolvedConflictCountProvider);
     final syncSubtitle =
-        syncConfig.isConfigured ? '已配置 · 点击管理同步与设备' : '跨设备同步对话、角色卡与设定';
+        unresolvedConflicts > 0
+            ? '有 $unresolvedConflicts 项冲突待处理'
+            : syncConfig.isConfigured
+            ? '已配置 · 点击管理同步与设备'
+            : '跨设备同步对话、角色卡与设定';
     return SquircleCard(
       borderRadius: DuskRadius.lg,
       padding: const EdgeInsets.all(DuskSpacing.space5),
@@ -234,6 +241,23 @@ class SettingsScreen extends ConsumerWidget {
             icon: Icons.cloud_sync_outlined,
             title: '多端同步',
             subtitle: syncSubtitle,
+            trailing:
+                unresolvedConflicts > 0
+                    ? Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: <Widget>[
+                        DuskCountBadge(
+                          key: const Key('settings_sync_conflict_badge'),
+                          count: unresolvedConflicts,
+                        ),
+                        const SizedBox(width: DuskSpacing.space2),
+                        Icon(
+                          Icons.chevron_right_rounded,
+                          color: colors.textMuted,
+                        ),
+                      ],
+                    )
+                    : null,
             onTap: () => context.go(AppRoutes.settingsSync),
           ),
           const SizedBox(height: DuskSpacing.space2),
