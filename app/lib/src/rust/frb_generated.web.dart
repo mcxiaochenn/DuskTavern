@@ -138,6 +138,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   ContextParamsDto dco_decode_box_autoadd_context_params_dto(dynamic raw);
 
   @protected
+  ContinueMessageRequestDto dco_decode_box_autoadd_continue_message_request_dto(
+    dynamic raw,
+  );
+
+  @protected
   CoreInitConfig dco_decode_box_autoadd_core_init_config(dynamic raw);
 
   @protected
@@ -161,6 +166,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   int dco_decode_box_autoadd_i_32(dynamic raw);
+
+  @protected
+  ImpersonateRequestDto dco_decode_box_autoadd_impersonate_request_dto(
+    dynamic raw,
+  );
 
   @protected
   MessageRoleDto dco_decode_box_autoadd_message_role_dto(dynamic raw);
@@ -313,6 +323,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   ContextParamsDto dco_decode_context_params_dto(dynamic raw);
 
   @protected
+  ContinueMessageRequestDto dco_decode_continue_message_request_dto(
+    dynamic raw,
+  );
+
+  @protected
   CoreHeartbeat dco_decode_core_heartbeat(dynamic raw);
 
   @protected
@@ -402,6 +417,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   PlatformInt64 dco_decode_i_64(dynamic raw);
+
+  @protected
+  ImpersonateRequestDto dco_decode_impersonate_request_dto(dynamic raw);
 
   @protected
   ImportCharacterResultDto dco_decode_import_character_result_dto(dynamic raw);
@@ -971,6 +989,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  ContinueMessageRequestDto sse_decode_box_autoadd_continue_message_request_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   CoreInitConfig sse_decode_box_autoadd_core_init_config(
     SseDeserializer deserializer,
   );
@@ -1000,6 +1023,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   int sse_decode_box_autoadd_i_32(SseDeserializer deserializer);
+
+  @protected
+  ImpersonateRequestDto sse_decode_box_autoadd_impersonate_request_dto(
+    SseDeserializer deserializer,
+  );
 
   @protected
   MessageRoleDto sse_decode_box_autoadd_message_role_dto(
@@ -1198,6 +1226,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   ContextParamsDto sse_decode_context_params_dto(SseDeserializer deserializer);
 
   @protected
+  ContinueMessageRequestDto sse_decode_continue_message_request_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   CoreHeartbeat sse_decode_core_heartbeat(SseDeserializer deserializer);
 
   @protected
@@ -1301,6 +1334,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   PlatformInt64 sse_decode_i_64(SseDeserializer deserializer);
+
+  @protected
+  ImpersonateRequestDto sse_decode_impersonate_request_dto(
+    SseDeserializer deserializer,
+  );
 
   @protected
   ImportCharacterResultDto sse_decode_import_character_result_dto(
@@ -2066,6 +2104,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_box_autoadd_continue_message_request_dto(
+    ContinueMessageRequestDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_box_autoadd_core_init_config(
     CoreInitConfig self,
     SseSerializer serializer,
@@ -2100,6 +2144,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_box_autoadd_i_32(int self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_box_autoadd_impersonate_request_dto(
+    ImpersonateRequestDto self,
+    SseSerializer serializer,
+  );
 
   @protected
   void sse_encode_box_autoadd_message_role_dto(
@@ -2345,6 +2395,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_continue_message_request_dto(
+    ContinueMessageRequestDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_core_heartbeat(CoreHeartbeat self, SseSerializer serializer);
 
   @protected
@@ -2478,6 +2534,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_i_64(PlatformInt64 self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_impersonate_request_dto(
+    ImpersonateRequestDto self,
+    SseSerializer serializer,
+  );
 
   @protected
   void sse_encode_import_character_result_dto(
