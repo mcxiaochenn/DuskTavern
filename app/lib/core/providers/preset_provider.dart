@@ -3,6 +3,7 @@ import 'dart:io';
 
 import 'package:dusk_tavern/core/providers/appearance_provider.dart';
 import 'package:dusk_tavern/core/providers/core_provider.dart';
+import 'package:dusk_tavern/core/utils/user_error_formatter.dart';
 import 'package:dusk_tavern/src/rust/api/entities.dart' as rust_entities;
 import 'package:dusk_tavern/src/rust/api/types.dart';
 import 'package:file_picker/file_picker.dart';
@@ -498,6 +499,19 @@ class PresetListNotifier extends AsyncNotifier<PresetListState> {
       jsonStr: jsonStr,
       fallbackName: fallbackName,
     );
+    if (result.scrubbedSecretKeys.isNotEmpty || result.warnings.isNotEmpty) {
+      // The import notice tells the user the details are in the local log, so
+      // the entry must reach the persistent log, not only the memory ring.
+      logSilentDiagnostic(
+        ref,
+        category: 'preset',
+        action: 'import_external_preset',
+        detail:
+            'scrubbed=${result.scrubbedSecretKeys.join(',')} '
+            'warnings=${result.warnings.length}',
+        outcome: 'success',
+      );
+    }
     if (ref.mounted) {
       await refresh();
     }

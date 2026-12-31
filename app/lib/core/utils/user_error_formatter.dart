@@ -182,6 +182,10 @@ String formatUserFriendlyError(
     return '文件访问失败，请检查存储空间或文件是否完好。';
   }
   if (error is FormatException) {
+    final msg = error.message.trim();
+    if (msg.isNotEmpty && _isPlainChineseHint(msg)) {
+      return msg;
+    }
     return '文件或数据格式不受支持，请检查后重试。';
   }
   if (error is ArgumentError) {

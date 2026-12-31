@@ -149,7 +149,6 @@ class _PresetsScreenState extends ConsumerState<PresetsScreen> {
       if (!mounted) {
         return;
       }
-      _recordImportDiagnostics(result);
       // Stop the inline spinner before opening the notice dialog so the button
       // does not keep animating underneath the modal.
       setState(() => _isImporting = false);
@@ -228,23 +227,6 @@ class _PresetsScreenState extends ConsumerState<PresetsScreen> {
     }
   }
 
-  void _recordImportDiagnostics(ImportPresetResultDto result) {
-    if (result.scrubbedSecretKeys.isEmpty && result.warnings.isEmpty) {
-      return;
-    }
-    DuskDiagnosticLog.record(
-      DuskDiagnosticEntry(
-        timestamp: DateTime.now(),
-        category: 'preset',
-        action: 'import_external_preset',
-        detail:
-            'scrubbed=${result.scrubbedSecretKeys.join(',')} '
-            'warnings=${result.warnings.length}',
-        outcome: 'success',
-      ),
-    );
-  }
-
   Future<void> _showImportNoticeDialog(ImportPresetResultDto result) {
     final colors = DuskThemeColors.of(context);
     final scrubbedCount = result.scrubbedSecretKeys.length;
@@ -302,6 +284,10 @@ class _PresetsScreenState extends ConsumerState<PresetsScreen> {
       return '导入的预设';
     }
     final dot = trimmed.lastIndexOf('.');
+    // A leading dot means the whole name is an extension, e.g. `.json`.
+    if (dot == 0) {
+      return '导入的预设';
+    }
     final base = dot > 0 ? trimmed.substring(0, dot) : trimmed;
     return base.trim().isEmpty ? '导入的预设' : base.trim();
   }
