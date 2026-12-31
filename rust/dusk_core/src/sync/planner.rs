@@ -1815,8 +1815,8 @@ async fn run_sync_inner(
                 }
                 all_conflicts.extend(merged.conflict_records);
                 merged.jsonl_bytes
-            } else if unchanged_local || local_ep_bytes.is_none() {
-                // Remote-only change(s): fold unseen remote heads without re-merging stale local.
+            } else if local_ep_bytes.is_none() {
+                // Local file absent: fold unseen remote heads cleanly.
                 let mut folded = unseen_remote_cands[0].clone();
                 let init = merge_memory_episodes_jsonl(
                     &bank_id,

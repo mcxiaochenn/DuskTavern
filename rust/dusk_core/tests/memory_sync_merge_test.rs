@@ -18,6 +18,11 @@ use dusk_core::sync::backend::{
 };
 use dusk_core::sync::conflict::{merge_memory_episodes_jsonl, MessagesSide};
 use dusk_core::sync::planner::{run_sync, SyncOptions};
+use dusk_core::sync::state::{
+    manifest_object_path, snapshot_object_path, DeviceDeltaManifest, DeviceManifestEntry,
+    MANIFEST_SCHEMA_VERSION,
+};
+use sha2::{Digest, Sha256};
 use tempfile::TempDir;
 use tokio_util::sync::CancellationToken;
 
@@ -707,5 +712,112 @@ async fn immutable_manifest_log_episodes_sync_is_idempotent_without_manifest_sto
     assert_eq!(
         b_noop.pushed_entities, 0,
         "repeated ImmutableManifestLog sync must not re-upload duplicate manifests"
+    );
+
+    // Concurrent sibling manifest test: B already pushed B2([ep_v2, ep_b_only]) so
+    // `unchanged_local == true` on B. Meanwhile sibling device C (which only saw A's v1)
+    // concurrently published its own delta manifest C1([ep_v1, ep_c_only]) directly to remote.
+    // On B's next sync, B MUST merge C1 with B's local episodes and NEVER drop `ep_b_only`!
+    let mut clock_c = HlcClock::new("device-mlog-c".to_owned());
+
+    let ep_b_only = make_episode(
+        &new_uuid_v7(),
+        &clock_b
+            .send_local(now.as_millisecond() + 30)
+            .unwrap()
+            .to_canonical_string(),
+        "B 独占新记忆 ep-B",
+        now,
+    );
+    storage_b
+        .append_memory_episode(&bank_id, &ep_b_only)
+        .unwrap();
+    run_sync(
+        &storage_b,
+        remote.as_ref(),
+        SyncOptions::new(
+            "device-mlog-b",
+            "B",
+            SyncConcurrencyMode::ImmutableManifestLog,
+        ),
+        CancellationToken::new(),
+        None,
+    )
+    .await
+    .unwrap();
+
+    // Publish C's concurrent sibling manifest C1([ep_v1, ep_c_only]) directly to remote.
+    let ep_c_only = make_episode(
+        &new_uuid_v7(),
+        &clock_c
+            .send_local(now.as_millisecond() + 40)
+            .unwrap()
+            .to_canonical_string(),
+        "C 并发新记忆 ep-C",
+        now,
+    );
+    let c_jsonl = format!(
+        "{}\n{}\n",
+        serde_json::to_string(&ep_v1).unwrap(),
+        serde_json::to_string(&ep_c_only).unwrap()
+    )
+    .into_bytes();
+    let c_hash = format!("sha256:{}", hex::encode(Sha256::digest(&c_jsonl)));
+    let c_snap_path = snapshot_object_path(&c_hash).unwrap();
+    remote
+        .put(&c_snap_path, c_jsonl, PutCondition::Unconditional)
+        .await
+        .unwrap();
+    let c_hlc = clock_c
+        .send_local(now.as_millisecond() + 45)
+        .unwrap()
+        .to_canonical_string();
+    let c_manifest = DeviceDeltaManifest {
+        schema_version: MANIFEST_SCHEMA_VERSION,
+        device_id: "device-mlog-c".to_owned(),
+        seq: 1,
+        hlc: c_hlc.clone(),
+        entries: vec![DeviceManifestEntry {
+            rel_path: format!("vault/memory_banks/{bank_id}/episodes.jsonl"),
+            snapshot_object_path: c_snap_path,
+            content_hash: c_hash,
+            hlc: c_hlc.clone(),
+            deleted: false,
+        }],
+    };
+    let c_manifest_path = manifest_object_path("device-mlog-c", 1, &c_hlc).unwrap();
+    remote
+        .put(
+            &c_manifest_path,
+            serde_json::to_vec_pretty(&c_manifest).unwrap(),
+            PutCondition::Unconditional,
+        )
+        .await
+        .unwrap();
+
+    // B now syncs with unchanged_local == true while C's sibling manifest is unseen:
+    // B MUST retain `ep_b_only` AND merge `ep_c_only`!
+    run_sync(
+        &storage_b,
+        remote.as_ref(),
+        SyncOptions::new(
+            "device-mlog-b",
+            "B",
+            SyncConcurrencyMode::ImmutableManifestLog,
+        ),
+        CancellationToken::new(),
+        None,
+    )
+    .await
+    .unwrap();
+
+    let b_final = storage_b.load_memory_episodes(&bank_id).unwrap();
+    assert!(
+        b_final.iter().any(|e| e.content == "B 独占新记忆 ep-B"),
+        "ImmutableManifestLog must NEVER drop B's own episode when merging unseen sibling manifest"
+    );
+    assert!(
+        b_final.iter().any(|e| e.content == "C 并发新记忆 ep-C"),
+        "ImmutableManifestLog must merge C's concurrent sibling episode"
     );
 }
