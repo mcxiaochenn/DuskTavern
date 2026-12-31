@@ -1153,7 +1153,8 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
                                     msg.role == MessageRoleDto.assistant;
                                 final canRegenAssistant =
                                     msg.role == MessageRoleDto.assistant &&
-                                    !isRootGreeting;
+                                    !isRootGreeting &&
+                                    !msg.isHidden;
                                 final canContinueAssistant =
                                     msg.role == MessageRoleDto.assistant &&
                                     !msg.isHidden &&
@@ -1721,6 +1722,9 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
     required int leafCount,
     required bool hasRecoverableBranches,
   }) {
+    if (session.isImpersonating) {
+      return '正在构思草稿…';
+    }
     if (session.isStreaming) {
       return '正在回复…';
     }
@@ -2849,6 +2853,9 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen> {
   }
 
   static String _groupSubtitle(GroupChatSessionState session) {
+    if (session.isImpersonating) {
+      return '正在构思草稿…';
+    }
     if (session.isStreaming) {
       return '正在回复…';
     }

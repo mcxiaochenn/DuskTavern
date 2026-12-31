@@ -913,13 +913,26 @@ class GroupChatSessionNotifier extends AsyncNotifier<GroupChatSessionState> {
       return false;
     }
 
-    final swipeIdx = latest.effectiveSwipeIndex(target);
-    final baseSwipe = target.swipes[swipeIdx];
+    final latestTarget =
+        targetMsgId != null
+            ? latest.findMessageById(targetMsgId)
+            : latest.activeLeafMessage;
+    if (latestTarget == null ||
+        latestTarget.role != MessageRoleDto.assistant ||
+        latestTarget.isHidden ||
+        latestTarget.swipes.isEmpty) {
+      _isStartingTurn = false;
+      return false;
+    }
+
+    final swipeIdx = latest.effectiveSwipeIndex(latestTarget);
+    final baseSwipe = latestTarget.swipes[swipeIdx];
     final (profile, transientApiKey) = resolved;
     final request = ContinueMessageRequestDto(
       chatId: groupId,
       isGroup: true,
-      targetMsgId: target.id,
+      targetMsgId: latestTarget.id,
+      baseSwipeIndex: swipeIdx,
       provider: profile.providerKind,
       baseUrl: profile.baseUrl,
       apiKey: transientApiKey,
@@ -934,9 +947,9 @@ class GroupChatSessionNotifier extends AsyncNotifier<GroupChatSessionState> {
         isStreaming: true,
         isImpersonating: false,
         activeJobId: null,
-        streamingTargetMsgId: target.id,
-        streamingSpeakerId: target.speakerId,
-        streamingSpeakerName: target.speakerName,
+        streamingTargetMsgId: latestTarget.id,
+        streamingSpeakerId: latestTarget.speakerId,
+        streamingSpeakerName: latestTarget.speakerName,
         streamingReasoning: baseSwipe.reasoning ?? '',
         streamingContent: baseSwipe.content,
         lastError: null,
@@ -1628,12 +1641,17 @@ class GroupChatSessionNotifier extends AsyncNotifier<GroupChatSessionState> {
         final displayTexts = await _projectDisplayTexts(tree);
         if (ref.mounted) {
           final prev = _currentData;
+          final nextOverrides = <String, int>{
+            ...(prev?.viewSwipeOverrides ?? const <String, int>{}),
+          };
+          if (initialState.streamingTargetMsgId != null) {
+            nextOverrides.remove(initialState.streamingTargetMsgId);
+          }
           state = AsyncData(
             GroupChatSessionState.fromTree(
               tree,
               displayTexts: displayTexts,
-              viewSwipeOverrides:
-                  prev?.viewSwipeOverrides ?? const <String, int>{},
+              viewSwipeOverrides: nextOverrides,
               lastEstimatedPromptTokens: estimatedPromptTokens,
               lastPromptTokens: promptTokens,
               lastCompletionTokens: completionTokens,
@@ -1653,7 +1671,9 @@ class GroupChatSessionNotifier extends AsyncNotifier<GroupChatSessionState> {
             state = AsyncData(
               latest.copyWith(
                 isStreaming: false,
+                isImpersonating: false,
                 activeJobId: null,
+                streamingTargetMsgId: null,
                 streamingSpeakerId: null,
                 streamingSpeakerName: null,
                 lastError:

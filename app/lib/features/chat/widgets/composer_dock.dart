@@ -150,6 +150,7 @@ class ComposerDock extends StatelessWidget {
                             controller: controller,
                             focusNode: focusNode,
                             enabled: hasProvider,
+                            readOnly: isImpersonating,
                             minLines: 1,
                             maxLines: 5,
                             keyboardType: TextInputType.multiline,

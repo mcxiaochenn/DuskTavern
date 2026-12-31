@@ -1200,13 +1200,29 @@ class ChatSessionNotifier extends AsyncNotifier<ChatSessionState> {
       return false;
     }
 
-    final safeIdx = target.activeSwipe.clamp(0, target.swipes.length - 1);
-    final baseSwipe = target.swipes[safeIdx];
+    final latestTarget =
+        targetMsgId != null
+            ? latest.findMessageById(targetMsgId)
+            : latest.activeLeafMessage;
+    if (latestTarget == null ||
+        latestTarget.role != MessageRoleDto.assistant ||
+        latestTarget.isHidden ||
+        latestTarget.swipes.isEmpty) {
+      _isStartingTurn = false;
+      return false;
+    }
+
+    final safeIdx = latestTarget.activeSwipe.clamp(
+      0,
+      latestTarget.swipes.length - 1,
+    );
+    final baseSwipe = latestTarget.swipes[safeIdx];
     final (profile, transientApiKey) = resolved;
     final request = ContinueMessageRequestDto(
       chatId: chatId,
       isGroup: false,
-      targetMsgId: target.id,
+      targetMsgId: latestTarget.id,
+      baseSwipeIndex: safeIdx,
       provider: profile.providerKind,
       baseUrl: profile.baseUrl,
       apiKey: transientApiKey,
@@ -1221,7 +1237,7 @@ class ChatSessionNotifier extends AsyncNotifier<ChatSessionState> {
         isStreaming: true,
         isImpersonating: false,
         activeJobId: null,
-        streamingTargetMsgId: target.id,
+        streamingTargetMsgId: latestTarget.id,
         pendingUserContent: null,
         streamingReasoning: baseSwipe.reasoning ?? '',
         streamingContent: baseSwipe.content,
