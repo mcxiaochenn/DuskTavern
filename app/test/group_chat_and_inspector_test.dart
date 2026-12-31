@@ -30,6 +30,16 @@ class _StubPresetRepo implements PresetRepository {
 
   @override
   Future<void> deletePreset(String id) async {}
+
+  @override
+  Future<ImportPresetResultDto> importExternalPresetJson({
+    required String jsonStr,
+    String? fallbackName,
+  }) => throw UnimplementedError();
+
+  @override
+  Future<String> exportExternalPresetJson({required String presetId}) =>
+      throw UnimplementedError();
 }
 
 class _MockCoreStatusNotifier extends CoreStatusNotifier {
@@ -110,6 +120,10 @@ class _StubGalleryRepo implements GalleryRepository {
     required String id,
     required bool writeV2Backfill,
   }) => throw UnimplementedError();
+
+  @override
+  Future<ExportCharxResultDto> exportCharacterCharx({required String id}) =>
+      throw UnimplementedError();
 
   @override
   Future<void> deleteCharacter(String id) async {}
