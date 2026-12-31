@@ -102,7 +102,7 @@ fn mount_validator_enforces_single_read_write_and_unique_banks() {
     ];
     let err = validate_memory_mounts(&dual_rw).expect_err("2 enabled R/W must fail");
     assert_eq!(err.code, DuskErrorCode::InvalidInput);
-    assert_eq!(err.i18n_key, "error.memory.multiple_read_write_mounts");
+    assert_eq!(err.message_key, "error.memory.multiple_read_write_mounts");
 
     // Duplicate bank_id must be rejected.
     let dup = vec![
@@ -118,7 +118,7 @@ fn mount_validator_enforces_single_read_write_and_unique_banks() {
         },
     ];
     let dup_err = validate_memory_mounts(&dup).expect_err("duplicate bank_id must fail");
-    assert_eq!(dup_err.i18n_key, "error.memory.duplicate_mount");
+    assert_eq!(dup_err.message_key, "error.memory.duplicate_mount");
 
     // Session override wins over character defaults (including empty override = disable all).
     let override_empty: Vec<MemoryMount> = Vec::new();
@@ -131,7 +131,7 @@ fn backend_profile_rejects_secret_headers_and_invalid_urls() {
     let mut bad_headers = BTreeMap::new();
     bad_headers.insert("Authorization".to_owned(), "Bearer sk-leak".to_owned());
     let err = validate_non_secret_headers(&bad_headers).expect_err("secret header must fail");
-    assert_eq!(err.i18n_key, "error.memory.secret_header_disallowed");
+    assert_eq!(err.message_key, "error.memory.secret_header_disallowed");
 
     let mut x_api = BTreeMap::new();
     x_api.insert("X-Api-Key".to_owned(), "secret".to_owned());
@@ -150,7 +150,7 @@ fn backend_profile_rejects_secret_headers_and_invalid_urls() {
         enabled: true,
     };
     assert_eq!(
-        bad_remote.validate().unwrap_err().i18n_key,
+        bad_remote.validate().unwrap_err().message_key,
         "error.memory.invalid_base_url"
     );
 
