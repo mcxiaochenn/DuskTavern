@@ -2511,7 +2511,11 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen> {
                 child: _ChatErrorBanner(
                   error: session.lastError!,
                   canRetry:
-                      !session.isStreaming && session.lastError!.retryable,
+                      !session.isStreaming &&
+                      session.lastError!.retryable &&
+                      // Manual mode needs a named speaker, so a blind retry
+                      // would fail again; the speaker chips stay available.
+                      session.canAutoSchedule,
                   onRetry: () {
                     _scrollToBottomIfNearEnd(force: true);
                     notifier.generateTurn();
