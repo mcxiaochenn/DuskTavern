@@ -3,6 +3,8 @@ import 'dart:async';
 import 'package:dusk_tavern/core/providers/chat_session_provider.dart'
     show chatStreamThrottleDurationProvider, formatChatError;
 import 'package:dusk_tavern/core/providers/core_provider.dart';
+import 'package:dusk_tavern/core/providers/gallery_provider.dart';
+import 'package:dusk_tavern/core/providers/preset_provider.dart';
 import 'package:dusk_tavern/core/providers/usage_provider.dart';
 import 'package:dusk_tavern/core/security/credential_store.dart';
 import 'package:dusk_tavern/core/utils/user_error_formatter.dart';
@@ -178,18 +180,47 @@ final groupChatListProvider =
 
 /// Cached display-only projection entry keyed by message + candidate index.
 ///
-/// [contextKey] captures the preset / character rule scope so a cached
-/// projection is invalidated when the applied rule set changes.
+/// [contextKey] captures the preset / character rule scope and [rulesVersion]
+/// captures the revision of the scripts inside that scope, so editing a regex
+/// script invalidates the cached projection.
 class _DisplayProjectionEntry {
   const _DisplayProjectionEntry({
     required this.source,
     required this.output,
     required this.contextKey,
+    required this.rulesVersion,
   });
 
   final String source;
   final String output;
   final String contextKey;
+  final String rulesVersion;
+}
+
+/// Content signature of a regex script list, so an in-place script edit is
+/// visible even when a timestamp alone would not change.
+String _regexScriptsSignature(List<RegexScriptDto> scripts) {
+  final buffer = StringBuffer();
+  for (final script in scripts) {
+    buffer
+      ..write(script.id)
+      ..write('\u0000')
+      ..write(script.findRegex)
+      ..write('\u0000')
+      ..write(script.replaceString)
+      ..write('\u0000')
+      ..write(script.disabled)
+      ..write(script.displayOnly)
+      ..write(script.promptOnly)
+      ..write('\u0000')
+      ..write(script.minDepth ?? '-')
+      ..write('\u0000')
+      ..write(script.maxDepth ?? '-')
+      ..write('\u0000')
+      ..write(script.placement.map((p) => p.name).join(','))
+      ..write('\u0001');
+  }
+  return buffer.toString();
 }
 
 /// Immutable state for a single group chat stage (`/chat/group/:groupId`).
@@ -959,14 +990,74 @@ class GroupChatSessionNotifier extends AsyncNotifier<GroupChatSessionState> {
     return (profile, secret);
   }
 
+  /// Revision markers for preset regex scripts, keyed by preset id.
+  ///
+  /// Returns `null` while the preset list is unavailable, so the caller treats
+  /// the applied rule set as unknown instead of reusing a stale entry.
+  Map<String, String>? _presetRuleRevisions() {
+    final presets = switch (ref.read(presetListProvider)) {
+      AsyncData(:final value) => value.presets,
+      _ => null,
+    };
+    if (presets == null) {
+      return null;
+    }
+    final revisions = <String, String>{};
+    for (final preset in presets) {
+      final scripts = _regexScriptsSignature(preset.regexScripts);
+      revisions[preset.id] = '${preset.updatedAt}#$scripts';
+    }
+    return revisions;
+  }
+
+  /// Revision markers for character cards, keyed by character id.
+  ///
+  /// Returns `null` while the gallery list is unavailable.
+  Map<String, String>? _characterRuleRevisions() {
+    final characters = switch (ref.read(galleryProvider)) {
+      AsyncData(:final value) => value,
+      _ => null,
+    };
+    if (characters == null) {
+      return null;
+    }
+    return <String, String>{
+      for (final character in characters) character.id: character.updatedHlc,
+    };
+  }
+
   /// Computes UI-only `display_only` projections for every message candidate.
   ///
-  /// Results are cached per (message, candidate, source text) and are never
-  /// written back to storage.
+  /// Results are cached per (message, candidate, source text, rule revision)
+  /// and are never written back to storage.
   Future<Map<String, String>> _projectDisplayTexts(
     GroupChatTreeDto tree,
   ) async {
     final repo = ref.read(groupChatRepositoryProvider);
+    final presetRevisions = _presetRuleRevisions();
+    final characterRevisions = _characterRuleRevisions();
+
+    // Rule revision of one projection scope, or null when it cannot be read.
+    String? rulesVersionFor(String? presetId, String? characterId) {
+      final pid = presetId?.trim() ?? '';
+      final cid = characterId?.trim() ?? '';
+      var presetVersion = '';
+      if (pid.isNotEmpty) {
+        if (presetRevisions == null) {
+          return null;
+        }
+        presetVersion = presetRevisions[pid] ?? 'absent';
+      }
+      var characterVersion = '';
+      if (cid.isNotEmpty) {
+        if (characterRevisions == null) {
+          return null;
+        }
+        characterVersion = characterRevisions[cid] ?? 'absent';
+      }
+      return '$presetVersion|$characterVersion';
+    }
+
     final depthByMsgId = <String, int>{};
     for (var i = 0; i < tree.activePathIds.length; i++) {
       depthByMsgId[tree.activePathIds[i]] = tree.activePathIds.length - 1 - i;
@@ -987,10 +1078,13 @@ class GroupChatSessionNotifier extends AsyncNotifier<GroupChatSessionState> {
         final key = GroupChatSessionState.displayKey(msg.id, i);
         final source = msg.swipes[i].content;
         final contextKey = '${tree.meta.presetId ?? ''}|${characterId ?? ''}';
+        final rulesVersion = rulesVersionFor(tree.meta.presetId, characterId);
         final cached = _displayCache[key];
-        if (cached != null &&
+        if (rulesVersion != null &&
+            cached != null &&
             cached.source == source &&
-            cached.contextKey == contextKey) {
+            cached.contextKey == contextKey &&
+            cached.rulesVersion == rulesVersion) {
           results[key] = cached.output;
           continue;
         }
@@ -1022,13 +1116,18 @@ class GroupChatSessionNotifier extends AsyncNotifier<GroupChatSessionState> {
         final byId = <String, String>{
           for (final out in res.items) out.id: out.text,
         };
+        final rulesVersion = rulesVersionFor(tree.meta.presetId, entry.key);
         for (final item in items) {
           final projected = byId[item.id] ?? item.text;
           results[item.id] = projected;
+          if (rulesVersion == null) {
+            continue;
+          }
           _displayCache[item.id] = _DisplayProjectionEntry(
             source: item.text,
             output: projected,
             contextKey: '${tree.meta.presetId ?? ''}|${entry.key ?? ''}',
+            rulesVersion: rulesVersion,
           );
         }
       } catch (error) {

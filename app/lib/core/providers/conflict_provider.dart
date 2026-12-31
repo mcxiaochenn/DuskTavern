@@ -56,12 +56,27 @@ class ConflictListNotifier extends AsyncNotifier<List<ConflictSummaryDto>> {
   Future<List<ConflictSummaryDto>> build() async {
     await ref.watch(coreStatusProvider.future);
     final repo = ref.watch(conflictRepositoryProvider);
-    return repo.listConflicts();
+    try {
+      return await repo.listConflicts();
+    } catch (err) {
+      // The badge folds a failed read into `0`, so the local log is the only
+      // place that can tell "no conflicts" apart from "could not read".
+      logSilentDiagnostic(
+        ref,
+        category: 'sync',
+        action: 'list_conflicts',
+        detail: '读取未决冲突列表失败：${err.runtimeType}',
+        outcome: 'error',
+      );
+      rethrow;
+    }
   }
 
   /// Reloads unresolved conflict archives from Rust `local/index.db`.
   Future<void> refresh() async {
     ref.invalidateSelf();
+    // A reload can also change which chats still keep merged candidate replies.
+    ref.invalidate(conflictOriginChatsProvider);
     await future;
   }
 
@@ -86,6 +101,9 @@ class ConflictListNotifier extends AsyncNotifier<List<ConflictSummaryDto>> {
   }
 
   void _invalidateRelatedEntityLists() {
+    // Resolving a conflict can merge or drop candidate replies, so the origin
+    // chat scan must not keep serving its pre-resolution result.
+    ref.invalidate(conflictOriginChatsProvider);
     ref.invalidate(galleryProvider);
     ref.invalidate(worldInfoListProvider);
     ref.invalidate(presetListProvider);
@@ -122,7 +140,19 @@ class ConflictDetailNotifier extends AsyncNotifier<ConflictDetailDto> {
   Future<ConflictDetailDto> build() async {
     await ref.watch(coreStatusProvider.future);
     final repo = ref.watch(conflictRepositoryProvider);
-    return repo.getConflictDetail(fileName: fileName);
+    try {
+      return await repo.getConflictDetail(fileName: fileName);
+    } catch (err) {
+      // Keep the raw failure in the local log; the panel only shows plain text.
+      logSilentDiagnostic(
+        ref,
+        category: 'sync',
+        action: 'get_conflict_detail',
+        detail: '读取冲突详情失败：${err.runtimeType}',
+        outcome: 'error',
+      );
+      rethrow;
+    }
   }
 }
 

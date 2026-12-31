@@ -125,8 +125,9 @@ pub fn import_external_preset_json(
     let max_context_tokens = value_as_u32_tolerant(
         root_obj
             .get("openai_max_context")
-            .or_else(|| root_obj.get("max_context"))
-            .or_else(|| root_obj.get("max_context_tokens")),
+            .filter(|v| !v.is_null())
+            .or_else(|| root_obj.get("max_context").filter(|v| !v.is_null()))
+            .or_else(|| root_obj.get("max_context_tokens").filter(|v| !v.is_null())),
     )
     .filter(|&v| v > 0)
     .unwrap_or(default_preset.max_context_tokens);
@@ -134,8 +135,9 @@ pub fn import_external_preset_json(
     let max_response_tokens = value_as_u32_tolerant(
         root_obj
             .get("openai_max_tokens")
-            .or_else(|| root_obj.get("max_tokens"))
-            .or_else(|| root_obj.get("max_response_tokens")),
+            .filter(|v| !v.is_null())
+            .or_else(|| root_obj.get("max_tokens").filter(|v| !v.is_null()))
+            .or_else(|| root_obj.get("max_response_tokens").filter(|v| !v.is_null())),
     )
     .filter(|&v| v > 0)
     .unwrap_or(default_preset.max_response_tokens);
@@ -151,7 +153,8 @@ pub fn import_external_preset_json(
         stop_sequences: parse_stop_sequences(
             root_obj
                 .get("stop_sequences")
-                .or_else(|| root_obj.get("stop")),
+                .filter(|v| !v.is_null())
+                .or_else(|| root_obj.get("stop").filter(|v| !v.is_null())),
         ),
     };
 
@@ -313,8 +316,19 @@ pub fn export_external_preset_json(preset: &PresetData) -> Result<String, DuskEr
     })
 }
 
+/// Folds full-width ASCII forms (`ＡＰＩ＿ＫＥＹ`) and the ideographic space onto their plain
+/// ASCII counterparts so credential detection cannot be bypassed with Unicode look-alikes.
+fn fold_fullwidth_ascii(c: char) -> char {
+    match c {
+        '\u{3000}' => ' ',
+        '\u{FF01}'..='\u{FF5E}' => char::from_u32(c as u32 - 0xFF01 + 0x21).unwrap_or(c),
+        _ => c,
+    }
+}
+
 fn normalize_key_for_secret_check(raw: &str) -> String {
     raw.chars()
+        .map(fold_fullwidth_ascii)
         .filter(|c| *c != '_' && *c != '-')
         .flat_map(char::to_lowercase)
         .collect()
@@ -398,7 +412,8 @@ const BENIGN_KEY_WORDS: &[&str] = &[
 /// `auth`, `header`).
 fn split_key_words(raw: &str) -> Vec<String> {
     let mut words = Vec::new();
-    for segment in raw.split(|c: char| !c.is_alphanumeric()) {
+    let folded: String = raw.chars().map(fold_fullwidth_ascii).collect();
+    for segment in folded.split(|c: char| !c.is_alphanumeric()) {
         if segment.is_empty() {
             continue;
         }
@@ -643,7 +658,7 @@ fn parse_prompt_order(
         let preferred = arr
             .iter()
             .find(|v| {
-                v.get("character_id").and_then(Value::as_u64) == Some(GLOBAL_PROMPT_ORDER_GROUP_ID)
+                is_global_prompt_order_group(v.get("character_id"))
                     && v.get("order").is_some_and(Value::is_array)
             })
             .or_else(|| {
@@ -655,7 +670,7 @@ fn parse_prompt_order(
         arr.as_slice()
     };
 
-    let mut out = Vec::with_capacity(order_slice.len());
+    let mut out: Vec<PromptOrderItem> = Vec::with_capacity(order_slice.len());
     for entry in order_slice {
         let (raw_id, enabled) = match entry {
             Value::String(s) => (s.trim(), true),
@@ -705,10 +720,27 @@ fn parse_prompt_order(
                 content: def.and_then(|d| d.content.clone()),
             }
         };
+        if out.iter().any(|existing| existing.id == item.id) {
+            // Two external identifiers can map onto the same canonical block (e.g. `jailbreak` +
+            // `postHistoryInstructions`). Keeping both would assemble the block twice.
+            continue;
+        }
         out.push(item);
     }
 
     Some(out)
+}
+
+/// Matches a grouped `prompt_order` entry against the canonical global group id, accepting both
+/// JSON numbers and numeric strings (some community presets quote `character_id`).
+fn is_global_prompt_order_group(value: Option<&Value>) -> bool {
+    match value {
+        Some(Value::Number(num)) => num.as_u64() == Some(GLOBAL_PROMPT_ORDER_GROUP_ID),
+        Some(Value::String(raw)) => {
+            raw.trim().parse::<u64>().ok() == Some(GLOBAL_PROMPT_ORDER_GROUP_ID)
+        }
+        _ => false,
+    }
 }
 
 fn parse_role_str(raw: &str) -> Option<MessageRole> {
@@ -804,6 +836,19 @@ mod tests {
             assert!(
                 is_sensitive_secret_key(key),
                 "compound credential key '{key}' must be scrubbed"
+            );
+        }
+    }
+
+    #[test]
+    fn fullwidth_lookalike_credential_key_names_are_sensitive() {
+        for key in [
+            "\u{FF21}\u{FF30}\u{FF29}\u{FF3F}\u{FF2B}\u{FF25}\u{FF39}",
+            "\u{FF54}\u{FF4F}\u{FF4B}\u{FF45}\u{FF4E}\u{FF3F}\u{FF56}\u{FF41}\u{FF4C}\u{FF55}\u{FF45}",
+        ] {
+            assert!(
+                is_sensitive_secret_key(key),
+                "full-width credential key must be scrubbed"
             );
         }
     }

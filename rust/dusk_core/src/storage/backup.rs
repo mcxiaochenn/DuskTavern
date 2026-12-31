@@ -1556,10 +1556,72 @@ pub fn restore_backup(
             report.conflicts += 1;
         }
 
+        // A merged `messages.jsonl` can leave stale derived fields behind because `meta.json`
+        // entries with an identical `content_hash` are skipped above (derived summaries are
+        // excluded from `content_hash`).
+        recompute_derived_chat_meta(storage)?;
+
         let _ = storage.rebuild_index_under_write_lock()?;
     }
 
     Ok(report)
+}
+
+/// Recomputes derived `message_count` / `last_message_preview` for every chat and group chat
+/// after a non-destructive Merge restore.
+///
+/// The merge loop skips `meta.json` whenever its `content_hash` already matches, so a merged
+/// message set would otherwise keep stale derived fields in the vault even though the rebuilt
+/// index reports the correct numbers. Unreadable or missing entities are left untouched.
+///
+/// Single chats resolve the leaf from `local/view_state.json` (falling back to the highest-HLC
+/// live leaf) and reuse the sync merge derivation (`resolve_active_leaf_msg_id` +
+/// `compute_chat_summary`); group chats reuse the storage write-path derivation
+/// (`compute_group_summary`).
+fn recompute_derived_chat_meta(storage: &StorageEngine) -> Result<(), DuskError> {
+    let vault_root = storage.vault_root();
+    let view_state = storage.load_view_state().ok();
+    for chat_id in crate::storage::vault::list_chat_ids(vault_root)? {
+        let Ok(mut meta) = crate::storage::vault::load_chat_meta(vault_root, &chat_id) else {
+            continue;
+        };
+        let Ok(messages) = crate::storage::vault::load_chat_messages(vault_root, &chat_id) else {
+            continue;
+        };
+        let chat_view = view_state.as_ref().and_then(|state| state.chat(&chat_id));
+        let view_leaf = chat_view.and_then(|chat| chat.active_leaf_msg_id.as_deref());
+        let resolved = crate::sync::resolve_active_leaf_msg_id(&messages, view_leaf);
+        let (derived_count, derived_preview) =
+            crate::sync::compute_chat_summary(&messages, resolved.as_deref());
+        if meta.data.message_count != derived_count
+            || meta.data.last_message_preview != derived_preview
+        {
+            meta.data.message_count = derived_count;
+            meta.data.last_message_preview = derived_preview;
+            crate::storage::vault::save_chat_meta(vault_root, &meta)?;
+        }
+    }
+
+    for group_id in crate::storage::vault::list_group_chat_ids(vault_root)? {
+        let Ok(mut meta) = crate::storage::vault::load_group_chat_meta(vault_root, &group_id)
+        else {
+            continue;
+        };
+        let Ok(messages) = crate::storage::vault::load_group_chat_messages(vault_root, &group_id)
+        else {
+            continue;
+        };
+        let (derived_count, derived_preview) = super::compute_group_summary(&messages);
+        if meta.data.message_count != derived_count
+            || meta.data.last_message_preview != derived_preview
+        {
+            meta.data.message_count = derived_count;
+            meta.data.last_message_preview = derived_preview;
+            crate::storage::vault::save_group_chat_meta(vault_root, &meta)?;
+        }
+    }
+
+    Ok(())
 }
 
 fn compare_entity_json(

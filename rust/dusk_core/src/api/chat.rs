@@ -3352,6 +3352,7 @@ pub(crate) fn preview_chat_prompt_in(
             };
             ActivatedWorldInfoDto {
                 uid: e.uid,
+                name: e.name,
                 activation_reason: reason.to_owned(),
                 remaining_turns,
                 step,
@@ -3365,6 +3366,7 @@ pub(crate) fn preview_chat_prompt_in(
         .into_iter()
         .map(|e| SuppressedTemporalDto {
             uid: e.uid,
+            name: e.name,
             reason: match e.reason {
                 TemporalSuppressionReason::Delay => "delay".to_owned(),
                 TemporalSuppressionReason::Cooldown => "cooldown".to_owned(),

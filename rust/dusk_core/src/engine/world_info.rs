@@ -86,6 +86,8 @@ pub enum TemporalSuppressionReason {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SuppressedTemporalEntry {
     pub uid: String,
+    /// Entry title taken from `WorldInfoEntry::comment`; empty when unset.
+    pub name: String,
     pub reason: TemporalSuppressionReason,
     pub remaining_turns: u32,
 }
@@ -94,6 +96,8 @@ pub struct SuppressedTemporalEntry {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ActivatedWorldInfoEntry {
     pub uid: String,
+    /// Entry title taken from `WorldInfoEntry::comment`; empty when unset.
+    pub name: String,
     pub content: String,
     pub position: WorldInfoPosition,
     pub depth: u32,
@@ -225,6 +229,7 @@ where
                 let remaining = entry.delay.saturating_sub(current_turns as u32);
                 suppressed_temporal.push(SuppressedTemporalEntry {
                     uid,
+                    name: entry.comment.clone(),
                     reason: TemporalSuppressionReason::Delay,
                     remaining_turns: remaining,
                 });
@@ -276,6 +281,7 @@ where
                     TemporalTurnStatus::Cooldown { remaining_turns } => {
                         suppressed_temporal.push(SuppressedTemporalEntry {
                             uid,
+                            name: entry.comment.clone(),
                             reason: TemporalSuppressionReason::Cooldown,
                             remaining_turns,
                         });
@@ -432,6 +438,7 @@ where
             }
             activated.push(ActivatedWorldInfoEntry {
                 uid: cand.uid,
+                name: cand.entry.comment.clone(),
                 content: cand.expanded_content,
                 position: cand.entry.position,
                 depth: cand.entry.depth,

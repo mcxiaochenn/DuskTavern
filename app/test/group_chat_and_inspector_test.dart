@@ -521,27 +521,32 @@ class _FakePromptInspectorRepository implements PromptInspectorRepository {
       worldInfoActivated: const <ActivatedWorldInfoDto>[
         ActivatedWorldInfoDto(
           uid: 'lore-tavern',
+          name: '酒馆设定',
           activationReason: 'constant',
           estimatedTokens: 32,
         ),
         ActivatedWorldInfoDto(
           uid: 'lore-lantern',
+          name: '',
           activationReason: 'direct_match',
           estimatedTokens: 28,
         ),
         ActivatedWorldInfoDto(
           uid: 'lore-rune',
+          name: '符文铭文',
           activationReason: 'regex_match',
           estimatedTokens: 44,
         ),
         ActivatedWorldInfoDto(
           uid: 'lore-deep',
+          name: '深层历史',
           activationReason: 'recursive',
           step: 2,
           estimatedTokens: 51,
         ),
         ActivatedWorldInfoDto(
           uid: 'lore-sticky',
+          name: '持续设定',
           activationReason: 'sticky',
           remainingTurns: 3,
           estimatedTokens: 45,
@@ -551,11 +556,13 @@ class _FakePromptInspectorRepository implements PromptInspectorRepository {
       worldInfoSuppressedTemporal: const <SuppressedTemporalDto>[
         SuppressedTemporalDto(
           uid: 'lore-delay',
+          name: '延迟条目',
           reason: 'delay',
           remainingTurns: 2,
         ),
         SuppressedTemporalDto(
           uid: 'lore-cooldown',
+          name: '冷却条目',
           reason: 'cooldown',
           remainingTurns: 5,
         ),
@@ -826,6 +833,9 @@ void main() {
         expect(find.text('正则命中'), findsOneWidget);
         expect(find.text('第 2 步递归'), findsOneWidget);
         expect(find.text('持续激活（剩余 3 轮）'), findsOneWidget);
+        // Entry titles replace raw uids; entries without a title fall back.
+        expect(find.text('酒馆设定'), findsOneWidget);
+        expect(find.text('lore-lantern'), findsOneWidget);
         expect(
           find.byKey(const Key('inspector_skipped_lore-budget')),
           findsOneWidget,

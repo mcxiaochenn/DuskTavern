@@ -29,7 +29,11 @@ use crate::domain::{
 use crate::storage::vault::{validate_safe_id, DIR_CONFLICTS};
 
 /// Maximum characters retained in recomputed `last_message_preview` summaries.
-pub const MERGE_PREVIEW_MAX_CHARS: usize = 80;
+///
+/// Kept aligned with the regular write path (`api::chat::PREVIEW_MAX_CHARS` and
+/// `storage::PREVIEW_MAX_CHARS`) so a chat preview never becomes shorter just because a sync
+/// merge recomputed it.
+pub const MERGE_PREVIEW_MAX_CHARS: usize = 120;
 
 /// Metadata and payload describing a conflict copy destined for `vault/conflicts/`.
 #[derive(Debug, Clone, PartialEq, Eq)]

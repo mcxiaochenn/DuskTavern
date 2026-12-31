@@ -346,9 +346,14 @@ class _SyncSettingsScreenState extends ConsumerState<SyncSettingsScreen> {
     DuskThemeColors colors,
     SyncControllerState syncState,
   ) {
+    // Only fall back to the persisted capability badge when the draft still points at the
+    // saved endpoint; otherwise an unsaved draft would look like it was already probed.
+    final draftConfig = _buildDraftConfig();
     final capMode =
         syncState.probeCapability?.recommendedMode ??
-        syncState.config.lastCapabilityMode;
+        (draftConfig.sameEndpointAs(syncState.config)
+            ? syncState.config.lastCapabilityMode
+            : null);
 
     return SquircleCard(
       borderRadius: DuskRadius.lg,

@@ -433,11 +433,16 @@ class _RailIconWithBadge extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final iconWidget = Icon(icon, key: keyName == null ? null : Key(keyName!));
-    if (badgeCount > 0) {
-      return Stack(
-        clipBehavior: Clip.none,
-        children: <Widget>[
-          iconWidget,
+    if (badgeCount <= 0 && !showBadge) return iconWidget;
+    final colors = DuskThemeColors.of(context);
+    // Pending conflicts and a new version can apply at the same time, so the
+    // update dot moves to the left corner instead of being dropped.
+    final dotOnLeft = badgeCount > 0;
+    return Stack(
+      clipBehavior: Clip.none,
+      children: <Widget>[
+        iconWidget,
+        if (badgeCount > 0)
           Positioned(
             right: -8,
             top: -6,
@@ -446,28 +451,21 @@ class _RailIconWithBadge extends StatelessWidget {
               count: badgeCount,
             ),
           ),
-        ],
-      );
-    }
-    if (!showBadge) return iconWidget;
-    final colors = DuskThemeColors.of(context);
-    return Stack(
-      clipBehavior: Clip.none,
-      children: <Widget>[
-        iconWidget,
-        Positioned(
-          right: -3,
-          top: -3,
-          child: Container(
-            key: const Key('nav_update_badge'),
-            width: 8,
-            height: 8,
-            decoration: BoxDecoration(
-              color: colors.semanticDanger,
-              shape: BoxShape.circle,
+        if (showBadge)
+          Positioned(
+            left: dotOnLeft ? -3 : null,
+            right: dotOnLeft ? null : -3,
+            top: -3,
+            child: Container(
+              key: const Key('nav_update_badge'),
+              width: 8,
+              height: 8,
+              decoration: BoxDecoration(
+                color: colors.semanticDanger,
+                shape: BoxShape.circle,
+              ),
             ),
           ),
-        ),
       ],
     );
   }

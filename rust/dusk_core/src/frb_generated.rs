@@ -4167,12 +4167,14 @@ impl SseDecode for crate::api::types::ActivatedWorldInfoDto {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
         let mut var_uid = <String>::sse_decode(deserializer);
+        let mut var_name = <String>::sse_decode(deserializer);
         let mut var_activationReason = <String>::sse_decode(deserializer);
         let mut var_remainingTurns = <Option<u32>>::sse_decode(deserializer);
         let mut var_step = <Option<u32>>::sse_decode(deserializer);
         let mut var_estimatedTokens = <u32>::sse_decode(deserializer);
         return crate::api::types::ActivatedWorldInfoDto {
             uid: var_uid,
+            name: var_name,
             activation_reason: var_activationReason,
             remaining_turns: var_remainingTurns,
             step: var_step,
@@ -6794,10 +6796,12 @@ impl SseDecode for crate::api::types::SuppressedTemporalDto {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
         let mut var_uid = <String>::sse_decode(deserializer);
+        let mut var_name = <String>::sse_decode(deserializer);
         let mut var_reason = <String>::sse_decode(deserializer);
         let mut var_remainingTurns = <u32>::sse_decode(deserializer);
         return crate::api::types::SuppressedTemporalDto {
             uid: var_uid,
+            name: var_name,
             reason: var_reason,
             remaining_turns: var_remainingTurns,
         };
@@ -7736,6 +7740,7 @@ impl flutter_rust_bridge::IntoDart for crate::api::types::ActivatedWorldInfoDto 
     fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
         [
             self.uid.into_into_dart().into_dart(),
+            self.name.into_into_dart().into_dart(),
             self.activation_reason.into_into_dart().into_dart(),
             self.remaining_turns.into_into_dart().into_dart(),
             self.step.into_into_dart().into_dart(),
@@ -10099,6 +10104,7 @@ impl flutter_rust_bridge::IntoDart for crate::api::types::SuppressedTemporalDto 
     fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
         [
             self.uid.into_into_dart().into_dart(),
+            self.name.into_into_dart().into_dart(),
             self.reason.into_into_dart().into_dart(),
             self.remaining_turns.into_into_dart().into_dart(),
         ]
@@ -10939,6 +10945,7 @@ impl SseEncode for crate::api::types::ActivatedWorldInfoDto {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
         <String>::sse_encode(self.uid, serializer);
+        <String>::sse_encode(self.name, serializer);
         <String>::sse_encode(self.activation_reason, serializer);
         <Option<u32>>::sse_encode(self.remaining_turns, serializer);
         <Option<u32>>::sse_encode(self.step, serializer);
@@ -12831,6 +12838,7 @@ impl SseEncode for crate::api::types::SuppressedTemporalDto {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
         <String>::sse_encode(self.uid, serializer);
+        <String>::sse_encode(self.name, serializer);
         <String>::sse_encode(self.reason, serializer);
         <u32>::sse_encode(self.remaining_turns, serializer);
     }
