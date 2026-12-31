@@ -78,7 +78,15 @@ void main() {
                                   genAuxModel = auxModelId;
                                   onJobStarted?.call('sum-job-1');
                                   onPartialText('旅人与艾琳在暮光酒馆达成了秘密约定。');
-                                  return true;
+                                  return ChatStorySummaryDto(
+                                    enabled: true,
+                                    content: '旅人与艾琳在暮光酒馆达成了秘密约定。',
+                                    coveredUntilMsgId: 'msg-anchor-10',
+                                    injectDepth: 8,
+                                    autoEveryNTurns: 20,
+                                    auxProviderProfileId: auxProviderProfileId,
+                                    auxModelId: auxModelId,
+                                  );
                                 },
                                 onCancelJob: (_) async {},
                               ),
@@ -136,7 +144,7 @@ void main() {
       expect(genAuxModel, 'deepseek-v3');
       expect(find.text('旅人与艾琳在暮光酒馆达成了秘密约定。'), findsOneWidget);
 
-      // Save closes sheet with updated DTO
+      // Save closes sheet with updated DTO preserving the newly generated anchor!
       await tester.tap(find.byKey(const Key('chat_summary_save_button')));
       await tester.pumpAndSettle();
       expect(savedSummary, isNotNull);
@@ -145,6 +153,7 @@ void main() {
       expect(savedSummary!.autoEveryNTurns, 20);
       expect(savedSummary!.auxProviderProfileId, 'prof-aux');
       expect(savedSummary!.auxModelId, 'deepseek-v3');
+      expect(savedSummary!.coveredUntilMsgId, 'msg-anchor-10');
       expect(savedSummary!.content, '旅人与艾琳在暮光酒馆达成了秘密约定。');
     },
   );

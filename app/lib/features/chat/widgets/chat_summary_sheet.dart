@@ -29,7 +29,7 @@ class ChatSummarySheet extends StatefulWidget {
   final GlassQuality quality;
   final List<ProviderProfile> profiles;
   final Future<void> Function(ChatStorySummaryDto summary) onSave;
-  final Future<bool> Function({
+  final Future<ChatStorySummaryDto?> Function({
     required bool incremental,
     String? auxProviderProfileId,
     String? auxModelId,
@@ -55,6 +55,7 @@ class _ChatSummarySheetState extends State<ChatSummarySheet> {
 
   bool _isSaving = false;
   bool _isGenerating = false;
+  bool _cancelRequested = false;
   String? _activeJobId;
   String? _errorText;
 
@@ -88,13 +89,17 @@ class _ChatSummarySheetState extends State<ChatSummarySheet> {
       _auxProviderProfileId = storedProfile;
     } else {
       _auxProviderProfileId = null;
+      _auxModelController.clear();
     }
   }
 
   @override
   void dispose() {
-    if (_isGenerating && _activeJobId != null) {
-      widget.onCancelJob(_activeJobId!);
+    if (_isGenerating) {
+      _cancelRequested = true;
+      if (_activeJobId != null) {
+        widget.onCancelJob(_activeJobId!);
+      }
     }
     _contentController.dispose();
     _auxModelController.dispose();
@@ -103,6 +108,10 @@ class _ChatSummarySheetState extends State<ChatSummarySheet> {
 
   ChatStorySummaryDto _buildDto() {
     final trimmedModel = _auxModelController.text.trim();
+    final effectiveAuxModel =
+        (_auxProviderProfileId != null && trimmedModel.isNotEmpty)
+            ? trimmedModel
+            : null;
     return ChatStorySummaryDto(
       enabled: _enabled,
       content: _contentController.text.trim(),
@@ -110,7 +119,7 @@ class _ChatSummarySheetState extends State<ChatSummarySheet> {
       injectDepth: _injectDepth,
       autoEveryNTurns: _autoEveryNTurns,
       auxProviderProfileId: _auxProviderProfileId,
-      auxModelId: trimmedModel.isEmpty ? null : trimmedModel,
+      auxModelId: effectiveAuxModel,
     );
   }
 
@@ -144,59 +153,87 @@ class _ChatSummarySheetState extends State<ChatSummarySheet> {
     if (_isGenerating || _isSaving) {
       return;
     }
+    final previousContent = _contentController.text;
     setState(() {
       _isGenerating = true;
+      _cancelRequested = false;
       _activeJobId = null;
       _errorText = null;
     });
 
-    // Persist current auxiliary model & depth preferences first so they survive
-    // after the streaming summary finishes.
-    try {
-      await widget.onSave(_buildDto());
-    } catch (_) {
-      // Non-fatal; generation can still run with the selected parameters.
-    }
-
     final trimmedModel = _auxModelController.text.trim();
-    final ok = await widget.onGenerate(
-      incremental: incremental,
-      auxProviderProfileId: _auxProviderProfileId,
-      auxModelId: trimmedModel.isEmpty ? null : trimmedModel,
-      onJobStarted: (jobId) {
-        if (mounted) {
+    final effectiveAuxModel =
+        (_auxProviderProfileId != null && trimmedModel.isNotEmpty)
+            ? trimmedModel
+            : null;
+    ChatStorySummaryDto? updated;
+    try {
+      updated = await widget.onGenerate(
+        incremental: incremental,
+        auxProviderProfileId: _auxProviderProfileId,
+        auxModelId: effectiveAuxModel,
+        onJobStarted: (jobId) {
+          if (_cancelRequested || !mounted) {
+            widget.onCancelJob(jobId);
+            return;
+          }
           setState(() => _activeJobId = jobId);
-        }
-      },
-      onPartialText: (text) {
-        if (!mounted) {
-          return;
-        }
-        _contentController.value = TextEditingValue(
-          text: text,
-          selection: TextSelection.collapsed(offset: text.length),
-        );
-      },
-      onErrorMessage: (message) {
-        if (mounted) {
-          setState(() => _errorText = message);
-        }
-      },
-    );
-
-    if (!mounted) {
-      return;
-    }
-    setState(() {
-      _isGenerating = false;
-      _activeJobId = null;
-      if (ok) {
-        _enabled = true;
+        },
+        onPartialText: (text) {
+          if (!mounted || _cancelRequested) {
+            return;
+          }
+          _contentController.value = TextEditingValue(
+            text: text,
+            selection: TextSelection.collapsed(offset: text.length),
+          );
+        },
+        onErrorMessage: (message) {
+          if (mounted) {
+            setState(() => _errorText = message);
+          }
+        },
+      );
+    } catch (error) {
+      if (mounted) {
+        setState(() {
+          _errorText = formatUserFriendlyError(
+            error,
+            fallback: '生成剧情摘要失败，请稍后重试。',
+          );
+        });
       }
-    });
+    } finally {
+      if (mounted) {
+        setState(() {
+          _isGenerating = false;
+          _activeJobId = null;
+          if (updated != null) {
+            _enabled = updated.enabled;
+            _coveredUntilMsgId = updated.coveredUntilMsgId;
+            _contentController.value = TextEditingValue(
+              text: updated.content,
+              selection: TextSelection.collapsed(
+                offset: updated.content.length,
+              ),
+            );
+          } else {
+            // Restore previous summary text on failure/cancel so half-streamed
+            // fragments are never accidentally saved over the original summary.
+            _contentController.value = TextEditingValue(
+              text: previousContent,
+              selection: TextSelection.collapsed(
+                offset: previousContent.length,
+              ),
+            );
+          }
+        });
+      }
+    }
   }
 
   Future<void> _handleStopGenerate() async {
+    _cancelRequested = true;
     final jobId = _activeJobId;
     if (jobId != null && jobId.isNotEmpty) {
       await widget.onCancelJob(jobId);
@@ -458,9 +495,12 @@ class _ChatSummarySheetState extends State<ChatSummarySheet> {
                             onChanged:
                                 _isGenerating
                                     ? null
-                                    : (val) => setState(
-                                      () => _auxProviderProfileId = val,
-                                    ),
+                                    : (val) => setState(() {
+                                      _auxProviderProfileId = val;
+                                      if (val == null) {
+                                        _auxModelController.clear();
+                                      }
+                                    }),
                           ),
                           if (_auxProviderProfileId != null) ...<Widget>[
                             const SizedBox(height: DuskSpacing.space2),

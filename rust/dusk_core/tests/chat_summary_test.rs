@@ -13,7 +13,9 @@ use dusk_core::api::{
     GroupGenerationModeDto, LlmProviderKindDto, PersonaDto, PersonaInjectionPositionDto,
     PromptPreviewRequestDto, SendMessageRequestDto, SummarizeChatRequestDto,
 };
-use dusk_core::domain::chat::{ChatMeta, ChatMetaData, ChatSummary};
+use dusk_core::domain::chat::{
+    ChatMeta, ChatMetaData, ChatSummary, GroupChatMeta, GroupChatMetaData,
+};
 use dusk_core::domain::{EntityMeta, Timestamp};
 use dusk_core::engine::{
     build_prompt, build_summary_prompt, PromptAssemblyInput, PromptHistoryMessage, PromptRole,
@@ -42,6 +44,44 @@ fn default_empty_summary_preserves_canonical_content_hash_and_branch_guard() {
     meta_a.data.summary.content = "双方在暮光酒馆初次见面。".to_owned();
     let hash_with_summary = meta_a.compute_content_hash().expect("hash with summary");
     assert_ne!(hash_default, hash_with_summary);
+
+    // GroupChatMeta default-empty summary must also omit `summary` and keep canonical hash stable.
+    let group_meta = GroupChatMeta {
+        meta: EntityMeta::new("g1", "1766106544123-0001-dev", Timestamp::UNIX_EPOCH, ""),
+        data: GroupChatMetaData {
+            title: "酒馆群聊".to_owned(),
+            ..GroupChatMetaData::default()
+        },
+    };
+    let group_serialized = serde_json::to_string(&group_meta).expect("serialize group");
+    assert!(!group_serialized.contains("\"summary\""));
+    let _ = group_meta
+        .compute_content_hash()
+        .expect("group default hash");
+
+    // Branch guard: anchored to a hidden message that is STILL on the active branch -> injected
+    let hidden_anchor_out = build_prompt(&PromptAssemblyInput {
+        summary: Some(ChatSummary {
+            enabled: true,
+            content: "隐藏锚点仍在当前分支上。".to_owned(),
+            covered_until_msg_id: Some("m_hidden_on_branch".to_owned()),
+            inject_depth: 1,
+            ..ChatSummary::default()
+        }),
+        active_branch_msg_ids: vec!["m_hidden_on_branch".to_owned(), "m2".to_owned()],
+        history: vec![PromptHistoryMessage {
+            id: "m2".to_owned(),
+            role: PromptRole::Assistant,
+            speaker_name: "艾琳".to_owned(),
+            content: "一言为定。".to_owned(),
+        }],
+        ..PromptAssemblyInput::default()
+    })
+    .expect("hidden anchor summary prompt");
+    assert!(hidden_anchor_out
+        .messages
+        .iter()
+        .any(|m| m.source_tag == "chat_summary" && m.content.contains("隐藏锚点仍在当前分支上")));
 
     // Branch guard: anchored to msg on active branch -> injected
     let valid_out = build_prompt(&PromptAssemblyInput {

@@ -4965,10 +4965,39 @@ where
     let summary_job_msg_id = new_uuid_v7();
     let trimmed_model = req.model_id.trim().to_owned();
 
-    // Incremental fast-path: if anchor already covers the latest visible message, emit existing
-    // summary directly without spending tokens.
+    // Incremental fast-path: if anchor already covers the latest visible message, ensure
+    // `enabled = true` is persisted (matching UI expectations) and emit existing summary
+    // directly without spending tokens.
     if turns.is_empty() {
         if let Some(existing) = existing_summary {
+            if !current_summary.enabled {
+                let (hlc, now) = runtime.next_hlc_and_now()?;
+                let persist_res: Result<(), DuskError> = if req.is_group {
+                    load_active_group_meta(&runtime, &req.chat_id).and_then(|mut latest_meta| {
+                        latest_meta.data.summary.enabled = true;
+                        let hash = latest_meta.compute_content_hash()?;
+                        latest_meta.meta.bump_revision(hlc, now, hash);
+                        runtime.storage.save_group_chat_meta(&latest_meta)
+                    })
+                } else {
+                    load_active_chat_meta(&runtime, &req.chat_id).and_then(|mut latest_meta| {
+                        latest_meta.data.summary.enabled = true;
+                        let hash = latest_meta.compute_content_hash()?;
+                        latest_meta.meta.bump_revision(hlc, now, hash);
+                        runtime.storage.save_chat_meta(&latest_meta)
+                    })
+                };
+                if let Err(err) = persist_res {
+                    *error_emitted = true;
+                    let _ = emit(ChatStreamEventDto::error(
+                        job_id,
+                        req.chat_id,
+                        Some(summary_job_msg_id),
+                        err.clone(),
+                    ));
+                    return Err(err);
+                }
+            }
             let started = ChatStreamEventDto::started(
                 job_id.clone(),
                 req.chat_id.clone(),

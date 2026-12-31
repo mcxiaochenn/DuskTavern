@@ -5,6 +5,7 @@ import 'package:dusk_tavern/core/providers/chat_session_provider.dart'
 import 'package:dusk_tavern/core/providers/core_provider.dart';
 import 'package:dusk_tavern/core/providers/gallery_provider.dart';
 import 'package:dusk_tavern/core/providers/preset_provider.dart';
+import 'package:dusk_tavern/core/providers/sync_provider.dart';
 import 'package:dusk_tavern/core/providers/usage_provider.dart';
 import 'package:dusk_tavern/core/security/credential_store.dart';
 import 'package:dusk_tavern/core/utils/user_error_formatter.dart';
@@ -597,6 +598,10 @@ class GroupChatSessionNotifier extends AsyncNotifier<GroupChatSessionState> {
         jobIdToCancel != null &&
         jobIdToCancel.isNotEmpty) {
       unawaited(repoToCancel.cancelJob(jobIdToCancel).catchError((_) => false));
+    }
+
+    if (cancelActiveJob) {
+      _cancelActiveSummaryInternal();
     }
 
     final pendingCompleter = _activeCompleter;
@@ -1196,11 +1201,26 @@ class GroupChatSessionNotifier extends AsyncNotifier<GroupChatSessionState> {
   }
 
   bool _isAutoSummarizing = false;
+  int _summaryGenerationToken = 0;
+  String? _activeSummaryJobId;
+  GroupChatRepository? _summaryRepoForDispose;
+
+  void _cancelActiveSummaryInternal() {
+    _summaryGenerationToken++;
+    final repo = _summaryRepoForDispose;
+    final jobId = _activeSummaryJobId;
+    _summaryRepoForDispose = null;
+    _activeSummaryJobId = null;
+    if (repo != null && jobId != null && jobId.isNotEmpty) {
+      unawaited(repo.cancelJob(jobId).catchError((_) => false));
+    }
+  }
 
   /// Persists the group chat's rolling story summary configuration and text.
   Future<ChatStorySummaryDto> saveStorySummary(
     ChatStorySummaryDto summary,
   ) async {
+    _cancelActiveSummaryInternal();
     final repo = ref.read(groupChatRepositoryProvider);
     final saved = await repo.updateChatSummary(
       groupId: groupId,
@@ -1208,6 +1228,7 @@ class GroupChatSessionNotifier extends AsyncNotifier<GroupChatSessionState> {
     );
     if (ref.mounted) {
       await _reloadTreeKeepingDiagnostics();
+      ref.read(syncControllerProvider.notifier).schedulePostReplySync();
     }
     return saved;
   }
@@ -1218,12 +1239,14 @@ class GroupChatSessionNotifier extends AsyncNotifier<GroupChatSessionState> {
   }) async {
     final store = ref.read(credentialStoreProvider);
     ProviderProfile? chosen;
+    var matchedAuxProfile = false;
     final trimmedProfileId = auxProviderProfileId?.trim();
     if (trimmedProfileId != null && trimmedProfileId.isNotEmpty) {
       final profiles = await store.listProfiles();
       for (final p in profiles) {
         if (p.id == trimmedProfileId) {
           chosen = p;
+          matchedAuxProfile = true;
           break;
         }
       }
@@ -1235,14 +1258,15 @@ class GroupChatSessionNotifier extends AsyncNotifier<GroupChatSessionState> {
     final secret = await store.readApiKey(chosen.id) ?? '';
     final trimmedModel = auxModelId?.trim();
     final effectiveModel =
-        (trimmedModel != null && trimmedModel.isNotEmpty)
+        (matchedAuxProfile && trimmedModel != null && trimmedModel.isNotEmpty)
             ? trimmedModel
             : chosen.defaultModelId;
     return (chosen, secret, effectiveModel);
   }
 
-  /// Streams an incremental or full story summary for the group chat.
-  Future<bool> runSummarizeChat({
+  /// Streams an incremental or full story summary for the group chat,
+  /// returning the authoritative persisted [ChatStorySummaryDto] on success.
+  Future<ChatStorySummaryDto?> runSummarizeChat({
     required bool incremental,
     String? auxProviderProfileId,
     String? auxModelId,
@@ -1250,14 +1274,30 @@ class GroupChatSessionNotifier extends AsyncNotifier<GroupChatSessionState> {
     ValueChanged<String>? onJobStarted,
     ValueChanged<String>? onErrorMessage,
   }) async {
-    final resolved = await _resolveSummaryCredentials(
-      auxProviderProfileId: auxProviderProfileId,
-      auxModelId: auxModelId,
-    );
+    _cancelActiveSummaryInternal();
+    final myToken = _summaryGenerationToken;
+
+    final (ProviderProfile, String, String)? resolved;
+    try {
+      resolved = await _resolveSummaryCredentials(
+        auxProviderProfileId: auxProviderProfileId,
+        auxModelId: auxModelId,
+      );
+    } catch (error) {
+      onErrorMessage?.call(
+        formatUserFriendlyError(error, fallback: '无法读取已保存的模型密钥，请检查模型配置后重试。'),
+      );
+      return null;
+    }
+
+    if (!ref.mounted || myToken != _summaryGenerationToken) {
+      return null;
+    }
     if (resolved == null) {
       onErrorMessage?.call('请先前往「设置 → 模型与 API 配置」添加默认模型服务。');
-      return false;
+      return null;
     }
+
     final (profile, transientApiKey, modelId) = resolved;
     final req = SummarizeChatRequestDto(
       chatId: groupId,
@@ -1271,49 +1311,73 @@ class GroupChatSessionNotifier extends AsyncNotifier<GroupChatSessionState> {
       providerProfileId: profile.id,
     );
     final repo = ref.read(groupChatRepositoryProvider);
+    _summaryRepoForDispose = repo;
     final buf = StringBuffer();
     DuskError? streamErr;
-    await for (final event in repo.streamSummarizeChat(req)) {
-      if (!ref.mounted) {
-        if (event.jobId.isNotEmpty) {
-          unawaited(repo.cancelJob(event.jobId).catchError((_) => false));
-        }
-        return false;
-      }
-      switch (event.kind) {
-        case ChatStreamEventKindDto.started:
+    try {
+      await for (final event in repo.streamSummarizeChat(req)) {
+        if (!ref.mounted || myToken != _summaryGenerationToken) {
           if (event.jobId.isNotEmpty) {
-            onJobStarted?.call(event.jobId);
+            unawaited(repo.cancelJob(event.jobId).catchError((_) => false));
           }
-        case ChatStreamEventKindDto.contentDelta:
-          final delta = event.delta;
-          if (delta != null && delta.isNotEmpty) {
-            buf.write(delta);
-            onPartialText(buf.toString());
-          }
-        case ChatStreamEventKindDto.reasoningDelta:
-        case ChatStreamEventKindDto.usage:
-        case ChatStreamEventKindDto.done:
-          break;
-        case ChatStreamEventKindDto.error:
-          streamErr = event.error;
+          return null;
+        }
+        switch (event.kind) {
+          case ChatStreamEventKindDto.started:
+            if (event.jobId.isNotEmpty) {
+              _activeSummaryJobId = event.jobId;
+              onJobStarted?.call(event.jobId);
+            }
+          case ChatStreamEventKindDto.contentDelta:
+            final delta = event.delta;
+            if (delta != null && delta.isNotEmpty) {
+              buf.write(delta);
+              onPartialText(buf.toString());
+            }
+          case ChatStreamEventKindDto.reasoningDelta:
+          case ChatStreamEventKindDto.usage:
+          case ChatStreamEventKindDto.done:
+            break;
+          case ChatStreamEventKindDto.error:
+            streamErr = event.error;
+        }
+      }
+    } catch (error) {
+      if (ref.mounted && myToken == _summaryGenerationToken) {
+        onErrorMessage?.call(
+          formatUserFriendlyError(error, fallback: '生成剧情摘要时遇到问题，请稍后重试。'),
+        );
+      }
+      return null;
+    } finally {
+      if (myToken == _summaryGenerationToken) {
+        _activeSummaryJobId = null;
+        _summaryRepoForDispose = null;
       }
     }
-    if (!ref.mounted) {
-      return false;
+
+    if (!ref.mounted || myToken != _summaryGenerationToken) {
+      return null;
     }
     if (streamErr != null) {
       onErrorMessage?.call(formatGroupChatError(streamErr));
-      return false;
+      return null;
     }
     await _reloadTreeKeepingDiagnostics();
+    if (!ref.mounted) {
+      return null;
+    }
     ref.invalidate(usageSummaryProvider);
-    return true;
+    ref.read(syncControllerProvider.notifier).schedulePostReplySync();
+    return _currentData?.meta.summary;
   }
 
   Future<void> cancelSummaryJob(String jobId) async {
     if (jobId.isEmpty) {
       return;
+    }
+    if (_activeSummaryJobId == jobId) {
+      _activeSummaryJobId = null;
     }
     try {
       await ref.read(groupChatRepositoryProvider).cancelJob(jobId);
@@ -1324,7 +1388,8 @@ class GroupChatSessionNotifier extends AsyncNotifier<GroupChatSessionState> {
     final summary = session.meta.summary;
     if (!summary.enabled ||
         summary.autoEveryNTurns <= 0 ||
-        _isAutoSummarizing) {
+        _isAutoSummarizing ||
+        _activeSummaryJobId != null) {
       return;
     }
     final activePath = session.activePathMessages;
@@ -1351,12 +1416,14 @@ class GroupChatSessionNotifier extends AsyncNotifier<GroupChatSessionState> {
         auxModelId: summary.auxModelId,
         onPartialText: (_) {},
         onErrorMessage: (err) {
-          logSilentDiagnostic(
-            ref,
-            category: 'group_chat',
-            action: 'auto_summary_failed',
-            detail: err,
-          );
+          if (ref.mounted) {
+            logSilentDiagnostic(
+              ref,
+              category: 'group_chat',
+              action: 'auto_summary_failed',
+              detail: err,
+            );
+          }
         },
       ).whenComplete(() {
         _isAutoSummarizing = false;
