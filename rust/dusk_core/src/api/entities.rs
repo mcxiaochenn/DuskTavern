@@ -1065,6 +1065,11 @@ pub(crate) fn upsert_preset_in(state: &CoreState, dto: PresetDto) -> Result<Pres
         dto.prompt_order.into_iter().map(Into::into).collect()
     };
 
+    let regex_scripts = existing
+        .as_ref()
+        .map(|e| e.data.regex_scripts.clone())
+        .unwrap_or_default();
+
     let data = PresetData {
         name: dto.name,
         provider_profile_ref: dto.provider_profile_ref,
@@ -1075,6 +1080,7 @@ pub(crate) fn upsert_preset_in(state: &CoreState, dto: PresetDto) -> Result<Pres
         prompt_order,
         reasoning: dto.reasoning.map(Into::into),
         context: dto.context.map(Into::into),
+        regex_scripts,
         extensions,
     };
 

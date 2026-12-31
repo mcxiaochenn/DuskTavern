@@ -8,6 +8,7 @@ use crate::domain::common::DuskErrorCode;
 pub mod macro_engine;
 pub mod model_catalog;
 pub mod prompt_build;
+pub mod regex_pipe;
 pub mod tokenizer;
 pub mod world_info;
 
@@ -42,6 +43,10 @@ pub use macro_engine::{
 pub use prompt_build::{
     build_prompt, AssembledMessage, PromptAssemblyInput, PromptAssemblyOutput,
     PromptHistoryMessage, PromptRole,
+};
+pub use regex_pipe::{
+    apply_regex_scripts, collect_ordered_scripts, compile_and_match_regex, RegexApplyResult,
+    RegexExecutionTrack, RegexLimits, DEFAULT_MAX_REGEX_INPUT_BYTES, DEFAULT_REGEX_BACKTRACK_LIMIT,
 };
 pub use tokenizer::{
     estimate_chat_message_tokens, estimate_tokens, is_cjk_char, MESSAGE_OVERHEAD_TOKENS,

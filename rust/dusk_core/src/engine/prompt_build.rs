@@ -8,7 +8,7 @@ use jiff::Timestamp;
 use rand::rngs::StdRng;
 use rand::SeedableRng;
 
-use crate::domain::character::CharacterData;
+use crate::domain::character::{CharacterData, RegexPlacement};
 use crate::domain::chat::{AuthorNote, ChatMessage};
 use crate::domain::common::{DuskError, DuskErrorCode};
 use crate::domain::persona::{PersonaData, PersonaInjectionPosition};
@@ -16,6 +16,9 @@ use crate::domain::preset::{PresetData, PromptBlockKind};
 use crate::domain::world_info::{WorldInfoData, WorldInfoPosition};
 use crate::domain::MessageRole;
 use crate::engine::macro_engine::{expand_macros_with_rng, MacroContext};
+use crate::engine::regex_pipe::{
+    apply_regex_scripts, collect_ordered_scripts, RegexExecutionTrack, RegexLimits,
+};
 use crate::engine::tokenizer::estimate_chat_message_tokens;
 use crate::engine::world_info::{
     evaluate_world_info_with_expander, ActivatedWorldInfoEntry, WorldInfoScanConfig,
@@ -671,6 +674,9 @@ pub fn build_prompt(input: &PromptAssemblyInput) -> Result<PromptAssemblyOutput,
 
     // 6. Trim conversation history from newest to oldest within remaining budget
     //    and optional `context.max_history_messages` cap.
+    let ordered_scripts =
+        collect_ordered_scripts(&input.preset.regex_scripts, &input.character.regex_scripts);
+    let mut diagnostics = wi_eval.diagnostics;
     let history_budget = available_prompt_budget.saturating_sub(fixed_tokens);
     let (kept_history, trimmed_history_count) = if has_chat_history_marker {
         let max_msgs = input
@@ -687,7 +693,45 @@ pub fn build_prompt(input: &PromptAssemblyInput) -> Result<PromptAssemblyOutput,
             }
             _ => (input.history.as_slice(), 0),
         };
-        let (kept, budget_trimmed) = trim_history_to_budget(sliced, history_budget);
+        let transformed_history: Vec<PromptHistoryMessage>;
+        let effective_history = if ordered_scripts.is_empty() {
+            sliced
+        } else {
+            let limits = RegexLimits::default();
+            let slice_len = sliced.len();
+            transformed_history = sliced
+                .iter()
+                .enumerate()
+                .map(|(idx, turn)| {
+                    let placement = match turn.role {
+                        PromptRole::User => Some(RegexPlacement::UserInput),
+                        PromptRole::Assistant => Some(RegexPlacement::AiOutput),
+                        PromptRole::System => None,
+                    };
+                    let Some(placement) = placement else {
+                        return turn.clone();
+                    };
+                    let depth = u32::try_from(slice_len - 1 - idx).unwrap_or(u32::MAX);
+                    let res = apply_regex_scripts(
+                        &turn.content,
+                        &ordered_scripts,
+                        placement,
+                        Some(depth),
+                        RegexExecutionTrack::Prompt,
+                        limits,
+                    );
+                    diagnostics.extend(res.diagnostics);
+                    PromptHistoryMessage {
+                        id: turn.id.clone(),
+                        role: turn.role,
+                        speaker_name: turn.speaker_name.clone(),
+                        content: res.text,
+                    }
+                })
+                .collect();
+            transformed_history.as_slice()
+        };
+        let (kept, budget_trimmed) = trim_history_to_budget(effective_history, history_budget);
         (kept, pre_trimmed + budget_trimmed)
     } else {
         (Vec::new(), 0)
@@ -738,7 +782,7 @@ pub fn build_prompt(input: &PromptAssemblyInput) -> Result<PromptAssemblyOutput,
         activated_world_info_uids,
         skipped_budget_uids: wi_eval.skipped_budget_uids,
         trimmed_history_count,
-        diagnostics: wi_eval.diagnostics,
+        diagnostics,
     })
 }
 

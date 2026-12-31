@@ -13,6 +13,7 @@ crate-type = ["cdylib", "rlib"]
 [dependencies]
 base64 = "0.22"
 bytes = "1.9"
+fancy-regex = "0.14"
 flate2 = { version = "1.0", default-features = false, features = ["rust_backend"] }
 flutter_rust_bridge = "=2.11.1"
 futures-util = "0.3"

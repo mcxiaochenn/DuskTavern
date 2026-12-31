@@ -7,6 +7,7 @@
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
+use crate::domain::character::RegexScript;
 use crate::domain::common::DuskError;
 use crate::domain::hash::compute_entity_content_hash;
 use crate::domain::{EntityMeta, MessageRole, Timestamp};
@@ -211,6 +212,9 @@ pub struct PresetData {
     /// Optional context assembly preferences. Omitted when `None` to keep legacy hashes stable.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub context: Option<ContextParams>,
+    /// Optional preset-level global regex scripts. Omitted when empty to preserve legacy content_hash.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub regex_scripts: Vec<RegexScript>,
     /// Lossless storage for unrecognized community preset extensions.
     #[serde(default)]
     pub extensions: Map<String, Value>,
@@ -263,6 +267,7 @@ impl Default for PresetData {
             prompt_order: Self::default_prompt_order(),
             reasoning: None,
             context: None,
+            regex_scripts: Vec::new(),
             extensions: Map::new(),
         }
     }
