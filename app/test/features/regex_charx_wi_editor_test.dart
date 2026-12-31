@@ -233,6 +233,23 @@ class _StubChatRepository implements ChatRepository {
 
   @override
   Future<bool> cancelJob(String jobId) async => true;
+
+  @override
+  Future<ChatMessageDto> setMessageHidden({
+    required String chatId,
+    required String msgId,
+    required bool hidden,
+    bool isGroup = false,
+  }) => throw UnimplementedError();
+
+  @override
+  Stream<ChatStreamEventDto> streamContinueMessage(
+    ContinueMessageRequestDto req,
+  ) => const Stream<ChatStreamEventDto>.empty();
+
+  @override
+  Stream<ChatStreamEventDto> streamImpersonate(ImpersonateRequestDto req) =>
+      const Stream<ChatStreamEventDto>.empty();
 }
 
 class _RecordingFileTransfer implements CharacterFileTransfer {

@@ -353,6 +353,23 @@ class _FakeChatRepository implements ChatRepository {
 
   @override
   Future<bool> cancelJob(String jobId) async => true;
+
+  @override
+  Future<ChatMessageDto> setMessageHidden({
+    required String chatId,
+    required String msgId,
+    required bool hidden,
+    bool isGroup = false,
+  }) => throw UnimplementedError();
+
+  @override
+  Stream<ChatStreamEventDto> streamContinueMessage(
+    ContinueMessageRequestDto req,
+  ) => const Stream<ChatStreamEventDto>.empty();
+
+  @override
+  Stream<ChatStreamEventDto> streamImpersonate(ImpersonateRequestDto req) =>
+      const Stream<ChatStreamEventDto>.empty();
 }
 
 class _StoredGroup {
@@ -468,6 +485,22 @@ class _FakeGroupChatRepository implements GroupChatRepository {
 
   @override
   Future<bool> cancelJob(String jobId) async => true;
+
+  @override
+  Future<ChatMessageDto> setMessageHidden({
+    required String groupId,
+    required String msgId,
+    required bool hidden,
+  }) => throw UnimplementedError();
+
+  @override
+  Stream<ChatStreamEventDto> streamContinueMessage(
+    ContinueMessageRequestDto req,
+  ) => const Stream<ChatStreamEventDto>.empty();
+
+  @override
+  Stream<ChatStreamEventDto> streamImpersonate(ImpersonateRequestDto req) =>
+      const Stream<ChatStreamEventDto>.empty();
 }
 
 /// Records every preview request and returns a rich canned inspection.
@@ -625,6 +658,7 @@ _StoredChat _buildSeededChat() {
             createdAt: '2026-12-31T00:00:00.000Z',
           ),
         ],
+        isHidden: false,
       ),
       ChatMessageDto(
         id: 'm2',
@@ -642,6 +676,7 @@ _StoredChat _buildSeededChat() {
             createdAt: '2026-12-31T00:01:00.000Z',
           ),
         ],
+        isHidden: false,
       ),
     ],
     activeLeafMsgId: 'm2',
@@ -700,6 +735,7 @@ _StoredGroup _buildSeededGroup() {
             createdAt: '2026-12-31T00:00:00.000Z',
           ),
         ],
+        isHidden: false,
       ),
       ChatMessageDto(
         id: 'g2',
@@ -717,6 +753,7 @@ _StoredGroup _buildSeededGroup() {
             createdAt: '2026-12-31T00:01:00.000Z',
           ),
         ],
+        isHidden: false,
       ),
     ],
     activeLeafMsgId: 'g2',

@@ -365,6 +365,7 @@ class _FakeChatRepository implements ChatRepository {
       speakerName: orig.speakerName,
       activeSwipe: orig.activeSwipe,
       swipes: swipes,
+      isHidden: false,
     );
     stored.messages[idx] = updated;
     return updated;
@@ -411,6 +412,7 @@ class _FakeChatRepository implements ChatRepository {
       speakerName: orig.speakerName,
       activeSwipe: swipeIndex,
       swipes: orig.swipes,
+      isHidden: false,
     );
   }
 
@@ -447,6 +449,23 @@ class _FakeChatRepository implements ChatRepository {
     cancelledJobIds.add(jobId);
     return true;
   }
+
+  @override
+  Future<ChatMessageDto> setMessageHidden({
+    required String chatId,
+    required String msgId,
+    required bool hidden,
+    bool isGroup = false,
+  }) => throw UnimplementedError();
+
+  @override
+  Stream<ChatStreamEventDto> streamContinueMessage(
+    ContinueMessageRequestDto req,
+  ) => const Stream<ChatStreamEventDto>.empty();
+
+  @override
+  Stream<ChatStreamEventDto> streamImpersonate(ImpersonateRequestDto req) =>
+      const Stream<ChatStreamEventDto>.empty();
 }
 
 class _StoredChat {
@@ -511,6 +530,7 @@ _StoredChat _buildHundredMessageChat(String chatId) {
             createdAt: '2026-12-23T12:00:00.000Z',
           ),
         ],
+        isHidden: false,
       ),
     );
     parentId = id;
@@ -755,6 +775,7 @@ void main() {
                           createdAt: '2026-12-23T12:00:00.000Z',
                         ),
                       ],
+                      isHidden: false,
                     ),
                   ],
                   activeLeafMsgId: 'm0',
@@ -932,6 +953,7 @@ void main() {
                   createdAt: '2026-12-23T12:00:01.000Z',
                 ),
               ],
+              isHidden: false,
             ),
             ChatMessageDto(
               id: 'm2a',
@@ -949,6 +971,7 @@ void main() {
                   createdAt: '2026-12-23T12:01:00.000Z',
                 ),
               ],
+              isHidden: false,
             ),
             ChatMessageDto(
               id: 'm3a',
@@ -967,6 +990,7 @@ void main() {
                   createdAt: '2026-12-23T12:01:05.000Z',
                 ),
               ],
+              isHidden: false,
             ),
             ChatMessageDto(
               id: 'm2b',
@@ -984,6 +1008,7 @@ void main() {
                   createdAt: '2026-12-23T12:02:00.000Z',
                 ),
               ],
+              isHidden: false,
             ),
             ChatMessageDto(
               id: 'm3b',
@@ -1002,6 +1027,7 @@ void main() {
                   createdAt: '2026-12-23T12:02:05.000Z',
                 ),
               ],
+              isHidden: false,
             ),
           ],
           activeLeafMsgId: 'm3a',
@@ -1033,6 +1059,7 @@ void main() {
                   speakerName: orig.speakerName,
                   activeSwipe: swipes.length - 1,
                   swipes: swipes,
+                  isHidden: false,
                 );
                 return Stream<ChatStreamEventDto>.fromIterable(
                   const <ChatStreamEventDto>[
@@ -1336,6 +1363,7 @@ void main() {
                         createdAt: '2026-12-23T12:00:00.000Z',
                       ),
                     ],
+                    isHidden: false,
                   ),
                 ],
                 activeLeafMsgId: 'm1',
@@ -1436,6 +1464,7 @@ void main() {
                   createdAt: '2026-12-23T12:00:00.000Z',
                 ),
               ],
+              isHidden: false,
             ),
           ],
           activeLeafMsgId: 'u1',
@@ -1531,6 +1560,7 @@ void main() {
                   createdAt: '2026-12-23T12:00:00.000Z',
                 ),
               ],
+              isHidden: false,
             ),
             ChatMessageDto(
               id: 'm2',
@@ -1548,6 +1578,7 @@ void main() {
                   createdAt: '2026-12-23T12:01:00.000Z',
                 ),
               ],
+              isHidden: false,
             ),
             ChatMessageDto(
               id: 'm3',
@@ -1566,6 +1597,7 @@ void main() {
                   createdAt: '2026-12-23T12:02:00.000Z',
                 ),
               ],
+              isHidden: false,
             ),
           ],
           activeLeafMsgId: 'm1',
@@ -1664,6 +1696,7 @@ void main() {
                   createdAt: '2026-12-23T12:00:00.000Z',
                 ),
               ],
+              isHidden: false,
             ),
             ChatMessageDto(
               id: 'b',
@@ -1681,6 +1714,7 @@ void main() {
                   createdAt: '2026-12-23T12:01:00.000Z',
                 ),
               ],
+              isHidden: false,
             ),
             ChatMessageDto(
               id: 'c',
@@ -1698,6 +1732,7 @@ void main() {
                   createdAt: '2026-12-23T12:02:00.000Z',
                 ),
               ],
+              isHidden: false,
             ),
           ],
           activeLeafMsgId: 'a',
@@ -1925,6 +1960,7 @@ void main() {
                         createdAt: '2026-12-23T12:00:00.000Z',
                       ),
                     ],
+                    isHidden: false,
                   ),
                   ChatMessageDto(
                     id: 'm1',
@@ -1942,6 +1978,7 @@ void main() {
                         createdAt: '2026-12-23T12:01:00.000Z',
                       ),
                     ],
+                    isHidden: false,
                   ),
                   ChatMessageDto(
                     id: 'm2',
@@ -1977,6 +2014,7 @@ void main() {
                         createdAt: '2026-12-23T12:02:03.000Z',
                       ),
                     ],
+                    isHidden: false,
                   ),
                 ],
                 activeLeafMsgId: 'm2',
@@ -2144,6 +2182,7 @@ void main() {
                         createdAt: '2026-12-23T12:00:00.000Z',
                       ),
                     ],
+                    isHidden: false,
                   ),
                 ],
                 activeLeafMsgId: 'm0',

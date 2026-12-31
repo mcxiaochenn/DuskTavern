@@ -43,6 +43,19 @@ abstract class ChatRepository {
     required String msgId,
   });
 
+  Future<ChatMessageDto> setMessageHidden({
+    required String chatId,
+    required String msgId,
+    required bool hidden,
+    bool isGroup = false,
+  });
+
+  Stream<ChatStreamEventDto> streamContinueMessage(
+    ContinueMessageRequestDto req,
+  );
+
+  Stream<ChatStreamEventDto> streamImpersonate(ImpersonateRequestDto req);
+
   Future<void> setActiveBranch({
     required String chatId,
     required String leafMsgId,
@@ -122,6 +135,28 @@ class RustChatRepository implements ChatRepository {
     required String chatId,
     required String msgId,
   }) => rust_chat.deleteMessageSoft(chatId: chatId, msgId: msgId);
+
+  @override
+  Future<ChatMessageDto> setMessageHidden({
+    required String chatId,
+    required String msgId,
+    required bool hidden,
+    bool isGroup = false,
+  }) => rust_chat.setMessageHidden(
+    chatId: chatId,
+    msgId: msgId,
+    hidden: hidden,
+    isGroup: isGroup,
+  );
+
+  @override
+  Stream<ChatStreamEventDto> streamContinueMessage(
+    ContinueMessageRequestDto req,
+  ) => rust_chat.streamContinueMessage(req: req);
+
+  @override
+  Stream<ChatStreamEventDto> streamImpersonate(ImpersonateRequestDto req) =>
+      rust_chat.streamImpersonate(req: req);
 
   @override
   Future<void> setActiveBranch({
@@ -387,6 +422,7 @@ class ChatSessionState {
     required List<ChatMessageDto> activePathMessages,
     required String? activeLeafMsgId,
     bool isStreaming = false,
+    bool isImpersonating = false,
     String? activeJobId,
     String? streamingTargetMsgId,
     String? pendingUserContent,
@@ -407,6 +443,7 @@ class ChatSessionState {
          activePathMessages: activePathMessages,
          activeLeafMsgId: activeLeafMsgId,
          isStreaming: isStreaming,
+         isImpersonating: isImpersonating,
          activeJobId: activeJobId,
          streamingTargetMsgId: streamingTargetMsgId,
          pendingUserContent: pendingUserContent,
@@ -434,6 +471,7 @@ class ChatSessionState {
     required this.activePathMessages,
     required this.activeLeafMsgId,
     this.isStreaming = false,
+    this.isImpersonating = false,
     this.activeJobId,
     this.streamingTargetMsgId,
     this.pendingUserContent,
@@ -456,6 +494,7 @@ class ChatSessionState {
   final List<ChatMessageDto> activePathMessages;
   final String? activeLeafMsgId;
   final bool isStreaming;
+  final bool isImpersonating;
   final String? activeJobId;
 
   /// Non-null when regenerating an existing assistant message in place; null
@@ -577,6 +616,7 @@ class ChatSessionState {
     List<ChatMessageDto>? activePathMessages,
     Object? activeLeafMsgId = _sentinel,
     bool? isStreaming,
+    bool? isImpersonating,
     Object? activeJobId = _sentinel,
     Object? streamingTargetMsgId = _sentinel,
     Object? pendingUserContent = _sentinel,
@@ -609,6 +649,7 @@ class ChatSessionState {
       activePathMessages: nextPath,
       activeLeafMsgId: nextLeaf,
       isStreaming: isStreaming ?? this.isStreaming,
+      isImpersonating: isImpersonating ?? this.isImpersonating,
       activeJobId:
           identical(activeJobId, _sentinel)
               ? this.activeJobId
@@ -1045,6 +1086,7 @@ class ChatSessionNotifier extends AsyncNotifier<ChatSessionState> {
     await _runStreamingTurn(
       initialState: latest.copyWith(
         isStreaming: true,
+        isImpersonating: false,
         activeJobId: null,
         streamingTargetMsgId: resolvedTarget,
         pendingUserContent: null,
@@ -1054,6 +1096,355 @@ class ChatSessionNotifier extends AsyncNotifier<ChatSessionState> {
       ),
       openStream: (repo) => repo.streamRegenerateSwipe(request),
     );
+    return true;
+  }
+
+  /// Toggles whether [msgId] is hidden from LLM prompts and World Info scanning.
+  Future<void> toggleMessageHidden(String msgId, bool hidden) async {
+    final current = _currentData;
+    if (current == null || current.isStreaming || _isStartingTurn) {
+      return;
+    }
+    try {
+      final repo = ref.read(chatRepositoryProvider);
+      await repo.setMessageHidden(
+        chatId: chatId,
+        msgId: msgId,
+        hidden: hidden,
+        isGroup: false,
+      );
+      if (!ref.mounted) {
+        return;
+      }
+      await _reloadTreeKeepingDiagnostics();
+      ref.read(syncControllerProvider.notifier).schedulePostReplySync();
+    } catch (error) {
+      _setActionError(error, 'error.chat.toggle_hidden_failed');
+    }
+  }
+
+  /// Continues generating from the end of an assistant message and saves the
+  /// merged output as a new swipe candidate (keeping the original swipe intact).
+  Future<bool> continueMessage({String? targetMsgId}) async {
+    final initial = _currentData;
+    if (initial == null || initial.isStreaming || _isStartingTurn) {
+      return false;
+    }
+
+    final target =
+        targetMsgId != null
+            ? initial.findMessageById(targetMsgId)
+            : initial.activeLeafMessage;
+    if (target == null ||
+        target.role != MessageRoleDto.assistant ||
+        target.isHidden ||
+        target.swipes.isEmpty) {
+      return false;
+    }
+
+    _isStartingTurn = true;
+    _cancelRequestedBeforeJobId = false;
+
+    final (ProviderProfile, String)? resolved;
+    try {
+      resolved = await _resolveActiveProviderCredentials();
+    } catch (_) {
+      _isStartingTurn = false;
+      if (ref.mounted) {
+        final latest = _currentData;
+        if (latest != null) {
+          state = AsyncData(
+            latest.copyWith(
+              lastError: const DuskError(
+                code: DuskErrorCode.ioFailure,
+                messageKey: 'error.security.credential_read_failed',
+                detail: '无法读取已保存的 API 密钥，请重新保存配置后再试。',
+                retryable: true,
+              ),
+            ),
+          );
+        }
+      }
+      return false;
+    }
+
+    if (!ref.mounted) {
+      _isStartingTurn = false;
+      return false;
+    }
+
+    final latest = _currentData;
+    if (latest == null || latest.isStreaming) {
+      _isStartingTurn = false;
+      return false;
+    }
+
+    if (_cancelRequestedBeforeJobId) {
+      _isStartingTurn = false;
+      _cancelRequestedBeforeJobId = false;
+      return false;
+    }
+
+    if (resolved == null) {
+      _isStartingTurn = false;
+      state = AsyncData(
+        latest.copyWith(
+          lastError: const DuskError(
+            code: DuskErrorCode.invalidInput,
+            messageKey: 'error.provider.not_configured',
+            detail: '请先前往「设置 → 模型与 API 配置」添加默认模型服务。',
+            retryable: false,
+          ),
+        ),
+      );
+      return false;
+    }
+
+    final safeIdx = target.activeSwipe.clamp(0, target.swipes.length - 1);
+    final baseSwipe = target.swipes[safeIdx];
+    final (profile, transientApiKey) = resolved;
+    final request = ContinueMessageRequestDto(
+      chatId: chatId,
+      isGroup: false,
+      targetMsgId: target.id,
+      provider: profile.providerKind,
+      baseUrl: profile.baseUrl,
+      apiKey: transientApiKey,
+      modelId: profile.defaultModelId,
+      utcOffsetSeconds: DateTime.now().timeZoneOffset.inSeconds,
+      providerProfileId: profile.id,
+      reasoningOverride: latest.reasoningOverride,
+    );
+
+    await _runStreamingTurn(
+      initialState: latest.copyWith(
+        isStreaming: true,
+        isImpersonating: false,
+        activeJobId: null,
+        streamingTargetMsgId: target.id,
+        pendingUserContent: null,
+        streamingReasoning: baseSwipe.reasoning ?? '',
+        streamingContent: baseSwipe.content,
+        lastError: null,
+      ),
+      openStream: (repo) => repo.streamContinueMessage(request),
+    );
+    return true;
+  }
+
+  /// Streams a drafted user reply directly into the composer via [onDraftUpdated]
+  /// without persisting any message node.
+  Future<bool> impersonate({
+    String? draftHint,
+    required ValueChanged<String> onDraftUpdated,
+  }) async {
+    final initial = _currentData;
+    if (initial == null || initial.isStreaming || _isStartingTurn) {
+      return false;
+    }
+
+    _isStartingTurn = true;
+    _cancelRequestedBeforeJobId = false;
+
+    final (ProviderProfile, String)? resolved;
+    try {
+      resolved = await _resolveActiveProviderCredentials();
+    } catch (_) {
+      _isStartingTurn = false;
+      if (ref.mounted) {
+        final latest = _currentData;
+        if (latest != null) {
+          state = AsyncData(
+            latest.copyWith(
+              lastError: const DuskError(
+                code: DuskErrorCode.ioFailure,
+                messageKey: 'error.security.credential_read_failed',
+                detail: '无法读取已保存的 API 密钥，请重新保存配置后再试。',
+                retryable: true,
+              ),
+            ),
+          );
+        }
+      }
+      return false;
+    }
+
+    if (!ref.mounted) {
+      _isStartingTurn = false;
+      return false;
+    }
+
+    final latest = _currentData;
+    if (latest == null || latest.isStreaming) {
+      _isStartingTurn = false;
+      return false;
+    }
+
+    if (_cancelRequestedBeforeJobId) {
+      _isStartingTurn = false;
+      _cancelRequestedBeforeJobId = false;
+      return false;
+    }
+
+    if (resolved == null) {
+      _isStartingTurn = false;
+      state = AsyncData(
+        latest.copyWith(
+          lastError: const DuskError(
+            code: DuskErrorCode.invalidInput,
+            messageKey: 'error.provider.not_configured',
+            detail: '请先前往「设置 → 模型与 API 配置」添加默认模型服务。',
+            retryable: false,
+          ),
+        ),
+      );
+      return false;
+    }
+
+    final (profile, transientApiKey) = resolved;
+    final trimmedHint = draftHint?.trim();
+    final request = ImpersonateRequestDto(
+      chatId: chatId,
+      isGroup: false,
+      draftHint:
+          (trimmedHint == null || trimmedHint.isEmpty) ? null : trimmedHint,
+      provider: profile.providerKind,
+      baseUrl: profile.baseUrl,
+      apiKey: transientApiKey,
+      modelId: profile.defaultModelId,
+      utcOffsetSeconds: DateTime.now().timeZoneOffset.inSeconds,
+      providerProfileId: profile.id,
+      reasoningOverride: latest.reasoningOverride,
+    );
+
+    _disposeStreamResources();
+    _isStartingTurn = false;
+    final completer = Completer<void>();
+    _activeCompleter = completer;
+    state = AsyncData(
+      latest.copyWith(
+        isStreaming: true,
+        isImpersonating: true,
+        activeJobId: null,
+        streamingTargetMsgId: null,
+        pendingUserContent: null,
+        streamingReasoning: '',
+        streamingContent: '',
+        lastError: null,
+      ),
+    );
+
+    final repo = ref.read(chatRepositoryProvider);
+    _activeRepoForDispose = repo;
+    final draftBuffer = StringBuffer();
+    DuskError? streamError;
+    String? budgetAlertLevel;
+
+    void finishImpersonate() {
+      _flushTimer?.cancel();
+      _flushTimer = null;
+      _streamSub = null;
+      _activeRepoForDispose = null;
+      _activeJobIdForDispose = null;
+      _cancelRequestedBeforeJobId = false;
+
+      if (ref.mounted) {
+        final cur = _currentData;
+        if (cur != null) {
+          state = AsyncData(
+            cur.copyWith(
+              isStreaming: false,
+              isImpersonating: false,
+              activeJobId: null,
+              lastBudgetAlertLevel:
+                  budgetAlertLevel ?? cur.lastBudgetAlertLevel,
+              lastError: streamError,
+            ),
+          );
+        }
+        ref.invalidate(usageSummaryProvider);
+        ref.invalidate(chatUsageProvider(chatId));
+      }
+      if (identical(_activeCompleter, completer)) {
+        _activeCompleter = null;
+      }
+      if (!completer.isCompleted) {
+        completer.complete();
+      }
+    }
+
+    try {
+      _streamSub = repo
+          .streamImpersonate(request)
+          .listen(
+            (event) {
+              if (!ref.mounted) {
+                return;
+              }
+              switch (event.kind) {
+                case ChatStreamEventKindDto.started:
+                  _activeJobIdForDispose = event.jobId;
+                  final cur = _currentData;
+                  if (cur != null) {
+                    state = AsyncData(cur.copyWith(activeJobId: event.jobId));
+                  }
+                  if (_cancelRequestedBeforeJobId && event.jobId.isNotEmpty) {
+                    _cancelRequestedBeforeJobId = false;
+                    unawaited(
+                      repo.cancelJob(event.jobId).catchError((_) => false),
+                    );
+                  }
+                case ChatStreamEventKindDto.contentDelta:
+                  final delta = event.delta;
+                  if (delta != null && delta.isNotEmpty) {
+                    draftBuffer.write(delta);
+                    onDraftUpdated(draftBuffer.toString());
+                  }
+                case ChatStreamEventKindDto.reasoningDelta:
+                  break;
+                case ChatStreamEventKindDto.usage:
+                case ChatStreamEventKindDto.done:
+                  budgetAlertLevel = event.budgetAlertLevel ?? budgetAlertLevel;
+                case ChatStreamEventKindDto.error:
+                  streamError =
+                      event.error ??
+                      const DuskError(
+                        code: DuskErrorCode.internalError,
+                        messageKey: 'error.chat.stream_error',
+                        detail: '代写草稿中断，请稍后重试。',
+                        retryable: true,
+                      );
+              }
+            },
+            onError: (Object error, StackTrace _) {
+              streamError =
+                  error is DuskError
+                      ? error
+                      : DuskError(
+                        code: DuskErrorCode.internalError,
+                        messageKey: 'error.chat.stream_error',
+                        detail: error.toString(),
+                        retryable: true,
+                      );
+              finishImpersonate();
+            },
+            onDone: finishImpersonate,
+            cancelOnError: true,
+          );
+    } catch (error) {
+      streamError =
+          error is DuskError
+              ? error
+              : DuskError(
+                code: DuskErrorCode.internalError,
+                messageKey: 'error.chat.stream_open_failed',
+                detail: error.toString(),
+                retryable: true,
+              );
+      finishImpersonate();
+    }
+
+    await completer.future;
     return true;
   }
 
