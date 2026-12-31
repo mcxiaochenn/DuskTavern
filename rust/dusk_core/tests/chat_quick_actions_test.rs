@@ -16,8 +16,8 @@ use dusk_core::api::{
     ChatStreamEventKindDto, ContinueMessageRequestDto, CoreInitConfig, CreateGroupChatRequestDto,
     GroupActivationStrategyDto, GroupGenerationModeDto, ImpersonateRequestDto, LlmProviderKindDto,
     MessageRoleDto, PersonaDto, PersonaInjectionPositionDto, PromptPreviewRequestDto,
-    SelectiveLogicDto, SendMessageRequestDto, WorldInfoDto, WorldInfoEntryDto,
-    WorldInfoPositionDto,
+    ReasoningEffortDto, ReasoningModeDto, ReasoningOverrideDto, SelectiveLogicDto,
+    SendMessageRequestDto, WorldInfoDto, WorldInfoEntryDto, WorldInfoPositionDto,
 };
 use dusk_core::domain::chat::{ChatMessage, GroupActivationStrategy, GroupMember, MessageSwipe};
 use dusk_core::domain::{DuskErrorCode, MessageRole, Timestamp};
@@ -144,12 +144,18 @@ fn continue_and_impersonate_prompt_helpers_and_merge_spacing() {
             content: "She looked up and said".to_owned(),
             source_tag: "chat_history".to_owned(),
         },
+        AssembledMessage {
+            role: PromptRole::System,
+            content: "Stay concise.".to_owned(),
+            source_tag: "post_history".to_owned(),
+        },
     ];
     apply_continue_prompt(&mut msgs, "Lyra");
-    assert_eq!(msgs.len(), 3);
-    assert_eq!(msgs[1].role, PromptRole::System);
-    assert_eq!(msgs[1].source_tag, "continue_instruction");
-    assert_eq!(msgs[2].role, PromptRole::Assistant);
+    assert_eq!(msgs.len(), 4);
+    assert_eq!(msgs[1].source_tag, "post_history");
+    assert_eq!(msgs[2].role, PromptRole::System);
+    assert_eq!(msgs[2].source_tag, "continue_instruction");
+    assert_eq!(msgs[3].role, PromptRole::Assistant);
 
     apply_impersonate_prompt(&mut msgs, "Chen", "A traveler", Some("问问酒馆老板"));
     let last = msgs.last().expect("impersonate msg");
@@ -158,7 +164,9 @@ fn continue_and_impersonate_prompt_helpers_and_merge_spacing() {
     assert!(last.content.contains("Chen"));
     assert!(last.content.contains("问问酒馆老板"));
 
-    assert_eq!(merge_continued_text("Hello", "world"), "Hello world");
+    // Mid-word English continuation must not insert synthetic space
+    assert_eq!(merge_continued_text("Hello wor", "ld!"), "Hello world!");
+    assert_eq!(merge_continued_text("Hello ", "world"), "Hello world");
     assert_eq!(
         merge_continued_text("她抬起头，", "微笑着说。"),
         "她抬起头，微笑着说。"
@@ -229,6 +237,65 @@ async fn spawn_mock_openai_sse_server(
             sse.push_str(&format!("data: {frame}\n\n"));
         }
         sse.push_str("data: [DONE]\n\n");
+        let _ = socket.write_all(sse.as_bytes()).await;
+        let _ = socket.shutdown().await;
+    });
+
+    (format!("http://127.0.0.1:{}", addr.port()), rx)
+}
+
+async fn spawn_mock_claude_sse_server(reply_text: String) -> (String, oneshot::Receiver<Value>) {
+    let listener = TcpListener::bind("127.0.0.1:0")
+        .await
+        .expect("bind mock claude sse server");
+    let addr = listener.local_addr().expect("local addr");
+    let (tx, rx) = oneshot::channel();
+
+    tokio::spawn(async move {
+        let (mut socket, _) = listener.accept().await.expect("accept");
+        let mut buf = Vec::new();
+        let mut chunk = [0u8; 4096];
+        let mut header_end = None;
+        let mut content_len = 0usize;
+
+        loop {
+            let n = socket.read(&mut chunk).await.expect("read req");
+            if n == 0 {
+                break;
+            }
+            buf.extend_from_slice(&chunk[..n]);
+            if header_end.is_none() {
+                if let Some(pos) = buf.windows(4).position(|w| w == b"\r\n\r\n") {
+                    header_end = Some(pos + 4);
+                    let headers = String::from_utf8_lossy(&buf[..pos]);
+                    for line in headers.lines() {
+                        if let Some((k, v)) = line.split_once(':') {
+                            if k.eq_ignore_ascii_case("content-length") {
+                                content_len = v.trim().parse().unwrap_or(0);
+                            }
+                        }
+                    }
+                }
+            }
+            if let Some(end) = header_end {
+                if buf.len() >= end + content_len {
+                    break;
+                }
+            }
+        }
+
+        let body_bytes = header_end.map(|end| &buf[end..]).unwrap_or(&[]);
+        let parsed: Value = serde_json::from_slice(body_bytes).unwrap_or(Value::Null);
+        let _ = tx.send(parsed);
+
+        let delta = json!({
+            "type": "content_block_delta",
+            "index": 0,
+            "delta": { "type": "text_delta", "text": reply_text }
+        });
+        let sse = format!(
+            "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nCache-Control: no-cache\r\nConnection: close\r\n\r\nevent: content_block_delta\ndata: {delta}\n\nevent: message_stop\ndata: {{\"type\":\"message_stop\"}}\n\n"
+        );
         let _ = socket.write_all(sse.as_bytes()).await;
         let _ = socket.shutdown().await;
     });
@@ -469,6 +536,7 @@ async fn end_to_end_hide_continue_and_impersonate_in_single_and_group_chats() {
             chat_id: chat.id.clone(),
             is_group: false,
             target_msg_id: Some(assistant_msg.id.clone()),
+            base_swipe_index: None,
             provider: LlmProviderKindDto::OpenAiCompatible,
             base_url: cont_url,
             api_key: "sk-test-key".to_owned(),
@@ -516,6 +584,89 @@ async fn end_to_end_hide_continue_and_impersonate_in_single_and_group_chats() {
         "她压低声音说道：这事别外传。说完她又给你续了一杯。"
     );
 
+    // 2b. Continuing with explicit base_swipe_index=0 uses swipe 0 as baseline
+    // AND Claude with extended thinking enabled automatically appends user-last turn
+    // (avoiding Anthropic 400 error on thinking + assistant prefill).
+    let (claude_url, claude_req_rx) =
+        spawn_mock_claude_sse_server("（基于首版续写）".to_owned()).await;
+    let (tx, rx) = mpsc::unbounded_channel();
+    stream_continue_message_to_channel(
+        ContinueMessageRequestDto {
+            chat_id: chat.id.clone(),
+            is_group: false,
+            target_msg_id: Some(assistant_msg.id.clone()),
+            base_swipe_index: Some(0),
+            provider: LlmProviderKindDto::Claude,
+            base_url: claude_url,
+            api_key: "sk-ant-test".to_owned(),
+            model_id: "claude-sonnet-4-5".to_owned(),
+            utc_offset_seconds: Some(28800),
+            provider_profile_id: None,
+            reasoning_override: Some(ReasoningOverrideDto {
+                mode: Some(ReasoningModeDto::Enabled),
+                effort: Some(ReasoningEffortDto::Medium),
+                budget_tokens: Some(1024),
+            }),
+        },
+        tx,
+    )
+    .await
+    .expect("claude thinking continue");
+    let _ = drain_events(rx).await;
+    let claude_payload = claude_req_rx.await.expect("captured claude payload");
+    assert_eq!(claude_payload["thinking"]["type"].as_str(), Some("enabled"));
+    let claude_msgs = claude_payload["messages"].as_array().expect("claude msgs");
+    assert_eq!(
+        claude_msgs.last().unwrap()["role"].as_str(),
+        Some("user"),
+        "Claude with extended thinking must not end with assistant prefill"
+    );
+    let tree_after_base0 = get_chat_tree(chat.id.clone()).await.expect("tree base0");
+    let updated_base0 = tree_after_base0
+        .messages
+        .iter()
+        .find(|m| m.id == assistant_msg.id)
+        .expect("updated base0");
+    assert_eq!(updated_base0.swipes.len(), 3);
+    assert_eq!(
+        updated_base0.swipes[2].content,
+        "她压低声音说道：这事别外传。（基于首版续写）"
+    );
+
+    // 2c. Continuing a historical (non-leaf) message must NEVER truncate active_leaf_msg_id
+    let root_greeting_id = tree_after_base0.active_path_ids[0].clone();
+    let leaf_before_hist_cont = tree_after_base0.active_leaf_msg_id.clone();
+    let path_len_before_hist_cont = tree_after_base0.active_path_ids.len();
+    let (hist_url, _) = spawn_mock_openai_sse_server(vec!["今晚风很轻。".to_owned()]).await;
+    let (tx, rx) = mpsc::unbounded_channel();
+    stream_continue_message_to_channel(
+        ContinueMessageRequestDto {
+            chat_id: chat.id.clone(),
+            is_group: false,
+            target_msg_id: Some(root_greeting_id.clone()),
+            base_swipe_index: Some(0),
+            provider: LlmProviderKindDto::OpenAiCompatible,
+            base_url: hist_url,
+            api_key: "sk-test-key".to_owned(),
+            model_id: "gpt-4o-mini".to_owned(),
+            utc_offset_seconds: Some(28800),
+            provider_profile_id: None,
+            reasoning_override: None,
+        },
+        tx,
+    )
+    .await
+    .expect("continue historical greeting");
+    let _ = drain_events(rx).await;
+    let tree_after_hist = get_chat_tree(chat.id.clone())
+        .await
+        .expect("tree after hist cont");
+    assert_eq!(tree_after_hist.active_leaf_msg_id, leaf_before_hist_cont);
+    assert_eq!(
+        tree_after_hist.active_path_ids.len(),
+        path_len_before_hist_cont
+    );
+
     // Continuing a hidden assistant message must be rejected
     let _ = set_message_hidden(chat.id.clone(), assistant_msg.id.clone(), true, false)
         .await
@@ -526,6 +677,7 @@ async fn end_to_end_hide_continue_and_impersonate_in_single_and_group_chats() {
             chat_id: chat.id.clone(),
             is_group: false,
             target_msg_id: Some(assistant_msg.id.clone()),
+            base_swipe_index: None,
             provider: LlmProviderKindDto::OpenAiCompatible,
             base_url: "http://127.0.0.1:9".to_owned(),
             api_key: "sk-test-key".to_owned(),

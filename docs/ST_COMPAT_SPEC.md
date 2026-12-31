@@ -164,3 +164,11 @@
   - `join` 模式（v0.4）：合并全部活跃群成员的核心设定块，确保群体互动一致性。
   - v0.3 兼容说明：若选择 `join`，提示词拼装会回退为 `swap` 并返回非致命 `FormatUnsupported` 诊断（`group_generation_mode`），不会静默失败。
 - **群聊首句（v0.4）**：支持使用角色卡中的 `group_only_greetings` 或自定义群聊开场白。
+
+---
+
+## 8. 对话高频操作约定（隐藏楼层 / 续写 / 替我回复）
+
+- **隐藏楼层（`extra["hidden"]`）**：单聊与群聊消息节点均通过 `ChatMessage.extra["hidden"] = true` 标记隐藏（取消隐藏时删除该键以保持 `content_hash` 往返无变化）；Prompt 组装器、世界书扫描缓冲与群聊发言调度器均跳过隐藏消息。
+- **续写（Continue）**：基于目标非隐藏 `assistant` 消息的选定候选（`base_swipe_index` 或当前激活 Swipe）组装上下文并插入续写指令（针对 Claude 开启思考模式自动切换 user-last 避免 prefill 400）；完成后追加为新 Swipe 并保留原候选，**绝不截断目标节点之后的下游对话分支**。
+- **替我回复（Impersonate）**：基于当前活跃分支与人设生成 `{{user}}` 视角草稿并流式返回前端输入框，不持久化为消息节点。

@@ -1193,9 +1193,15 @@ fn weave_depth_injections(
     merged
 }
 
-/// Inserts a concise system continuation instruction immediately before the trailing `Assistant`
-/// message (so Claude preserves assistant prefill, OpenAI sees the partial assistant turn last,
-/// and Gemini consolidates the system instruction while appending its synthetic continue turn).
+/// Inserts a concise system continuation instruction anchored to the trailing `Assistant`
+/// message being continued.
+///
+/// - If trailing `System` blocks (e.g. `post_history`, bottom `persona`, or `depth == 0`
+///   system Author's Note) follow the target `Assistant` message, the target `Assistant`
+///   message is moved to the very end with the continuation instruction right before it so
+///   prefill/continuation anchors stay intact across OpenAI, Claude, and Gemini.
+/// - If a `User` block appears after the target `Assistant` message (e.g. a `depth == 0`
+///   user-role Author's Note), appends a concise `User` continuation directive at the end.
 pub fn apply_continue_prompt(messages: &mut Vec<AssembledMessage>, speaker_name: &str) {
     let trimmed_speaker = speaker_name.trim();
     let instruction = if trimmed_speaker.is_empty() {
@@ -1206,19 +1212,34 @@ pub fn apply_continue_prompt(messages: &mut Vec<AssembledMessage>, speaker_name:
             "请以「{trimmed_speaker}」的身份紧接着上一条回复的末尾自然续写，不要重复已写出的内容，保持相同的口吻、视角与叙事节奏。"
         )
     };
-    let msg = AssembledMessage {
+    let sys_msg = AssembledMessage {
         role: PromptRole::System,
-        content: instruction,
+        content: instruction.clone(),
         source_tag: "continue_instruction".to_owned(),
     };
-    if let Some(last) = messages.last() {
-        if last.role == PromptRole::Assistant {
-            let insert_at = messages.len() - 1;
-            messages.insert(insert_at, msg);
+
+    if let Some(last_assistant_idx) = messages
+        .iter()
+        .rposition(|m| m.role == PromptRole::Assistant)
+    {
+        let trailing_has_user = messages[last_assistant_idx + 1..]
+            .iter()
+            .any(|m| m.role == PromptRole::User);
+        if trailing_has_user {
+            messages.push(AssembledMessage {
+                role: PromptRole::User,
+                content: instruction,
+                source_tag: "continue_instruction".to_owned(),
+            });
             return;
         }
+        let target_assistant = messages.remove(last_assistant_idx);
+        messages.push(sys_msg);
+        messages.push(target_assistant);
+        return;
     }
-    messages.push(msg);
+
+    messages.push(sys_msg);
 }
 
 /// Appends a user-perspective impersonation directive so the LLM drafts the next message for
@@ -1255,7 +1276,8 @@ pub fn apply_impersonate_prompt(
     });
 }
 
-/// Merges a streamed continuation delta onto the existing swipe content cleanly.
+/// Merges a streamed continuation delta onto the existing swipe content verbatim without
+/// inserting synthetic spaces (preserving mid-word continuations such as `"wor"` + `"ld"`).
 pub fn merge_continued_text(existing: &str, continuation: &str) -> String {
     if continuation.is_empty() {
         return existing.to_owned();
@@ -1263,20 +1285,8 @@ pub fn merge_continued_text(existing: &str, continuation: &str) -> String {
     if existing.is_empty() {
         return continuation.to_owned();
     }
-    let needs_space = existing
-        .chars()
-        .last()
-        .is_some_and(|c| c.is_ascii_alphanumeric())
-        && continuation
-            .chars()
-            .next()
-            .is_some_and(|c| c.is_ascii_alphanumeric());
-    let mut out =
-        String::with_capacity(existing.len() + continuation.len() + usize::from(needs_space));
+    let mut out = String::with_capacity(existing.len() + continuation.len());
     out.push_str(existing);
-    if needs_space {
-        out.push(' ');
-    }
     out.push_str(continuation);
     out
 }

@@ -3527,7 +3527,76 @@ pub(crate) fn set_message_hidden_in(
 }
 
 #[allow(clippy::too_many_arguments)]
-fn append_group_regenerated_swipe(
+fn append_continued_swipe(
+    runtime: &CoreRuntime,
+    chat_id: &str,
+    target_msg_id: &str,
+    content: String,
+    reasoning: String,
+    model_id: String,
+    completion_tokens: Option<u32>,
+) -> Result<u32, DuskError> {
+    let mut latest_meta = load_active_chat_meta(runtime, chat_id)?;
+    let latest_messages = runtime.storage.load_chat_messages(chat_id)?;
+    let view_state = runtime.storage.get_chat_view_state(chat_id)?;
+    let prev_leaf = resolve_effective_leaf(&latest_meta, &latest_messages, view_state.as_ref());
+
+    let mut target = latest_messages
+        .iter()
+        .find(|m| m.id == target_msg_id && !m.deleted)
+        .cloned()
+        .ok_or_else(|| {
+            DuskError::new(
+                DuskErrorCode::NotFound,
+                "error.chat.message_not_found",
+                format!("target message '{target_msg_id}' not found in chat '{chat_id}'"),
+                false,
+            )
+        })?;
+
+    let (hlc, now) = runtime.next_hlc_and_now()?;
+    let preview = preview_for_assistant_output(&content, &reasoning);
+    let swipe = MessageSwipe {
+        swipe_id: new_uuid_v7(),
+        content,
+        reasoning: if reasoning.is_empty() {
+            None
+        } else {
+            Some(reasoning)
+        },
+        model: Some(model_id),
+        token_count: completion_tokens,
+        created_at: now,
+        conflict_origin: None,
+    };
+
+    target.swipes.push(swipe);
+    let new_swipe_idx = u32::try_from(target.swipes.len().saturating_sub(1)).unwrap_or(0);
+    target.active_swipe = new_swipe_idx;
+    target.rev = target.rev.saturating_add(1);
+    target.hlc = hlc;
+    target.updated_at = now;
+    target.refresh_content_hash()?;
+
+    runtime.storage.append_chat_message(chat_id, &target)?;
+    runtime
+        .storage
+        .set_active_swipe(chat_id, target_msg_id, new_swipe_idx)?;
+
+    // Never roll back `active_leaf_msg_id` when continuing a historical message; only refresh
+    // `last_message_preview` when continuing the current active leaf.
+    if prev_leaf.as_deref() == Some(target_msg_id) {
+        let active_count =
+            u64::try_from(latest_messages.iter().filter(|m| !m.deleted).count()).unwrap_or(0);
+        latest_meta.data.message_count = active_count;
+        latest_meta.data.last_message_preview = preview;
+        runtime.storage.save_chat_meta(&latest_meta)?;
+    }
+    Ok(new_swipe_idx)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn append_group_continued_swipe(
     runtime: &CoreRuntime,
     group_id: &str,
     target_msg_id: &str,
@@ -3538,6 +3607,10 @@ fn append_group_regenerated_swipe(
 ) -> Result<u32, DuskError> {
     let mut latest_meta = load_active_group_meta(runtime, group_id)?;
     let latest_messages = runtime.storage.load_group_chat_messages(group_id)?;
+    let view_state = runtime.storage.get_chat_view_state(group_id)?;
+    let prev_leaf =
+        resolve_effective_group_leaf(&latest_meta, &latest_messages, view_state.as_ref());
+
     let mut target = latest_messages
         .iter()
         .find(|m| m.id == target_msg_id && !m.deleted)
@@ -3581,15 +3654,16 @@ fn append_group_regenerated_swipe(
     runtime
         .storage
         .set_active_swipe(group_id, target_msg_id, new_swipe_idx)?;
-    runtime
-        .storage
-        .set_active_leaf(group_id, Some(target_msg_id.to_owned()))?;
 
-    let active_count =
-        u64::try_from(latest_messages.iter().filter(|m| !m.deleted).count()).unwrap_or(0);
-    latest_meta.data.message_count = active_count;
-    latest_meta.data.last_message_preview = preview;
-    runtime.storage.save_group_chat_meta(&latest_meta)?;
+    // Never roll back `active_leaf_msg_id` when continuing a historical group message; only
+    // refresh `last_message_preview` when continuing the current active leaf.
+    if prev_leaf.as_deref() == Some(target_msg_id) {
+        let active_count =
+            u64::try_from(latest_messages.iter().filter(|m| !m.deleted).count()).unwrap_or(0);
+        latest_meta.data.message_count = active_count;
+        latest_meta.data.last_message_preview = preview;
+        runtime.storage.save_group_chat_meta(&latest_meta)?;
+    }
     Ok(new_swipe_idx)
 }
 
@@ -3705,7 +3779,13 @@ where
                 false,
             ));
         }
-        let eff_idx = resolve_effective_swipe(&target, view_state.as_ref()) as usize;
+        let max_swipe_idx = target.swipes.len().saturating_sub(1);
+        let eff_idx = match req.base_swipe_index {
+            Some(explicit) => usize::try_from(explicit)
+                .unwrap_or(max_swipe_idx)
+                .min(max_swipe_idx),
+            None => resolve_effective_swipe(&target, view_state.as_ref()) as usize,
+        };
         let base_swipe = target.swipes.get(eff_idx).ok_or_else(|| {
             DuskError::new(
                 DuskErrorCode::InvalidInput,
@@ -3716,6 +3796,10 @@ where
         })?;
         let base_content = base_swipe.content.clone();
         let base_reasoning = base_swipe.reasoning.clone();
+        let mut effective_view_state = view_state.clone().unwrap_or_default();
+        effective_view_state
+            .active_swipes
+            .insert(target.id.clone(), u32::try_from(eff_idx).unwrap_or(0));
 
         let (member_chars, _) = load_group_members_map(&runtime, &meta.data.members);
         let active_speaker_id = target
@@ -3783,7 +3867,7 @@ where
         let world_infos = load_world_infos_for_ids(&runtime, &wi_ids);
         let (_, branch_msgs) = resolve_active_branch_messages_for_leaf(
             &all_messages,
-            view_state.as_ref(),
+            Some(&effective_view_state),
             Some(target.id.clone()),
         );
         let include_reasoning = preset
@@ -3862,7 +3946,13 @@ where
                 false,
             ));
         }
-        let eff_idx = resolve_effective_swipe(&target, view_state.as_ref()) as usize;
+        let max_swipe_idx = target.swipes.len().saturating_sub(1);
+        let eff_idx = match req.base_swipe_index {
+            Some(explicit) => usize::try_from(explicit)
+                .unwrap_or(max_swipe_idx)
+                .min(max_swipe_idx),
+            None => resolve_effective_swipe(&target, view_state.as_ref()) as usize,
+        };
         let base_swipe = target.swipes.get(eff_idx).ok_or_else(|| {
             DuskError::new(
                 DuskErrorCode::InvalidInput,
@@ -3873,12 +3963,16 @@ where
         })?;
         let base_content = base_swipe.content.clone();
         let base_reasoning = base_swipe.reasoning.clone();
+        let mut effective_view_state = view_state.clone().unwrap_or_default();
+        effective_view_state
+            .active_swipes
+            .insert(target.id.clone(), u32::try_from(eff_idx).unwrap_or(0));
 
         let prepared = prepare_prompt_context(
             &runtime,
             &meta,
             &messages,
-            view_state.as_ref(),
+            Some(&effective_view_state),
             Some(&target.id),
             utc_offset,
             &req.model_id,
@@ -4082,7 +4176,7 @@ where
                     .filter(|b| b.alert_level != "none")
                     .map(|b| b.alert_level);
             let persist_res = if req.is_group {
-                append_group_regenerated_swipe(
+                append_group_continued_swipe(
                     &runtime,
                     &req.chat_id,
                     &assistant_msg_id,
@@ -4092,7 +4186,7 @@ where
                     completion_tokens,
                 )
             } else {
-                append_regenerated_swipe(
+                append_continued_swipe(
                     &runtime,
                     &req.chat_id,
                     &assistant_msg_id,
@@ -4169,7 +4263,7 @@ where
                     },
                 );
                 if req.is_group {
-                    let _ = append_group_regenerated_swipe(
+                    let _ = append_group_continued_swipe(
                         &runtime,
                         &req.chat_id,
                         &assistant_msg_id,
@@ -4179,7 +4273,7 @@ where
                         completion_tokens,
                     );
                 } else {
-                    let _ = append_regenerated_swipe(
+                    let _ = append_continued_swipe(
                         &runtime,
                         &req.chat_id,
                         &assistant_msg_id,

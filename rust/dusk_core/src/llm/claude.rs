@@ -426,6 +426,30 @@ fn build_claude_request_body(req: &LlmRequest) -> Value {
         );
     }
 
+    // Anthropic Messages API rejects assistant prefill when extended thinking is active.
+    // When `thinking` is enabled and the normalized conversation ends with `assistant`,
+    // append a lightweight synthetic `user` continuation turn to keep the request valid.
+    let thinking_enabled = body
+        .get("thinking")
+        .and_then(|v| v.get("type"))
+        .and_then(Value::as_str)
+        .is_some_and(|t| t != "disabled");
+    if thinking_enabled {
+        if let Some(Value::Array(msgs)) = body.get_mut("messages") {
+            let ends_with_assistant = msgs
+                .last()
+                .and_then(|m| m.get("role"))
+                .and_then(Value::as_str)
+                == Some("assistant");
+            if ends_with_assistant {
+                msgs.push(json!({
+                    "role": "user",
+                    "content": crate::llm::gemini::SYNTHETIC_CONTINUE_TURN,
+                }));
+            }
+        }
+    }
+
     Value::Object(body)
 }
 

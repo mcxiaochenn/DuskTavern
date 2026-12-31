@@ -667,6 +667,8 @@ pub struct ContinueMessageRequestDto {
     pub chat_id: String,
     pub is_group: bool,
     pub target_msg_id: Option<String>,
+    /// Optional explicit swipe index to continue from (falls back to persisted view state).
+    pub base_swipe_index: Option<u32>,
     pub provider: LlmProviderKindDto,
     pub base_url: String,
     pub api_key: String,
@@ -682,6 +684,7 @@ impl fmt::Debug for ContinueMessageRequestDto {
             .field("chat_id", &self.chat_id)
             .field("is_group", &self.is_group)
             .field("target_msg_id", &self.target_msg_id)
+            .field("base_swipe_index", &self.base_swipe_index)
             .field("provider", &self.provider)
             .field("base_url", &self.base_url)
             .field("api_key", &"[REDACTED]")
