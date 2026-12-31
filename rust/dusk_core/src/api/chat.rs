@@ -14,11 +14,11 @@ use tracing::warn;
 use crate::api::lifecycle::{global_state, CoreRuntime, CoreState};
 use crate::api::types::{
     ActivatedWorldInfoDto, AssembledMessageDto, AuthorNoteDto, ChatMessageDto, ChatMetaDto,
-    ChatStreamEventDto, ChatSummaryDto, ChatTreeDto, CreateGroupChatRequestDto, GroupChatMetaDto,
-    GroupChatSummaryDto, GroupChatTreeDto, GroupGenerateRequestDto, MessageSwipeDto,
-    PromptInspectionDto, PromptPreviewRequestDto, PromptTokenBreakdownDto, ReasoningOverrideDto,
-    RegenerateRequestDto, SendMessageRequestDto, SuppressedTemporalDto,
-    UpdateGroupChatMetaRequestDto,
+    ChatStreamEventDto, ChatSummaryDto, ChatTreeDto, ContinueMessageRequestDto,
+    CreateGroupChatRequestDto, GroupChatMetaDto, GroupChatSummaryDto, GroupChatTreeDto,
+    GroupGenerateRequestDto, ImpersonateRequestDto, MessageSwipeDto, PromptInspectionDto,
+    PromptPreviewRequestDto, PromptTokenBreakdownDto, ReasoningOverrideDto, RegenerateRequestDto,
+    SendMessageRequestDto, SuppressedTemporalDto, UpdateGroupChatMetaRequestDto,
 };
 use crate::domain::{
     new_uuid_v7, rfc3339_ms, AuthorNote, Character, CharacterData, ChatMessage, ChatMeta,
@@ -30,10 +30,11 @@ use crate::engine::model_catalog::{
     load_user_catalog_overrides, match_model_profile, merged_model_catalog,
 };
 use crate::engine::{
-    build_group_swap_prompt, build_prompt, estimate_chat_message_tokens, estimate_tokens,
-    expand_macros, schedule_next_speaker, ActivationReason, GroupScheduleInput,
-    GroupScheduleOutcome, GroupSwapPromptInput, MacroContext, PromptAssemblyInput,
-    PromptHistoryMessage, PromptRole, TemporalSuppressionReason, WorldInfoScanConfig,
+    apply_continue_prompt, apply_impersonate_prompt, build_group_swap_prompt, build_prompt,
+    estimate_chat_message_tokens, estimate_tokens, expand_macros, merge_continued_text,
+    schedule_next_speaker, ActivationReason, GroupScheduleInput, GroupScheduleOutcome,
+    GroupSwapPromptInput, MacroContext, PromptAssemblyInput, PromptHistoryMessage, PromptRole,
+    TemporalSuppressionReason, WorldInfoScanConfig,
 };
 use crate::frb_generated::StreamSink;
 use crate::llm::{
@@ -117,6 +118,40 @@ pub async fn delete_message_soft(chat_id: String, msg_id: String) -> Result<(), 
     delete_message_soft_in(global_state(), &chat_id, &msg_id)
 }
 
+/// Marks or unmarks a message node as hidden from LLM prompts and World Info scanning
+/// (supports both single and group chats).
+pub async fn set_message_hidden(
+    chat_id: String,
+    msg_id: String,
+    hidden: bool,
+    is_group: bool,
+) -> Result<ChatMessageDto, DuskError> {
+    set_message_hidden_in(global_state(), &chat_id, &msg_id, hidden, is_group)
+}
+
+/// Continues generating from the end of an existing `assistant` message and persists the
+/// merged text as a new swipe candidate (preserving the original swipe for instant rollback).
+///
+/// Errors are delivered exclusively via [`ChatStreamEventDto`] (`kind == Error`) on `sink`.
+pub async fn stream_continue_message(
+    req: ContinueMessageRequestDto,
+    sink: StreamSink<ChatStreamEventDto>,
+) -> Result<(), DuskError> {
+    let _ = run_continue_message_in(global_state(), req, |ev| sink.add(ev).is_ok()).await;
+    Ok(())
+}
+
+/// Streams a drafted reply from `{{user}}`'s perspective without persisting any message node.
+///
+/// Errors are delivered exclusively via [`ChatStreamEventDto`] (`kind == Error`) on `sink`.
+pub async fn stream_impersonate(
+    req: ImpersonateRequestDto,
+    sink: StreamSink<ChatStreamEventDto>,
+) -> Result<(), DuskError> {
+    let _ = run_impersonate_in(global_state(), req, |ev| sink.add(ev).is_ok()).await;
+    Ok(())
+}
+
 /// Switches the local active conversation branch leaf in `local/view_state.json`.
 pub async fn set_active_branch(chat_id: String, leaf_msg_id: String) -> Result<(), DuskError> {
     set_active_branch_in(global_state(), &chat_id, &leaf_msg_id)
@@ -174,6 +209,24 @@ pub async fn stream_regenerate_swipe_to_channel(
     tx: mpsc::UnboundedSender<ChatStreamEventDto>,
 ) -> Result<(), DuskError> {
     run_regenerate_swipe_in(global_state(), req, |ev| tx.send(ev).is_ok()).await
+}
+
+/// Rust-only continuation streaming entry point for integration tests (ignored by FRB v2 codegen).
+#[flutter_rust_bridge::frb(ignore)]
+pub async fn stream_continue_message_to_channel(
+    req: ContinueMessageRequestDto,
+    tx: mpsc::UnboundedSender<ChatStreamEventDto>,
+) -> Result<(), DuskError> {
+    run_continue_message_in(global_state(), req, |ev| tx.send(ev).is_ok()).await
+}
+
+/// Rust-only impersonation streaming entry point for integration tests (ignored by FRB v2 codegen).
+#[flutter_rust_bridge::frb(ignore)]
+pub async fn stream_impersonate_to_channel(
+    req: ImpersonateRequestDto,
+    tx: mpsc::UnboundedSender<ChatStreamEventDto>,
+) -> Result<(), DuskError> {
+    run_impersonate_in(global_state(), req, |ev| tx.send(ev).is_ok()).await
 }
 
 // ============================================================================
@@ -856,7 +909,7 @@ fn prepare_prompt_context(
     let mut history = Vec::with_capacity(path_ids.len());
     for id in &path_ids {
         if let Some(msg) = by_id.get(id.as_str()) {
-            if msg.deleted {
+            if msg.deleted || msg.is_hidden() {
                 continue;
             }
             let eff_swipe = resolve_effective_swipe(msg, view_state) as usize;
@@ -2174,6 +2227,7 @@ fn chat_message_to_dto(msg: &ChatMessage, effective_swipe: u32) -> ChatMessageDt
                 conflict_origin: s.conflict_origin.clone(),
             })
             .collect(),
+        is_hidden: msg.is_hidden(),
     }
 }
 
@@ -3396,4 +3450,1296 @@ pub(crate) fn preview_chat_prompt_in(
         resolved_speaker_id,
         resolved_speaker_name,
     })
+}
+
+// ============================================================================
+// Chat Quick Actions: Hide Message, Continue, Impersonate (Single & Group)
+// ============================================================================
+
+pub(crate) fn set_message_hidden_in(
+    state: &CoreState,
+    chat_id: &str,
+    msg_id: &str,
+    hidden: bool,
+    is_group: bool,
+) -> Result<ChatMessageDto, DuskError> {
+    let runtime = state.runtime()?;
+    let messages = if is_group {
+        let _meta = load_active_group_meta(runtime.as_ref(), chat_id)?;
+        runtime.storage.load_group_chat_messages(chat_id)?
+    } else {
+        let _meta = load_active_chat_meta(runtime.as_ref(), chat_id)?;
+        runtime.storage.load_chat_messages(chat_id)?
+    };
+    let view_state = runtime.storage.get_chat_view_state(chat_id)?;
+
+    let mut target = messages
+        .iter()
+        .find(|m| m.id == msg_id && !m.deleted)
+        .cloned()
+        .ok_or_else(|| {
+            DuskError::new(
+                DuskErrorCode::NotFound,
+                "error.chat.message_not_found",
+                format!("message '{msg_id}' not found in chat '{chat_id}'"),
+                false,
+            )
+        })?;
+
+    if target.is_hidden() != hidden {
+        let (hlc, now) = runtime.next_hlc_and_now()?;
+        target.set_hidden(hidden);
+        target.rev = target.rev.saturating_add(1);
+        target.hlc = hlc;
+        target.updated_at = now;
+        target.refresh_content_hash()?;
+
+        if is_group {
+            runtime
+                .storage
+                .append_group_chat_message(chat_id, &target)?;
+        } else {
+            runtime.storage.append_chat_message(chat_id, &target)?;
+        }
+
+        runtime.record_audit(AuditRecordInput {
+            category: if is_group { "group_chat" } else { "chat" }.to_owned(),
+            action: if hidden {
+                "hide_message"
+            } else {
+                "unhide_message"
+            }
+            .to_owned(),
+            target_id: Some(chat_id.to_owned()),
+            summary: if hidden {
+                "将一条消息设为隐藏（不参与对话上下文）".to_owned()
+            } else {
+                "恢复一条隐藏消息参与对话上下文".to_owned()
+            },
+            changed_fields: vec!["extra.hidden".to_owned()],
+            outcome: "success".to_owned(),
+            error_code: None,
+        });
+    }
+
+    let eff_swipe = resolve_effective_swipe(&target, view_state.as_ref());
+    Ok(chat_message_to_dto(&target, eff_swipe))
+}
+
+#[allow(clippy::too_many_arguments)]
+fn append_continued_swipe(
+    runtime: &CoreRuntime,
+    chat_id: &str,
+    target_msg_id: &str,
+    content: String,
+    reasoning: String,
+    model_id: String,
+    completion_tokens: Option<u32>,
+) -> Result<u32, DuskError> {
+    let mut latest_meta = load_active_chat_meta(runtime, chat_id)?;
+    let latest_messages = runtime.storage.load_chat_messages(chat_id)?;
+    let view_state = runtime.storage.get_chat_view_state(chat_id)?;
+    let prev_leaf = resolve_effective_leaf(&latest_meta, &latest_messages, view_state.as_ref());
+
+    let mut target = latest_messages
+        .iter()
+        .find(|m| m.id == target_msg_id && !m.deleted)
+        .cloned()
+        .ok_or_else(|| {
+            DuskError::new(
+                DuskErrorCode::NotFound,
+                "error.chat.message_not_found",
+                format!("target message '{target_msg_id}' not found in chat '{chat_id}'"),
+                false,
+            )
+        })?;
+
+    let (hlc, now) = runtime.next_hlc_and_now()?;
+    let preview = preview_for_assistant_output(&content, &reasoning);
+    let swipe = MessageSwipe {
+        swipe_id: new_uuid_v7(),
+        content,
+        reasoning: if reasoning.is_empty() {
+            None
+        } else {
+            Some(reasoning)
+        },
+        model: Some(model_id),
+        token_count: completion_tokens,
+        created_at: now,
+        conflict_origin: None,
+    };
+
+    target.swipes.push(swipe);
+    let new_swipe_idx = u32::try_from(target.swipes.len().saturating_sub(1)).unwrap_or(0);
+    target.active_swipe = new_swipe_idx;
+    target.rev = target.rev.saturating_add(1);
+    target.hlc = hlc;
+    target.updated_at = now;
+    target.refresh_content_hash()?;
+
+    runtime.storage.append_chat_message(chat_id, &target)?;
+    runtime
+        .storage
+        .set_active_swipe(chat_id, target_msg_id, new_swipe_idx)?;
+
+    // Never roll back `active_leaf_msg_id` when continuing a historical message; only refresh
+    // `last_message_preview` when continuing the current active leaf.
+    if prev_leaf.as_deref() == Some(target_msg_id) {
+        let active_count =
+            u64::try_from(latest_messages.iter().filter(|m| !m.deleted).count()).unwrap_or(0);
+        latest_meta.data.message_count = active_count;
+        latest_meta.data.last_message_preview = preview;
+        runtime.storage.save_chat_meta(&latest_meta)?;
+    }
+    Ok(new_swipe_idx)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn append_group_continued_swipe(
+    runtime: &CoreRuntime,
+    group_id: &str,
+    target_msg_id: &str,
+    content: String,
+    reasoning: String,
+    model_id: String,
+    completion_tokens: Option<u32>,
+) -> Result<u32, DuskError> {
+    let mut latest_meta = load_active_group_meta(runtime, group_id)?;
+    let latest_messages = runtime.storage.load_group_chat_messages(group_id)?;
+    let view_state = runtime.storage.get_chat_view_state(group_id)?;
+    let prev_leaf =
+        resolve_effective_group_leaf(&latest_meta, &latest_messages, view_state.as_ref());
+
+    let mut target = latest_messages
+        .iter()
+        .find(|m| m.id == target_msg_id && !m.deleted)
+        .cloned()
+        .ok_or_else(|| {
+            DuskError::new(
+                DuskErrorCode::NotFound,
+                "error.chat.message_not_found",
+                format!("target message '{target_msg_id}' not found in group '{group_id}'"),
+                false,
+            )
+        })?;
+
+    let (hlc, now) = runtime.next_hlc_and_now()?;
+    let preview = preview_for_assistant_output(&content, &reasoning);
+    let swipe = MessageSwipe {
+        swipe_id: new_uuid_v7(),
+        content,
+        reasoning: if reasoning.is_empty() {
+            None
+        } else {
+            Some(reasoning)
+        },
+        model: Some(model_id),
+        token_count: completion_tokens,
+        created_at: now,
+        conflict_origin: None,
+    };
+
+    target.swipes.push(swipe);
+    let new_swipe_idx = u32::try_from(target.swipes.len().saturating_sub(1)).unwrap_or(0);
+    target.active_swipe = new_swipe_idx;
+    target.rev = target.rev.saturating_add(1);
+    target.hlc = hlc;
+    target.updated_at = now;
+    target.refresh_content_hash()?;
+
+    runtime
+        .storage
+        .append_group_chat_message(group_id, &target)?;
+    runtime
+        .storage
+        .set_active_swipe(group_id, target_msg_id, new_swipe_idx)?;
+
+    // Never roll back `active_leaf_msg_id` when continuing a historical group message; only
+    // refresh `last_message_preview` when continuing the current active leaf.
+    if prev_leaf.as_deref() == Some(target_msg_id) {
+        let active_count =
+            u64::try_from(latest_messages.iter().filter(|m| !m.deleted).count()).unwrap_or(0);
+        latest_meta.data.message_count = active_count;
+        latest_meta.data.last_message_preview = preview;
+        runtime.storage.save_group_chat_meta(&latest_meta)?;
+    }
+    Ok(new_swipe_idx)
+}
+
+fn merge_optional_reasoning(existing: Option<&str>, added: &str) -> String {
+    let base = existing.unwrap_or("").trim();
+    let delta = added.trim();
+    match (base.is_empty(), delta.is_empty()) {
+        (true, true) => String::new(),
+        (false, true) => base.to_owned(),
+        (true, false) => delta.to_owned(),
+        (false, false) => format!("{base}\n\n{delta}"),
+    }
+}
+
+pub(crate) async fn run_continue_message_in<F>(
+    state: &CoreState,
+    mut req: ContinueMessageRequestDto,
+    mut emit: F,
+) -> Result<(), DuskError>
+where
+    F: FnMut(ChatStreamEventDto) -> bool,
+{
+    let secret_key = SecretApiKey::new(std::mem::take(&mut req.api_key));
+    let chat_id = req.chat_id.clone();
+    let mut error_emitted = false;
+
+    let res =
+        run_continue_message_inner(state, req, secret_key, &mut emit, &mut error_emitted).await;
+    if let Err(err) = res {
+        if !error_emitted {
+            let _ = emit(ChatStreamEventDto::error(
+                String::new(),
+                chat_id,
+                None,
+                err.clone(),
+            ));
+        }
+        return Err(err);
+    }
+    Ok(())
+}
+
+async fn run_continue_message_inner<F>(
+    state: &CoreState,
+    req: ContinueMessageRequestDto,
+    secret_key: SecretApiKey,
+    emit: &mut F,
+    error_emitted: &mut bool,
+) -> Result<(), DuskError>
+where
+    F: FnMut(ChatStreamEventDto) -> bool,
+{
+    let utc_offset = req.utc_offset_seconds.unwrap_or(0);
+    validate_stream_inputs(&req.base_url, &req.model_id, utc_offset)?;
+
+    let runtime = state.runtime()?;
+    let view_state = runtime.storage.get_chat_view_state(&req.chat_id)?;
+    let explicit_target = req
+        .target_msg_id
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
+
+    let (
+        target_msg,
+        base_content,
+        base_reasoning,
+        speaker_id,
+        speaker_name,
+        character_id_for_usage,
+        preset,
+        mut prompt_out,
+    ) = if req.is_group {
+        let meta = load_active_group_meta(&runtime, &req.chat_id)?;
+        let all_messages = runtime.storage.load_group_chat_messages(&req.chat_id)?;
+        let target_id = match explicit_target {
+            Some(id) => id.to_owned(),
+            None => resolve_effective_group_leaf(&meta, &all_messages, view_state.as_ref())
+                .ok_or_else(|| {
+                    DuskError::new(
+                        DuskErrorCode::NotFound,
+                        "error.chat.message_not_found",
+                        "group chat has no active message to continue",
+                        false,
+                    )
+                })?,
+        };
+        let target = all_messages
+            .iter()
+            .find(|m| m.id == target_id && !m.deleted)
+            .cloned()
+            .ok_or_else(|| {
+                DuskError::new(
+                    DuskErrorCode::NotFound,
+                    "error.chat.message_not_found",
+                    format!("message '{target_id}' not found in group chat"),
+                    false,
+                )
+            })?;
+        if target.role != MessageRole::Assistant {
+            return Err(DuskError::new(
+                DuskErrorCode::InvalidInput,
+                "error.chat.continue_requires_assistant",
+                "only assistant messages can be continued",
+                false,
+            ));
+        }
+        if target.is_hidden() {
+            return Err(DuskError::new(
+                DuskErrorCode::InvalidInput,
+                "error.chat.continue_hidden_message",
+                "hidden messages cannot be continued; unhide first",
+                false,
+            ));
+        }
+        let max_swipe_idx = target.swipes.len().saturating_sub(1);
+        let eff_idx = match req.base_swipe_index {
+            Some(explicit) => usize::try_from(explicit)
+                .unwrap_or(max_swipe_idx)
+                .min(max_swipe_idx),
+            None => resolve_effective_swipe(&target, view_state.as_ref()) as usize,
+        };
+        let base_swipe = target.swipes.get(eff_idx).ok_or_else(|| {
+            DuskError::new(
+                DuskErrorCode::InvalidInput,
+                "error.chat.empty_swipes",
+                "target assistant message has no swipe to continue",
+                false,
+            )
+        })?;
+        let base_content = base_swipe.content.clone();
+        let base_reasoning = base_swipe.reasoning.clone();
+        let mut effective_view_state = view_state.clone().unwrap_or_default();
+        effective_view_state
+            .active_swipes
+            .insert(target.id.clone(), u32::try_from(eff_idx).unwrap_or(0));
+
+        let (member_chars, _) = load_group_members_map(&runtime, &meta.data.members);
+        let active_speaker_id = target
+            .speaker_id
+            .clone()
+            .filter(|id| member_chars.contains_key(id))
+            .or_else(|| {
+                meta.data
+                    .members
+                    .iter()
+                    .find(|m| m.enabled && member_chars.contains_key(&m.character_id))
+                    .map(|m| m.character_id.clone())
+            })
+            .ok_or_else(|| {
+                DuskError::new(
+                    DuskErrorCode::NotFound,
+                    "error.entity.not_found",
+                    "no valid character found for group message continuation",
+                    false,
+                )
+            })?;
+        let active_char = member_chars
+            .get(&active_speaker_id)
+            .cloned()
+            .ok_or_else(|| {
+                DuskError::new(
+                    DuskErrorCode::NotFound,
+                    "error.entity.not_found",
+                    format!("group member character '{active_speaker_id}' not found"),
+                    false,
+                )
+            })?;
+        let speaker_name = if !target.speaker_name.trim().is_empty() {
+            target.speaker_name.clone()
+        } else {
+            active_char.name.clone()
+        };
+        let persona = meta
+            .data
+            .persona_id
+            .as_deref()
+            .and_then(|id| load_active_persona(&runtime, id).ok())
+            .map(|p| p.data);
+        let mut preset = load_preset_data_or_default(&runtime, meta.data.preset_id.as_deref());
+        let auto_ctx = preset
+            .context
+            .as_ref()
+            .map(|c| c.auto_context_from_catalog)
+            .unwrap_or(true);
+        if auto_ctx {
+            if let Ok(overrides) = load_user_catalog_overrides(runtime.storage.local_root()) {
+                let catalog = merged_model_catalog(&overrides);
+                if let Some(matched) = match_model_profile(&catalog, &req.model_id, &req.base_url) {
+                    if matched.context_window > 0 {
+                        let capped = preset.max_context_tokens.min(matched.context_window);
+                        if capped > preset.max_response_tokens {
+                            preset.max_context_tokens = capped;
+                        }
+                    }
+                }
+            }
+        }
+        let mut wi_ids = active_char.bound_world_info_ids.clone();
+        wi_ids.extend(meta.data.extra_world_info_ids.clone());
+        let world_infos = load_world_infos_for_ids(&runtime, &wi_ids);
+        let (_, branch_msgs) = resolve_active_branch_messages_for_leaf(
+            &all_messages,
+            Some(&effective_view_state),
+            Some(target.id.clone()),
+        );
+        let include_reasoning = preset
+            .context
+            .as_ref()
+            .is_some_and(|c| c.include_reasoning_in_history);
+        let now = rfc3339_ms::truncate_to_millis(crate::domain::Timestamp::now());
+        let out = build_group_swap_prompt(&GroupSwapPromptInput {
+            preset: preset.clone(),
+            group_title: meta.data.title.clone(),
+            generation_mode: meta.data.generation_mode,
+            members: meta.data.members.clone(),
+            member_characters: member_chars,
+            active_character_id: active_speaker_id.clone(),
+            persona,
+            world_infos,
+            author_note: Some(meta.data.author_note.clone()),
+            history: branch_msgs,
+            world_info_config: WorldInfoScanConfig::default(),
+            now,
+            utc_offset_seconds: utc_offset,
+            rng_seed: None,
+            include_reasoning,
+        })?;
+        (
+            target,
+            base_content,
+            base_reasoning,
+            Some(active_speaker_id.clone()),
+            speaker_name,
+            active_speaker_id,
+            preset,
+            out,
+        )
+    } else {
+        let meta = load_active_chat_meta(&runtime, &req.chat_id)?;
+        let messages = runtime.storage.load_chat_messages(&req.chat_id)?;
+        let target_id = match explicit_target {
+            Some(id) => id.to_owned(),
+            None => {
+                resolve_effective_leaf(&meta, &messages, view_state.as_ref()).ok_or_else(|| {
+                    DuskError::new(
+                        DuskErrorCode::NotFound,
+                        "error.chat.message_not_found",
+                        "chat has no active message to continue",
+                        false,
+                    )
+                })?
+            }
+        };
+        let target = messages
+            .iter()
+            .find(|m| m.id == target_id && !m.deleted)
+            .cloned()
+            .ok_or_else(|| {
+                DuskError::new(
+                    DuskErrorCode::NotFound,
+                    "error.chat.message_not_found",
+                    format!("message '{target_id}' not found in chat"),
+                    false,
+                )
+            })?;
+        if target.role != MessageRole::Assistant {
+            return Err(DuskError::new(
+                DuskErrorCode::InvalidInput,
+                "error.chat.continue_requires_assistant",
+                "only assistant messages can be continued",
+                false,
+            ));
+        }
+        if target.is_hidden() {
+            return Err(DuskError::new(
+                DuskErrorCode::InvalidInput,
+                "error.chat.continue_hidden_message",
+                "hidden messages cannot be continued; unhide first",
+                false,
+            ));
+        }
+        let max_swipe_idx = target.swipes.len().saturating_sub(1);
+        let eff_idx = match req.base_swipe_index {
+            Some(explicit) => usize::try_from(explicit)
+                .unwrap_or(max_swipe_idx)
+                .min(max_swipe_idx),
+            None => resolve_effective_swipe(&target, view_state.as_ref()) as usize,
+        };
+        let base_swipe = target.swipes.get(eff_idx).ok_or_else(|| {
+            DuskError::new(
+                DuskErrorCode::InvalidInput,
+                "error.chat.empty_swipes",
+                "target assistant message has no swipe to continue",
+                false,
+            )
+        })?;
+        let base_content = base_swipe.content.clone();
+        let base_reasoning = base_swipe.reasoning.clone();
+        let mut effective_view_state = view_state.clone().unwrap_or_default();
+        effective_view_state
+            .active_swipes
+            .insert(target.id.clone(), u32::try_from(eff_idx).unwrap_or(0));
+
+        let prepared = prepare_prompt_context(
+            &runtime,
+            &meta,
+            &messages,
+            Some(&effective_view_state),
+            Some(&target.id),
+            utc_offset,
+            &req.model_id,
+            &req.base_url,
+        )?;
+        let char_id = prepared.character.meta.id.clone();
+        let speaker_name = prepared.character.data.name.clone();
+        (
+            target,
+            base_content,
+            base_reasoning,
+            Some(char_id.clone()),
+            speaker_name,
+            char_id,
+            prepared.preset,
+            prepared.output,
+        )
+    };
+
+    apply_continue_prompt(&mut prompt_out.messages, &speaker_name);
+
+    let (job_id, cancel_token, _job_guard) = state.register_job()?;
+    let assistant_msg_id = target_msg.id.clone();
+    let user_parent_id = target_msg.parent_id.clone();
+    let predicted_swipe_index = u32::try_from(target_msg.swipes.len()).unwrap_or(u32::MAX);
+    let trimmed_model = req.model_id.trim().to_owned();
+
+    let started = ChatStreamEventDto::started(
+        job_id.clone(),
+        req.chat_id.clone(),
+        user_parent_id.clone(),
+        assistant_msg_id.clone(),
+        predicted_swipe_index,
+        prompt_out.estimated_prompt_tokens,
+        prompt_out.activated_world_info_uids,
+        u32::try_from(prompt_out.trimmed_history_count).unwrap_or(u32::MAX),
+    )
+    .with_speaker(speaker_id.clone(), Some(speaker_name.clone()));
+    if !emit(started) {
+        cancel_token.cancel();
+        return Err(crate::llm::cancelled_error());
+    }
+
+    let started_at = std::time::Instant::now();
+    let catalog_overrides =
+        load_user_catalog_overrides(runtime.storage.local_root()).unwrap_or_default();
+    let catalog = merged_model_catalog(&catalog_overrides);
+    let catalog_match = match_model_profile(&catalog, &trimmed_model, &req.base_url);
+    let saved_override: Option<ReasoningOverride> = view_state
+        .as_ref()
+        .and_then(|v| v.generation_override.as_ref())
+        .map(|o| ReasoningOverride {
+            mode: o.reasoning_mode,
+            effort: o.reasoning_effort,
+            budget_tokens: None,
+        });
+    let req_override: Option<ReasoningOverride> = req.reasoning_override.map(Into::into);
+    let effective_override = req_override.or(saved_override);
+    let resolved_reasoning = resolve_reasoning(
+        preset.reasoning.as_ref(),
+        effective_override.as_ref(),
+        req.provider.into(),
+        &req.base_url,
+        &trimmed_model,
+        catalog_match,
+    );
+    let provider_profile_id = req.provider_profile_id.unwrap_or_default();
+    let base_url_for_usage = req.base_url.clone();
+    let provider_label = format!("{:?}", req.provider);
+    let estimated_prompt = prompt_out.estimated_prompt_tokens;
+
+    let llm_req = LlmRequest {
+        provider: req.provider.into(),
+        base_url: req.base_url,
+        api_key: secret_key,
+        model_id: trimmed_model.clone(),
+        messages: prompt_out.messages,
+        sampling: preset.sampling,
+        max_response_tokens: preset.max_response_tokens,
+        reasoning: resolved_reasoning,
+    };
+
+    let (chunk_tx, mut chunk_rx) = mpsc::channel::<LlmStreamChunk>(64);
+    let cancel_for_llm = cancel_token.clone();
+    let llm_handle =
+        tokio::spawn(async move { stream_llm(llm_req, cancel_for_llm, chunk_tx).await });
+
+    let mut content_buf = String::new();
+    let mut reasoning_buf = String::new();
+    let mut prompt_tokens_seen: Option<u32> = None;
+    let mut completion_tokens: Option<u32> = None;
+    let mut cached_tokens_seen: Option<u32> = None;
+    let mut reasoning_tokens_seen: Option<u32> = None;
+    let mut sink_disconnected = false;
+
+    while let Some(chunk) = chunk_rx.recv().await {
+        let keep_going = match chunk {
+            LlmStreamChunk::ReasoningDelta(r) => {
+                reasoning_buf.push_str(&r);
+                emit(ChatStreamEventDto::reasoning_delta(
+                    job_id.clone(),
+                    req.chat_id.clone(),
+                    assistant_msg_id.clone(),
+                    predicted_swipe_index,
+                    r,
+                ))
+            }
+            LlmStreamChunk::ContentDelta(c) => {
+                content_buf.push_str(&c);
+                emit(ChatStreamEventDto::content_delta(
+                    job_id.clone(),
+                    req.chat_id.clone(),
+                    assistant_msg_id.clone(),
+                    predicted_swipe_index,
+                    c,
+                ))
+            }
+            LlmStreamChunk::Usage {
+                prompt_tokens,
+                completion_tokens: out_tokens,
+                cached_prompt_tokens,
+                reasoning_tokens,
+            } => {
+                prompt_tokens_seen = Some(prompt_tokens);
+                completion_tokens = Some(out_tokens);
+                if let Some(cached) = cached_prompt_tokens {
+                    cached_tokens_seen = Some(cached);
+                }
+                if let Some(reasoning) = reasoning_tokens {
+                    reasoning_tokens_seen = Some(reasoning);
+                }
+                emit(ChatStreamEventDto::usage(
+                    job_id.clone(),
+                    req.chat_id.clone(),
+                    assistant_msg_id.clone(),
+                    predicted_swipe_index,
+                    prompt_tokens,
+                    out_tokens,
+                    cached_tokens_seen,
+                    reasoning_tokens_seen,
+                ))
+            }
+            LlmStreamChunk::Done => true,
+        };
+        if !keep_going {
+            sink_disconnected = true;
+            cancel_token.cancel();
+            break;
+        }
+    }
+
+    let llm_res = match llm_handle.await {
+        Ok(res) => res,
+        Err(join_err) => Err(DuskError::new(
+            DuskErrorCode::InternalError,
+            "error.llm.task_join_failed",
+            format!("LLM streaming task failed unexpectedly: {join_err}"),
+            false,
+        )),
+    };
+
+    let final_res = if sink_disconnected && llm_res.is_ok() {
+        Err(crate::llm::cancelled_error())
+    } else {
+        llm_res
+    };
+
+    let merged_content = merge_continued_text(&base_content, &content_buf);
+    let merged_reasoning = merge_optional_reasoning(base_reasoning.as_deref(), &reasoning_buf);
+
+    match final_res {
+        Ok(()) => {
+            let latency_ms = started_at.elapsed().as_millis() as u64;
+            let est_out =
+                estimate_tokens(&content_buf).saturating_add(estimate_tokens(&reasoning_buf));
+            let is_estimated = prompt_tokens_seen.is_none() && completion_tokens.is_none();
+            let _ = record_usage(
+                runtime.storage.local_root(),
+                UsageRecordInput {
+                    chat_id: req.chat_id.clone(),
+                    character_id: character_id_for_usage,
+                    message_id: assistant_msg_id.clone(),
+                    swipe_id: predicted_swipe_index.to_string(),
+                    kind: "continue".to_owned(),
+                    provider: provider_label,
+                    provider_profile_id,
+                    base_url: base_url_for_usage,
+                    model_id: trimmed_model.clone(),
+                    prompt_tokens: prompt_tokens_seen.unwrap_or(estimated_prompt),
+                    completion_tokens: completion_tokens.unwrap_or(est_out),
+                    cached_prompt_tokens: cached_tokens_seen.unwrap_or(0),
+                    reasoning_tokens: reasoning_tokens_seen.unwrap_or(0),
+                    estimated: is_estimated,
+                    outcome: "success".to_owned(),
+                    latency_ms,
+                },
+            );
+            let budget_alert =
+                compute_current_month_budget_status(runtime.storage.local_root(), &catalog)
+                    .ok()
+                    .filter(|b| b.alert_level != "none")
+                    .map(|b| b.alert_level);
+            let persist_res = if req.is_group {
+                append_group_continued_swipe(
+                    &runtime,
+                    &req.chat_id,
+                    &assistant_msg_id,
+                    merged_content,
+                    merged_reasoning,
+                    trimmed_model.clone(),
+                    completion_tokens,
+                )
+            } else {
+                append_continued_swipe(
+                    &runtime,
+                    &req.chat_id,
+                    &assistant_msg_id,
+                    merged_content,
+                    merged_reasoning,
+                    trimmed_model.clone(),
+                    completion_tokens,
+                )
+            };
+            let final_swipe_idx = match persist_res {
+                Ok(idx) => idx,
+                Err(err) => {
+                    *error_emitted = true;
+                    let _ = emit(ChatStreamEventDto::error(
+                        job_id,
+                        req.chat_id,
+                        Some(assistant_msg_id),
+                        err.clone(),
+                    ));
+                    return Err(err);
+                }
+            };
+            runtime.record_audit(AuditRecordInput {
+                category: if req.is_group { "group_chat" } else { "chat" }.to_owned(),
+                action: "continue_message".to_owned(),
+                target_id: Some(req.chat_id.clone()),
+                summary: format!(
+                    "续写回复完成（模型：{trimmed_model}，保存为候选 #{}）",
+                    final_swipe_idx + 1
+                ),
+                changed_fields: vec!["swipes".to_owned()],
+                outcome: "success".to_owned(),
+                error_code: None,
+            });
+            let mut done_ev = ChatStreamEventDto::done(
+                job_id,
+                req.chat_id,
+                user_parent_id,
+                assistant_msg_id,
+                final_swipe_idx,
+            )
+            .with_speaker(speaker_id, Some(speaker_name));
+            done_ev.budget_alert_level = budget_alert;
+            let _ = emit(done_ev);
+            Ok(())
+        }
+        Err(err) => {
+            if err.code == DuskErrorCode::Cancelled
+                && (!content_buf.is_empty() || !reasoning_buf.is_empty())
+            {
+                let latency_ms = started_at.elapsed().as_millis() as u64;
+                let est_out =
+                    estimate_tokens(&content_buf).saturating_add(estimate_tokens(&reasoning_buf));
+                let is_estimated = prompt_tokens_seen.is_none() && completion_tokens.is_none();
+                let _ = record_usage(
+                    runtime.storage.local_root(),
+                    UsageRecordInput {
+                        chat_id: req.chat_id.clone(),
+                        character_id: character_id_for_usage,
+                        message_id: assistant_msg_id.clone(),
+                        swipe_id: predicted_swipe_index.to_string(),
+                        kind: "continue".to_owned(),
+                        provider: provider_label,
+                        provider_profile_id,
+                        base_url: base_url_for_usage,
+                        model_id: trimmed_model.clone(),
+                        prompt_tokens: prompt_tokens_seen.unwrap_or(estimated_prompt),
+                        completion_tokens: completion_tokens.unwrap_or(est_out),
+                        cached_prompt_tokens: cached_tokens_seen.unwrap_or(0),
+                        reasoning_tokens: reasoning_tokens_seen.unwrap_or(0),
+                        estimated: is_estimated,
+                        outcome: "cancelled".to_owned(),
+                        latency_ms,
+                    },
+                );
+                if req.is_group {
+                    let _ = append_group_continued_swipe(
+                        &runtime,
+                        &req.chat_id,
+                        &assistant_msg_id,
+                        merged_content,
+                        merged_reasoning,
+                        trimmed_model.clone(),
+                        completion_tokens,
+                    );
+                } else {
+                    let _ = append_continued_swipe(
+                        &runtime,
+                        &req.chat_id,
+                        &assistant_msg_id,
+                        merged_content,
+                        merged_reasoning,
+                        trimmed_model.clone(),
+                        completion_tokens,
+                    );
+                }
+            }
+            runtime.record_audit(AuditRecordInput {
+                category: if req.is_group { "group_chat" } else { "chat" }.to_owned(),
+                action: "continue_message".to_owned(),
+                target_id: Some(req.chat_id.clone()),
+                summary: format!(
+                    "{}（模型：{trimmed_model}）",
+                    if err.code == DuskErrorCode::Cancelled {
+                        "用户中止续写"
+                    } else {
+                        "续写回复失败"
+                    }
+                ),
+                changed_fields: vec!["swipes".to_owned()],
+                outcome: if err.code == DuskErrorCode::Cancelled {
+                    "cancelled"
+                } else {
+                    "error"
+                }
+                .to_owned(),
+                error_code: Some(format!("{:?}", err.code)),
+            });
+            *error_emitted = true;
+            let _ = emit(ChatStreamEventDto::error(
+                job_id,
+                req.chat_id,
+                Some(assistant_msg_id),
+                err.clone(),
+            ));
+            Err(err)
+        }
+    }
+}
+
+pub(crate) async fn run_impersonate_in<F>(
+    state: &CoreState,
+    mut req: ImpersonateRequestDto,
+    mut emit: F,
+) -> Result<(), DuskError>
+where
+    F: FnMut(ChatStreamEventDto) -> bool,
+{
+    let secret_key = SecretApiKey::new(std::mem::take(&mut req.api_key));
+    let chat_id = req.chat_id.clone();
+    let mut error_emitted = false;
+
+    let res = run_impersonate_inner(state, req, secret_key, &mut emit, &mut error_emitted).await;
+    if let Err(err) = res {
+        if !error_emitted {
+            let _ = emit(ChatStreamEventDto::error(
+                String::new(),
+                chat_id,
+                None,
+                err.clone(),
+            ));
+        }
+        return Err(err);
+    }
+    Ok(())
+}
+
+async fn run_impersonate_inner<F>(
+    state: &CoreState,
+    req: ImpersonateRequestDto,
+    secret_key: SecretApiKey,
+    emit: &mut F,
+    error_emitted: &mut bool,
+) -> Result<(), DuskError>
+where
+    F: FnMut(ChatStreamEventDto) -> bool,
+{
+    let utc_offset = req.utc_offset_seconds.unwrap_or(0);
+    validate_stream_inputs(&req.base_url, &req.model_id, utc_offset)?;
+
+    let runtime = state.runtime()?;
+    let view_state = runtime.storage.get_chat_view_state(&req.chat_id)?;
+
+    let (character_id_for_usage, user_name, persona_desc, preset, mut prompt_out) = if req.is_group
+    {
+        let meta = load_active_group_meta(&runtime, &req.chat_id)?;
+        let all_messages = runtime.storage.load_group_chat_messages(&req.chat_id)?;
+        let eff_leaf = resolve_effective_group_leaf(&meta, &all_messages, view_state.as_ref());
+        let (_, branch_msgs) =
+            resolve_active_branch_messages_for_leaf(&all_messages, view_state.as_ref(), eff_leaf);
+        let (member_chars, _) = load_group_members_map(&runtime, &meta.data.members);
+        let anchor_char_id = branch_msgs
+            .iter()
+            .rev()
+            .find(|m| !m.deleted && !m.is_hidden() && m.role == MessageRole::Assistant)
+            .and_then(|m| m.speaker_id.as_deref())
+            .filter(|id| member_chars.contains_key(*id))
+            .map(ToOwned::to_owned)
+            .or_else(|| {
+                meta.data
+                    .members
+                    .iter()
+                    .find(|m| m.enabled && member_chars.contains_key(&m.character_id))
+                    .map(|m| m.character_id.clone())
+            })
+            .ok_or_else(|| {
+                DuskError::new(
+                    DuskErrorCode::InvalidInput,
+                    "error.group.no_eligible_member",
+                    "no enabled group member available for impersonation",
+                    false,
+                )
+            })?;
+        let anchor_char = member_chars.get(&anchor_char_id).cloned().ok_or_else(|| {
+            DuskError::new(
+                DuskErrorCode::NotFound,
+                "error.entity.not_found",
+                format!("group member character '{anchor_char_id}' not found"),
+                false,
+            )
+        })?;
+        let persona = match meta.data.persona_id.as_deref() {
+            Some(pid) => load_active_persona(&runtime, pid).ok(),
+            None => find_default_persona(&runtime)?,
+        };
+        let user_name = resolve_user_display_name(persona.as_ref()).to_owned();
+        let persona_desc = persona
+            .as_ref()
+            .map(|p| p.data.description.clone())
+            .unwrap_or_default();
+        let mut preset = load_preset_data_or_default(&runtime, meta.data.preset_id.as_deref());
+        let auto_ctx = preset
+            .context
+            .as_ref()
+            .map(|c| c.auto_context_from_catalog)
+            .unwrap_or(true);
+        if auto_ctx {
+            if let Ok(overrides) = load_user_catalog_overrides(runtime.storage.local_root()) {
+                let catalog = merged_model_catalog(&overrides);
+                if let Some(matched) = match_model_profile(&catalog, &req.model_id, &req.base_url) {
+                    if matched.context_window > 0 {
+                        let capped = preset.max_context_tokens.min(matched.context_window);
+                        if capped > preset.max_response_tokens {
+                            preset.max_context_tokens = capped;
+                        }
+                    }
+                }
+            }
+        }
+        let mut wi_ids = anchor_char.bound_world_info_ids.clone();
+        wi_ids.extend(meta.data.extra_world_info_ids.clone());
+        let world_infos = load_world_infos_for_ids(&runtime, &wi_ids);
+        let include_reasoning = preset
+            .context
+            .as_ref()
+            .is_some_and(|c| c.include_reasoning_in_history);
+        let now = rfc3339_ms::truncate_to_millis(crate::domain::Timestamp::now());
+        let out = build_group_swap_prompt(&GroupSwapPromptInput {
+            preset: preset.clone(),
+            group_title: meta.data.title.clone(),
+            generation_mode: meta.data.generation_mode,
+            members: meta.data.members.clone(),
+            member_characters: member_chars,
+            active_character_id: anchor_char_id.clone(),
+            persona: persona.map(|p| p.data),
+            world_infos,
+            author_note: Some(meta.data.author_note.clone()),
+            history: branch_msgs,
+            world_info_config: WorldInfoScanConfig::default(),
+            now,
+            utc_offset_seconds: utc_offset,
+            rng_seed: None,
+            include_reasoning,
+        })?;
+        (anchor_char_id, user_name, persona_desc, preset, out)
+    } else {
+        let meta = load_active_chat_meta(&runtime, &req.chat_id)?;
+        let messages = runtime.storage.load_chat_messages(&req.chat_id)?;
+        let eff_leaf = resolve_effective_leaf(&meta, &messages, view_state.as_ref());
+        let persona = match meta.data.persona_id.as_deref() {
+            Some(pid) => load_active_persona(&runtime, pid).ok(),
+            None => find_default_persona(&runtime)?,
+        };
+        let user_name = resolve_user_display_name(persona.as_ref()).to_owned();
+        let persona_desc = persona
+            .as_ref()
+            .map(|p| p.data.description.clone())
+            .unwrap_or_default();
+        let prepared = prepare_prompt_context(
+            &runtime,
+            &meta,
+            &messages,
+            view_state.as_ref(),
+            eff_leaf.as_deref(),
+            utc_offset,
+            &req.model_id,
+            &req.base_url,
+        )?;
+        (
+            prepared.character.meta.id,
+            user_name,
+            persona_desc,
+            prepared.preset,
+            prepared.output,
+        )
+    };
+
+    apply_impersonate_prompt(
+        &mut prompt_out.messages,
+        &user_name,
+        &persona_desc,
+        req.draft_hint.as_deref(),
+    );
+
+    let (job_id, cancel_token, _job_guard) = state.register_job()?;
+    let draft_id = new_uuid_v7();
+    let trimmed_model = req.model_id.trim().to_owned();
+
+    let started = ChatStreamEventDto::started(
+        job_id.clone(),
+        req.chat_id.clone(),
+        None,
+        draft_id.clone(),
+        0,
+        prompt_out.estimated_prompt_tokens,
+        prompt_out.activated_world_info_uids,
+        u32::try_from(prompt_out.trimmed_history_count).unwrap_or(u32::MAX),
+    )
+    .with_speaker(None, Some(user_name));
+    if !emit(started) {
+        cancel_token.cancel();
+        return Err(crate::llm::cancelled_error());
+    }
+
+    let started_at = std::time::Instant::now();
+    let catalog_overrides =
+        load_user_catalog_overrides(runtime.storage.local_root()).unwrap_or_default();
+    let catalog = merged_model_catalog(&catalog_overrides);
+    let catalog_match = match_model_profile(&catalog, &trimmed_model, &req.base_url);
+    let saved_override: Option<ReasoningOverride> = view_state
+        .as_ref()
+        .and_then(|v| v.generation_override.as_ref())
+        .map(|o| ReasoningOverride {
+            mode: o.reasoning_mode,
+            effort: o.reasoning_effort,
+            budget_tokens: None,
+        });
+    let req_override: Option<ReasoningOverride> = req.reasoning_override.map(Into::into);
+    let effective_override = req_override.or(saved_override);
+    let resolved_reasoning = resolve_reasoning(
+        preset.reasoning.as_ref(),
+        effective_override.as_ref(),
+        req.provider.into(),
+        &req.base_url,
+        &trimmed_model,
+        catalog_match,
+    );
+    let provider_profile_id = req.provider_profile_id.unwrap_or_default();
+    let base_url_for_usage = req.base_url.clone();
+    let provider_label = format!("{:?}", req.provider);
+    let estimated_prompt = prompt_out.estimated_prompt_tokens;
+
+    let llm_req = LlmRequest {
+        provider: req.provider.into(),
+        base_url: req.base_url,
+        api_key: secret_key,
+        model_id: trimmed_model.clone(),
+        messages: prompt_out.messages,
+        sampling: preset.sampling,
+        max_response_tokens: preset.max_response_tokens,
+        reasoning: resolved_reasoning,
+    };
+
+    let (chunk_tx, mut chunk_rx) = mpsc::channel::<LlmStreamChunk>(64);
+    let cancel_for_llm = cancel_token.clone();
+    let llm_handle =
+        tokio::spawn(async move { stream_llm(llm_req, cancel_for_llm, chunk_tx).await });
+
+    let mut content_buf = String::new();
+    let mut reasoning_buf = String::new();
+    let mut prompt_tokens_seen: Option<u32> = None;
+    let mut completion_tokens: Option<u32> = None;
+    let mut cached_tokens_seen: Option<u32> = None;
+    let mut reasoning_tokens_seen: Option<u32> = None;
+    let mut sink_disconnected = false;
+
+    while let Some(chunk) = chunk_rx.recv().await {
+        let keep_going = match chunk {
+            LlmStreamChunk::ReasoningDelta(r) => {
+                reasoning_buf.push_str(&r);
+                emit(ChatStreamEventDto::reasoning_delta(
+                    job_id.clone(),
+                    req.chat_id.clone(),
+                    draft_id.clone(),
+                    0,
+                    r,
+                ))
+            }
+            LlmStreamChunk::ContentDelta(c) => {
+                content_buf.push_str(&c);
+                emit(ChatStreamEventDto::content_delta(
+                    job_id.clone(),
+                    req.chat_id.clone(),
+                    draft_id.clone(),
+                    0,
+                    c,
+                ))
+            }
+            LlmStreamChunk::Usage {
+                prompt_tokens,
+                completion_tokens: out_tokens,
+                cached_prompt_tokens,
+                reasoning_tokens,
+            } => {
+                prompt_tokens_seen = Some(prompt_tokens);
+                completion_tokens = Some(out_tokens);
+                if let Some(cached) = cached_prompt_tokens {
+                    cached_tokens_seen = Some(cached);
+                }
+                if let Some(reasoning) = reasoning_tokens {
+                    reasoning_tokens_seen = Some(reasoning);
+                }
+                emit(ChatStreamEventDto::usage(
+                    job_id.clone(),
+                    req.chat_id.clone(),
+                    draft_id.clone(),
+                    0,
+                    prompt_tokens,
+                    out_tokens,
+                    cached_tokens_seen,
+                    reasoning_tokens_seen,
+                ))
+            }
+            LlmStreamChunk::Done => true,
+        };
+        if !keep_going {
+            sink_disconnected = true;
+            cancel_token.cancel();
+            break;
+        }
+    }
+
+    let llm_res = match llm_handle.await {
+        Ok(res) => res,
+        Err(join_err) => Err(DuskError::new(
+            DuskErrorCode::InternalError,
+            "error.llm.task_join_failed",
+            format!("LLM streaming task failed unexpectedly: {join_err}"),
+            false,
+        )),
+    };
+
+    let final_res = if sink_disconnected && llm_res.is_ok() {
+        Err(crate::llm::cancelled_error())
+    } else {
+        llm_res
+    };
+
+    match final_res {
+        Ok(()) => {
+            let latency_ms = started_at.elapsed().as_millis() as u64;
+            let est_out =
+                estimate_tokens(&content_buf).saturating_add(estimate_tokens(&reasoning_buf));
+            let is_estimated = prompt_tokens_seen.is_none() && completion_tokens.is_none();
+            let _ = record_usage(
+                runtime.storage.local_root(),
+                UsageRecordInput {
+                    chat_id: req.chat_id.clone(),
+                    character_id: character_id_for_usage,
+                    message_id: draft_id.clone(),
+                    swipe_id: "0".to_owned(),
+                    kind: "impersonate".to_owned(),
+                    provider: provider_label,
+                    provider_profile_id,
+                    base_url: base_url_for_usage,
+                    model_id: trimmed_model.clone(),
+                    prompt_tokens: prompt_tokens_seen.unwrap_or(estimated_prompt),
+                    completion_tokens: completion_tokens.unwrap_or(est_out),
+                    cached_prompt_tokens: cached_tokens_seen.unwrap_or(0),
+                    reasoning_tokens: reasoning_tokens_seen.unwrap_or(0),
+                    estimated: is_estimated,
+                    outcome: "success".to_owned(),
+                    latency_ms,
+                },
+            );
+            let budget_alert =
+                compute_current_month_budget_status(runtime.storage.local_root(), &catalog)
+                    .ok()
+                    .filter(|b| b.alert_level != "none")
+                    .map(|b| b.alert_level);
+            runtime.record_audit(AuditRecordInput {
+                category: if req.is_group { "group_chat" } else { "chat" }.to_owned(),
+                action: "impersonate".to_owned(),
+                target_id: Some(req.chat_id.clone()),
+                summary: format!("代写草稿完成（模型：{trimmed_model}）"),
+                changed_fields: vec!["impersonate".to_owned()],
+                outcome: "success".to_owned(),
+                error_code: None,
+            });
+            let mut done_ev = ChatStreamEventDto::done(job_id, req.chat_id, None, draft_id, 0);
+            done_ev.budget_alert_level = budget_alert;
+            let _ = emit(done_ev);
+            Ok(())
+        }
+        Err(err) => {
+            if err.code == DuskErrorCode::Cancelled
+                && (!content_buf.is_empty() || !reasoning_buf.is_empty())
+            {
+                let latency_ms = started_at.elapsed().as_millis() as u64;
+                let est_out =
+                    estimate_tokens(&content_buf).saturating_add(estimate_tokens(&reasoning_buf));
+                let is_estimated = prompt_tokens_seen.is_none() && completion_tokens.is_none();
+                let _ = record_usage(
+                    runtime.storage.local_root(),
+                    UsageRecordInput {
+                        chat_id: req.chat_id.clone(),
+                        character_id: character_id_for_usage,
+                        message_id: draft_id.clone(),
+                        swipe_id: "0".to_owned(),
+                        kind: "impersonate".to_owned(),
+                        provider: provider_label,
+                        provider_profile_id,
+                        base_url: base_url_for_usage,
+                        model_id: trimmed_model.clone(),
+                        prompt_tokens: prompt_tokens_seen.unwrap_or(estimated_prompt),
+                        completion_tokens: completion_tokens.unwrap_or(est_out),
+                        cached_prompt_tokens: cached_tokens_seen.unwrap_or(0),
+                        reasoning_tokens: reasoning_tokens_seen.unwrap_or(0),
+                        estimated: is_estimated,
+                        outcome: "cancelled".to_owned(),
+                        latency_ms,
+                    },
+                );
+            }
+            runtime.record_audit(AuditRecordInput {
+                category: if req.is_group { "group_chat" } else { "chat" }.to_owned(),
+                action: "impersonate".to_owned(),
+                target_id: Some(req.chat_id.clone()),
+                summary: format!(
+                    "{}（模型：{trimmed_model}）",
+                    if err.code == DuskErrorCode::Cancelled {
+                        "用户中止代写"
+                    } else {
+                        "代写草稿失败"
+                    }
+                ),
+                changed_fields: vec!["impersonate".to_owned()],
+                outcome: if err.code == DuskErrorCode::Cancelled {
+                    "cancelled"
+                } else {
+                    "error"
+                }
+                .to_owned(),
+                error_code: Some(format!("{:?}", err.code)),
+            });
+            *error_emitted = true;
+            let _ = emit(ChatStreamEventDto::error(
+                job_id,
+                req.chat_id,
+                Some(draft_id),
+                err.clone(),
+            ));
+            Err(err)
+        }
+    }
 }

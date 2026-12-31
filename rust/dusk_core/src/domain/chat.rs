@@ -214,6 +214,9 @@ struct CanonicalChatMessage<'a> {
     extra: &'a Map<String, Value>,
 }
 
+/// Key inside [`ChatMessage::extra`] indicating the message is hidden from LLM prompts.
+pub const EXTRA_KEY_HIDDEN: &str = "hidden";
+
 impl ChatMessage {
     fn compute_hash_for_deleted(&self, deleted: bool) -> Result<String, DuskError> {
         let canonical = CanonicalChatMessage {
@@ -271,6 +274,27 @@ impl ChatMessage {
             .unwrap_or(self.swipes.len().saturating_sub(1))
             .min(self.swipes.len().saturating_sub(1));
         self.swipes.get(idx)
+    }
+
+    /// Returns `true` when this message node is hidden from LLM context and World Info scanning.
+    pub fn is_hidden(&self) -> bool {
+        self.extra
+            .get(EXTRA_KEY_HIDDEN)
+            .and_then(Value::as_bool)
+            .unwrap_or(false)
+    }
+
+    /// Marks or unmarks this message node as hidden from LLM context.
+    ///
+    /// Removing the key when `hidden == false` keeps `extra` canonical so un-hiding restores
+    /// the original `content_hash`.
+    pub fn set_hidden(&mut self, hidden: bool) {
+        if hidden {
+            self.extra
+                .insert(EXTRA_KEY_HIDDEN.to_owned(), Value::Bool(true));
+        } else {
+            self.extra.remove(EXTRA_KEY_HIDDEN);
+        }
     }
 }
 

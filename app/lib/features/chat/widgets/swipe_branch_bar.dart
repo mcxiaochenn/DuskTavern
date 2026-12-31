@@ -51,15 +51,19 @@ class SwipeBranchBar extends StatelessWidget {
     required this.activeSwipe,
     required this.swipeCount,
     required this.siblingBranches,
-    required this.canRegenerate,
-    required this.regenerateTooltip,
-    required this.disabled,
+    this.canRegenerate = false,
+    this.regenerateTooltip = '重新生成',
+    this.canContinue = false,
+    this.isHidden = false,
+    this.disabled = false,
     this.isUser = false,
     this.tokenCount,
     this.mode = MessageActionBarMode.compact,
     this.onSwitchSwipe,
     this.onSwitchBranch,
     this.onRegenerate,
+    this.onContinue,
+    this.onToggleHidden,
     this.onForkFromHere,
     this.onCopy,
     this.onEdit,
@@ -72,6 +76,8 @@ class SwipeBranchBar extends StatelessWidget {
   final List<ChatBranchOption> siblingBranches;
   final bool canRegenerate;
   final String regenerateTooltip;
+  final bool canContinue;
+  final bool isHidden;
   final bool disabled;
   final bool isUser;
   final int? tokenCount;
@@ -79,6 +85,8 @@ class SwipeBranchBar extends StatelessWidget {
   final ValueChanged<int>? onSwitchSwipe;
   final ValueChanged<String>? onSwitchBranch;
   final VoidCallback? onRegenerate;
+  final VoidCallback? onContinue;
+  final VoidCallback? onToggleHidden;
   final VoidCallback? onForkFromHere;
   final VoidCallback? onCopy;
   final VoidCallback? onEdit;
@@ -137,6 +145,16 @@ class SwipeBranchBar extends StatelessWidget {
         ),
       );
     }
+    if (canContinue && onContinue != null && !disabled) {
+      overflowItems.add(
+        DuskMenuItem<String>(
+          value: 'continue',
+          label: '续写回复',
+          icon: Icons.fast_forward_rounded,
+          itemKey: Key('msg_continue_$msgId'),
+        ),
+      );
+    }
     if (!showEditInline && onEdit != null && !disabled) {
       overflowItems.add(
         DuskMenuItem<String>(
@@ -154,6 +172,19 @@ class SwipeBranchBar extends StatelessWidget {
           label: '从此分支',
           icon: Icons.call_split_rounded,
           itemKey: Key('msg_fork_$msgId'),
+        ),
+      );
+    }
+    if (onToggleHidden != null && !disabled) {
+      overflowItems.add(
+        DuskMenuItem<String>(
+          value: 'toggle_hidden',
+          label: isHidden ? '恢复参与上下文' : '隐藏此楼层',
+          icon:
+              isHidden
+                  ? Icons.visibility_outlined
+                  : Icons.visibility_off_outlined,
+          itemKey: Key('msg_hide_$msgId'),
         ),
       );
     }
@@ -256,12 +287,16 @@ class SwipeBranchBar extends StatelessWidget {
             switch (value) {
               case 'regen':
                 onRegenerate?.call();
+              case 'continue':
+                onContinue?.call();
               case 'copy':
                 onCopy?.call();
               case 'edit':
                 onEdit?.call();
               case 'fork':
                 onForkFromHere?.call();
+              case 'toggle_hidden':
+                onToggleHidden?.call();
               case 'delete':
                 onDelete?.call();
             }

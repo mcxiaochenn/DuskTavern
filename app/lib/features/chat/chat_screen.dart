@@ -436,6 +436,8 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
     return <String>[
       session.activePathMessages.length.toString(),
       session.activeLeafMsgId ?? '',
+      for (final m in session.activePathMessages)
+        if (m.isHidden) 'H:${m.id}',
       note.enabled.toString(),
       note.depth.toString(),
       note.role.name,
@@ -1014,10 +1016,13 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
 
     final showAppendedPendingUser =
         session.isStreaming &&
+        !session.isImpersonating &&
         session.streamingTargetMsgId == null &&
         session.pendingUserContent != null;
     final showAppendedStreamingAssistant =
-        session.isStreaming && session.streamingTargetMsgId == null;
+        session.isStreaming &&
+        !session.isImpersonating &&
+        session.streamingTargetMsgId == null;
 
     final baseCount = session.activePathMessages.length;
     final totalItems =
@@ -1125,6 +1130,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
 
                                 final isStreamingInPlace =
                                     session.isStreaming &&
+                                    !session.isImpersonating &&
                                     session.streamingTargetMsgId == msg.id;
 
                                 final safeSwipeIdx =
@@ -1147,7 +1153,12 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
                                     msg.role == MessageRoleDto.assistant;
                                 final canRegenAssistant =
                                     msg.role == MessageRoleDto.assistant &&
-                                    !isRootGreeting;
+                                    !isRootGreeting &&
+                                    !msg.isHidden;
+                                final canContinueAssistant =
+                                    msg.role == MessageRoleDto.assistant &&
+                                    !msg.isHidden &&
+                                    msg.swipes.isNotEmpty;
                                 final canRetryTrailingUser =
                                     msg.role == MessageRoleDto.user &&
                                     isActiveLeaf;
@@ -1189,6 +1200,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
                                       msg.id,
                                     ),
                                     isStreaming: isStreamingInPlace,
+                                    isHidden: msg.isHidden,
                                     actionsDisabled: session.isStreaming,
                                     canRegenerate:
                                         canRegenAssistant ||
@@ -1197,6 +1209,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
                                         canRetryTrailingUser
                                             ? '重试生成回复'
                                             : '重新生成',
+                                    canContinue: canContinueAssistant,
                                     isLatestAssistant: isLatestAssistant,
                                     isActionsExpanded:
                                         _expandedActionMsgId == msg.id,
@@ -1238,6 +1251,24 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
                                               notifier.regenerateLast();
                                             }
                                             : null,
+                                    onContinue:
+                                        canContinueAssistant
+                                            ? () {
+                                              if (isActiveLeaf) {
+                                                _scrollToBottomIfNearEnd(
+                                                  force: true,
+                                                );
+                                              }
+                                              notifier.continueMessage(
+                                                targetMsgId: msg.id,
+                                              );
+                                            }
+                                            : null,
+                                    onToggleHidden:
+                                        () => notifier.toggleMessageHidden(
+                                          msg.id,
+                                          !msg.isHidden,
+                                        ),
                                     onForkFromHere:
                                         () => notifier.setPendingBranchParent(
                                           msg.id,
@@ -1617,6 +1648,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
                 focusNode: _composerFocusNode,
                 quality: quality,
                 isStreaming: session.isStreaming,
+                isImpersonating: session.isImpersonating,
                 activeProvider: activeProvider,
                 pendingBranchLabel: pendingParentMsg?.speakerName,
                 onClearPendingBranch:
@@ -1628,6 +1660,23 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
                 onOpenAuthorNote:
                     () =>
                         _openAuthorNoteSheet(session, quality, activeProvider),
+                onImpersonate: () {
+                  final hint = _composerController.text.trim();
+                  notifier.impersonate(
+                    draftHint: hint.isEmpty ? null : hint,
+                    onDraftUpdated: (draft) {
+                      if (!mounted) {
+                        return;
+                      }
+                      _composerController.value = TextEditingValue(
+                        text: draft,
+                        selection: TextSelection.collapsed(
+                          offset: draft.length,
+                        ),
+                      );
+                    },
+                  );
+                },
                 onSend: _handleSend,
                 onStop: notifier.stopGeneration,
                 onConfigureProvider: () {
@@ -1673,6 +1722,9 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
     required int leafCount,
     required bool hasRecoverableBranches,
   }) {
+    if (session.isImpersonating) {
+      return '正在构思草稿…';
+    }
     if (session.isStreaming) {
       return '正在回复…';
     }
@@ -2193,6 +2245,8 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen> {
     return <String>[
       session.activePathMessages.length.toString(),
       session.activeLeafMsgId ?? '',
+      for (final m in session.activePathMessages)
+        if (m.isHidden) 'H:${m.id}',
       note.enabled.toString(),
       note.depth.toString(),
       note.role.name,
@@ -2441,7 +2495,11 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen> {
     final members = session.presentMembers;
 
     final baseCount = session.activePathMessages.length;
-    final totalItems = baseCount + (session.isStreaming ? 1 : 0);
+    final showAppendedStreamingAssistant =
+        session.isStreaming &&
+        !session.isImpersonating &&
+        session.streamingTargetMsgId == null;
+    final totalItems = baseCount + (showAppendedStreamingAssistant ? 1 : 0);
 
     final stage = Column(
       children: <Widget>[
@@ -2614,15 +2672,19 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen> {
                                     ? DuskSpacing.messageGapSameRole
                                     : DuskSpacing.messageGapOtherRole;
 
+                            final isStreamingInPlace =
+                                session.isStreaming &&
+                                !session.isImpersonating &&
+                                session.streamingTargetMsgId == msg.id;
                             final swipeIdx = session.effectiveSwipeIndex(msg);
                             final storedText = session.storedText(
                               msg,
                               swipeIdx,
                             );
-                            final displayText = session.displayText(
-                              msg,
-                              swipeIdx,
-                            );
+                            final displayText =
+                                isStreamingInPlace
+                                    ? session.streamingContent
+                                    : session.displayText(msg, swipeIdx);
                             final activeSwipe =
                                 msg.swipes.isEmpty
                                     ? null
@@ -2631,6 +2693,10 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen> {
                                 msg.role == MessageRoleDto.assistant
                                     ? characters[msg.speakerId]?.avatarBlob
                                     : null;
+                            final canContinueAssistant =
+                                msg.role == MessageRoleDto.assistant &&
+                                !msg.isHidden &&
+                                msg.swipes.isNotEmpty;
 
                             return Padding(
                               padding: EdgeInsets.only(top: topGap),
@@ -2640,7 +2706,10 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen> {
                                 role: msg.role,
                                 speakerName: msg.speakerName,
                                 content: displayText,
-                                reasoning: activeSwipe?.reasoning,
+                                reasoning:
+                                    isStreamingInPlace
+                                        ? session.streamingReasoning
+                                        : activeSwipe?.reasoning,
                                 model: activeSwipe?.model,
                                 tokenCount: activeSwipe?.tokenCount,
                                 avatarBlob: avatarBlob,
@@ -2649,6 +2718,9 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen> {
                                 mergedSwipeIndexes: session.mergedSwipeIndexes(
                                   msg,
                                 ),
+                                isStreaming: isStreamingInPlace,
+                                isHidden: msg.isHidden,
+                                canContinue: canContinueAssistant,
                                 actionsDisabled: session.isStreaming,
                                 onSwitchSwipe:
                                     msg.swipes.length > 1
@@ -2657,6 +2729,17 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen> {
                                           nextIdx,
                                         )
                                         : null,
+                                onContinue:
+                                    canContinueAssistant
+                                        ? () => notifier.continueMessage(
+                                          targetMsgId: msg.id,
+                                        )
+                                        : null,
+                                onToggleHidden:
+                                    () => notifier.toggleMessageHidden(
+                                      msg.id,
+                                      !msg.isHidden,
+                                    ),
                                 onCopy:
                                     storedText.isNotEmpty
                                         ? () => copyMessageToClipboard(
@@ -2712,7 +2795,23 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen> {
           focusNode: _composerFocusNode,
           quality: quality,
           isStreaming: session.isStreaming,
+          isImpersonating: session.isImpersonating,
           activeProvider: activeProvider,
+          onImpersonate: () {
+            final hint = _composerController.text.trim();
+            notifier.impersonate(
+              draftHint: hint.isEmpty ? null : hint,
+              onDraftUpdated: (draft) {
+                if (!mounted) {
+                  return;
+                }
+                _composerController.value = TextEditingValue(
+                  text: draft,
+                  selection: TextSelection.collapsed(offset: draft.length),
+                );
+              },
+            );
+          },
           onSend: _handleSend,
           onStop: notifier.stopGeneration,
           onConfigureProvider: () => context.go(AppRoutes.settingsProviders),
@@ -2754,6 +2853,9 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen> {
   }
 
   static String _groupSubtitle(GroupChatSessionState session) {
+    if (session.isImpersonating) {
+      return '正在构思草稿…';
+    }
     if (session.isStreaming) {
       return '正在回复…';
     }

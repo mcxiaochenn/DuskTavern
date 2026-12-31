@@ -515,6 +515,7 @@ class _FakeChatRepository implements ChatRepository {
               createdAt: '2026-12-23T12:01:00.000Z',
             ),
           ],
+          isHidden: false,
         ),
       ],
       activeLeafMsgId: 'msg-1',
@@ -565,6 +566,23 @@ class _FakeChatRepository implements ChatRepository {
 
   @override
   Future<bool> cancelJob(String jobId) async => true;
+
+  @override
+  Future<ChatMessageDto> setMessageHidden({
+    required String chatId,
+    required String msgId,
+    required bool hidden,
+    bool isGroup = false,
+  }) => throw UnimplementedError();
+
+  @override
+  Stream<ChatStreamEventDto> streamContinueMessage(
+    ContinueMessageRequestDto req,
+  ) => const Stream<ChatStreamEventDto>.empty();
+
+  @override
+  Stream<ChatStreamEventDto> streamImpersonate(ImpersonateRequestDto req) =>
+      const Stream<ChatStreamEventDto>.empty();
 }
 
 CharacterDetailDto _sampleChar(

@@ -25,6 +25,7 @@ class ComposerDock extends StatelessWidget {
     required this.focusNode,
     required this.quality,
     required this.isStreaming,
+    this.isImpersonating = false,
     required this.activeProvider,
     required this.onSend,
     required this.onStop,
@@ -36,12 +37,14 @@ class ComposerDock extends StatelessWidget {
     this.onPickReasoningEffort,
     this.authorNoteEnabled = false,
     this.onOpenAuthorNote,
+    this.onImpersonate,
   });
 
   final TextEditingController controller;
   final FocusNode focusNode;
   final GlassQuality quality;
   final bool isStreaming;
+  final bool isImpersonating;
   final ProviderProfile? activeProvider;
   final VoidCallback onSend;
   final VoidCallback onStop;
@@ -53,6 +56,7 @@ class ComposerDock extends StatelessWidget {
   final VoidCallback? onPickReasoningEffort;
   final bool authorNoteEnabled;
   final VoidCallback? onOpenAuthorNote;
+  final VoidCallback? onImpersonate;
 
   @override
   Widget build(BuildContext context) {
@@ -146,6 +150,7 @@ class ComposerDock extends StatelessWidget {
                             controller: controller,
                             focusNode: focusNode,
                             enabled: hasProvider,
+                            readOnly: isImpersonating,
                             minLines: 1,
                             maxLines: 5,
                             keyboardType: TextInputType.multiline,
@@ -156,6 +161,8 @@ class ComposerDock extends StatelessWidget {
                               hintText:
                                   !hasProvider
                                       ? '请先配置模型服务…'
+                                      : isImpersonating
+                                      ? '正在为你构思下一句回复…'
                                       : isStreaming
                                       ? '正在接收回复，可继续输入下一句…'
                                       : '输入你的对话内容…',
@@ -189,6 +196,19 @@ class ComposerDock extends StatelessWidget {
                                   icon: Icons.edit_note_rounded,
                                   active: authorNoteEnabled,
                                   onTap: onOpenAuthorNote!,
+                                ),
+                              ],
+                              if (onImpersonate != null) ...<Widget>[
+                                const SizedBox(width: DuskSpacing.space1),
+                                _ComposerToolIcon(
+                                  key: const Key('composer_impersonate_button'),
+                                  tooltip: '替我回复（AI 代写草稿）',
+                                  icon: Icons.auto_fix_high_rounded,
+                                  active: isImpersonating,
+                                  onTap:
+                                      (!hasProvider || isStreaming)
+                                          ? null
+                                          : onImpersonate,
                                 ),
                               ],
                               const Spacer(),
@@ -465,11 +485,18 @@ class _ComposerToolIcon extends StatelessWidget {
   final String tooltip;
   final IconData icon;
   final bool active;
-  final VoidCallback onTap;
+  final VoidCallback? onTap;
 
   @override
   Widget build(BuildContext context) {
     final colors = DuskThemeColors.of(context);
+    final enabled = onTap != null;
+    final iconColor =
+        !enabled
+            ? colors.textMuted.withValues(alpha: 0.45)
+            : active
+            ? colors.brandPrimary
+            : colors.textSecondary;
     return Tooltip(
       message: tooltip,
       child: Material(
@@ -485,11 +512,7 @@ class _ComposerToolIcon extends StatelessWidget {
               child: Stack(
                 clipBehavior: Clip.none,
                 children: <Widget>[
-                  Icon(
-                    icon,
-                    size: 20,
-                    color: active ? colors.brandPrimary : colors.textSecondary,
-                  ),
+                  Icon(icon, size: 20, color: iconColor),
                   if (active)
                     Positioned(
                       right: -2,

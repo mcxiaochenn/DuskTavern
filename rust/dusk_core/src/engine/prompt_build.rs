@@ -100,7 +100,7 @@ impl PromptHistoryMessage {
     ) -> Vec<Self> {
         messages
             .iter()
-            .filter(|msg| !msg.deleted)
+            .filter(|msg| !msg.deleted && !msg.is_hidden())
             .filter_map(|msg| {
                 let swipe = msg.active_swipe_ref()?;
                 let content = if include_reasoning {
@@ -368,7 +368,7 @@ fn map_group_history_for_swap(
 ) -> Vec<PromptHistoryMessage> {
     history
         .iter()
-        .filter(|msg| !msg.deleted)
+        .filter(|msg| !msg.deleted && !msg.is_hidden())
         .filter_map(|msg| {
             let swipe = msg.active_swipe_ref()?;
             let is_active_assistant = msg.role == MessageRole::Assistant
@@ -1191,4 +1191,102 @@ fn weave_depth_injections(
     }
 
     merged
+}
+
+/// Inserts a concise system continuation instruction anchored to the trailing `Assistant`
+/// message being continued.
+///
+/// - If trailing `System` blocks (e.g. `post_history`, bottom `persona`, or `depth == 0`
+///   system Author's Note) follow the target `Assistant` message, the target `Assistant`
+///   message is moved to the very end with the continuation instruction right before it so
+///   prefill/continuation anchors stay intact across OpenAI, Claude, and Gemini.
+/// - If a `User` block appears after the target `Assistant` message (e.g. a `depth == 0`
+///   user-role Author's Note), appends a concise `User` continuation directive at the end.
+pub fn apply_continue_prompt(messages: &mut Vec<AssembledMessage>, speaker_name: &str) {
+    let trimmed_speaker = speaker_name.trim();
+    let instruction = if trimmed_speaker.is_empty() {
+        "请紧接着上一条回复的末尾自然续写，不要重复已写出的内容，保持相同的口吻、视角与叙事节奏。"
+            .to_owned()
+    } else {
+        format!(
+            "请以「{trimmed_speaker}」的身份紧接着上一条回复的末尾自然续写，不要重复已写出的内容，保持相同的口吻、视角与叙事节奏。"
+        )
+    };
+    let sys_msg = AssembledMessage {
+        role: PromptRole::System,
+        content: instruction.clone(),
+        source_tag: "continue_instruction".to_owned(),
+    };
+
+    if let Some(last_assistant_idx) = messages
+        .iter()
+        .rposition(|m| m.role == PromptRole::Assistant)
+    {
+        let trailing_has_user = messages[last_assistant_idx + 1..]
+            .iter()
+            .any(|m| m.role == PromptRole::User);
+        if trailing_has_user {
+            messages.push(AssembledMessage {
+                role: PromptRole::User,
+                content: instruction,
+                source_tag: "continue_instruction".to_owned(),
+            });
+            return;
+        }
+        let target_assistant = messages.remove(last_assistant_idx);
+        messages.push(sys_msg);
+        messages.push(target_assistant);
+        return;
+    }
+
+    messages.push(sys_msg);
+}
+
+/// Appends a user-perspective impersonation directive so the LLM drafts the next message for
+/// `{{user}}` without persisting anything to chat history.
+pub fn apply_impersonate_prompt(
+    messages: &mut Vec<AssembledMessage>,
+    user_name: &str,
+    persona_desc: &str,
+    draft_hint: Option<&str>,
+) {
+    let name = if user_name.trim().is_empty() {
+        "User"
+    } else {
+        user_name.trim()
+    };
+    let mut prompt =
+        format!("[代写指令]\n请完全代入「{name}」的身份与口吻，承接当前对话写出下一条自然回应。");
+    let persona_trimmed = persona_desc.trim();
+    if !persona_trimmed.is_empty() {
+        prompt.push_str("\n角色设定参考：");
+        prompt.push_str(persona_trimmed);
+    }
+    if let Some(hint) = draft_hint.map(str::trim).filter(|s| !s.is_empty()) {
+        prompt.push_str("\n请围绕或延续以下草稿意图来写：");
+        prompt.push_str(hint);
+    }
+    prompt.push_str(&format!(
+        "\n直接输出「{name}」的发言与动作正文，不要添加角色名前缀、解释或多余提示。"
+    ));
+    messages.push(AssembledMessage {
+        role: PromptRole::User,
+        content: prompt,
+        source_tag: "impersonate_instruction".to_owned(),
+    });
+}
+
+/// Merges a streamed continuation delta onto the existing swipe content verbatim without
+/// inserting synthetic spaces (preserving mid-word continuations such as `"wor"` + `"ld"`).
+pub fn merge_continued_text(existing: &str, continuation: &str) -> String {
+    if continuation.is_empty() {
+        return existing.to_owned();
+    }
+    if existing.is_empty() {
+        return continuation.to_owned();
+    }
+    let mut out = String::with_capacity(existing.len() + continuation.len());
+    out.push_str(existing);
+    out.push_str(continuation);
+    out
 }

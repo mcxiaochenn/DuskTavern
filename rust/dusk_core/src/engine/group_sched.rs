@@ -101,13 +101,13 @@ pub fn schedule_next_speaker(input: &GroupScheduleInput<'_>) -> GroupScheduleOut
         return GroupScheduleOutcome::NoEligibleMember;
     }
 
-    // Last non-deleted, non-system message speaker (only counted if Assistant, so an
+    // Last non-deleted, non-hidden, non-system message speaker (only counted if Assistant, so an
     // intervening User message — even if carrying a speaker_id — resets self-repeat guard).
     let last_non_system_speaker_id = input
         .recent_messages
         .iter()
         .rev()
-        .find(|m| !m.deleted && m.role != MessageRole::System)
+        .find(|m| !m.deleted && !m.is_hidden() && m.role != MessageRole::System)
         .filter(|m| m.role == MessageRole::Assistant)
         .and_then(|m| m.speaker_id.as_deref());
 
@@ -133,13 +133,13 @@ pub fn schedule_next_speaker(input: &GroupScheduleInput<'_>) -> GroupScheduleOut
     match input.strategy {
         GroupActivationStrategy::Manual => GroupScheduleOutcome::AwaitManualSelection,
         GroupActivationStrategy::List => {
-            // Round-robin continues after the most recent non-deleted assistant speaker
+            // Round-robin continues after the most recent non-deleted, non-hidden assistant speaker
             // (so intervening user messages do not reset rotation back to member 0).
             let last_assistant_speaker_id = input
                 .recent_messages
                 .iter()
                 .rev()
-                .find(|m| !m.deleted && m.role == MessageRole::Assistant)
+                .find(|m| !m.deleted && !m.is_hidden() && m.role == MessageRole::Assistant)
                 .and_then(|m| m.speaker_id.as_deref());
 
             let selected = if let Some(last_idx) = last_assistant_speaker_id
@@ -165,12 +165,12 @@ pub fn schedule_next_speaker(input: &GroupScheduleInput<'_>) -> GroupScheduleOut
             }
         }
         GroupActivationStrategy::Natural => {
-            // Check latest non-deleted message for earliest mention match.
+            // Check latest non-deleted, non-hidden message for earliest mention match.
             let latest_text = input
                 .recent_messages
                 .iter()
                 .rev()
-                .find(|m| !m.deleted)
+                .find(|m| !m.deleted && !m.is_hidden())
                 .and_then(|m| m.active_swipe_ref())
                 .map(|s| s.content.as_str())
                 .unwrap_or("");

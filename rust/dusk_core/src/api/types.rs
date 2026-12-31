@@ -583,6 +583,7 @@ pub struct ChatMessageDto {
     pub speaker_name: String,
     pub active_swipe: u32,
     pub swipes: Vec<MessageSwipeDto>,
+    pub is_hidden: bool,
 }
 
 /// Complete chat metadata, non-deleted message nodes, and resolved linear active branch path.
@@ -649,6 +650,73 @@ impl fmt::Debug for RegenerateRequestDto {
         f.debug_struct("RegenerateRequestDto")
             .field("chat_id", &self.chat_id)
             .field("target_msg_id", &self.target_msg_id)
+            .field("provider", &self.provider)
+            .field("base_url", &self.base_url)
+            .field("api_key", &"[REDACTED]")
+            .field("model_id", &self.model_id)
+            .field("utc_offset_seconds", &self.utc_offset_seconds)
+            .field("provider_profile_id", &self.provider_profile_id)
+            .field("reasoning_override", &self.reasoning_override)
+            .finish()
+    }
+}
+
+/// Request payload for `stream_continue_message` (supports both single and group chats).
+#[derive(Clone, PartialEq, Eq)]
+pub struct ContinueMessageRequestDto {
+    pub chat_id: String,
+    pub is_group: bool,
+    pub target_msg_id: Option<String>,
+    /// Optional explicit swipe index to continue from (falls back to persisted view state).
+    pub base_swipe_index: Option<u32>,
+    pub provider: LlmProviderKindDto,
+    pub base_url: String,
+    pub api_key: String,
+    pub model_id: String,
+    pub utc_offset_seconds: Option<i32>,
+    pub provider_profile_id: Option<String>,
+    pub reasoning_override: Option<ReasoningOverrideDto>,
+}
+
+impl fmt::Debug for ContinueMessageRequestDto {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("ContinueMessageRequestDto")
+            .field("chat_id", &self.chat_id)
+            .field("is_group", &self.is_group)
+            .field("target_msg_id", &self.target_msg_id)
+            .field("base_swipe_index", &self.base_swipe_index)
+            .field("provider", &self.provider)
+            .field("base_url", &self.base_url)
+            .field("api_key", &"[REDACTED]")
+            .field("model_id", &self.model_id)
+            .field("utc_offset_seconds", &self.utc_offset_seconds)
+            .field("provider_profile_id", &self.provider_profile_id)
+            .field("reasoning_override", &self.reasoning_override)
+            .finish()
+    }
+}
+
+/// Request payload for `stream_impersonate` (drafts the next user message without persisting).
+#[derive(Clone, PartialEq, Eq)]
+pub struct ImpersonateRequestDto {
+    pub chat_id: String,
+    pub is_group: bool,
+    pub draft_hint: Option<String>,
+    pub provider: LlmProviderKindDto,
+    pub base_url: String,
+    pub api_key: String,
+    pub model_id: String,
+    pub utc_offset_seconds: Option<i32>,
+    pub provider_profile_id: Option<String>,
+    pub reasoning_override: Option<ReasoningOverrideDto>,
+}
+
+impl fmt::Debug for ImpersonateRequestDto {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("ImpersonateRequestDto")
+            .field("chat_id", &self.chat_id)
+            .field("is_group", &self.is_group)
+            .field("draft_hint_len", &self.draft_hint.as_ref().map(String::len))
             .field("provider", &self.provider)
             .field("base_url", &self.base_url)
             .field("api_key", &"[REDACTED]")

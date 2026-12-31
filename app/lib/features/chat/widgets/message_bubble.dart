@@ -94,9 +94,11 @@ class MessageBubble extends ConsumerStatefulWidget {
     this.mergedSwipeIndexes = const <int>[],
     this.siblingBranches = const <ChatBranchOption>[],
     this.isStreaming = false,
+    this.isHidden = false,
     this.actionsDisabled = false,
     this.canRegenerate = false,
     this.regenerateTooltip = '重新生成',
+    this.canContinue = false,
     this.isLatestAssistant = false,
     this.isActionsExpanded = false,
     this.onToggleActions,
@@ -104,6 +106,8 @@ class MessageBubble extends ConsumerStatefulWidget {
     this.onSwitchSwipe,
     this.onSwitchBranch,
     this.onRegenerate,
+    this.onContinue,
+    this.onToggleHidden,
     this.onForkFromHere,
     this.onCopy,
     this.onEdit,
@@ -125,9 +129,11 @@ class MessageBubble extends ConsumerStatefulWidget {
   final List<int> mergedSwipeIndexes;
   final List<ChatBranchOption> siblingBranches;
   final bool isStreaming;
+  final bool isHidden;
   final bool actionsDisabled;
   final bool canRegenerate;
   final String regenerateTooltip;
+  final bool canContinue;
   final bool isLatestAssistant;
   final bool isActionsExpanded;
   final VoidCallback? onToggleActions;
@@ -135,6 +141,8 @@ class MessageBubble extends ConsumerStatefulWidget {
   final ValueChanged<int>? onSwitchSwipe;
   final ValueChanged<String>? onSwitchBranch;
   final VoidCallback? onRegenerate;
+  final VoidCallback? onContinue;
+  final VoidCallback? onToggleHidden;
   final VoidCallback? onForkFromHere;
   final VoidCallback? onCopy;
   final VoidCallback? onEdit;
@@ -146,6 +154,15 @@ class MessageBubble extends ConsumerStatefulWidget {
 
 class _MessageBubbleState extends ConsumerState<MessageBubble> {
   bool _reasoningExpanded = false;
+  bool _hiddenPreviewExpanded = false;
+
+  @override
+  void didUpdateWidget(covariant MessageBubble oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (!widget.isHidden && oldWidget.isHidden && _hiddenPreviewExpanded) {
+      _hiddenPreviewExpanded = false;
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -197,10 +214,76 @@ class _MessageBubbleState extends ConsumerState<MessageBubble> {
         (widget.swipeCount > 1 ||
             widget.siblingBranches.length > 1 ||
             widget.canRegenerate ||
+            widget.canContinue ||
+            widget.onToggleHidden != null ||
             widget.onForkFromHere != null ||
             widget.onCopy != null ||
             widget.onEdit != null ||
             widget.onDelete != null);
+
+    if (widget.isHidden && !widget.isStreaming && !_hiddenPreviewExpanded) {
+      final displayName =
+          widget.speakerName.trim().isEmpty
+              ? (isUser ? '你' : (isSystem ? '系统' : '角色'))
+              : widget.speakerName.trim();
+      final collapsedCard = SquircleCard(
+        key: Key('chat_hidden_banner_${widget.msgId}'),
+        borderRadius: DuskRadius.sm,
+        color: colors.surfaceElevated2.withValues(alpha: 0.56),
+        borderColor: colors.borderSubtle,
+        padding: const EdgeInsets.symmetric(
+          horizontal: DuskSpacing.space3,
+          vertical: DuskSpacing.space2,
+        ),
+        child: Row(
+          children: <Widget>[
+            Icon(
+              Icons.visibility_off_outlined,
+              size: 16,
+              color: colors.textMuted,
+            ),
+            const SizedBox(width: DuskSpacing.space2),
+            Expanded(
+              child: Text(
+                '已隐藏「$displayName」的此条消息（不参与对话上下文）',
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: DuskTypography.caption(colors.textSecondary),
+              ),
+            ),
+            TextButton(
+              key: Key('chat_hidden_preview_${widget.msgId}'),
+              onPressed: () => setState(() => _hiddenPreviewExpanded = true),
+              style: TextButton.styleFrom(
+                minimumSize: const Size(44, 32),
+                padding: const EdgeInsets.symmetric(
+                  horizontal: DuskSpacing.space2,
+                ),
+                foregroundColor: colors.textSecondary,
+              ),
+              child: const Text('查看'),
+            ),
+            if (widget.onToggleHidden != null && !widget.actionsDisabled)
+              TextButton(
+                key: Key('chat_hidden_restore_${widget.msgId}'),
+                onPressed: widget.onToggleHidden,
+                style: TextButton.styleFrom(
+                  minimumSize: const Size(44, 32),
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: DuskSpacing.space2,
+                  ),
+                  foregroundColor: colors.brandPrimary,
+                ),
+                child: const Text('恢复'),
+              ),
+          ],
+        ),
+      );
+      return ConstrainedBox(
+        constraints: BoxConstraints(maxWidth: typo.maxReadingWidthDp),
+        child: collapsedCard,
+      );
+    }
 
     final animDuration =
         disableAnimations || motion.level == MotionLevel.off
@@ -328,7 +411,41 @@ class _MessageBubbleState extends ConsumerState<MessageBubble> {
           ),
           const SizedBox(height: DuskSpacing.space2),
         ],
-        constrainedBubble,
+        if (widget.isHidden && _hiddenPreviewExpanded) ...<Widget>[
+          Row(
+            children: <Widget>[
+              Icon(
+                Icons.visibility_off_outlined,
+                size: 14,
+                color: colors.textMuted,
+              ),
+              const SizedBox(width: DuskSpacing.space1),
+              Expanded(
+                child: Text(
+                  '此楼层已隐藏（不发给模型）',
+                  style: DuskTypography.caption(colors.textMuted),
+                ),
+              ),
+              TextButton(
+                key: Key('chat_hidden_collapse_${widget.msgId}'),
+                onPressed: () => setState(() => _hiddenPreviewExpanded = false),
+                style: TextButton.styleFrom(
+                  minimumSize: const Size(44, 28),
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: DuskSpacing.space2,
+                  ),
+                  foregroundColor: colors.textSecondary,
+                ),
+                child: const Text('收起'),
+              ),
+            ],
+          ),
+          const SizedBox(height: DuskSpacing.space1),
+        ],
+        Opacity(
+          opacity: widget.isHidden ? 0.65 : 1.0,
+          child: constrainedBubble,
+        ),
         if (widget.mergedSwipeIndexes.isNotEmpty) ...<Widget>[
           const SizedBox(height: DuskSpacing.space2),
           _MergedCandidatesBadge(
@@ -349,6 +466,8 @@ class _MessageBubbleState extends ConsumerState<MessageBubble> {
             siblingBranches: widget.siblingBranches,
             canRegenerate: widget.canRegenerate,
             regenerateTooltip: widget.regenerateTooltip,
+            canContinue: widget.canContinue,
+            isHidden: widget.isHidden,
             disabled: widget.actionsDisabled,
             isUser: isUser,
             tokenCount: typo.showTokenBadges ? widget.tokenCount : null,
@@ -359,6 +478,8 @@ class _MessageBubbleState extends ConsumerState<MessageBubble> {
             onSwitchSwipe: widget.onSwitchSwipe,
             onSwitchBranch: widget.onSwitchBranch,
             onRegenerate: widget.onRegenerate,
+            onContinue: widget.onContinue,
+            onToggleHidden: widget.onToggleHidden,
             onForkFromHere: widget.onForkFromHere,
             onCopy: widget.onCopy,
             onEdit: widget.onEdit,
