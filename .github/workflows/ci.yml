@@ -381,7 +381,7 @@ jobs:
           retention-days: 14
 
   build-windows-x64:
-    name: Build Windows x64 Portable ZIP
+    name: Build Windows x64 ZIP + Installer
     needs:
       - prepare-meta
       - rust-license-gate
@@ -497,6 +497,56 @@ jobs:
           Compress-Archive -Path "$bundleDir/*" -DestinationPath $zipPath -CompressionLevel Optimal
           Get-Item $zipPath | Format-Table Name, Length
 
+      - name: Locate Inno Setup 6 compiler (Chocolatey fallback)
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $candidates = @(
+            'C:\Program Files (x86)\Inno Setup 6\ISCC.exe',
+            'C:\Program Files\Inno Setup 6\ISCC.exe'
+          )
+          $iscc = $candidates | Where-Object { Test-Path $_ } | Select-Object -First 1
+          if (-not $iscc) {
+            Write-Host 'Inno Setup 6 not preinstalled; installing via Chocolatey.'
+            choco install innosetup --no-progress -y
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            $iscc = $candidates | Where-Object { Test-Path $_ } | Select-Object -First 1
+          }
+          if (-not $iscc) { throw 'ISCC.exe not found after the Chocolatey installation attempt.' }
+          "ISCC_PATH=$iscc" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+          Write-Host "Using ISCC at $iscc"
+
+      - name: Compile Windows x64 installer (Inno Setup)
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $bundleDir = (Resolve-Path 'app/build/windows/x64/runner/Release').Path
+          $distDir = (Resolve-Path 'dist').Path
+          $iconFile = (Resolve-Path 'app/windows/runner/resources/app_icon.ico').Path
+          $versionLine = (Select-String -Path 'app/pubspec.yaml' -Pattern '^version:' | Select-Object -First 1).Line
+          $appVersion = ($versionLine -replace '^version:\s*', '').Split('+')[0].Trim()
+          if ($appVersion -notmatch '^\d+(\.\d+){0,3}$') {
+            throw "Unexpected pubspec version: $appVersion"
+          }
+          $issArgs = @(
+            "/DAppVersion=$appVersion",
+            "/DSourceDir=$bundleDir",
+            "/DOutputDir=$distDir",
+            "/DOutputBaseFilename=DuskTavern-ci-windows-x64-setup",
+            "/DIconFile=$iconFile"
+          )
+          $langFile = Join-Path (Split-Path $env:ISCC_PATH -Parent) 'Languages\ChineseSimplified.isl'
+          if (Test-Path $langFile) {
+            $issArgs += '/DChineseLanguageFile=compiler:Languages\ChineseSimplified.isl'
+          } else {
+            Write-Host 'ChineseSimplified.isl not present in this Inno Setup installation; building an English-only installer.'
+          }
+          & $env:ISCC_PATH @issArgs 'scripts/packaging/windows/dusktavern.iss'
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $setupPath = Join-Path $distDir 'DuskTavern-ci-windows-x64-setup.exe'
+          if (-not (Test-Path $setupPath)) { throw "Installer was not produced at $setupPath" }
+          Get-Item $setupPath | Format-Table Name, Length
+
       - name: Upload Windows x64 portable artifact
         uses: actions/upload-artifact@v4
         with:
@@ -505,8 +555,16 @@ jobs:
           if-no-files-found: error
           retention-days: 14
 
+      - name: Upload Windows x64 installer artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: dusk-tavern-windows-x64-setup
+          path: dist/DuskTavern-ci-windows-x64-setup.exe
+          if-no-files-found: error
+          retention-days: 14
+
   build-linux-x64:
-    name: Build Linux x64 Portable tar.gz
+    name: Build Linux x64 tar.gz + AppImage
     needs:
       - prepare-meta
       - rust-license-gate
@@ -635,10 +693,38 @@ jobs:
           rm -rf "$STAGE_DIR"
           ls -lh "$OUT_TAR"
 
+      - name: Download and verify pinned appimagetool
+        run: |
+          set -euo pipefail
+          APPIMAGETOOL_VERSION="1.9.1"
+          APPIMAGETOOL_SHA256="ed4ce84f0d9caff66f50bcca6ff6f35aae54ce8135408b3fa33abfc3cb384eb0"
+          APPIMAGETOOL_PATH="$RUNNER_TEMP/appimagetool-x86_64.AppImage"
+          curl -fsSL -o "$APPIMAGETOOL_PATH" \
+            "https://github.com/AppImage/appimagetool/releases/download/${APPIMAGETOOL_VERSION}/appimagetool-x86_64.AppImage"
+          echo "${APPIMAGETOOL_SHA256}  ${APPIMAGETOOL_PATH}" | sha256sum -c -
+          chmod +x "$APPIMAGETOOL_PATH"
+          echo "APPIMAGETOOL=$APPIMAGETOOL_PATH" >> "$GITHUB_ENV"
+
+      - name: Package Linux x64 AppImage
+        run: |
+          set -euo pipefail
+          BUNDLE_DIR="app/build/linux/x64/release/bundle"
+          OUT_APPIMAGE="dist/DuskTavern-ci-linux-x86_64.AppImage"
+          bash scripts/packaging/linux/build_appimage.sh "$BUNDLE_DIR" "$OUT_APPIMAGE"
+          ls -lh "$OUT_APPIMAGE"
+
       - name: Upload Linux x64 portable artifact
         uses: actions/upload-artifact@v4
         with:
           name: dusk-tavern-linux-x64-tar-gz
           path: dist/DuskTavern-ci-linux-x64.tar.gz
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Upload Linux x64 AppImage artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: dusk-tavern-linux-x64-appimage
+          path: dist/DuskTavern-ci-linux-x86_64.AppImage
           if-no-files-found: error
           retention-days: 14

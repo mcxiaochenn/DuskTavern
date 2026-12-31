@@ -7,6 +7,7 @@ import test from 'node:test';
 import {
   PAGES_UPDATES_SCHEMA,
   assertNoOversizedFiles,
+  detectPlatformArch,
   sha256Buffer,
   sha256File,
   syncChannelAssets,
@@ -132,6 +133,121 @@ test('syncChannelAssets merges channels, splits oversized files into parts, and 
     assert.equal(
       devApk.sha256,
       sha256File(path.join(pagesDir, 'files', 'dev', 'DuskTavern-ci-android-arm64.apk')),
+    );
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('detectPlatformArch recognises every published packaging form', () => {
+  assert.deepEqual(detectPlatformArch('DuskTavern-v0.3.0-android-arm64.apk'), {
+    platform: 'android',
+    arch: 'arm64',
+  });
+  assert.deepEqual(detectPlatformArch('DuskTavern-v0.3.0-windows-x64.zip'), {
+    platform: 'windows',
+    arch: 'x64',
+  });
+  assert.deepEqual(detectPlatformArch('DuskTavern-v0.3.0-windows-x64-setup.exe'), {
+    platform: 'windows',
+    arch: 'x64',
+  });
+  assert.deepEqual(detectPlatformArch('DuskTavern-v0.3.0-linux-x64.tar.gz'), {
+    platform: 'linux',
+    arch: 'x64',
+  });
+  assert.deepEqual(detectPlatformArch('DuskTavern-v0.3.0-linux-x86_64.AppImage'), {
+    platform: 'linux',
+    arch: 'x64',
+  });
+  assert.equal(detectPlatformArch('DuskTavern-v0.3.0-notes.txt'), null);
+  assert.equal(detectPlatformArch('setup.exe'), null);
+  assert.equal(detectPlatformArch('DuskTavern-v0.3.0-macos-universal.dmg'), null);
+});
+
+test('syncChannelAssets publishes installer and AppImage next to the portable archives', () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'dusk-pages-forms-'));
+  try {
+    const pagesDir = path.join(root, 'pages');
+    const srcDir = path.join(root, 'src');
+    fs.mkdirSync(srcDir, { recursive: true });
+
+    fs.writeFileSync(path.join(srcDir, 'DuskTavern-v0.3.0-android-arm64.apk'), 'apk-payload');
+    fs.writeFileSync(path.join(srcDir, 'DuskTavern-v0.3.0-windows-x64.zip'), 'win-zip-payload');
+    fs.writeFileSync(path.join(srcDir, 'DuskTavern-v0.3.0-windows-x64-setup.exe'), 'win-setup-payload');
+    fs.writeFileSync(path.join(srcDir, 'DuskTavern-v0.3.0-linux-x64.tar.gz'), 'lin-tar-payload');
+    fs.writeFileSync(path.join(srcDir, 'DuskTavern-v0.3.0-linux-x86_64.AppImage'), 'lin-appimage-payload');
+    fs.writeFileSync(path.join(srcDir, 'DuskTavern-v0.3.0-release-notes.txt'), 'ignored');
+    fs.writeFileSync(path.join(srcDir, 'unrelated-installer.exe'), 'ignored');
+
+    const index = syncChannelAssets({
+      pagesDir,
+      channel: 'stable',
+      assetsDir: srcDir,
+      version: 'v0.3.0',
+      build: 120,
+      gitSha: 'ccc3333',
+      tag: 'v0.3.0',
+      notes: 'Stable release',
+      htmlUrl: 'https://github.com/mcxiaochenn/DuskTavern/releases/tag/v0.3.0',
+      maxPartBytes: 1024 * 1024,
+      hardLimitBytes: 64 * 1024,
+      publishedAt: '2026-12-31T00:00:00Z',
+    });
+
+    const assets = index.channels.stable.assets;
+    assert.deepEqual(
+      assets.map((asset) => asset.name),
+      [
+        'DuskTavern-v0.3.0-android-arm64.apk',
+        'DuskTavern-v0.3.0-linux-x64.tar.gz',
+        'DuskTavern-v0.3.0-linux-x86_64.AppImage',
+        'DuskTavern-v0.3.0-windows-x64-setup.exe',
+        'DuskTavern-v0.3.0-windows-x64.zip',
+      ],
+    );
+
+    const byName = new Map(assets.map((asset) => [asset.name, asset]));
+    for (const name of [
+      'DuskTavern-v0.3.0-windows-x64.zip',
+      'DuskTavern-v0.3.0-windows-x64-setup.exe',
+    ]) {
+      assert.equal(byName.get(name).platform, 'windows');
+      assert.equal(byName.get(name).arch, 'x64');
+    }
+    for (const name of [
+      'DuskTavern-v0.3.0-linux-x64.tar.gz',
+      'DuskTavern-v0.3.0-linux-x86_64.AppImage',
+    ]) {
+      assert.equal(byName.get(name).platform, 'linux');
+      assert.equal(byName.get(name).arch, 'x64');
+    }
+
+    const setup = byName.get('DuskTavern-v0.3.0-windows-x64-setup.exe');
+    assert.equal(setup.download_url, 'files/stable/DuskTavern-v0.3.0-windows-x64-setup.exe');
+    assert.deepEqual(setup.parts, []);
+    assert.equal(
+      setup.sha256,
+      sha256File(path.join(pagesDir, 'files', 'stable', 'DuskTavern-v0.3.0-windows-x64-setup.exe')),
+    );
+
+    const appimage = byName.get('DuskTavern-v0.3.0-linux-x86_64.AppImage');
+    assert.equal(appimage.download_url, 'files/stable/DuskTavern-v0.3.0-linux-x86_64.AppImage');
+
+    const checksumLines = fs
+      .readFileSync(path.join(pagesDir, 'files', 'stable', 'SHA256SUMS.txt'), 'utf8')
+      .trim()
+      .split('\n');
+    assert.equal(checksumLines.length, 5);
+
+    // Files that are not published packaging forms must never reach the pages branch.
+    assert.equal(
+      fs.existsSync(path.join(pagesDir, 'files', 'stable', 'DuskTavern-v0.3.0-release-notes.txt')),
+      false,
+    );
+    assert.equal(
+      fs.existsSync(path.join(pagesDir, 'files', 'stable', 'unrelated-installer.exe')),
+      false,
     );
   } finally {
     fs.rmSync(root, { recursive: true, force: true });

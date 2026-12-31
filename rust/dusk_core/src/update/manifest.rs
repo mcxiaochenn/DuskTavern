@@ -127,7 +127,28 @@ pub fn parse_sha256_sums(text: &str) -> BTreeMap<String, String> {
     map
 }
 
+/// Ranks packaging forms so a platform that ships several artifacts for the same
+/// architecture (e.g. portable `.zip` plus an Inno Setup `-setup.exe`) always resolves to
+/// the same asset. Lower values win.
+///
+/// Portable archives keep the historical in-app update behaviour; single-file installers and
+/// AppImages are used only when no archive is published; unknown extensions rank last.
+fn asset_form_rank(name: &str) -> u8 {
+    let lower = name.trim().to_ascii_lowercase();
+    if lower.ends_with(".apk") || lower.ends_with(".zip") || lower.ends_with(".tar.gz") {
+        0
+    } else if lower.ends_with(".exe") || lower.ends_with(".appimage") {
+        1
+    } else {
+        2
+    }
+}
+
 /// Selects the matching asset for the current platform & architecture.
+///
+/// Selection is deterministic and independent of manifest ordering: among all assets matching
+/// `platform` + `arch`, the preferred packaging form wins and equal ranks are broken by
+/// asset name.
 pub fn select_asset_for_platform<'a>(
     assets: &'a [UpdateAsset],
     platform: &str,
@@ -135,9 +156,16 @@ pub fn select_asset_for_platform<'a>(
 ) -> Option<&'a UpdateAsset> {
     let p = platform.trim().to_ascii_lowercase();
     let a = arch.trim().to_ascii_lowercase();
-    assets.iter().find(|asset| {
-        asset.platform.eq_ignore_ascii_case(&p) && asset.arch.eq_ignore_ascii_case(&a)
-    })
+    assets
+        .iter()
+        .filter(|asset| {
+            asset.platform.eq_ignore_ascii_case(&p) && asset.arch.eq_ignore_ascii_case(&a)
+        })
+        .min_by(|x, y| {
+            let x_key = (asset_form_rank(&x.name), x.name.as_str());
+            let y_key = (asset_form_rank(&y.name), y.name.as_str());
+            x_key.cmp(&y_key)
+        })
 }
 
 /// Evaluates whether a remote release is strictly newer than the installed build

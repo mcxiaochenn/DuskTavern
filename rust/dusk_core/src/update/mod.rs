@@ -206,6 +206,56 @@ mod tests {
         assert_eq!(res.latest.unwrap().html_url, format!("{base}/"));
     }
 
+    fn sample_asset(platform: &str, name: &str) -> UpdateAsset {
+        UpdateAsset {
+            platform: platform.to_owned(),
+            arch: "x64".to_owned(),
+            name: name.to_owned(),
+            size: 1024,
+            sha256: "a".repeat(64),
+            download_url: format!("https://example.invalid/{name}"),
+            parts: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn select_asset_prefers_portable_archive_regardless_of_manifest_order() {
+        let zip = sample_asset("windows", "DuskTavern-v0.3.0-windows-x64.zip");
+        let setup = sample_asset("windows", "DuskTavern-v0.3.0-windows-x64-setup.exe");
+        let tar = sample_asset("linux", "DuskTavern-v0.3.0-linux-x64.tar.gz");
+        let appimage = sample_asset("linux", "DuskTavern-v0.3.0-linux-x86_64.AppImage");
+
+        let forward = vec![zip.clone(), setup.clone(), tar.clone(), appimage.clone()];
+        let reversed = vec![appimage, tar, setup, zip];
+
+        for assets in [forward, reversed] {
+            let win = select_asset_for_platform(&assets, "windows", "x64");
+            let lin = select_asset_for_platform(&assets, "linux", "x64");
+            let win = win.expect("windows asset must match");
+            let lin = lin.expect("linux asset must match");
+            assert_eq!(win.name, "DuskTavern-v0.3.0-windows-x64.zip");
+            assert_eq!(lin.name, "DuskTavern-v0.3.0-linux-x64.tar.gz");
+        }
+    }
+
+    #[test]
+    fn select_asset_falls_back_to_installer_or_unknown_form_when_alone() {
+        let setup = sample_asset("windows", "DuskTavern-v0.3.0-windows-x64-setup.exe");
+        let only_setup = vec![setup];
+        let picked = select_asset_for_platform(&only_setup, "windows", "x64");
+        let picked = picked.expect("installer must be selectable when it is the only asset");
+        assert_eq!(picked.name, "DuskTavern-v0.3.0-windows-x64-setup.exe");
+
+        let unknown = sample_asset("windows", "DuskTavern-v0.3.0-windows-x64.msix");
+        let only_unknown = vec![unknown];
+        let other_form = select_asset_for_platform(&only_unknown, "windows", "x64");
+        let other_form = other_form.expect("unknown packaging form must still be selectable");
+        assert_eq!(other_form.name, "DuskTavern-v0.3.0-windows-x64.msix");
+
+        let other_platform = select_asset_for_platform(&only_setup, "android", "arm64");
+        assert!(other_platform.is_none(), "other platforms must not match");
+    }
+
     #[tokio::test]
     async fn download_rejects_empty_checksum_and_traversal_asset_name() {
         let dir = tempfile::tempdir().unwrap();
