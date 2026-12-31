@@ -42,12 +42,17 @@ DuskTavern/
 │           ├── lib.rs              # Crate 入口与模块导出
 │           ├── api/                # flutter_rust_bridge v2 暴露层（薄封装）
 │           │   ├── mod.rs
-│           │   ├── lifecycle.rs    # 核心初始化、健康检查、索引重建
-│           │   ├── entities.rs     # 角色/人设/世界书/预设 CRUD、头像写入与导入导出
-│           │   ├── chat.rs         # 会话管理、消息分支、流式生成与取消
-│           │   ├── providers.rs    # 模型列表拉取、API Key 验活与一言拉取
+│           │   ├── lifecycle.rs    # 核心初始化、健康检查、取消任务与心跳流
+│           │   ├── entities.rs     # 角色/人设/世界书/预设 CRUD、CharX/PNG/外部预设导入导出、正则测试
+│           │   ├── chat.rs         # 会话管理、消息分支、流式生成、群聊调度与 Prompt 预览
+│           │   ├── providers.rs    # 模型列表拉取、API Key 验活、一言与作者头像拉取
 │           │   ├── logs.rs         # 脱敏变更日志配置、查询、清理与导出
-│           │   ├── sync.rs         # 同步触发、进度流、冲突列表与解决
+│           │   ├── sync.rs         # 同步能力探测、同步触发、进度流、设备管理与冲突中心
+│           │   ├── usage.rs        # 模型目录、计费规则、月度预算与用量统计
+│           │   ├── fonts.rs        # 系统字体扫描与用户字体导入
+│           │   ├── backup.rs       # .dtbak 备份/恢复/自动备份策略与会话导出
+│           │   ├── storage.rs      # 存储分布、缓存清理、索引压缩与孤立资源回收
+│           │   ├── update.rs       # 双通道更新检查与 SHA-256 校验下载
 │           │   └── types.rs        # FFI 专用的强类型 DTO 与错误映射
 │           ├── domain/             # 领域模型与 Schema 定义
 │           │   ├── common.rs       # EntityMeta, Hlc, ContentHash, DuskError
@@ -85,12 +90,17 @@ DuskTavern/
 │           │   ├── index_db.rs     # local/index.db SQLite + FTS5 索引
 │           │   └── rebuilder.rs    # 全量/增量索引重建器
 │           └── sync/               # 多端文件级增量同步引擎
-│               ├── backend.rs      # SyncBackend Trait
-│               ├── webdav.rs       # WebDAV 客户端（含限流退避）
-│               ├── s3.rs           # S3 兼容客户端（SigV4）
-│               ├── planner.rs      # Manifest 差异计算与增量同步规划
-│               ├── conflict.rs     # 非破坏性冲突副本与对话分支保留
-│               └── envelope.rs     # 预留的客户端 E2EE 加密信封抽象
+│               ├── mod.rs          # 模块导出与职责索引
+│               ├── backend.rs      # 对象安全异步 SyncBackend Trait、PutCondition、路径规范化与错误模型
+│               ├── webdav.rs       # WebDAV 客户端（浅层 PROPFIND、默认并发 2 与 429/503 退避）
+│               ├── s3.rs           # S3 兼容客户端（纯 Rust SigV4、ListObjectsV2 分页与条件写降级识别）
+│               ├── probe.rs        # 4 步实时 CAS 能力探测与显式降级判定
+│               ├── state.rs        # local/sync_state.json 原子基线与无 CAS 不可变清单/快照
+│               ├── planner.rs      # 三方比对增量同步执行器（CAS 重试、取消与安全墓碑 GC）
+│               ├── conflict.rs     # 非破坏性实体三方合并与聊天/群聊 4 步固定顺序合并
+│               ├── gc.rs           # 设备确认记录与无墙钟依赖的安全墓碑回收
+│               ├── envelope.rs     # 明文 envelope_version: 0 直通与 v0.4 E2EE 硬拦截
+│               └── http_util.rs    # 共享 HTTP、编码、重试退避、XML 解析与密钥脱敏工具
 ├── app/                            # Flutter 跨端 UI 工程（Round 2 初始化）
 │   ├── pubspec.yaml
 │   ├── flutter_rust_bridge.yaml    # FRB v2 代码生成配置
@@ -120,10 +130,21 @@ DuskTavern/
 │       │   └── settings/           # 外观材质降级、API 配置、存储诊断
 │       └── src/
 │           └── rust/               # FRB v2 自动生成的 Dart 绑定（禁止手改）
+├── scripts/                        # 仓库自动化与桌面打包脚本
+│   ├── audit_dart_licenses.mjs     # Dart/Flutter 依赖许可审计（含回归测试）
+│   ├── publish_pages.mjs           # 站点与渠道产物同步到 pages 分支（含大文件分片）
+│   ├── gen_icons.mjs               # 品牌图标生成脚本
+│   └── packaging/
+│       ├── windows/dusktavern.iss  # Windows x64 Inno Setup 安装器脚本
+│       └── linux/build_appimage.sh # Linux x64 单文件 AppImage 打包脚本
 └── .github/
-    └── workflows/                  # GitHub Actions CI/CD（Round 2 初始化）
-        ├── ci.yml                  # 许可门禁 + Rust/Flutter 检查与单测
-        └── release.yml             # Android arm64 + Windows + Linux 打包发布
+    └── workflows/                  # GitHub Actions 流水线
+        ├── ci.yml                  # 许可门禁、Rust/Flutter 检查与三端 CI 打包（含安装器/AppImage）
+        ├── release.yml             # 标签/手动发布：校验和、update-manifest 与 Release 发布
+        ├── dev-channel.yml         # main CI 成功后更新 dev-latest 预发布与页面渠道
+        ├── deploy-pages.yml        # 网站变更时构建并同步至 pages 分支
+        ├── codegen.yml             # 云端 FRB v2 绑定生成与 Flutter 脚手架对齐
+        └── cache-cleanup.yml       # PR 关闭后清理其专属 Actions 缓存
 ```
 
 ---
@@ -149,7 +170,7 @@ flowchart TD
         Formats["formats/ (PNG V2/V3 / JSON / CharX / Lorebook)"]
         Llm["llm/ (OpenAI / Gemini / Claude SSE)"]
         Storage["storage/ (vault 文件存储 + blobs + 可重建 SQLite FTS5)"]
-        Sync["sync/ (SyncBackend: WebDAV / S3 / Conflict / Envelope)"]
+        Sync["sync/ (SyncBackend: WebDAV / S3 / Probe / State / Planner / Conflict / GC / Envelope)"]
         Domain["domain/ (纯领域模型与 HLC / Hash)"]
     end
 
@@ -190,11 +211,10 @@ flowchart TD
 
 ### 4.2 命令/查询与流式推送
 - **短耗时操作（Command / Query）**：使用标准 `async fn` 返回 `Result<T, DuskError>`，如读取角色列表、保存世界书、解析导入的角色卡预览。
-- **长耗时流式操作（Streaming）**：使用 FRB v2 `StreamSink<Event>` 向 Dart 侧推送增量事件：
-  - **LLM 生成流**：`stream_chat_completion(req: GenerateRequest, sink: StreamSink<ChatStreamEvent>)`
-    - 事件类型：`Started { job_id }`、`ReasoningDelta(String)`、`ContentDelta(String)`、`Usage(TokenUsage)`、`Completed { message_id }`、`Cancelled`、`Error(DuskError)`。
-  - **同步进度流**：`run_sync(req: SyncRequest, sink: StreamSink<SyncProgressEvent>)`
-    - 事件类型：`Scanning`、`Pulling { current, total, path }`、`Pushing { current, total, path }`、`ConflictDetected { count }`、`Reindexing`、`Finished(SyncSummary)`、`Error(DuskError)`。
+- **长耗时流式操作（Streaming）**：使用 FRB v2 `StreamSink<Event>` 向 Dart 侧推送增量事件（实际 FFI：`stream_send_message(req: SendMessageRequestDto, sink: StreamSink<ChatStreamEventDto>)`、`stream_regenerate_swipe(req: RegenerateRequestDto, sink: StreamSink<ChatStreamEventDto>)`、群聊 `stream_group_chat_turn(req: GroupGenerateRequestDto, sink: StreamSink<ChatStreamEventDto>)`）：
+  - **LLM 生成流**：事件 DTO 为 `ChatStreamEventDto`，`kind`（`ChatStreamEventKindDto`）取 `Started`、`ReasoningDelta`、`ContentDelta`、`Usage`、`Done`、`Error`；错误作为 `Error` 事件在流内返回，FFI 入口仍返回 `Ok(())`。
+  - **同步进度流**：`start_sync(req: SyncRunRequestDto, sink: StreamSink<SyncProgressEventDto>)`
+    - 事件 `kind`（`SyncProgressKindDto`）取 `Scanning`、`Pulling`、`Pushing`、`ConflictDetected`、`Reindexing`、`Finished`、`Cancelled`、`Error`，事件携带 `done` / `total` / `path` / `conflict_file` / `summary` / `error`；同步错误同样通过终态事件返回。
 - **协作式取消**：所有生成任务与同步任务均分配唯一 `job_id` 并绑定 `tokio_util::sync::CancellationToken`，Flutter 可随时调用 `cancel_job(job_id)` 立即中止底层 HTTP 流或同步上传，避免资源泄漏与无效 Token 扣费。
 
 ### 4.3 统一错误处理约定（`DuskError`）
@@ -272,13 +292,13 @@ pub struct DuskError {
    - **执行工具**：Rust 端运行 `cargo deny check licenses advisories bans`；Flutter/Dart 端优先复用按 `app/pubspec.lock` 哈希缓存的 `~/.pub-cache` 运行仓库内置 Node 许可证审计脚本（缓存未命中时回退安装 Flutter SDK 填充缓存），发现未放行、黑名单或无法识别许可证立即阻断后续检查与构建。
 2. **Rust Core Check**（与 Flutter Check、三端构建并行）：`cargo fmt --check`、`cargo clippy --all-targets -- -D warnings`、`cargo test --workspace`（Linux 镜像存在 `clang` + `lld` 时自动启用快速链接）。
 3. **Flutter App Check**（与 Rust Check、三端构建并行）：`dart format --output=none --set-exit-if-changed lib test`、`flutter analyze`、`flutter test`。
-4. **Build Smoke Test**：前置元数据与许可门禁通过后，并行验证 Android arm64 Release APK（未配置签名密钥时自动回退 debug 签名）、Windows x64 ZIP、Linux x64 `tar.gz` 编译与打包链路畅通，并上传 14 天保留的 CI 产物；三端均启用按 `rust/` 源码与锁文件精确哈希缓存的 `dusk_core` 动态库产物，纯改 UI/Dart 时直接跳过 Rust 重编。整条 CI 须在所有检查与构建作业全部绿灯后方视为通过（`dev-channel.yml` 依赖整条 `CI` 为 `success`）。
+4. **Build Smoke Test**：前置元数据与许可门禁通过后，并行验证 Android arm64 Release APK（未配置签名密钥时自动回退 debug 签名）、Windows x64 便携 ZIP + Inno Setup 安装器 `.exe`、Linux x64 `tar.gz` + 单文件 `.AppImage` 编译与打包链路畅通，并上传 14 天保留的 CI 产物；三端均启用按 `rust/` 源码与锁文件精确哈希缓存的 `dusk_core` 动态库产物，纯改 UI/Dart 时直接跳过 Rust 重编。整条 CI 须在所有检查与构建作业全部绿灯后方视为通过（`dev-channel.yml` 依赖整条 `CI` 为 `success`）。
 
 ### 6.2 自动化发布工作流（`.github/workflows/release.yml`）
 当推送语义化版本标签（`v*.*.*`）或手动触发 `workflow_dispatch` 时，与 `ci.yml` 保持一致的前置许可门禁 + 并行质量检查与三端交叉编译策略，并跨工作流复用相同的 `dusk_core` 动态库与工具链缓存；`publish-release` 强制要求全部 4 项质量/许可门禁与 3 端构建均通过后方生成校验和并发布 GitHub Release：
-- **Android（优先目标）**：使用 `cargo-ndk` 与 Runner 预装对齐的 NDK `27.3.13750724` 编译 `aarch64-linux-android`（后续可增补 `armv7` / `x86_64`），开启 Gradle Build Cache 与并行编译，打包 `DuskTavern-<ver>-android-arm64.apk`（及可选 `.aab`）。
-- **Windows x64**：在 `windows-2022` Runner 编译 Rust `x86_64-pc-windows-msvc`（未改 Rust 时直接命中预编译 `dusk_core.dll` 缓存）+ Flutter Windows，打包便携压缩包 `DuskTavern-<ver>-windows-x64.zip`。
-- **Linux x64**：在 `ubuntu-latest` Runner 编译 Rust `x86_64-unknown-linux-gnu` + Flutter Linux，打包 `DuskTavern-<ver>-linux-x64.tar.gz`（及后续 AppImage）。
+- **Android（优先目标）**：使用 `cargo-ndk` 与 Runner 预装对齐的 NDK `27.3.13750724` 编译 `aarch64-linux-android`（后续可增补 `armv7` / `x86_64`），开启 Gradle Build Cache 与并行编译，打包 `DuskTavern-<ver>-android-arm64.apk`。
+- **Windows x64**：在 `windows-2022` Runner 编译 Rust `x86_64-pc-windows-msvc`（未改 Rust 时直接命中预编译 `dusk_core.dll` 缓存）+ Flutter Windows，打包便携压缩包 `DuskTavern-<ver>-windows-x64.zip` 与 Inno Setup 安装器 `DuskTavern-<ver>-windows-x64-setup.exe`。
+- **Linux x64**：在 `ubuntu-latest` Runner 编译 Rust `x86_64-unknown-linux-gnu` + Flutter Linux，打包 `DuskTavern-<ver>-linux-x64.tar.gz` 与单文件 `DuskTavern-<ver>-linux-x86_64.AppImage`。
 - **校验和**：自动生成 `SHA256SUMS.txt` 与 `update-manifest.json` 附于 Release 页面。
 - **缓存空间治理（`.github/workflows/cache-cleanup.yml`）**：在 PR 关闭或合并时自动清理该 PR 专属 Actions 缓存，防止累积触及 10 GiB 仓库缓存上限导致主干缓存被驱逐。
 
@@ -296,3 +316,24 @@ pub struct DuskError {
 - **CI 流水线扩展**：
   - 新增 `.github/workflows/dev-channel.yml`：`main` 分支 CI 成功后校验非 Debug 签名并更新滚动 `dev-latest` 预发布 Release 与 `update-manifest.json`。
   - `.github/workflows/release.yml`：同步生成并附带 `update-manifest.json`（`channel: "stable"`），Linux 压缩包内置 `dusktavern.png` 与 `.desktop` 文件。
+
+---
+
+### 6.4 v0.3.0 新增同步引擎、FFI / 检查器 API 与桌面分发链路
+
+- **Rust 同步模块拓扑（`rust/dusk_core/src/sync/`）**：
+  - `mod.rs`：模块导出与职责索引；`backend.rs`：对象安全异步 `SyncBackend` Trait（`BoxFuture` 返回，不引入 `async-trait`）、`PutCondition`、`SyncConcurrencyMode::{NativeCas, ImmutableManifestLog, SingleWriterReadOnly}`、`RemoteObjectMeta`、`SyncBackendError` 与严格远端路径规范化。
+  - `webdav.rs`：WebDAV 客户端（仅浅层 `PROPFIND Depth: 1`、命名空间无关 XML 解析、默认并发 2、`429`/`503` 退避并遵守 `Retry-After`）；`s3.rs`：S3 兼容客户端（纯 Rust AWS SigV4、`ListObjectsV2` 分页、Path-Style / Virtual-Host-Style、OSS 类条件写降级识别）。
+  - `probe.rs`：4 步在线 CAS 能力探测（含弱 ETag、忽略 `If-Match`、拒绝条件头等降级判定与探测对象清理）；`http_util.rs`：共享 HTTP 客户端（禁用自动重定向）、URL/编码工具、重试退避、XML 解析与密钥脱敏工具。
+  - `state.rs`：`local/sync_state.json` 原子基线与无 CAS 的不可变清单/快照聚合（`DeviceDeltaManifest`、`manifest_object_path`、`snapshot_object_path`、`merge_device_manifests`）；`planner.rs`：三方比对增量同步执行器 `run_sync`（CAS 重试、协作式取消、`SyncProgressEvent` 与 `SyncRunSummary`）。
+  - `conflict.rs`：普通实体三方合并与聊天/群聊严格 4 步合并（`merge_entity_three_way`、`merge_chat_bundle`、`merge_group_chat_bundle`、`write_conflict_archive`）；`gc.rs`：设备确认记录与无墙钟依赖的安全墓碑回收（`can_physically_gc_tombstone`、`revoke_sync_device`）；`envelope.rs`：明文 `envelope_version: 0` 直通，并对 `encryption.enabled == true`、`envelope_version > 0` 或 `DSKE1` 魔数载荷直接以 `FormatUnsupported` 拒绝。
+- **v0.3 新增 FFI API（`rust/dusk_core/src/api/`，Dart 绑定位于 `app/lib/src/rust/api/`）**：
+  - `api/sync.rs`：`probe_sync_backend`、`start_sync`、`list_sync_devices`、`revoke_sync_device`、`list_conflicts`、`get_conflict_detail`、`resolve_conflict`；相关 DTO 包括 `SyncEndpointDto`、`BackendCapabilityDto`、`SyncRunRequestDto`、`SyncProgressEventDto`、`SyncRunSummaryDto`、`SyncDeviceDto`、`ConflictSummaryDto`、`ConflictDetailDto`、`ConflictResolutionDto`。
+  - `api/chat.rs`：群聊 `list_group_chats`、`create_group_chat`、`get_group_chat`、`update_group_chat_meta`、`delete_group_chat`、`append_group_user_message`、`stream_group_chat_turn`，以及只读无副作用的 `preview_chat_prompt`；相关 DTO 包括 `GroupChatMetaDto`、`GroupChatTreeDto`、`GroupMemberDto`、`GroupGenerateRequestDto`、`PromptPreviewRequestDto`、`PromptInspectionDto`。
+  - `api/entities.rs`：`.charx` 导出 `export_character_charx`、外部预设 JSON 导入导出 `import_external_preset_json` / `export_external_preset_json`、正则沙盒测试 `test_regex_script`、仅展示正则批量投影 `apply_display_regex_batch`；相关 DTO 包括 `ExportCharxResultDto`、`ImportPresetResultDto`、`RegexScriptDto`、`RegexTestResultDto`、`DisplayRegexBatchResultDto`、`EngineDiagnosticDto`。
+  - 检查器其余 DTO：`AssembledMessageDto`、`PromptTokenBreakdownDto`、`ActivatedWorldInfoDto`、`SuppressedTemporalDto`；`PromptInspectionDto` 携带 `assembled_messages`、`token_breakdown`、`world_info_activated`、`world_info_skipped_budget`、`world_info_suppressed_temporal`、`diagnostics` 与 `resolved_speaker_id/name`。
+- **桌面三栏工作台与实时 Prompt 检查器（Flutter）**：`app/lib/features/chat/chat_screen.dart` 在宽屏渲染「会话/群成员侧栏 + 对话舞台 + 右侧检查器」三栏工作台（`_ChatWorkbench`、`_WorkbenchSidebarFrame` 与 `_WorkbenchInspectorFrame`），窄屏改为从顶栏打开模态检查器；`app/lib/features/chat/widgets/prompt_inspector_panel.dart` 通过 `previewChatPrompt` 只读展示「Token 分布 / 世界书与正则 / 最终提示词」三个标签页，并对预算裁剪、时效抑制与诊断告警做可视化标记。
+- **Windows x64 Inno Setup 安装器链路（`scripts/packaging/windows/dusktavern.iss`）**：脚本支持 `/DAppVersion`、`/DSourceDir`、`/DOutputDir`、`/DOutputBaseFilename`、`/DIconFile` 与可选 `/DChineseLanguageFile` 参数；`PrivilegesRequired=lowest` 以当前用户权限安装到用户态 `{autopf}\DuskTavern`，创建开始菜单快捷方式与默认不勾选的桌面快捷方式（`desktopicon` 任务），`[UninstallDelete]` 仅删除安装目录内应用文件，绝不删除 `%APPDATA%` 下的用户数据目录（`vault/` 与 `local/`）。`ci.yml` 的 `build-windows-x64` 在 `windows-2022` 上定位 `C:\Program Files (x86)\Inno Setup 6\ISCC.exe`（缺失时经 Chocolatey 兜底安装），仅当 `ChineseSimplified.isl` 真实存在时才传入 `/DChineseLanguageFile`，产出 `DuskTavern-ci-windows-x64-setup.exe`，与便携 `DuskTavern-ci-windows-x64.zip` 一并上传（artifact：`dusk-tavern-windows-x64-setup` / `dusk-tavern-windows-x64-zip`）。
+- **Linux x64 AppImage 链路（`scripts/packaging/linux/build_appimage.sh`）**：接收 `<bundle_dir> <output_appimage_path>`，校验 `dusk_tavern` 可执行文件与 `lib/libdusk_core.so` 后组装 `DuskTavern.AppDir`（完整 Flutter bundle + `AppRun` + `dusktavern.desktop` + 根目录/`.DirIcon` 与 `hicolor/512x512/apps` 图标），再以 `ARCH=x86_64 APPIMAGE_EXTRACT_AND_RUN=1` 调用 CI 下载并经 `sha256sum -c` 校验的固定版本 `appimagetool-x86_64.AppImage`（1.9.1），最终校验产物为非空 ELF 可执行文件；`ci.yml` 的 `build-linux-x64` 产出 `DuskTavern-ci-linux-x64.tar.gz` 与 `DuskTavern-ci-linux-x86_64.AppImage`（artifact：`dusk-tavern-linux-x64-tar-gz` / `dusk-tavern-linux-x64-appimage`）。
+- **Release 与 Dev 渠道产物链路**：`release.yml` 产出并校验 5 份文件（Android APK、Windows `zip` + `-setup.exe`、Linux `tar.gz` + `.AppImage`；artifact：`release-android-arm64`、`release-windows-x64`、`release-windows-x64-setup`、`release-linux-x64`、`release-linux-x64-appimage`，汇总于 `release-checksums`），生成 `SHA256SUMS.txt` 与 `update-manifest.json`（`stable` / `dev` 通道）随 Release 发布；`dev-channel.yml` 在 `main` CI 成功后下载全部 CI 产物、拒绝 Debug 签名 APK、更新滚动 `dev-latest` 预发布并同样生成 5 项 `update-manifest.json`，再经 `scripts/publish_pages.mjs` 同步站点与渠道产物到 `pages` 分支。
+- **同平台多打包形态的确定性选择**：`rust/dusk_core/src/update/manifest.rs` 的 `select_asset_for_platform` 先按 `platform` + `arch` 过滤，再按 `asset_form_rank` 与文件名升序取最小项——便携归档（`.apk` / `.zip` / `.tar.gz`）优先级 0，安装器与单文件（`.exe` / `.AppImage`）优先级 1，未知后缀优先级 2，因此同平台同时存在 `zip` + `setup.exe` 或 `tar.gz` + `.AppImage` 时选择结果确定且不受清单顺序影响；`scripts/publish_pages.mjs` 的 `detectPlatformArch` 已将 Windows `.zip`/`.exe` 识别为 `windows/x64`、Linux `.tar.gz`/`.AppImage` 识别为 `linux/x64`。

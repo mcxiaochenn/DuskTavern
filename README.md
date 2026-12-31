@@ -15,12 +15,37 @@
 - **同步优先（Sync-First）的数据架构**
   - 摒弃脆弱的“单文件 SQLite 整库上传”方案：角色卡、人设、世界书、预设、单段聊天记录按实体拆分为独立 JSON / JSONL 文件，二进制资产内容寻址去重。
   - 本地 SQLite 仅作为随时可一键重建的查询与全文检索（FTS5）缓存。
-  - 核心同步层抽象统一 `SyncBackend` 接口，首期支持 **WebDAV**（NAS / 坚果云 / Alist 等）与 **S3 兼容存储**（Cloudflare R2 / MinIO / OSS / AWS S3）双向增量同步，冲突时保留独立副本/分支，绝不静默覆盖；并预留客户端端到端加密（E2EE）信封结构。
+  - 核心同步层抽象统一 `SyncBackend` 接口，已支持 **WebDAV**（NAS / 坚果云 / Alist 等）与 **S3 兼容存储**（Cloudflare R2 / MinIO / OSS / AWS S3）双向增量同步，并通过 4 步在线能力探测在服务端不支持条件写时显式降级为不可变逐设备清单或只读拉取端；冲突时保留独立副本/分支，绝不静默覆盖；客户端端到端加密（E2EE）信封结构继续预留（v0.4 开放）。
 - **SillyTavern 生态公开格式兼容**
   - 支持导入/导出 PNG `tEXt` chunk（V2 `chara` / V3 `ccv3`）、原始 JSON 与 `.charx` 角色卡，并无损保留未知 `extensions` 扩展字段。
-  - 原生支持世界书（常驻、主/次关键词、正则、递归扫描、Token 预算）、基础与进阶宏、作用域正则管线、自定义提示词顺序及群聊调度。
+  - 原生支持世界书（常驻、主/次关键词、正则关键词、多级递归防环、时效状态与概率、Token 预算）、核心与时间/随机/骰子宏（变量宏留待 v0.4）、作用域正则管线、可视化 Prompt 顺序编排及基础群聊调度。
 - **CI 驱动的自动化交付**
   - 本项目一律通过 GitHub Actions 云端 workflow 完成许可证合规审计、Rust/Flutter 检查与测试，以及 Android（arm64）与桌面端（Windows / Linux）的交叉编译打包；本地不做安装包构建，统一在云端构建完成后拉取产物。
+
+---
+
+## 功能特性矩阵（v0.3 已交付）
+
+| 能力域 | 状态 | 说明 |
+| :--- | :---: | :--- |
+| 多端增量同步与冲突中心 | ✅ 已交付（待真实云存储 / 真机验收） | WebDAV 与 S3 兼容 `SyncBackend`、4 步 CAS 能力探测与降级（不可变逐设备清单 / 单写端只读）、`messages.jsonl` 按 `UUIDv7 + HLC` 行级合并、同消息分叉保留为 `swipes[]` / 分支；设置页实时进度、设备管理与冲突中心（保留当前 / 采用此副本 / 另存为新项目）。本地 mock 与合并单元测试已覆盖，坚果云 / R2 / MinIO 端到端实测待验收 |
+| 基础双角色与群聊 | ✅ 已交付 | 2 人以上群聊创建、成员顺序 / 启用 / 静音 / `talkativeness` 配置；`natural`（提及优先 + 权重回退）、`list`（确定性轮询）、`manual`（手动点名）调度与 `swap` 单视角提示词拼装（`join` 在 v0.3 回退为 `swap` 并记录非致命诊断） |
+| CharX 导出 | ✅ 已交付 | 在 v0.1 安全导入基础上补齐 `.charx` 导出（`assets/<type>/<name>.<ext>`、主图标补齐、路径清洗与去重、内嵌世界书与未知 `extensions` 保留） |
+| 世界书深度兼容 | ✅ 已交付 | 正则关键词、`max_recursion_steps` 多级递归与防环（默认 3、硬上限 10）、`sticky` / `cooldown` / `delay` 时效状态与 `probability` 概率触发 |
+| 作用域正则管线 | ✅ 已交付 | `user_input` / `ai_output` / `world_info` 作用域、`display_only` / `prompt_only`、深度范围、预设全局 -> 角色绑定顺序；双路径安全预算（线性 `regex` 快路径 + `fancy-regex` 扩展路径，`backtrack_limit` 默认 `100_000`、输入上限 `256 KiB`），不支持或超限显式诊断 |
+| Prompt Manager 与外部预设 | ✅ 已交付 | 可视化拖拽 Prompt 块顺序与启用开关；外部 OpenAI 风格预设 JSON 导入导出（自动清理凭据字段、未知扩展无损保留） |
+| 桌面三栏工作台与实时 Prompt 检查器 | ✅ 已交付 | 宽屏三栏（会话/成员侧栏 + 对话舞台 + 检查器），窄屏模态打开；检查器通过 `preview_chat_prompt` 只读展示 Token 分布、世界书与正则命中/诊断、最终 Prompt 预览 |
+| Windows 安装器与 Linux AppImage | ✅ 已交付（CI 产物，待真机验收） | Windows 便携 ZIP + Inno Setup 安装器 `.exe`；Linux 便携 `.tar.gz` + 单文件 `.AppImage` |
+| 群聊高阶模式、客户端 E2EE、变量宏 | 📅 v0.4 规划 | `join` 联合设定拼装、`group_only_greetings`、`envelope_version: 1` 加密同步与 `{{setvar}}` 等状态变量宏尚未实现 |
+
+---
+
+## 各平台安装包与产物
+
+- **Android（优先）**：`DuskTavern-<版本>-android-arm64.apk`（arm64-v8a；CI 冒烟产物为 `DuskTavern-ci-android-arm64.apk`；CI 冒烟与未打标签的手动试跑在未配置签名密钥时回退 debug 签名（标签发布要求配置完整签名密钥），`dev-latest` 渠道拒绝发布 Debug 签名 APK）。
+- **Windows x64**：便携 ZIP `DuskTavern-<版本>-windows-x64.zip`（解压即用）与 Inno Setup 安装器 `DuskTavern-<版本>-windows-x64-setup.exe`（`PrivilegesRequired=lowest` 免管理员安装到当前用户目录，创建开始菜单与可选桌面快捷方式，卸载仅删除应用文件、不删除用户数据目录）。
+- **Linux x64**：便携归档 `DuskTavern-<版本>-linux-x64.tar.gz`（含 `dusktavern.png` 与 `.desktop`）与单文件 `DuskTavern-<版本>-linux-x86_64.AppImage`（以 `APPIMAGE_EXTRACT_AND_RUN=1` 适配无 FUSE 环境）。
+- **校验与更新清单**：Release 页面同时附带 `SHA256SUMS.txt` 与 `update-manifest.json`；`dev-latest` 滚动预发布由 `main` 分支 CI 成功后自动更新，产物与网站同步发布至 `pages` 分支。
 
 ---
 
@@ -40,7 +65,7 @@
 
 ## 仓库目录总览
 
-当前仓库已完成 **v0.2.0（体验升级版）** 主体合入（含双通道更新、外观二级菜单与动态取色/液态玻璃、排版与字体导入、思考/上下文与用量统计、备份与存储管理及 CI 构建加速），下一步将推进 **v0.3（多端增量同步与群聊）**，核心目录结构如下：
+当前仓库已完成 **v0.3（多端增量同步、基础群聊与深度 ST 兼容）** 的核心代码与 CI 流水线交付（含桌面端 Windows 安装器与 Linux AppImage 打包、桌面三栏工作台与实时 Prompt 检查器）；真实云存储（坚果云 / R2 / MinIO）与真机端到端验收仍待完成，下一阶段为 **v0.4**。核心目录结构如下：
 
 ```text
 DuskTavern/
@@ -59,8 +84,21 @@ DuskTavern/
 ├── app/                        # Flutter 跨端 UI 工程（Riverpod 3 + go_router + Dusklight Glass）
 ├── rust/
 │   └── dusk_core/              # Rust 核心引擎 Crate（FRB v2 桥接）
+├── scripts/                    # 仓库自动化与桌面打包脚本
+│   ├── audit_dart_licenses.mjs # Dart/Flutter 依赖许可审计（含回归测试）
+│   ├── publish_pages.mjs       # 站点与渠道产物同步至 pages 分支（含大文件分片）
+│   ├── gen_icons.mjs           # 品牌图标生成脚本
+│   └── packaging/
+│       ├── windows/dusktavern.iss  # Windows x64 Inno Setup 安装器脚本
+│       └── linux/build_appimage.sh # Linux x64 单文件 AppImage 打包脚本
 └── .github/
-    └── workflows/              # GitHub Actions CI / Codegen / Release 流水线
+    └── workflows/              # GitHub Actions 流水线
+        ├── ci.yml              # 许可门禁、Rust/Flutter 检查与三端 CI 构建（APK / ZIP+安装器 / tar.gz+AppImage）
+        ├── release.yml         # 标签/手动发布：校验和、update-manifest 与 Release 发布
+        ├── dev-channel.yml     # main CI 成功后更新 dev-latest 预发布与页面渠道
+        ├── deploy-pages.yml    # 网站变更时发布至 pages 分支
+        ├── codegen.yml         # 云端 FRB v2 绑定生成与 Flutter 脚手架对齐
+        └── cache-cleanup.yml   # PR 关闭后清理其专属 Actions 缓存
 ```
 
 ---
