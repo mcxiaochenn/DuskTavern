@@ -239,6 +239,12 @@ class _RecordingGalleryRepo implements GalleryRepository {
       messageCount: BigInt.zero,
       lastMessagePreview: '',
       updatedAt: '2026-12-24T00:00:00.000Z',
+      summary: const ChatStorySummaryDto(
+        enabled: false,
+        content: '',
+        injectDepth: 4,
+        autoEveryNTurns: 0,
+      ),
     );
   }
 }
@@ -350,6 +356,12 @@ class _StubChatRepo implements ChatRepository {
       messageCount: BigInt.zero,
       lastMessagePreview: '',
       updatedAt: '2026-12-24T00:00:00.000Z',
+      summary: const ChatStorySummaryDto(
+        enabled: false,
+        content: '',
+        injectDepth: 4,
+        autoEveryNTurns: 0,
+      ),
     ),
     messages: const <ChatMessageDto>[],
     activePathIds: const <String>[],
@@ -414,6 +426,17 @@ class _StubChatRepo implements ChatRepository {
 
   @override
   Stream<ChatStreamEventDto> streamImpersonate(ImpersonateRequestDto req) =>
+      const Stream<ChatStreamEventDto>.empty();
+
+  @override
+  Future<ChatStorySummaryDto> updateChatSummary({
+    required String chatId,
+    required bool isGroup,
+    required ChatStorySummaryDto summary,
+  }) async => summary;
+
+  @override
+  Stream<ChatStreamEventDto> streamSummarizeChat(SummarizeChatRequestDto req) =>
       const Stream<ChatStreamEventDto>.empty();
 }
 

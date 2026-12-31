@@ -54,6 +54,13 @@ abstract class GroupChatRepository {
 
   Stream<ChatStreamEventDto> streamImpersonate(ImpersonateRequestDto req);
 
+  Future<ChatStorySummaryDto> updateChatSummary({
+    required String groupId,
+    required ChatStorySummaryDto summary,
+  });
+
+  Stream<ChatStreamEventDto> streamSummarizeChat(SummarizeChatRequestDto req);
+
   Future<DisplayRegexBatchResultDto> applyDisplayRegexBatch(
     DisplayRegexBatchRequestDto req,
   );
@@ -121,6 +128,20 @@ class RustGroupChatRepository implements GroupChatRepository {
   @override
   Stream<ChatStreamEventDto> streamImpersonate(ImpersonateRequestDto req) =>
       rust_chat.streamImpersonate(req: req);
+
+  @override
+  Future<ChatStorySummaryDto> updateChatSummary({
+    required String groupId,
+    required ChatStorySummaryDto summary,
+  }) => rust_chat.updateChatSummary(
+    chatId: groupId,
+    isGroup: true,
+    summary: summary,
+  );
+
+  @override
+  Stream<ChatStreamEventDto> streamSummarizeChat(SummarizeChatRequestDto req) =>
+      rust_chat.streamSummarizeChat(req: req);
 
   @override
   Future<DisplayRegexBatchResultDto> applyDisplayRegexBatch(
@@ -1174,6 +1195,175 @@ class GroupChatSessionNotifier extends AsyncNotifier<GroupChatSessionState> {
     return true;
   }
 
+  bool _isAutoSummarizing = false;
+
+  /// Persists the group chat's rolling story summary configuration and text.
+  Future<ChatStorySummaryDto> saveStorySummary(
+    ChatStorySummaryDto summary,
+  ) async {
+    final repo = ref.read(groupChatRepositoryProvider);
+    final saved = await repo.updateChatSummary(
+      groupId: groupId,
+      summary: summary,
+    );
+    if (ref.mounted) {
+      await _reloadTreeKeepingDiagnostics();
+    }
+    return saved;
+  }
+
+  Future<(ProviderProfile, String, String)?> _resolveSummaryCredentials({
+    String? auxProviderProfileId,
+    String? auxModelId,
+  }) async {
+    final store = ref.read(credentialStoreProvider);
+    ProviderProfile? chosen;
+    final trimmedProfileId = auxProviderProfileId?.trim();
+    if (trimmedProfileId != null && trimmedProfileId.isNotEmpty) {
+      final profiles = await store.listProfiles();
+      for (final p in profiles) {
+        if (p.id == trimmedProfileId) {
+          chosen = p;
+          break;
+        }
+      }
+    }
+    chosen ??= await store.getDefaultProfile();
+    if (chosen == null) {
+      return null;
+    }
+    final secret = await store.readApiKey(chosen.id) ?? '';
+    final trimmedModel = auxModelId?.trim();
+    final effectiveModel =
+        (trimmedModel != null && trimmedModel.isNotEmpty)
+            ? trimmedModel
+            : chosen.defaultModelId;
+    return (chosen, secret, effectiveModel);
+  }
+
+  /// Streams an incremental or full story summary for the group chat.
+  Future<bool> runSummarizeChat({
+    required bool incremental,
+    String? auxProviderProfileId,
+    String? auxModelId,
+    required ValueChanged<String> onPartialText,
+    ValueChanged<String>? onJobStarted,
+    ValueChanged<String>? onErrorMessage,
+  }) async {
+    final resolved = await _resolveSummaryCredentials(
+      auxProviderProfileId: auxProviderProfileId,
+      auxModelId: auxModelId,
+    );
+    if (resolved == null) {
+      onErrorMessage?.call('请先前往「设置 → 模型与 API 配置」添加默认模型服务。');
+      return false;
+    }
+    final (profile, transientApiKey, modelId) = resolved;
+    final req = SummarizeChatRequestDto(
+      chatId: groupId,
+      isGroup: true,
+      incremental: incremental,
+      provider: profile.providerKind,
+      baseUrl: profile.baseUrl,
+      apiKey: transientApiKey,
+      modelId: modelId,
+      utcOffsetSeconds: DateTime.now().timeZoneOffset.inSeconds,
+      providerProfileId: profile.id,
+    );
+    final repo = ref.read(groupChatRepositoryProvider);
+    final buf = StringBuffer();
+    DuskError? streamErr;
+    await for (final event in repo.streamSummarizeChat(req)) {
+      if (!ref.mounted) {
+        if (event.jobId.isNotEmpty) {
+          unawaited(repo.cancelJob(event.jobId).catchError((_) => false));
+        }
+        return false;
+      }
+      switch (event.kind) {
+        case ChatStreamEventKindDto.started:
+          if (event.jobId.isNotEmpty) {
+            onJobStarted?.call(event.jobId);
+          }
+        case ChatStreamEventKindDto.contentDelta:
+          final delta = event.delta;
+          if (delta != null && delta.isNotEmpty) {
+            buf.write(delta);
+            onPartialText(buf.toString());
+          }
+        case ChatStreamEventKindDto.reasoningDelta:
+        case ChatStreamEventKindDto.usage:
+        case ChatStreamEventKindDto.done:
+          break;
+        case ChatStreamEventKindDto.error:
+          streamErr = event.error;
+      }
+    }
+    if (!ref.mounted) {
+      return false;
+    }
+    if (streamErr != null) {
+      onErrorMessage?.call(formatGroupChatError(streamErr));
+      return false;
+    }
+    await _reloadTreeKeepingDiagnostics();
+    ref.invalidate(usageSummaryProvider);
+    return true;
+  }
+
+  Future<void> cancelSummaryJob(String jobId) async {
+    if (jobId.isEmpty) {
+      return;
+    }
+    try {
+      await ref.read(groupChatRepositoryProvider).cancelJob(jobId);
+    } catch (_) {}
+  }
+
+  void _maybeTriggerAutoSummary(GroupChatSessionState session) {
+    final summary = session.meta.summary;
+    if (!summary.enabled ||
+        summary.autoEveryNTurns <= 0 ||
+        _isAutoSummarizing) {
+      return;
+    }
+    final activePath = session.activePathMessages;
+    final anchorId = summary.coveredUntilMsgId?.trim();
+    int uncoveredVisible = 0;
+    if (anchorId == null || anchorId.isEmpty) {
+      uncoveredVisible = activePath.where((m) => !m.isHidden).length;
+    } else {
+      final anchorIdx = activePath.indexWhere((m) => m.id == anchorId);
+      if (anchorIdx < 0) {
+        return;
+      }
+      uncoveredVisible =
+          activePath.sublist(anchorIdx + 1).where((m) => !m.isHidden).length;
+    }
+    if (uncoveredVisible < summary.autoEveryNTurns) {
+      return;
+    }
+    _isAutoSummarizing = true;
+    unawaited(
+      runSummarizeChat(
+        incremental: true,
+        auxProviderProfileId: summary.auxProviderProfileId,
+        auxModelId: summary.auxModelId,
+        onPartialText: (_) {},
+        onErrorMessage: (err) {
+          logSilentDiagnostic(
+            ref,
+            category: 'group_chat',
+            action: 'auto_summary_failed',
+            detail: err,
+          );
+        },
+      ).whenComplete(() {
+        _isAutoSummarizing = false;
+      }),
+    );
+  }
+
   /// Cooperatively cancels the active Rust LLM streaming job.
   Future<void> stopGeneration() async {
     final current = _currentData;
@@ -1663,6 +1853,12 @@ class GroupChatSessionNotifier extends AsyncNotifier<GroupChatSessionState> {
           );
           ref.invalidate(groupChatListProvider);
           ref.invalidate(usageSummaryProvider);
+          if (streamError == null) {
+            final updatedState = _currentData;
+            if (updatedState != null) {
+              _maybeTriggerAutoSummary(updatedState);
+            }
+          }
         }
       } catch (error) {
         if (ref.mounted) {

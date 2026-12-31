@@ -95,6 +95,12 @@ class _StubChatRepository implements ChatRepository {
       messageCount: BigInt.from(1),
       lastMessagePreview: '',
       updatedAt: '2026-12-30T12:00:00Z',
+      summary: const ChatStorySummaryDto(
+        enabled: false,
+        content: '',
+        injectDepth: 4,
+        autoEveryNTurns: 0,
+      ),
     ),
     messages: <ChatMessageDto>[
       ChatMessageDto(
@@ -194,6 +200,17 @@ class _StubChatRepository implements ChatRepository {
 
   @override
   Stream<ChatStreamEventDto> streamImpersonate(ImpersonateRequestDto req) =>
+      const Stream<ChatStreamEventDto>.empty();
+
+  @override
+  Future<ChatStorySummaryDto> updateChatSummary({
+    required String chatId,
+    required bool isGroup,
+    required ChatStorySummaryDto summary,
+  }) async => summary;
+
+  @override
+  Stream<ChatStreamEventDto> streamSummarizeChat(SummarizeChatRequestDto req) =>
       const Stream<ChatStreamEventDto>.empty();
 }
 

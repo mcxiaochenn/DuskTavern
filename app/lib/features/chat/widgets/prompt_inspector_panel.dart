@@ -1156,6 +1156,7 @@ class _PromptInspectorPanelState extends ConsumerState<PromptInspectorPanel> {
       'main_system' => '全局系统提示词',
       'persona' => '人设',
       'author_note' => '作者注释',
+      'chat_summary' => '剧情摘要',
       'chat_history' => '历史消息',
       'char_system_prompt' => '角色系统提示',
       'char_description' => '角色描述',

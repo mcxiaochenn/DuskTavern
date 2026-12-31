@@ -440,6 +440,12 @@ class _FakeChatRepository implements ChatRepository {
       messageCount: BigInt.from(stored.messages.length),
       lastMessagePreview: stored.meta.lastMessagePreview,
       updatedAt: '2026-12-23T12:40:00.000Z',
+      summary: const ChatStorySummaryDto(
+        enabled: false,
+        content: '',
+        injectDepth: 4,
+        autoEveryNTurns: 0,
+      ),
     );
     return stored.meta;
   }
@@ -465,6 +471,17 @@ class _FakeChatRepository implements ChatRepository {
 
   @override
   Stream<ChatStreamEventDto> streamImpersonate(ImpersonateRequestDto req) =>
+      const Stream<ChatStreamEventDto>.empty();
+
+  @override
+  Future<ChatStorySummaryDto> updateChatSummary({
+    required String chatId,
+    required bool isGroup,
+    required ChatStorySummaryDto summary,
+  }) async => summary;
+
+  @override
+  Stream<ChatStreamEventDto> streamSummarizeChat(SummarizeChatRequestDto req) =>
       const Stream<ChatStreamEventDto>.empty();
 }
 
@@ -552,6 +569,12 @@ _StoredChat _buildHundredMessageChat(String chatId) {
       messageCount: BigInt.from(100),
       lastMessagePreview: 'User line 100',
       updatedAt: '2026-12-23T12:00:00.000Z',
+      summary: const ChatStorySummaryDto(
+        enabled: false,
+        content: '',
+        injectDepth: 4,
+        autoEveryNTurns: 0,
+      ),
     ),
     messages: messages,
     activeLeafMsgId: 'msg-100',
@@ -757,6 +780,12 @@ void main() {
                     messageCount: BigInt.one,
                     lastMessagePreview: 'Welcome back.',
                     updatedAt: '2026-12-23T12:00:00.000Z',
+                    summary: const ChatStorySummaryDto(
+                      enabled: false,
+                      content: '',
+                      injectDepth: 4,
+                      autoEveryNTurns: 0,
+                    ),
                   ),
                   messages: <ChatMessageDto>[
                     ChatMessageDto(
@@ -930,6 +959,12 @@ void main() {
             messageCount: BigInt.from(5),
             lastMessagePreview: 'Reply Alpha',
             updatedAt: '2026-12-23T12:00:00.000Z',
+            summary: const ChatStorySummaryDto(
+              enabled: false,
+              content: '',
+              injectDepth: 4,
+              autoEveryNTurns: 0,
+            ),
           ),
           messages: <ChatMessageDto>[
             ChatMessageDto(
@@ -1247,6 +1282,12 @@ void main() {
                   messageCount: BigInt.zero,
                   lastMessagePreview: 'Opening scene',
                   updatedAt: '2026-12-23T12:00:00.000Z',
+                  summary: const ChatStorySummaryDto(
+                    enabled: false,
+                    content: '',
+                    injectDepth: 4,
+                    autoEveryNTurns: 0,
+                  ),
                 ),
                 messages: <ChatMessageDto>[],
                 activeLeafMsgId: null,
@@ -1343,6 +1384,12 @@ void main() {
                   messageCount: BigInt.one,
                   lastMessagePreview: 'Hi',
                   updatedAt: '2026-12-23T12:00:00.000Z',
+                  summary: const ChatStorySummaryDto(
+                    enabled: false,
+                    content: '',
+                    injectDepth: 4,
+                    autoEveryNTurns: 0,
+                  ),
                 ),
                 messages: <ChatMessageDto>[
                   ChatMessageDto(
@@ -1447,6 +1494,12 @@ void main() {
             messageCount: BigInt.one,
             lastMessagePreview: 'Trailing user msg',
             updatedAt: '2026-12-23T12:00:00.000Z',
+            summary: const ChatStorySummaryDto(
+              enabled: false,
+              content: '',
+              injectDepth: 4,
+              autoEveryNTurns: 0,
+            ),
           ),
           messages: <ChatMessageDto>[
             ChatMessageDto(
@@ -1542,6 +1595,12 @@ void main() {
             messageCount: BigInt.from(3),
             lastMessagePreview: 'Root greeting',
             updatedAt: '2026-12-23T12:00:00.000Z',
+            summary: const ChatStorySummaryDto(
+              enabled: false,
+              content: '',
+              injectDepth: 4,
+              autoEveryNTurns: 0,
+            ),
           ),
           messages: <ChatMessageDto>[
             ChatMessageDto(
@@ -1678,6 +1737,12 @@ void main() {
             messageCount: BigInt.from(2),
             lastMessagePreview: '',
             updatedAt: '2026-12-23T12:00:00.000Z',
+            summary: const ChatStorySummaryDto(
+              enabled: false,
+              content: '',
+              injectDepth: 4,
+              autoEveryNTurns: 0,
+            ),
           ),
           messages: <ChatMessageDto>[
             ChatMessageDto(
@@ -1942,6 +2007,12 @@ void main() {
                   messageCount: BigInt.from(3),
                   lastMessagePreview: 'Reply',
                   updatedAt: '2026-12-23T12:00:00.000Z',
+                  summary: const ChatStorySummaryDto(
+                    enabled: false,
+                    content: '',
+                    injectDepth: 4,
+                    autoEveryNTurns: 0,
+                  ),
                 ),
                 messages: <ChatMessageDto>[
                   ChatMessageDto(
@@ -2164,6 +2235,12 @@ void main() {
                   messageCount: BigInt.one,
                   lastMessagePreview: 'Hello',
                   updatedAt: '2026-12-23T12:00:00.000Z',
+                  summary: const ChatStorySummaryDto(
+                    enabled: false,
+                    content: '',
+                    injectDepth: 4,
+                    autoEveryNTurns: 0,
+                  ),
                 ),
                 messages: <ChatMessageDto>[
                   ChatMessageDto(

@@ -24,6 +24,7 @@ import 'package:dusk_tavern/design_system/widgets/dusk_pill_button.dart';
 import 'package:dusk_tavern/design_system/widgets/squircle_card.dart';
 import 'package:dusk_tavern/features/chat/widgets/author_note_sheet.dart';
 import 'package:dusk_tavern/features/chat/widgets/chat_clipboard.dart';
+import 'package:dusk_tavern/features/chat/widgets/chat_summary_sheet.dart';
 import 'package:dusk_tavern/features/chat/widgets/composer_dock.dart';
 import 'package:dusk_tavern/features/chat/widgets/group_member_sheet.dart';
 import 'package:dusk_tavern/features/chat/widgets/group_speaker_bar.dart';
@@ -433,6 +434,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
 
   static String _sessionSignature(ChatSessionState session) {
     final note = session.meta.authorNote;
+    final sum = session.meta.summary;
     return <String>[
       session.activePathMessages.length.toString(),
       session.activeLeafMsgId ?? '',
@@ -442,12 +444,59 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
       note.depth.toString(),
       note.role.name,
       note.content,
+      sum.enabled.toString(),
+      sum.injectDepth.toString(),
+      sum.coveredUntilMsgId ?? '',
+      sum.content,
       session.meta.presetId ?? '',
       session.meta.personaId ?? '',
       session.reasoningOverride?.mode?.name ?? '',
       session.reasoningOverride?.effort?.name ?? '',
       session.reasoningOverride?.budgetTokens?.toString() ?? '',
     ].join('|');
+  }
+
+  Future<void> _openSummarySheet(
+    ChatSessionState session,
+    GlassQuality quality,
+  ) async {
+    _dismissKeyboard();
+    final profiles = switch (ref.read(providerProfilesProvider)) {
+      AsyncData(:final value) => value,
+      _ => const <ProviderProfile>[],
+    };
+    final notifier = ref.read(chatSessionProvider(widget.chatId).notifier);
+    await showModalBottomSheet<bool>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: Colors.transparent,
+      builder:
+          (_) => ChatSummarySheet(
+            initialSummary: session.meta.summary,
+            quality: quality,
+            profiles: profiles,
+            onSave: (summary) async {
+              await notifier.saveStorySummary(summary);
+            },
+            onGenerate:
+                ({
+                  required bool incremental,
+                  String? auxProviderProfileId,
+                  String? auxModelId,
+                  required ValueChanged<String> onPartialText,
+                  ValueChanged<String>? onJobStarted,
+                  ValueChanged<String>? onErrorMessage,
+                }) => notifier.runSummarizeChat(
+                  incremental: incremental,
+                  auxProviderProfileId: auxProviderProfileId,
+                  auxModelId: auxModelId,
+                  onPartialText: onPartialText,
+                  onJobStarted: onJobStarted,
+                  onErrorMessage: onErrorMessage,
+                ),
+            onCancelJob: notifier.cancelSummaryJob,
+          ),
+    );
   }
 
   Future<void> _openInspectorSheet(ChatSessionState session) async {
@@ -1541,6 +1590,8 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
                             ),
                             onSelected: (value) {
                               switch (value) {
+                                case 'summary':
+                                  _openSummarySheet(session, quality);
                                 case 'usage':
                                   _openChatUsageSheet();
                                 case 'export_md':
@@ -1551,20 +1602,29 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
                                   _exportCurrentChat(ChatExportFormatDto.jsonl);
                               }
                             },
-                            items: const <DuskMenuItem<String>>[
+                            items: <DuskMenuItem<String>>[
                               DuskMenuItem<String>(
+                                value: 'summary',
+                                label:
+                                    session.meta.summary.enabled
+                                        ? '剧情摘要（已开启）'
+                                        : '剧情摘要（短期记忆）',
+                                icon: Icons.summarize_outlined,
+                                itemKey: const Key('chat_menu_summary'),
+                              ),
+                              const DuskMenuItem<String>(
                                 value: 'usage',
                                 label: '本次对话用量',
                                 icon: Icons.bar_chart_rounded,
                                 itemKey: Key('chat_menu_usage'),
                               ),
-                              DuskMenuItem<String>(
+                              const DuskMenuItem<String>(
                                 value: 'export_md',
                                 label: '导出为 Markdown',
                                 icon: Icons.description_outlined,
                                 itemKey: Key('chat_menu_export_md'),
                               ),
-                              DuskMenuItem<String>(
+                              const DuskMenuItem<String>(
                                 value: 'export_jsonl',
                                 label: '导出为 JSONL',
                                 icon: Icons.data_object_rounded,
@@ -2242,6 +2302,7 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen> {
 
   static String _groupSessionSignature(GroupChatSessionState session) {
     final note = session.meta.authorNote;
+    final sum = session.meta.summary;
     return <String>[
       session.activePathMessages.length.toString(),
       session.activeLeafMsgId ?? '',
@@ -2251,6 +2312,10 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen> {
       note.depth.toString(),
       note.role.name,
       note.content,
+      sum.enabled.toString(),
+      sum.injectDepth.toString(),
+      sum.coveredUntilMsgId ?? '',
+      sum.content,
       session.meta.presetId ?? '',
       session.meta.personaId ?? '',
       session.meta.generationMode.name,
@@ -2360,6 +2425,50 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen> {
         _jumpToBottomNow(settleOnceMore: settleTwice);
       }
     });
+  }
+
+  Future<void> _openGroupSummarySheet(
+    GroupChatSessionState session,
+    GlassQuality quality,
+  ) async {
+    final profiles = switch (ref.read(providerProfilesProvider)) {
+      AsyncData(:final value) => value,
+      _ => const <ProviderProfile>[],
+    };
+    final notifier = ref.read(
+      groupChatSessionProvider(widget.groupId).notifier,
+    );
+    await showModalBottomSheet<bool>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: Colors.transparent,
+      builder:
+          (_) => ChatSummarySheet(
+            initialSummary: session.meta.summary,
+            quality: quality,
+            profiles: profiles,
+            onSave: (summary) async {
+              await notifier.saveStorySummary(summary);
+            },
+            onGenerate:
+                ({
+                  required bool incremental,
+                  String? auxProviderProfileId,
+                  String? auxModelId,
+                  required ValueChanged<String> onPartialText,
+                  ValueChanged<String>? onJobStarted,
+                  ValueChanged<String>? onErrorMessage,
+                }) => notifier.runSummarizeChat(
+                  incremental: incremental,
+                  auxProviderProfileId: auxProviderProfileId,
+                  auxModelId: auxModelId,
+                  onPartialText: onPartialText,
+                  onJobStarted: onJobStarted,
+                  onErrorMessage: onErrorMessage,
+                ),
+            onCancelJob: notifier.cancelSummaryJob,
+          ),
+    );
   }
 
   Future<void> _openMemberSheet() async {
@@ -2589,6 +2698,22 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen> {
                                     !_workbenchInspectorOpen,
                           ),
                       onOpenInspectorSheet: () => _openInspectorSheet(session),
+                    ),
+                    IconButton(
+                      key: const Key('group_summary_button'),
+                      tooltip: '剧情摘要（短期记忆）',
+                      constraints: const BoxConstraints(
+                        minWidth: DuskSpacing.minTouchTarget,
+                        minHeight: DuskSpacing.minTouchTarget,
+                      ),
+                      onPressed: () => _openGroupSummarySheet(session, quality),
+                      icon: Icon(
+                        Icons.summarize_outlined,
+                        color:
+                            session.meta.summary.enabled
+                                ? colors.brandPrimary
+                                : colors.textSecondary,
+                      ),
                     ),
                     IconButton(
                       key: const Key('group_members_button'),
