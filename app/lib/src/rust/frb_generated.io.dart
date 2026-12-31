@@ -128,6 +128,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   CharacterDetailDto dco_decode_box_autoadd_character_detail_dto(dynamic raw);
 
   @protected
+  ChatStorySummaryDto dco_decode_box_autoadd_chat_story_summary_dto(
+    dynamic raw,
+  );
+
+  @protected
   ClientAuditLogInputDto dco_decode_box_autoadd_client_audit_log_input_dto(
     dynamic raw,
   );
@@ -227,6 +232,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  SummarizeChatRequestDto dco_decode_box_autoadd_summarize_chat_request_dto(
+    dynamic raw,
+  );
+
+  @protected
   SyncConcurrencyModeDto dco_decode_box_autoadd_sync_concurrency_mode_dto(
     dynamic raw,
   );
@@ -289,6 +299,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   ChatMetaDto dco_decode_chat_meta_dto(dynamic raw);
+
+  @protected
+  ChatStorySummaryDto dco_decode_chat_story_summary_dto(dynamic raw);
 
   @protected
   ChatStreamEventDto dco_decode_chat_stream_event_dto(dynamic raw);
@@ -744,6 +757,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   StorageReportDto dco_decode_storage_report_dto(dynamic raw);
 
   @protected
+  SummarizeChatRequestDto dco_decode_summarize_chat_request_dto(dynamic raw);
+
+  @protected
   SuppressedTemporalDto dco_decode_suppressed_temporal_dto(dynamic raw);
 
   @protected
@@ -977,6 +993,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  ChatStorySummaryDto sse_decode_box_autoadd_chat_story_summary_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   ClientAuditLogInputDto sse_decode_box_autoadd_client_audit_log_input_dto(
     SseDeserializer deserializer,
   );
@@ -1094,6 +1115,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  SummarizeChatRequestDto sse_decode_box_autoadd_summarize_chat_request_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   SyncConcurrencyModeDto sse_decode_box_autoadd_sync_concurrency_mode_dto(
     SseDeserializer deserializer,
   );
@@ -1178,6 +1204,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   ChatMetaDto sse_decode_chat_meta_dto(SseDeserializer deserializer);
+
+  @protected
+  ChatStorySummaryDto sse_decode_chat_story_summary_dto(
+    SseDeserializer deserializer,
+  );
 
   @protected
   ChatStreamEventDto sse_decode_chat_stream_event_dto(
@@ -1783,6 +1814,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   StorageReportDto sse_decode_storage_report_dto(SseDeserializer deserializer);
 
   @protected
+  SummarizeChatRequestDto sse_decode_summarize_chat_request_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   SuppressedTemporalDto sse_decode_suppressed_temporal_dto(
     SseDeserializer deserializer,
   );
@@ -2090,6 +2126,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_box_autoadd_chat_story_summary_dto(
+    ChatStorySummaryDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_box_autoadd_client_audit_log_input_dto(
     ClientAuditLogInputDto self,
     SseSerializer serializer,
@@ -2234,6 +2276,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_box_autoadd_summarize_chat_request_dto(
+    SummarizeChatRequestDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_box_autoadd_sync_concurrency_mode_dto(
     SyncConcurrencyModeDto self,
     SseSerializer serializer,
@@ -2334,6 +2382,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_chat_meta_dto(ChatMetaDto self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_chat_story_summary_dto(
+    ChatStorySummaryDto self,
+    SseSerializer serializer,
+  );
 
   @protected
   void sse_encode_chat_stream_event_dto(
@@ -3094,6 +3148,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_storage_report_dto(
     StorageReportDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_summarize_chat_request_dto(
+    SummarizeChatRequestDto self,
     SseSerializer serializer,
   );
 
