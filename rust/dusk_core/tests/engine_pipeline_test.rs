@@ -571,6 +571,7 @@ fn prompt_build_respects_preset_order_and_all_injection_positions() {
         utc_offset_seconds: 0,
         rng_seed: Some(99),
         summary: None,
+        memory_context: None,
         active_branch_msg_ids: Vec::new(),
     })
     .expect("build_prompt succeeds");

@@ -737,6 +737,7 @@ fn build_group_swap_prompt_isolates_roles_injects_roster_and_falls_back_from_joi
         world_infos: Vec::new(),
         author_note: None,
         summary: None,
+        memory_context: None,
         history,
         world_info_config: WorldInfoScanConfig::default(),
         now: Timestamp::UNIX_EPOCH,

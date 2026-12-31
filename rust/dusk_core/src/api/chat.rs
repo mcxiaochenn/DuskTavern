@@ -22,10 +22,10 @@ use crate::api::types::{
     UpdateGroupChatMetaRequestDto,
 };
 use crate::domain::{
-    new_uuid_v7, rfc3339_ms, AuthorNote, Character, CharacterData, ChatMessage, ChatMeta,
-    ChatMetaData, ChatSummary, DuskError, DuskErrorCode, EntityMeta, GroupChatMeta,
-    GroupChatMetaData, GroupMember, MessageRole, MessageSwipe, Persona, PersonaData, PresetData,
-    SamplingParams, WorldInfoData, CURRENT_SCHEMA_VERSION,
+    new_uuid_v7, resolve_effective_mounts, rfc3339_ms, AuthorNote, Character, CharacterData,
+    ChatMessage, ChatMeta, ChatMetaData, ChatSummary, DuskError, DuskErrorCode, EntityMeta,
+    GroupChatMeta, GroupChatMetaData, GroupMember, MemoryMount, MessageRole, MessageSwipe, Persona,
+    PersonaData, PresetData, SamplingParams, WorldInfoData, CURRENT_SCHEMA_VERSION,
 };
 use crate::engine::model_catalog::{
     load_user_catalog_overrides, match_model_profile, merged_model_catalog,
@@ -35,7 +35,8 @@ use crate::engine::{
     build_summary_prompt, estimate_chat_message_tokens, estimate_tokens, expand_macros,
     merge_continued_text, schedule_next_speaker, ActivationReason, GroupScheduleInput,
     GroupScheduleOutcome, GroupSwapPromptInput, MacroContext, PromptAssemblyInput,
-    PromptHistoryMessage, PromptRole, TemporalSuppressionReason, WorldInfoScanConfig,
+    PromptHistoryMessage, PromptMemoryContext, PromptRole, TemporalSuppressionReason,
+    WorldInfoScanConfig,
 };
 use crate::frb_generated::StreamSink;
 use crate::llm::{
@@ -819,6 +820,40 @@ struct PreparedPromptContext {
     character: Character,
     preset: PresetData,
     output: crate::engine::PromptAssemblyOutput,
+    memory_warnings: Vec<String>,
+}
+
+async fn recall_memory_for_texts(
+    runtime: &CoreRuntime,
+    mounts: &[MemoryMount],
+    texts: &[String],
+) -> (Option<PromptMemoryContext>, Vec<String>, u32, u32) {
+    if !mounts.iter().any(|m| m.enabled) {
+        return (None, Vec::new(), 0, 0);
+    }
+    let query = texts
+        .iter()
+        .rev()
+        .find(|s| !s.trim().is_empty())
+        .cloned()
+        .unwrap_or_default();
+    let recent: Vec<String> = texts
+        .iter()
+        .rev()
+        .filter(|s| !s.trim().is_empty())
+        .skip(1)
+        .take(3)
+        .cloned()
+        .collect();
+    let report = runtime
+        .memory
+        .assemble_memory_context(mounts, &query, &recent)
+        .await;
+    let core_count = u32::try_from(report.total_core_count()).unwrap_or(u32::MAX);
+    let ep_count = u32::try_from(report.total_episode_count()).unwrap_or(u32::MAX);
+    let warnings = report.warning_messages();
+    let ctx = PromptMemoryContext::from_recall_report(&report);
+    (ctx, warnings, core_count, ep_count)
 }
 
 fn validate_stream_inputs(
@@ -854,7 +889,7 @@ fn validate_stream_inputs(
 }
 
 #[allow(clippy::too_many_arguments)]
-fn prepare_prompt_context(
+async fn prepare_prompt_context(
     runtime: &CoreRuntime,
     meta: &ChatMeta,
     messages: &[ChatMessage],
@@ -971,6 +1006,14 @@ fn prepare_prompt_context(
         }
     }
 
+    let effective_mounts = resolve_effective_mounts(
+        meta.data.memory_mounts_override.as_deref(),
+        &character.data.default_memory_mounts,
+    );
+    let history_texts: Vec<String> = history.iter().map(|h| h.content.clone()).collect();
+    let (memory_context, memory_warnings, _, _) =
+        recall_memory_for_texts(runtime, effective_mounts, &history_texts).await;
+
     let now = rfc3339_ms::truncate_to_millis(crate::domain::Timestamp::now());
     let assembly_input = PromptAssemblyInput {
         preset: preset.clone(),
@@ -979,6 +1022,7 @@ fn prepare_prompt_context(
         world_infos,
         author_note: Some(meta.data.author_note.clone()),
         summary: Some(meta.data.summary.clone()),
+        memory_context,
         active_branch_msg_ids: path_ids,
         history,
         world_info_config: WorldInfoScanConfig::default(),
@@ -992,6 +1036,7 @@ fn prepare_prompt_context(
         character,
         preset,
         output,
+        memory_warnings,
     })
 }
 
@@ -1162,7 +1207,8 @@ where
         utc_offset,
         &req.model_id,
         &req.base_url,
-    )?;
+    )
+    .await?;
 
     // 3. Register cancellable generation job and emit `Started`.
     let (job_id, cancel_token, _job_guard) = state.register_job()?;
@@ -1178,7 +1224,8 @@ where
         prepared.output.estimated_prompt_tokens,
         prepared.output.activated_world_info_uids,
         u32::try_from(prepared.output.trimmed_history_count).unwrap_or(u32::MAX),
-    );
+    )
+    .with_memory_warnings(prepared.memory_warnings);
     if !emit(started) {
         cancel_token.cancel();
         return Err(crate::llm::cancelled_error());
@@ -1574,7 +1621,8 @@ where
         utc_offset,
         &req.model_id,
         &req.base_url,
-    )?;
+    )
+    .await?;
 
     let (job_id, cancel_token, _job_guard) = state.register_job()?;
     let (assistant_msg_id, user_parent_id, predicted_swipe_index) = if retry_from_user_leaf {
@@ -1597,7 +1645,8 @@ where
         prepared.output.estimated_prompt_tokens,
         prepared.output.activated_world_info_uids,
         u32::try_from(prepared.output.trimmed_history_count).unwrap_or(u32::MAX),
-    );
+    )
+    .with_memory_warnings(prepared.memory_warnings);
     if !emit(started) {
         cancel_token.cancel();
         return Err(crate::llm::cancelled_error());
@@ -2325,7 +2374,7 @@ pub async fn stream_group_chat_turn(
 pub async fn preview_chat_prompt(
     req: PromptPreviewRequestDto,
 ) -> Result<PromptInspectionDto, DuskError> {
-    preview_chat_prompt_in(global_state(), req)
+    preview_chat_prompt_in(global_state(), req).await
 }
 
 // ============================================================================
@@ -2794,7 +2843,7 @@ where
     };
 
     let group_id = req.group_id.clone();
-    let prep = (|| -> Result<_, DuskError> {
+    let prep = async {
         let meta = load_active_group_meta(runtime.as_ref(), &group_id)?;
         let all_messages = runtime.storage.load_group_chat_messages(&group_id)?;
         let view_state = runtime.storage.get_chat_view_state(&group_id)?;
@@ -2867,6 +2916,15 @@ where
             .context
             .as_ref()
             .is_some_and(|c| c.include_reasoning_in_history);
+        let group_mounts = meta.data.memory_mounts_override.as_deref().unwrap_or(&[]);
+        let group_texts: Vec<String> = branch_msgs
+            .iter()
+            .filter(|m| !m.deleted && !m.is_hidden())
+            .filter_map(|m| m.active_swipe_ref().map(|s| s.content.clone()))
+            .collect();
+        let (memory_context, memory_warnings, _, _) =
+            recall_memory_for_texts(runtime.as_ref(), group_mounts, &group_texts).await;
+
         let prompt_out = build_group_swap_prompt(&GroupSwapPromptInput {
             preset: preset.clone(),
             group_title: meta.data.title.clone(),
@@ -2878,6 +2936,7 @@ where
             world_infos,
             author_note: Some(meta.data.author_note.clone()),
             summary: Some(meta.data.summary.clone()),
+            memory_context,
             history: branch_msgs,
             world_info_config: WorldInfoScanConfig::default(),
             now,
@@ -2925,7 +2984,7 @@ where
             max_response_tokens: preset.max_response_tokens,
             reasoning: resolved_reasoning,
         };
-        Ok((
+        Ok::<_, DuskError>((
             eff_leaf,
             speaker_id,
             speaker_name,
@@ -2935,9 +2994,11 @@ where
             prompt_out.estimated_prompt_tokens,
             prompt_out.activated_world_info_uids,
             prompt_out.trimmed_history_count,
+            memory_warnings,
             llm_req,
         ))
-    })();
+    }
+    .await;
 
     let (
         parent_id,
@@ -2949,6 +3010,7 @@ where
         estimated_prompt_tokens,
         activated_wi_uids,
         trimmed_history_count,
+        memory_warnings,
         llm_req,
     ) = match prep {
         Ok(tuple) => tuple,
@@ -2977,7 +3039,8 @@ where
             activated_wi_uids,
             u32::try_from(trimmed_history_count).unwrap_or(u32::MAX),
         )
-        .with_speaker(Some(speaker_id.clone()), Some(speaker_name.clone())),
+        .with_speaker(Some(speaker_id.clone()), Some(speaker_name.clone()))
+        .with_memory_warnings(memory_warnings),
     ) {
         sink_disconnected = true;
         cancel_token.cancel();
@@ -3176,7 +3239,7 @@ where
     Ok(())
 }
 
-pub(crate) fn preview_chat_prompt_in(
+pub(crate) async fn preview_chat_prompt_in(
     state: &CoreState,
     req: PromptPreviewRequestDto,
 ) -> Result<PromptInspectionDto, DuskError> {
@@ -3192,204 +3255,227 @@ pub(crate) fn preview_chat_prompt_in(
         ));
     }
 
-    let (output, max_context, reserved_response, resolved_speaker_id, resolved_speaker_name) =
-        if req.is_group {
-            let meta = load_active_group_meta(runtime.as_ref(), &req.chat_id)?;
-            let all_messages = runtime.storage.load_group_chat_messages(&req.chat_id)?;
-            let view_state = runtime.storage.get_chat_view_state(&req.chat_id)?;
-            let eff_leaf = resolve_effective_group_leaf(&meta, &all_messages, view_state.as_ref());
-            let (_, mut branch_msgs) = resolve_active_branch_messages_for_leaf(
-                &all_messages,
-                view_state.as_ref(),
-                eff_leaf,
-            );
-            let persona = meta
-                .data
-                .persona_id
-                .as_deref()
-                .and_then(|id| load_active_persona(runtime.as_ref(), id).ok())
-                .map(|p| p.data);
-            if let Some(pending) = req
-                .pending_user_input
-                .as_deref()
-                .map(str::trim)
-                .filter(|s| !s.is_empty())
-            {
-                let mut tmp = ChatMessage {
-                    schema_version: CURRENT_SCHEMA_VERSION,
-                    id: "preview-pending".to_owned(),
-                    parent_id: branch_msgs.last().map(|m| m.id.clone()),
-                    rev: 1,
-                    hlc: String::new(),
+    let (
+        output,
+        max_context,
+        reserved_response,
+        resolved_speaker_id,
+        resolved_speaker_name,
+        memory_core_count,
+        memory_recalled_count,
+        memory_warnings,
+    ) = if req.is_group {
+        let meta = load_active_group_meta(runtime.as_ref(), &req.chat_id)?;
+        let all_messages = runtime.storage.load_group_chat_messages(&req.chat_id)?;
+        let view_state = runtime.storage.get_chat_view_state(&req.chat_id)?;
+        let eff_leaf = resolve_effective_group_leaf(&meta, &all_messages, view_state.as_ref());
+        let (_, mut branch_msgs) =
+            resolve_active_branch_messages_for_leaf(&all_messages, view_state.as_ref(), eff_leaf);
+        let persona = meta
+            .data
+            .persona_id
+            .as_deref()
+            .and_then(|id| load_active_persona(runtime.as_ref(), id).ok())
+            .map(|p| p.data);
+        if let Some(pending) = req
+            .pending_user_input
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        {
+            let mut tmp = ChatMessage {
+                schema_version: CURRENT_SCHEMA_VERSION,
+                id: "preview-pending".to_owned(),
+                parent_id: branch_msgs.last().map(|m| m.id.clone()),
+                rev: 1,
+                hlc: String::new(),
+                created_at: now,
+                updated_at: now,
+                content_hash: String::new(),
+                deleted: false,
+                deleted_at: None,
+                role: MessageRole::User,
+                speaker_id: None,
+                speaker_name: persona
+                    .as_ref()
+                    .map(|p| p.name.clone())
+                    .unwrap_or_else(|| "User".to_owned()),
+                active_swipe: 0,
+                swipes: vec![MessageSwipe {
+                    swipe_id: "preview-swipe".to_owned(),
+                    content: pending.to_owned(),
+                    reasoning: None,
+                    model: None,
+                    token_count: None,
                     created_at: now,
-                    updated_at: now,
-                    content_hash: String::new(),
-                    deleted: false,
-                    deleted_at: None,
-                    role: MessageRole::User,
-                    speaker_id: None,
-                    speaker_name: persona
-                        .as_ref()
-                        .map(|p| p.name.clone())
-                        .unwrap_or_else(|| "User".to_owned()),
-                    active_swipe: 0,
-                    swipes: vec![MessageSwipe {
-                        swipe_id: "preview-swipe".to_owned(),
-                        content: pending.to_owned(),
-                        reasoning: None,
-                        model: None,
-                        token_count: None,
-                        created_at: now,
-                        conflict_origin: None,
-                    }],
-                    extra: Map::new(),
-                };
-                let _ = tmp.refresh_content_hash();
-                branch_msgs.push(tmp);
-            }
-
-            let (member_chars, member_names) =
-                load_group_members_map(runtime.as_ref(), &meta.data.members);
-            let speaker_id = if let Some(explicit) = req
-                .speaker_character_id
-                .as_deref()
-                .map(str::trim)
-                .filter(|s| !s.is_empty())
-            {
-                explicit.to_owned()
-            } else {
-                match schedule_next_speaker(&GroupScheduleInput {
-                    members: &meta.data.members,
-                    character_names: &member_names,
-                    strategy: meta.data.activation_strategy,
-                    allow_self_response: meta.data.allow_self_response,
-                    recent_messages: &branch_msgs,
-                    manual_character_id: None,
-                    rng_seed: Some(0),
-                }) {
-                    GroupScheduleOutcome::Selected { character_id, .. } => character_id,
-                    _ => meta
-                        .data
-                        .members
-                        .iter()
-                        .find(|m| m.enabled)
-                        .map(|m| m.character_id.clone())
-                        .ok_or_else(|| {
-                            DuskError::new(
-                                DuskErrorCode::InvalidInput,
-                                "error.group.no_eligible_member",
-                                "no enabled group member available for preview",
-                                false,
-                            )
-                        })?,
-                }
+                    conflict_origin: None,
+                }],
+                extra: Map::new(),
             };
-            let active_char = member_chars.get(&speaker_id).cloned().ok_or_else(|| {
-                DuskError::new(
-                    DuskErrorCode::NotFound,
-                    "error.entity.not_found",
-                    format!("group member character '{speaker_id}' not found"),
-                    false,
-                )
-            })?;
-            let speaker_name = active_char.name.clone();
-            let preset =
-                load_preset_data_or_default(runtime.as_ref(), meta.data.preset_id.as_deref());
-            let mut wi_ids = active_char.bound_world_info_ids.clone();
-            wi_ids.extend(meta.data.extra_world_info_ids.clone());
-            let world_infos = load_world_infos_for_ids(runtime.as_ref(), &wi_ids);
+            let _ = tmp.refresh_content_hash();
+            branch_msgs.push(tmp);
+        }
 
-            let include_reasoning = preset
-                .context
-                .as_ref()
-                .is_some_and(|c| c.include_reasoning_in_history);
-            let out = build_group_swap_prompt(&GroupSwapPromptInput {
-                preset: preset.clone(),
-                group_title: meta.data.title,
-                generation_mode: meta.data.generation_mode,
-                members: meta.data.members,
-                member_characters: member_chars,
-                active_character_id: speaker_id.clone(),
-                persona,
-                world_infos,
-                author_note: Some(meta.data.author_note),
-                summary: Some(meta.data.summary),
-                history: branch_msgs,
-                world_info_config: WorldInfoScanConfig::default(),
-                now,
-                utc_offset_seconds,
-                rng_seed: Some(0),
-                include_reasoning,
-            })?;
-            (
-                out,
-                preset.max_context_tokens,
-                preset.max_response_tokens,
-                Some(speaker_id),
-                Some(speaker_name),
-            )
+        let (member_chars, member_names) =
+            load_group_members_map(runtime.as_ref(), &meta.data.members);
+        let speaker_id = if let Some(explicit) = req
+            .speaker_character_id
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        {
+            explicit.to_owned()
         } else {
-            let meta = load_active_chat_meta(runtime.as_ref(), &req.chat_id)?;
-            let character = load_active_character(runtime.as_ref(), &meta.data.character_id)?;
-            let persona = meta
-                .data
-                .persona_id
-                .as_deref()
-                .and_then(|id| load_active_persona(runtime.as_ref(), id).ok())
-                .map(|p| p.data);
-            let preset =
-                load_preset_data_or_default(runtime.as_ref(), meta.data.preset_id.as_deref());
-            let mut wi_ids = character.data.bound_world_info_ids.clone();
-            wi_ids.extend(meta.data.extra_world_info_ids.clone());
-            let world_infos = load_world_infos_for_ids(runtime.as_ref(), &wi_ids);
-
-            let all_messages = runtime.storage.load_chat_messages(&req.chat_id)?;
-            let view_state = runtime.storage.get_chat_view_state(&req.chat_id)?;
-            let eff_leaf = resolve_effective_leaf(&meta, &all_messages, view_state.as_ref());
-            let (_, branch_msgs) = resolve_active_branch_messages_for_leaf(
-                &all_messages,
-                view_state.as_ref(),
-                eff_leaf,
-            );
-            let include_reasoning = preset
-                .context
-                .as_ref()
-                .is_some_and(|c| c.include_reasoning_in_history);
-            let mut history = PromptHistoryMessage::from_chat_messages_with_options(
-                &branch_msgs,
-                include_reasoning,
-            );
-            if let Some(pending) = req
-                .pending_user_input
-                .as_deref()
-                .map(str::trim)
-                .filter(|s| !s.is_empty())
-            {
-                history.push(PromptHistoryMessage::new(PromptRole::User, pending));
-            }
-
-            let out = build_prompt(&PromptAssemblyInput {
-                preset: preset.clone(),
-                character: character.data.clone(),
-                persona,
-                world_infos,
-                author_note: Some(meta.data.author_note),
-                summary: Some(meta.data.summary),
-                active_branch_msg_ids: branch_msgs.iter().map(|m| m.id.clone()).collect(),
-                history,
-                world_info_config: WorldInfoScanConfig::default(),
-                now,
-                utc_offset_seconds,
+            match schedule_next_speaker(&GroupScheduleInput {
+                members: &meta.data.members,
+                character_names: &member_names,
+                strategy: meta.data.activation_strategy,
+                allow_self_response: meta.data.allow_self_response,
+                recent_messages: &branch_msgs,
+                manual_character_id: None,
                 rng_seed: Some(0),
-            })?;
-            (
-                out,
-                preset.max_context_tokens,
-                preset.max_response_tokens,
-                Some(character.meta.id),
-                Some(character.data.name),
-            )
+            }) {
+                GroupScheduleOutcome::Selected { character_id, .. } => character_id,
+                _ => meta
+                    .data
+                    .members
+                    .iter()
+                    .find(|m| m.enabled)
+                    .map(|m| m.character_id.clone())
+                    .ok_or_else(|| {
+                        DuskError::new(
+                            DuskErrorCode::InvalidInput,
+                            "error.group.no_eligible_member",
+                            "no enabled group member available for preview",
+                            false,
+                        )
+                    })?,
+            }
         };
+        let active_char = member_chars.get(&speaker_id).cloned().ok_or_else(|| {
+            DuskError::new(
+                DuskErrorCode::NotFound,
+                "error.entity.not_found",
+                format!("group member character '{speaker_id}' not found"),
+                false,
+            )
+        })?;
+        let speaker_name = active_char.name.clone();
+        let preset = load_preset_data_or_default(runtime.as_ref(), meta.data.preset_id.as_deref());
+        let mut wi_ids = active_char.bound_world_info_ids.clone();
+        wi_ids.extend(meta.data.extra_world_info_ids.clone());
+        let world_infos = load_world_infos_for_ids(runtime.as_ref(), &wi_ids);
+
+        let include_reasoning = preset
+            .context
+            .as_ref()
+            .is_some_and(|c| c.include_reasoning_in_history);
+        let group_mounts = meta.data.memory_mounts_override.as_deref().unwrap_or(&[]);
+        let group_texts: Vec<String> = branch_msgs
+            .iter()
+            .filter(|m| !m.deleted && !m.is_hidden())
+            .filter_map(|m| m.active_swipe_ref().map(|s| s.content.clone()))
+            .collect();
+        let (memory_context, memory_warnings, mem_core_cnt, mem_ep_cnt) =
+            recall_memory_for_texts(runtime.as_ref(), group_mounts, &group_texts).await;
+
+        let out = build_group_swap_prompt(&GroupSwapPromptInput {
+            preset: preset.clone(),
+            group_title: meta.data.title,
+            generation_mode: meta.data.generation_mode,
+            members: meta.data.members,
+            member_characters: member_chars,
+            active_character_id: speaker_id.clone(),
+            persona,
+            world_infos,
+            author_note: Some(meta.data.author_note),
+            summary: Some(meta.data.summary),
+            memory_context,
+            history: branch_msgs,
+            world_info_config: WorldInfoScanConfig::default(),
+            now,
+            utc_offset_seconds,
+            rng_seed: Some(0),
+            include_reasoning,
+        })?;
+        (
+            out,
+            preset.max_context_tokens,
+            preset.max_response_tokens,
+            Some(speaker_id),
+            Some(speaker_name),
+            mem_core_cnt,
+            mem_ep_cnt,
+            memory_warnings,
+        )
+    } else {
+        let meta = load_active_chat_meta(runtime.as_ref(), &req.chat_id)?;
+        let character = load_active_character(runtime.as_ref(), &meta.data.character_id)?;
+        let persona = meta
+            .data
+            .persona_id
+            .as_deref()
+            .and_then(|id| load_active_persona(runtime.as_ref(), id).ok())
+            .map(|p| p.data);
+        let preset = load_preset_data_or_default(runtime.as_ref(), meta.data.preset_id.as_deref());
+        let mut wi_ids = character.data.bound_world_info_ids.clone();
+        wi_ids.extend(meta.data.extra_world_info_ids.clone());
+        let world_infos = load_world_infos_for_ids(runtime.as_ref(), &wi_ids);
+
+        let all_messages = runtime.storage.load_chat_messages(&req.chat_id)?;
+        let view_state = runtime.storage.get_chat_view_state(&req.chat_id)?;
+        let eff_leaf = resolve_effective_leaf(&meta, &all_messages, view_state.as_ref());
+        let (_, branch_msgs) =
+            resolve_active_branch_messages_for_leaf(&all_messages, view_state.as_ref(), eff_leaf);
+        let include_reasoning = preset
+            .context
+            .as_ref()
+            .is_some_and(|c| c.include_reasoning_in_history);
+        let mut history =
+            PromptHistoryMessage::from_chat_messages_with_options(&branch_msgs, include_reasoning);
+        if let Some(pending) = req
+            .pending_user_input
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        {
+            history.push(PromptHistoryMessage::new(PromptRole::User, pending));
+        }
+
+        let effective_mounts = resolve_effective_mounts(
+            meta.data.memory_mounts_override.as_deref(),
+            &character.data.default_memory_mounts,
+        );
+        let history_texts: Vec<String> = history.iter().map(|h| h.content.clone()).collect();
+        let (memory_context, memory_warnings, mem_core_cnt, mem_ep_cnt) =
+            recall_memory_for_texts(runtime.as_ref(), effective_mounts, &history_texts).await;
+
+        let out = build_prompt(&PromptAssemblyInput {
+            preset: preset.clone(),
+            character: character.data.clone(),
+            persona,
+            world_infos,
+            author_note: Some(meta.data.author_note),
+            summary: Some(meta.data.summary),
+            memory_context,
+            active_branch_msg_ids: branch_msgs.iter().map(|m| m.id.clone()).collect(),
+            history,
+            world_info_config: WorldInfoScanConfig::default(),
+            now,
+            utc_offset_seconds,
+            rng_seed: Some(0),
+        })?;
+        (
+            out,
+            preset.max_context_tokens,
+            preset.max_response_tokens,
+            Some(character.meta.id),
+            Some(character.data.name),
+            mem_core_cnt,
+            mem_ep_cnt,
+            memory_warnings,
+        )
+    };
 
     let mut sys_tokens = 0u32;
     let mut char_tokens = 0u32;
@@ -3492,6 +3578,9 @@ pub(crate) fn preview_chat_prompt_in(
         diagnostics: output.diagnostics.into_iter().map(Into::into).collect(),
         resolved_speaker_id,
         resolved_speaker_name,
+        memory_core_count: Some(memory_core_count),
+        memory_recalled_count: Some(memory_recalled_count),
+        memory_warnings: (!memory_warnings.is_empty()).then_some(memory_warnings),
     })
 }
 
@@ -3779,6 +3868,7 @@ where
         character_id_for_usage,
         preset,
         mut prompt_out,
+        memory_warnings,
     ) = if req.is_group {
         let meta = load_active_group_meta(&runtime, &req.chat_id)?;
         let all_messages = runtime.storage.load_group_chat_messages(&req.chat_id)?;
@@ -3917,6 +4007,14 @@ where
             .context
             .as_ref()
             .is_some_and(|c| c.include_reasoning_in_history);
+        let group_mounts = meta.data.memory_mounts_override.as_deref().unwrap_or(&[]);
+        let group_texts: Vec<String> = branch_msgs
+            .iter()
+            .filter(|m| !m.deleted && !m.is_hidden())
+            .filter_map(|m| m.active_swipe_ref().map(|s| s.content.clone()))
+            .collect();
+        let (memory_context, memory_warnings, _, _) =
+            recall_memory_for_texts(runtime.as_ref(), group_mounts, &group_texts).await;
         let now = rfc3339_ms::truncate_to_millis(crate::domain::Timestamp::now());
         let out = build_group_swap_prompt(&GroupSwapPromptInput {
             preset: preset.clone(),
@@ -3929,6 +4027,7 @@ where
             world_infos,
             author_note: Some(meta.data.author_note.clone()),
             summary: Some(meta.data.summary.clone()),
+            memory_context,
             history: branch_msgs,
             world_info_config: WorldInfoScanConfig::default(),
             now,
@@ -3945,6 +4044,7 @@ where
             active_speaker_id,
             preset,
             out,
+            memory_warnings,
         )
     } else {
         let meta = load_active_chat_meta(&runtime, &req.chat_id)?;
@@ -4021,7 +4121,8 @@ where
             utc_offset,
             &req.model_id,
             &req.base_url,
-        )?;
+        )
+        .await?;
         let char_id = prepared.character.meta.id.clone();
         let speaker_name = prepared.character.data.name.clone();
         (
@@ -4033,6 +4134,7 @@ where
             char_id,
             prepared.preset,
             prepared.output,
+            prepared.memory_warnings,
         )
     };
 
@@ -4054,7 +4156,8 @@ where
         prompt_out.activated_world_info_uids,
         u32::try_from(prompt_out.trimmed_history_count).unwrap_or(u32::MAX),
     )
-    .with_speaker(speaker_id.clone(), Some(speaker_name.clone()));
+    .with_speaker(speaker_id.clone(), Some(speaker_name.clone()))
+    .with_memory_warnings(memory_warnings);
     if !emit(started) {
         cancel_token.cancel();
         return Err(crate::llm::cancelled_error());
@@ -4404,130 +4507,153 @@ where
     let runtime = state.runtime()?;
     let view_state = runtime.storage.get_chat_view_state(&req.chat_id)?;
 
-    let (character_id_for_usage, user_name, persona_desc, preset, mut prompt_out) = if req.is_group
-    {
-        let meta = load_active_group_meta(&runtime, &req.chat_id)?;
-        let all_messages = runtime.storage.load_group_chat_messages(&req.chat_id)?;
-        let eff_leaf = resolve_effective_group_leaf(&meta, &all_messages, view_state.as_ref());
-        let (_, branch_msgs) =
-            resolve_active_branch_messages_for_leaf(&all_messages, view_state.as_ref(), eff_leaf);
-        let (member_chars, _) = load_group_members_map(&runtime, &meta.data.members);
-        let anchor_char_id = branch_msgs
-            .iter()
-            .rev()
-            .find(|m| !m.deleted && !m.is_hidden() && m.role == MessageRole::Assistant)
-            .and_then(|m| m.speaker_id.as_deref())
-            .filter(|id| member_chars.contains_key(*id))
-            .map(ToOwned::to_owned)
-            .or_else(|| {
-                meta.data
-                    .members
-                    .iter()
-                    .find(|m| m.enabled && member_chars.contains_key(&m.character_id))
-                    .map(|m| m.character_id.clone())
-            })
-            .ok_or_else(|| {
+    let (character_id_for_usage, user_name, persona_desc, preset, mut prompt_out, memory_warnings) =
+        if req.is_group {
+            let meta = load_active_group_meta(&runtime, &req.chat_id)?;
+            let all_messages = runtime.storage.load_group_chat_messages(&req.chat_id)?;
+            let eff_leaf = resolve_effective_group_leaf(&meta, &all_messages, view_state.as_ref());
+            let (_, branch_msgs) = resolve_active_branch_messages_for_leaf(
+                &all_messages,
+                view_state.as_ref(),
+                eff_leaf,
+            );
+            let (member_chars, _) = load_group_members_map(&runtime, &meta.data.members);
+            let anchor_char_id = branch_msgs
+                .iter()
+                .rev()
+                .find(|m| !m.deleted && !m.is_hidden() && m.role == MessageRole::Assistant)
+                .and_then(|m| m.speaker_id.as_deref())
+                .filter(|id| member_chars.contains_key(*id))
+                .map(ToOwned::to_owned)
+                .or_else(|| {
+                    meta.data
+                        .members
+                        .iter()
+                        .find(|m| m.enabled && member_chars.contains_key(&m.character_id))
+                        .map(|m| m.character_id.clone())
+                })
+                .ok_or_else(|| {
+                    DuskError::new(
+                        DuskErrorCode::InvalidInput,
+                        "error.group.no_eligible_member",
+                        "no enabled group member available for impersonation",
+                        false,
+                    )
+                })?;
+            let anchor_char = member_chars.get(&anchor_char_id).cloned().ok_or_else(|| {
                 DuskError::new(
-                    DuskErrorCode::InvalidInput,
-                    "error.group.no_eligible_member",
-                    "no enabled group member available for impersonation",
+                    DuskErrorCode::NotFound,
+                    "error.entity.not_found",
+                    format!("group member character '{anchor_char_id}' not found"),
                     false,
                 )
             })?;
-        let anchor_char = member_chars.get(&anchor_char_id).cloned().ok_or_else(|| {
-            DuskError::new(
-                DuskErrorCode::NotFound,
-                "error.entity.not_found",
-                format!("group member character '{anchor_char_id}' not found"),
-                false,
-            )
-        })?;
-        let persona = match meta.data.persona_id.as_deref() {
-            Some(pid) => load_active_persona(&runtime, pid).ok(),
-            None => find_default_persona(&runtime)?,
-        };
-        let user_name = resolve_user_display_name(persona.as_ref()).to_owned();
-        let persona_desc = persona
-            .as_ref()
-            .map(|p| p.data.description.clone())
-            .unwrap_or_default();
-        let mut preset = load_preset_data_or_default(&runtime, meta.data.preset_id.as_deref());
-        let auto_ctx = preset
-            .context
-            .as_ref()
-            .map(|c| c.auto_context_from_catalog)
-            .unwrap_or(true);
-        if auto_ctx {
-            if let Ok(overrides) = load_user_catalog_overrides(runtime.storage.local_root()) {
-                let catalog = merged_model_catalog(&overrides);
-                if let Some(matched) = match_model_profile(&catalog, &req.model_id, &req.base_url) {
-                    if matched.context_window > 0 {
-                        let capped = preset.max_context_tokens.min(matched.context_window);
-                        if capped > preset.max_response_tokens {
-                            preset.max_context_tokens = capped;
+            let persona = match meta.data.persona_id.as_deref() {
+                Some(pid) => load_active_persona(&runtime, pid).ok(),
+                None => find_default_persona(&runtime)?,
+            };
+            let user_name = resolve_user_display_name(persona.as_ref()).to_owned();
+            let persona_desc = persona
+                .as_ref()
+                .map(|p| p.data.description.clone())
+                .unwrap_or_default();
+            let mut preset = load_preset_data_or_default(&runtime, meta.data.preset_id.as_deref());
+            let auto_ctx = preset
+                .context
+                .as_ref()
+                .map(|c| c.auto_context_from_catalog)
+                .unwrap_or(true);
+            if auto_ctx {
+                if let Ok(overrides) = load_user_catalog_overrides(runtime.storage.local_root()) {
+                    let catalog = merged_model_catalog(&overrides);
+                    if let Some(matched) =
+                        match_model_profile(&catalog, &req.model_id, &req.base_url)
+                    {
+                        if matched.context_window > 0 {
+                            let capped = preset.max_context_tokens.min(matched.context_window);
+                            if capped > preset.max_response_tokens {
+                                preset.max_context_tokens = capped;
+                            }
                         }
                     }
                 }
             }
-        }
-        let mut wi_ids = anchor_char.bound_world_info_ids.clone();
-        wi_ids.extend(meta.data.extra_world_info_ids.clone());
-        let world_infos = load_world_infos_for_ids(&runtime, &wi_ids);
-        let include_reasoning = preset
-            .context
-            .as_ref()
-            .is_some_and(|c| c.include_reasoning_in_history);
-        let now = rfc3339_ms::truncate_to_millis(crate::domain::Timestamp::now());
-        let out = build_group_swap_prompt(&GroupSwapPromptInput {
-            preset: preset.clone(),
-            group_title: meta.data.title.clone(),
-            generation_mode: meta.data.generation_mode,
-            members: meta.data.members.clone(),
-            member_characters: member_chars,
-            active_character_id: anchor_char_id.clone(),
-            persona: persona.map(|p| p.data),
-            world_infos,
-            author_note: Some(meta.data.author_note.clone()),
-            summary: Some(meta.data.summary.clone()),
-            history: branch_msgs,
-            world_info_config: WorldInfoScanConfig::default(),
-            now,
-            utc_offset_seconds: utc_offset,
-            rng_seed: None,
-            include_reasoning,
-        })?;
-        (anchor_char_id, user_name, persona_desc, preset, out)
-    } else {
-        let meta = load_active_chat_meta(&runtime, &req.chat_id)?;
-        let messages = runtime.storage.load_chat_messages(&req.chat_id)?;
-        let eff_leaf = resolve_effective_leaf(&meta, &messages, view_state.as_ref());
-        let persona = match meta.data.persona_id.as_deref() {
-            Some(pid) => load_active_persona(&runtime, pid).ok(),
-            None => find_default_persona(&runtime)?,
+            let mut wi_ids = anchor_char.bound_world_info_ids.clone();
+            wi_ids.extend(meta.data.extra_world_info_ids.clone());
+            let world_infos = load_world_infos_for_ids(&runtime, &wi_ids);
+            let include_reasoning = preset
+                .context
+                .as_ref()
+                .is_some_and(|c| c.include_reasoning_in_history);
+            let group_mounts = meta.data.memory_mounts_override.as_deref().unwrap_or(&[]);
+            let group_texts: Vec<String> = branch_msgs
+                .iter()
+                .filter(|m| !m.deleted && !m.is_hidden())
+                .filter_map(|m| m.active_swipe_ref().map(|s| s.content.clone()))
+                .collect();
+            let (memory_context, memory_warnings, _, _) =
+                recall_memory_for_texts(runtime.as_ref(), group_mounts, &group_texts).await;
+            let now = rfc3339_ms::truncate_to_millis(crate::domain::Timestamp::now());
+            let out = build_group_swap_prompt(&GroupSwapPromptInput {
+                preset: preset.clone(),
+                group_title: meta.data.title.clone(),
+                generation_mode: meta.data.generation_mode,
+                members: meta.data.members.clone(),
+                member_characters: member_chars,
+                active_character_id: anchor_char_id.clone(),
+                persona: persona.map(|p| p.data),
+                world_infos,
+                author_note: Some(meta.data.author_note.clone()),
+                summary: Some(meta.data.summary.clone()),
+                memory_context,
+                history: branch_msgs,
+                world_info_config: WorldInfoScanConfig::default(),
+                now,
+                utc_offset_seconds: utc_offset,
+                rng_seed: None,
+                include_reasoning,
+            })?;
+            (
+                anchor_char_id,
+                user_name,
+                persona_desc,
+                preset,
+                out,
+                memory_warnings,
+            )
+        } else {
+            let meta = load_active_chat_meta(&runtime, &req.chat_id)?;
+            let messages = runtime.storage.load_chat_messages(&req.chat_id)?;
+            let eff_leaf = resolve_effective_leaf(&meta, &messages, view_state.as_ref());
+            let persona = match meta.data.persona_id.as_deref() {
+                Some(pid) => load_active_persona(&runtime, pid).ok(),
+                None => find_default_persona(&runtime)?,
+            };
+            let user_name = resolve_user_display_name(persona.as_ref()).to_owned();
+            let persona_desc = persona
+                .as_ref()
+                .map(|p| p.data.description.clone())
+                .unwrap_or_default();
+            let prepared = prepare_prompt_context(
+                &runtime,
+                &meta,
+                &messages,
+                view_state.as_ref(),
+                eff_leaf.as_deref(),
+                utc_offset,
+                &req.model_id,
+                &req.base_url,
+            )
+            .await?;
+            (
+                prepared.character.meta.id,
+                user_name,
+                persona_desc,
+                prepared.preset,
+                prepared.output,
+                prepared.memory_warnings,
+            )
         };
-        let user_name = resolve_user_display_name(persona.as_ref()).to_owned();
-        let persona_desc = persona
-            .as_ref()
-            .map(|p| p.data.description.clone())
-            .unwrap_or_default();
-        let prepared = prepare_prompt_context(
-            &runtime,
-            &meta,
-            &messages,
-            view_state.as_ref(),
-            eff_leaf.as_deref(),
-            utc_offset,
-            &req.model_id,
-            &req.base_url,
-        )?;
-        (
-            prepared.character.meta.id,
-            user_name,
-            persona_desc,
-            prepared.preset,
-            prepared.output,
-        )
-    };
 
     apply_impersonate_prompt(
         &mut prompt_out.messages,
@@ -4550,7 +4676,8 @@ where
         prompt_out.activated_world_info_uids,
         u32::try_from(prompt_out.trimmed_history_count).unwrap_or(u32::MAX),
     )
-    .with_speaker(None, Some(user_name));
+    .with_speaker(None, Some(user_name))
+    .with_memory_warnings(memory_warnings);
     if !emit(started) {
         cancel_token.cancel();
         return Err(crate::llm::cancelled_error());

@@ -16,6 +16,7 @@ use crate::api::types::{CoreHeartbeat, CoreInitConfig, CoreStatus};
 use crate::domain::common::{DuskError, DuskErrorCode};
 use crate::domain::{rfc3339_ms, HlcClock, Timestamp, MAX_CLOCK_DRIFT_MS, MAX_HLC_COUNTER};
 use crate::frb_generated::StreamSink;
+use crate::memory::MemoryRuntime;
 use crate::storage::vault::atomic_write_bytes;
 use crate::storage::{AuditLogStore, AuditRecordInput, StorageEngine};
 
@@ -30,9 +31,10 @@ pub(crate) struct CoreRuntime {
     pub(crate) device_id: String,
     #[allow(dead_code)]
     pub(crate) app_version: String,
-    pub(crate) storage: StorageEngine,
+    pub(crate) storage: Arc<StorageEngine>,
     pub(crate) audit_log: AuditLogStore,
-    hlc: Mutex<HlcClock>,
+    hlc: Arc<Mutex<HlcClock>>,
+    pub(crate) memory: Arc<MemoryRuntime>,
     pub(crate) persona_default_lock: Mutex<()>,
 }
 
@@ -319,7 +321,7 @@ pub(crate) fn init_core_in(
     ensure_writable_dir(&local_path, "local_dir")?;
 
     let device_id = resolve_or_persist_device_id(&local_path, &config.device_id)?;
-    let storage = StorageEngine::open(vault_path.clone(), local_path.clone())?;
+    let storage = Arc::new(StorageEngine::open(vault_path.clone(), local_path.clone())?);
     let audit_log = AuditLogStore::open(&local_path)?;
     let now_ms = current_timestamp_ms();
     let hlc = match storage.max_persisted_hlc()? {
@@ -342,6 +344,12 @@ pub(crate) fn init_core_in(
         }
         None => HlcClock::try_new(device_id.clone())?,
     };
+    let hlc_arc = Arc::new(Mutex::new(hlc));
+    let memory = Arc::new(MemoryRuntime::new(
+        Arc::clone(&storage),
+        Arc::clone(&hlc_arc),
+        local_path.clone(),
+    ));
 
     let runtime = Arc::new(CoreRuntime {
         vault_dir: vault_path,
@@ -350,7 +358,8 @@ pub(crate) fn init_core_in(
         app_version: config.app_version.trim().to_string(),
         storage,
         audit_log,
-        hlc: Mutex::new(hlc),
+        hlc: hlc_arc,
+        memory,
         persona_default_lock: Mutex::new(()),
     });
 
