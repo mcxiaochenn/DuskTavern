@@ -1061,7 +1061,7 @@ class _RegexScriptRow extends StatelessWidget {
                 ),
                 const SizedBox(height: 2),
                 Text(
-                  _regexScriptSummary(script),
+                  regexScriptSummary(script),
                   maxLines: 2,
                   overflow: TextOverflow.ellipsis,
                   style: DuskTypography.caption(colors.textSecondary),
@@ -1101,26 +1101,4 @@ class _RegexScriptRow extends StatelessWidget {
       ),
     );
   }
-}
-
-String _regexScriptSummary(RegexScriptDto script) {
-  final scopes = <String>[
-    for (final placement in script.placement) _regexPlacementLabel(placement),
-  ];
-  final scopeText = scopes.isEmpty ? '未选择作用范围' : scopes.join('、');
-  final track =
-      script.displayOnly
-          ? '仅界面展示'
-          : script.promptOnly
-          ? '仅发送给模型'
-          : '同时生效';
-  return '$scopeText · $track';
-}
-
-String _regexPlacementLabel(RegexPlacementDto placement) {
-  return switch (placement) {
-    RegexPlacementDto.userInput => '用户输入',
-    RegexPlacementDto.aiOutput => 'AI 回复',
-    RegexPlacementDto.worldInfo => '世界书',
-  };
 }

@@ -381,7 +381,7 @@ class _RegexScriptEditorSheetState
                 for (final placement in RegexPlacementDto.values)
                   DuskOptionPill(
                     key: Key('regex_sheet_placement_${placement.name}'),
-                    label: _placementLabel(placement),
+                    label: regexPlacementLabel(placement),
                     selected: _placements.contains(placement),
                     onTap: () => _togglePlacement(placement),
                   ),
@@ -468,7 +468,7 @@ class _RegexScriptEditorSheetState
                 for (final placement in RegexPlacementDto.values)
                   DuskOptionPill(
                     key: Key('regex_sandbox_placement_${placement.name}'),
-                    label: _placementLabel(placement),
+                    label: regexPlacementLabel(placement),
                     selected: _sandboxPlacement == placement,
                     onTap: () => setState(() => _sandboxPlacement = placement),
                   ),
@@ -684,12 +684,31 @@ InputDecoration _fieldDecoration(
   );
 }
 
-String _placementLabel(RegexPlacementDto placement) {
+/// Plain-language label for a regex execution scope.
+///
+/// Shared by the character editor and the preset Prompt Manager so both
+/// surfaces stay consistent.
+String regexPlacementLabel(RegexPlacementDto placement) {
   return switch (placement) {
     RegexPlacementDto.userInput => '用户输入',
     RegexPlacementDto.aiOutput => 'AI 回复',
     RegexPlacementDto.worldInfo => '世界书',
   };
+}
+
+/// One-line scope + track summary shown on regex script list rows.
+String regexScriptSummary(RegexScriptDto script) {
+  final scopes = <String>[
+    for (final placement in script.placement) regexPlacementLabel(placement),
+  ];
+  final scopeText = scopes.isEmpty ? '未选择作用范围' : scopes.join('、');
+  final track =
+      script.displayOnly
+          ? '仅界面展示'
+          : script.promptOnly
+          ? '仅发送给模型'
+          : '同时生效';
+  return '$scopeText · $track';
 }
 
 String _trackLabel(RegexScriptTrack track) {
