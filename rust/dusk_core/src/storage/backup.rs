@@ -1559,7 +1559,7 @@ pub fn restore_backup(
         // A merged `messages.jsonl` can leave stale derived fields behind because `meta.json`
         // entries with an identical `content_hash` are skipped above (derived summaries are
         // excluded from `content_hash`).
-        recompute_derived_chat_meta(&vault_root)?;
+        recompute_derived_chat_meta(vault_root)?;
 
         let _ = storage.rebuild_index_under_write_lock()?;
     }
@@ -1573,6 +1573,9 @@ pub fn restore_backup(
 /// The merge loop skips `meta.json` whenever its `content_hash` already matches, so a merged
 /// message set would otherwise keep stale derived fields in the vault even though the rebuilt
 /// index reports the correct numbers. Unreadable or missing entities are left untouched.
+///
+/// Single chats reuse the sync merge derivation (leaf-aware `compute_chat_summary`); group chats
+/// reuse the storage write-path derivation (`compute_group_summary`).
 fn recompute_derived_chat_meta(vault_root: &Path) -> Result<(), DuskError> {
     for chat_id in crate::storage::vault::list_chat_ids(vault_root)? {
         let Ok(mut meta) = crate::storage::vault::load_chat_meta(vault_root, &chat_id) else {
@@ -1581,7 +1584,8 @@ fn recompute_derived_chat_meta(vault_root: &Path) -> Result<(), DuskError> {
         let Ok(messages) = crate::storage::vault::load_chat_messages(vault_root, &chat_id) else {
             continue;
         };
-        let (derived_count, derived_preview) = super::compute_group_summary(&messages);
+        let leaf = meta.data.active_leaf_msg_id.as_deref();
+        let (derived_count, derived_preview) = crate::sync::compute_chat_summary(&messages, leaf);
         if meta.data.message_count != derived_count
             || meta.data.last_message_preview != derived_preview
         {

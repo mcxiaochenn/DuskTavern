@@ -670,7 +670,7 @@ fn parse_prompt_order(
         arr.as_slice()
     };
 
-    let mut out = Vec::with_capacity(order_slice.len());
+    let mut out: Vec<PromptOrderItem> = Vec::with_capacity(order_slice.len());
     for entry in order_slice {
         let (raw_id, enabled) = match entry {
             Value::String(s) => (s.trim(), true),
