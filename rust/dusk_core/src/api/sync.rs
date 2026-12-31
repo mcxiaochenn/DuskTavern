@@ -234,6 +234,13 @@ where
         }
     };
 
+    // Publish the job id before any blocking work (backend construction + capability probe) so a
+    // client that cancels right after starting can locate and cancel the job instead of waiting
+    // for the first progress frame.
+    if !emit(map_progress_event(&job_id, SyncProgressEvent::Scanning)) {
+        cancel_token.cancel();
+    }
+
     let backend = match build_sync_backend(&endpoint, secret) {
         Ok(b) => b,
         Err(err) => {
