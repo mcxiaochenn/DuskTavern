@@ -6,6 +6,7 @@ pub mod entities;
 pub mod fonts;
 pub mod lifecycle;
 pub mod logs;
+pub mod memory;
 pub mod providers;
 pub mod storage;
 pub mod sync;
@@ -41,6 +42,13 @@ pub use lifecycle::{cancel_job, get_core_status, heartbeat_stream, init_core};
 pub use logs::{
     append_client_audit_log, clear_audit_logs, export_audit_logs_jsonl, get_audit_log_policy,
     list_audit_logs, prune_audit_logs, update_audit_log_policy,
+};
+pub use memory::{
+    delete_memory_backend, delete_memory_bank, export_memory_bank_jsonl, extract_chat_memory,
+    flush_memory_outbox, get_character_memory_mounts, get_chat_memory_mounts, get_memory_bank,
+    get_memory_outbox_status, list_memory_backends, list_memory_banks, list_memory_entries,
+    mutate_memory_entry, set_character_memory_mounts, set_chat_memory_mounts,
+    sync_memory_backend_secrets, test_memory_backend, upsert_memory_backend, upsert_memory_bank,
 };
 pub use providers::{
     fetch_github_avatar, fetch_hitokoto_quote, list_provider_models, verify_provider_connection,

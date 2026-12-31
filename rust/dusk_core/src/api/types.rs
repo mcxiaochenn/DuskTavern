@@ -838,6 +838,8 @@ pub struct ChatStreamEventDto {
     pub budget_alert_level: Option<String>,
     pub speaker_id: Option<String>,
     pub speaker_name: Option<String>,
+    /// Gentle non-blocking memory recall warnings (e.g. remote timeout / offline cache fallback).
+    pub memory_warnings: Option<Vec<String>>,
     pub error: Option<DuskError>,
 }
 
@@ -871,6 +873,7 @@ impl ChatStreamEventDto {
             budget_alert_level: None,
             speaker_id: None,
             speaker_name: None,
+            memory_warnings: None,
             error: None,
         }
     }
@@ -882,6 +885,13 @@ impl ChatStreamEventDto {
     ) -> Self {
         self.speaker_id = speaker_id;
         self.speaker_name = speaker_name;
+        self
+    }
+
+    pub(crate) fn with_memory_warnings(mut self, warnings: Vec<String>) -> Self {
+        if !warnings.is_empty() {
+            self.memory_warnings = Some(warnings);
+        }
         self
     }
 
@@ -910,6 +920,7 @@ impl ChatStreamEventDto {
             budget_alert_level: None,
             speaker_id: None,
             speaker_name: None,
+            memory_warnings: None,
             error: None,
         }
     }
@@ -939,6 +950,7 @@ impl ChatStreamEventDto {
             budget_alert_level: None,
             speaker_id: None,
             speaker_name: None,
+            memory_warnings: None,
             error: None,
         }
     }
@@ -972,6 +984,7 @@ impl ChatStreamEventDto {
             budget_alert_level: None,
             speaker_id: None,
             speaker_name: None,
+            memory_warnings: None,
             error: None,
         }
     }
@@ -1001,6 +1014,7 @@ impl ChatStreamEventDto {
             budget_alert_level: None,
             speaker_id: None,
             speaker_name: None,
+            memory_warnings: None,
             error: None,
         }
     }
@@ -1029,6 +1043,7 @@ impl ChatStreamEventDto {
             budget_alert_level: None,
             speaker_id: None,
             speaker_name: None,
+            memory_warnings: None,
             error: Some(error),
         }
     }
@@ -2707,6 +2722,9 @@ pub struct PromptInspectionDto {
     pub diagnostics: Vec<EngineDiagnosticDto>,
     pub resolved_speaker_id: Option<String>,
     pub resolved_speaker_name: Option<String>,
+    pub memory_core_count: Option<u32>,
+    pub memory_recalled_count: Option<u32>,
+    pub memory_warnings: Option<Vec<String>>,
 }
 
 /// Remote sync protocol selector mirrored across FFI.
@@ -2922,4 +2940,390 @@ pub enum ConflictResolutionDto {
     KeepCurrent,
     AcceptIncoming,
     DuplicateAsNew,
+}
+
+// ============================================================================
+// v0.3.2 Four-Layer Long-Term Memory DTOs (Backend -> Bank -> Mount)
+// ============================================================================
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum MemoryBackendKindDto {
+    LocalVault,
+    HttpCustom,
+    Mem0,
+    Zep,
+}
+
+impl From<crate::domain::MemoryBackendKind> for MemoryBackendKindDto {
+    fn from(v: crate::domain::MemoryBackendKind) -> Self {
+        match v {
+            crate::domain::MemoryBackendKind::LocalVault => Self::LocalVault,
+            crate::domain::MemoryBackendKind::HttpCustom => Self::HttpCustom,
+            crate::domain::MemoryBackendKind::Mem0 => Self::Mem0,
+            crate::domain::MemoryBackendKind::Zep => Self::Zep,
+        }
+    }
+}
+
+impl From<MemoryBackendKindDto> for crate::domain::MemoryBackendKind {
+    fn from(v: MemoryBackendKindDto) -> Self {
+        match v {
+            MemoryBackendKindDto::LocalVault => Self::LocalVault,
+            MemoryBackendKindDto::HttpCustom => Self::HttpCustom,
+            MemoryBackendKindDto::Mem0 => Self::Mem0,
+            MemoryBackendKindDto::Zep => Self::Zep,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum ExtractionModeDto {
+    ClientSide,
+    ServerSide,
+}
+
+impl From<crate::domain::ExtractionMode> for ExtractionModeDto {
+    fn from(v: crate::domain::ExtractionMode) -> Self {
+        match v {
+            crate::domain::ExtractionMode::ClientSide => Self::ClientSide,
+            crate::domain::ExtractionMode::ServerSide => Self::ServerSide,
+        }
+    }
+}
+
+impl From<ExtractionModeDto> for crate::domain::ExtractionMode {
+    fn from(v: ExtractionModeDto) -> Self {
+        match v {
+            ExtractionModeDto::ClientSide => Self::ClientSide,
+            ExtractionModeDto::ServerSide => Self::ServerSide,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum MemoryMountAccessDto {
+    ReadWrite,
+    ReadOnly,
+}
+
+impl From<crate::domain::MemoryMountAccess> for MemoryMountAccessDto {
+    fn from(v: crate::domain::MemoryMountAccess) -> Self {
+        match v {
+            crate::domain::MemoryMountAccess::ReadWrite => Self::ReadWrite,
+            crate::domain::MemoryMountAccess::ReadOnly => Self::ReadOnly,
+        }
+    }
+}
+
+impl From<MemoryMountAccessDto> for crate::domain::MemoryMountAccess {
+    fn from(v: MemoryMountAccessDto) -> Self {
+        match v {
+            MemoryMountAccessDto::ReadWrite => Self::ReadWrite,
+            MemoryMountAccessDto::ReadOnly => Self::ReadOnly,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum MemoryEntryKindDto {
+    Core,
+    Episode,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MemoryBackendCapabilitiesDto {
+    pub extraction_mode: ExtractionModeDto,
+    pub supports_core_memory: bool,
+    pub supports_manual_edit: bool,
+    pub supports_batch_sync: bool,
+}
+
+impl From<crate::memory::BackendCapabilities> for MemoryBackendCapabilitiesDto {
+    fn from(v: crate::memory::BackendCapabilities) -> Self {
+        Self {
+            extraction_mode: v.extraction_mode.into(),
+            supports_core_memory: v.supports_core_memory,
+            supports_manual_edit: v.supports_manual_edit,
+            supports_batch_sync: v.supports_batch_sync,
+        }
+    }
+}
+
+/// Non-secret key/value header pair passed over FFI for remote memory backends.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MemoryHeaderPairDto {
+    pub key: String,
+    pub value: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MemoryBackendProfileDto {
+    pub id: String,
+    pub name: String,
+    pub kind: MemoryBackendKindDto,
+    pub base_url: Option<String>,
+    pub timeout_ms: u64,
+    pub extra_headers: Vec<MemoryHeaderPairDto>,
+    pub enabled: bool,
+    pub is_builtin: bool,
+    pub capabilities: MemoryBackendCapabilitiesDto,
+    pub pending_outbox_count: u32,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SaveMemoryBackendRequestDto {
+    pub id: Option<String>,
+    pub name: String,
+    pub kind: MemoryBackendKindDto,
+    pub base_url: Option<String>,
+    pub timeout_ms: Option<u64>,
+    pub extra_headers: Vec<MemoryHeaderPairDto>,
+    pub enabled: bool,
+}
+
+/// Transient runtime secret injected from OS secure storage into Rust memory session.
+///
+/// Redacted in `Debug` and NEVER persisted to `vault/`.
+#[derive(Clone, PartialEq, Eq)]
+pub struct MemoryBackendSecretDto {
+    pub backend_id: String,
+    pub api_key: String,
+}
+
+impl fmt::Debug for MemoryBackendSecretDto {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("MemoryBackendSecretDto")
+            .field("backend_id", &self.backend_id)
+            .field("api_key", &"[REDACTED]")
+            .finish()
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MemoryBackendHealthDto {
+    pub healthy: bool,
+    pub latency_ms: u64,
+    pub message: String,
+    pub server_version: Option<String>,
+    pub outbox_flushed: u32,
+    pub outbox_failed: u32,
+    pub outbox_remaining: u32,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MemoryBankSummaryDto {
+    pub id: String,
+    pub name: String,
+    pub description: String,
+    pub backend_id: String,
+    pub backend_name: String,
+    pub backend_kind: MemoryBackendKindDto,
+    pub namespace: String,
+    pub extraction_mode: ExtractionModeDto,
+    pub core_count: u64,
+    pub episode_count: u64,
+    pub token_budget: u32,
+    pub updated_hlc: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MemoryBankDetailDto {
+    pub id: String,
+    pub name: String,
+    pub description: String,
+    pub backend_id: String,
+    pub namespace: String,
+    pub extraction_mode: ExtractionModeDto,
+    pub aux_provider_profile_id: Option<String>,
+    pub aux_model_id: Option<String>,
+    pub token_budget: u32,
+    pub lag_turns: u32,
+    pub auto_extract_every_n_turns: u32,
+    pub capabilities: MemoryBackendCapabilitiesDto,
+    pub core_count: u64,
+    pub episode_count: u64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SaveMemoryBankRequestDto {
+    pub id: Option<String>,
+    pub name: String,
+    pub description: String,
+    pub backend_id: String,
+    pub namespace: String,
+    pub extraction_mode: ExtractionModeDto,
+    pub aux_provider_profile_id: Option<String>,
+    pub aux_model_id: Option<String>,
+    pub token_budget: u32,
+    pub lag_turns: u32,
+    pub auto_extract_every_n_turns: u32,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MemoryMountDto {
+    pub bank_id: String,
+    pub access: MemoryMountAccessDto,
+    pub enabled: bool,
+}
+
+impl From<crate::domain::MemoryMount> for MemoryMountDto {
+    fn from(v: crate::domain::MemoryMount) -> Self {
+        Self {
+            bank_id: v.bank_id,
+            access: v.access.into(),
+            enabled: v.enabled,
+        }
+    }
+}
+
+impl From<MemoryMountDto> for crate::domain::MemoryMount {
+    fn from(v: MemoryMountDto) -> Self {
+        Self {
+            bank_id: v.bank_id,
+            access: v.access.into(),
+            enabled: v.enabled,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ChatMemoryMountsDto {
+    pub is_overridden: bool,
+    pub effective_mounts: Vec<MemoryMountDto>,
+    pub character_default_mounts: Vec<MemoryMountDto>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CoreFactDto {
+    pub id: String,
+    pub key: String,
+    pub content: String,
+    pub category: String,
+    pub updated_at: String,
+}
+
+impl From<crate::domain::CoreFact> for CoreFactDto {
+    fn from(v: crate::domain::CoreFact) -> Self {
+        Self {
+            id: v.id,
+            key: v.key,
+            content: v.content,
+            category: v.category,
+            updated_at: crate::domain::rfc3339_ms::format_rfc3339_ms(v.updated_at),
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MemoryEpisodeDto {
+    pub id: String,
+    pub content: String,
+    pub tags: Vec<String>,
+    pub importance: u8,
+    pub source_chat_id: Option<String>,
+    pub source_msg_id: Option<String>,
+    pub created_at: String,
+    pub updated_at: String,
+}
+
+impl From<crate::domain::MemoryEpisode> for MemoryEpisodeDto {
+    fn from(v: crate::domain::MemoryEpisode) -> Self {
+        Self {
+            id: v.id,
+            content: v.content,
+            tags: v.tags,
+            importance: v.importance,
+            source_chat_id: v.source_chat_id,
+            source_msg_id: v.source_msg_id,
+            created_at: crate::domain::rfc3339_ms::format_rfc3339_ms(v.created_at),
+            updated_at: crate::domain::rfc3339_ms::format_rfc3339_ms(v.updated_at),
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ListMemoryEntriesRequestDto {
+    pub bank_id: String,
+    pub kind: Option<MemoryEntryKindDto>,
+    pub query: Option<String>,
+    pub limit: u32,
+    pub offset: u32,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MemoryEntryPageDto {
+    pub core_facts: Vec<CoreFactDto>,
+    pub episodes: Vec<MemoryEpisodeDto>,
+    pub total_core: u32,
+    pub total_episodes: u32,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum MutateMemoryEntryKindDto {
+    UpsertCore,
+    DeleteCore,
+    UpsertEpisode,
+    DeleteEpisode,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MutateMemoryEntryRequestDto {
+    pub bank_id: String,
+    pub kind: MutateMemoryEntryKindDto,
+    pub entry_id: Option<String>,
+    pub key: Option<String>,
+    pub content: Option<String>,
+    pub category: Option<String>,
+    pub tags: Vec<String>,
+    pub importance: Option<u8>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MemoryOutboxStatusDto {
+    pub pending_count: u32,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MemoryOutboxFlushReportDto {
+    pub flushed: u32,
+    pub failed: u32,
+    pub remaining: u32,
+}
+
+/// Request to trigger lag-window or manual long-term memory extraction for a chat session.
+#[derive(Clone, PartialEq, Eq)]
+pub struct ExtractChatMemoryRequestDto {
+    pub chat_id: String,
+    pub is_group: bool,
+    pub force_ignore_lag: bool,
+    pub provider: Option<LlmProviderKindDto>,
+    pub base_url: Option<String>,
+    pub api_key: Option<String>,
+    pub model_id: Option<String>,
+}
+
+impl fmt::Debug for ExtractChatMemoryRequestDto {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("ExtractChatMemoryRequestDto")
+            .field("chat_id", &self.chat_id)
+            .field("is_group", &self.is_group)
+            .field("force_ignore_lag", &self.force_ignore_lag)
+            .field("provider", &self.provider)
+            .field("base_url", &self.base_url)
+            .field("api_key", &"[REDACTED]")
+            .field("model_id", &self.model_id)
+            .finish()
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MemoryExtractionResultDto {
+    pub bank_id: String,
+    pub extracted_messages: u32,
+    pub core_upserted: u32,
+    pub core_deleted: u32,
+    pub episodes_added: u32,
+    pub messages_ingested: u32,
+    pub queued_to_outbox: bool,
+    pub skipped_reason: Option<String>,
 }

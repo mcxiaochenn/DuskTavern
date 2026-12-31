@@ -7,8 +7,8 @@ import '../domain/common.dart';
 import '../frb_generated.dart';
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
-// These functions are ignored because they are not marked as `pub`: `content_delta`, `done`, `error`, `reasoning_delta`, `started`, `usage`, `with_speaker`
-// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`
+// These functions are ignored because they are not marked as `pub`: `content_delta`, `done`, `error`, `reasoning_delta`, `started`, `usage`, `with_memory_warnings`, `with_speaker`
+// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `assert_receiver_is_total_eq`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`
 
 /// Activated World Info entry summary returned by the inspector.
 class ActivatedWorldInfoDto {
@@ -726,6 +726,33 @@ class CharacterSummaryDto {
 
 enum ChatExportFormatDto { markdown, jsonl }
 
+class ChatMemoryMountsDto {
+  final bool isOverridden;
+  final List<MemoryMountDto> effectiveMounts;
+  final List<MemoryMountDto> characterDefaultMounts;
+
+  const ChatMemoryMountsDto({
+    required this.isOverridden,
+    required this.effectiveMounts,
+    required this.characterDefaultMounts,
+  });
+
+  @override
+  int get hashCode =>
+      isOverridden.hashCode ^
+      effectiveMounts.hashCode ^
+      characterDefaultMounts.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is ChatMemoryMountsDto &&
+          runtimeType == other.runtimeType &&
+          isOverridden == other.isOverridden &&
+          effectiveMounts == other.effectiveMounts &&
+          characterDefaultMounts == other.characterDefaultMounts;
+}
+
 /// Single message node in a chat tree.
 class ChatMessageDto {
   final String id;
@@ -916,6 +943,9 @@ class ChatStreamEventDto {
   final String? budgetAlertLevel;
   final String? speakerId;
   final String? speakerName;
+
+  /// Gentle non-blocking memory recall warnings (e.g. remote timeout / offline cache fallback).
+  final List<String>? memoryWarnings;
   final DuskError? error;
 
   const ChatStreamEventDto({
@@ -936,6 +966,7 @@ class ChatStreamEventDto {
     this.budgetAlertLevel,
     this.speakerId,
     this.speakerName,
+    this.memoryWarnings,
     this.error,
   });
 
@@ -958,6 +989,7 @@ class ChatStreamEventDto {
       budgetAlertLevel.hashCode ^
       speakerId.hashCode ^
       speakerName.hashCode ^
+      memoryWarnings.hashCode ^
       error.hashCode;
 
   @override
@@ -982,6 +1014,7 @@ class ChatStreamEventDto {
           budgetAlertLevel == other.budgetAlertLevel &&
           speakerId == other.speakerId &&
           speakerName == other.speakerName &&
+          memoryWarnings == other.memoryWarnings &&
           error == other.error;
 }
 
@@ -1324,6 +1357,41 @@ class ContinueMessageRequestDto {
           reasoningOverride == other.reasoningOverride;
 }
 
+class CoreFactDto {
+  final String id;
+  final String key;
+  final String content;
+  final String category;
+  final String updatedAt;
+
+  const CoreFactDto({
+    required this.id,
+    required this.key,
+    required this.content,
+    required this.category,
+    required this.updatedAt,
+  });
+
+  @override
+  int get hashCode =>
+      id.hashCode ^
+      key.hashCode ^
+      content.hashCode ^
+      category.hashCode ^
+      updatedAt.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is CoreFactDto &&
+          runtimeType == other.runtimeType &&
+          id == other.id &&
+          key == other.key &&
+          content == other.content &&
+          category == other.category &&
+          updatedAt == other.updatedAt;
+}
+
 /// Periodic heartbeat event emitted via `StreamSink` for FFI smoke verification.
 class CoreHeartbeat {
   final String jobId;
@@ -1650,6 +1718,52 @@ class ExportPngResultDto {
           warnings == other.warnings &&
           wroteV2Backfill == other.wroteV2Backfill;
 }
+
+/// Request to trigger lag-window or manual long-term memory extraction for a chat session.
+class ExtractChatMemoryRequestDto {
+  final String chatId;
+  final bool isGroup;
+  final bool forceIgnoreLag;
+  final LlmProviderKindDto? provider;
+  final String? baseUrl;
+  final String? apiKey;
+  final String? modelId;
+
+  const ExtractChatMemoryRequestDto({
+    required this.chatId,
+    required this.isGroup,
+    required this.forceIgnoreLag,
+    this.provider,
+    this.baseUrl,
+    this.apiKey,
+    this.modelId,
+  });
+
+  @override
+  int get hashCode =>
+      chatId.hashCode ^
+      isGroup.hashCode ^
+      forceIgnoreLag.hashCode ^
+      provider.hashCode ^
+      baseUrl.hashCode ^
+      apiKey.hashCode ^
+      modelId.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is ExtractChatMemoryRequestDto &&
+          runtimeType == other.runtimeType &&
+          chatId == other.chatId &&
+          isGroup == other.isGroup &&
+          forceIgnoreLag == other.forceIgnoreLag &&
+          provider == other.provider &&
+          baseUrl == other.baseUrl &&
+          apiKey == other.apiKey &&
+          modelId == other.modelId;
+}
+
+enum ExtractionModeDto { clientSide, serverSide }
 
 class GcReportDto {
   final bool dryRun;
@@ -2097,6 +2211,41 @@ class LargestChatItemDto {
           sizeBytes == other.sizeBytes;
 }
 
+class ListMemoryEntriesRequestDto {
+  final String bankId;
+  final MemoryEntryKindDto? kind;
+  final String? query;
+  final int limit;
+  final int offset;
+
+  const ListMemoryEntriesRequestDto({
+    required this.bankId,
+    this.kind,
+    this.query,
+    required this.limit,
+    required this.offset,
+  });
+
+  @override
+  int get hashCode =>
+      bankId.hashCode ^
+      kind.hashCode ^
+      query.hashCode ^
+      limit.hashCode ^
+      offset.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is ListMemoryEntriesRequestDto &&
+          runtimeType == other.runtimeType &&
+          bankId == other.bankId &&
+          kind == other.kind &&
+          query == other.query &&
+          limit == other.limit &&
+          offset == other.offset;
+}
+
 /// Result returned by `list_provider_models`.
 class ListModelsResultDto {
   final List<ProviderModelDto> models;
@@ -2152,6 +2301,504 @@ class LocalBackupItemDto {
           sizeBytes == other.sizeBytes &&
           createdAt == other.createdAt &&
           isAuto == other.isAuto;
+}
+
+class MemoryBackendCapabilitiesDto {
+  final ExtractionModeDto extractionMode;
+  final bool supportsCoreMemory;
+  final bool supportsManualEdit;
+  final bool supportsBatchSync;
+
+  const MemoryBackendCapabilitiesDto({
+    required this.extractionMode,
+    required this.supportsCoreMemory,
+    required this.supportsManualEdit,
+    required this.supportsBatchSync,
+  });
+
+  @override
+  int get hashCode =>
+      extractionMode.hashCode ^
+      supportsCoreMemory.hashCode ^
+      supportsManualEdit.hashCode ^
+      supportsBatchSync.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is MemoryBackendCapabilitiesDto &&
+          runtimeType == other.runtimeType &&
+          extractionMode == other.extractionMode &&
+          supportsCoreMemory == other.supportsCoreMemory &&
+          supportsManualEdit == other.supportsManualEdit &&
+          supportsBatchSync == other.supportsBatchSync;
+}
+
+class MemoryBackendHealthDto {
+  final bool healthy;
+  final BigInt latencyMs;
+  final String message;
+  final String? serverVersion;
+  final int outboxFlushed;
+  final int outboxFailed;
+  final int outboxRemaining;
+
+  const MemoryBackendHealthDto({
+    required this.healthy,
+    required this.latencyMs,
+    required this.message,
+    this.serverVersion,
+    required this.outboxFlushed,
+    required this.outboxFailed,
+    required this.outboxRemaining,
+  });
+
+  @override
+  int get hashCode =>
+      healthy.hashCode ^
+      latencyMs.hashCode ^
+      message.hashCode ^
+      serverVersion.hashCode ^
+      outboxFlushed.hashCode ^
+      outboxFailed.hashCode ^
+      outboxRemaining.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is MemoryBackendHealthDto &&
+          runtimeType == other.runtimeType &&
+          healthy == other.healthy &&
+          latencyMs == other.latencyMs &&
+          message == other.message &&
+          serverVersion == other.serverVersion &&
+          outboxFlushed == other.outboxFlushed &&
+          outboxFailed == other.outboxFailed &&
+          outboxRemaining == other.outboxRemaining;
+}
+
+enum MemoryBackendKindDto { localVault, httpCustom, mem0, zep }
+
+class MemoryBackendProfileDto {
+  final String id;
+  final String name;
+  final MemoryBackendKindDto kind;
+  final String? baseUrl;
+  final BigInt timeoutMs;
+  final List<MemoryHeaderPairDto> extraHeaders;
+  final bool enabled;
+  final bool isBuiltin;
+  final MemoryBackendCapabilitiesDto capabilities;
+  final int pendingOutboxCount;
+
+  const MemoryBackendProfileDto({
+    required this.id,
+    required this.name,
+    required this.kind,
+    this.baseUrl,
+    required this.timeoutMs,
+    required this.extraHeaders,
+    required this.enabled,
+    required this.isBuiltin,
+    required this.capabilities,
+    required this.pendingOutboxCount,
+  });
+
+  @override
+  int get hashCode =>
+      id.hashCode ^
+      name.hashCode ^
+      kind.hashCode ^
+      baseUrl.hashCode ^
+      timeoutMs.hashCode ^
+      extraHeaders.hashCode ^
+      enabled.hashCode ^
+      isBuiltin.hashCode ^
+      capabilities.hashCode ^
+      pendingOutboxCount.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is MemoryBackendProfileDto &&
+          runtimeType == other.runtimeType &&
+          id == other.id &&
+          name == other.name &&
+          kind == other.kind &&
+          baseUrl == other.baseUrl &&
+          timeoutMs == other.timeoutMs &&
+          extraHeaders == other.extraHeaders &&
+          enabled == other.enabled &&
+          isBuiltin == other.isBuiltin &&
+          capabilities == other.capabilities &&
+          pendingOutboxCount == other.pendingOutboxCount;
+}
+
+/// Transient runtime secret injected from OS secure storage into Rust memory session.
+///
+/// Redacted in `Debug` and NEVER persisted to `vault/`.
+class MemoryBackendSecretDto {
+  final String backendId;
+  final String apiKey;
+
+  const MemoryBackendSecretDto({required this.backendId, required this.apiKey});
+
+  @override
+  int get hashCode => backendId.hashCode ^ apiKey.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is MemoryBackendSecretDto &&
+          runtimeType == other.runtimeType &&
+          backendId == other.backendId &&
+          apiKey == other.apiKey;
+}
+
+class MemoryBankDetailDto {
+  final String id;
+  final String name;
+  final String description;
+  final String backendId;
+  final String namespace;
+  final ExtractionModeDto extractionMode;
+  final String? auxProviderProfileId;
+  final String? auxModelId;
+  final int tokenBudget;
+  final int lagTurns;
+  final int autoExtractEveryNTurns;
+  final MemoryBackendCapabilitiesDto capabilities;
+  final BigInt coreCount;
+  final BigInt episodeCount;
+
+  const MemoryBankDetailDto({
+    required this.id,
+    required this.name,
+    required this.description,
+    required this.backendId,
+    required this.namespace,
+    required this.extractionMode,
+    this.auxProviderProfileId,
+    this.auxModelId,
+    required this.tokenBudget,
+    required this.lagTurns,
+    required this.autoExtractEveryNTurns,
+    required this.capabilities,
+    required this.coreCount,
+    required this.episodeCount,
+  });
+
+  @override
+  int get hashCode =>
+      id.hashCode ^
+      name.hashCode ^
+      description.hashCode ^
+      backendId.hashCode ^
+      namespace.hashCode ^
+      extractionMode.hashCode ^
+      auxProviderProfileId.hashCode ^
+      auxModelId.hashCode ^
+      tokenBudget.hashCode ^
+      lagTurns.hashCode ^
+      autoExtractEveryNTurns.hashCode ^
+      capabilities.hashCode ^
+      coreCount.hashCode ^
+      episodeCount.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is MemoryBankDetailDto &&
+          runtimeType == other.runtimeType &&
+          id == other.id &&
+          name == other.name &&
+          description == other.description &&
+          backendId == other.backendId &&
+          namespace == other.namespace &&
+          extractionMode == other.extractionMode &&
+          auxProviderProfileId == other.auxProviderProfileId &&
+          auxModelId == other.auxModelId &&
+          tokenBudget == other.tokenBudget &&
+          lagTurns == other.lagTurns &&
+          autoExtractEveryNTurns == other.autoExtractEveryNTurns &&
+          capabilities == other.capabilities &&
+          coreCount == other.coreCount &&
+          episodeCount == other.episodeCount;
+}
+
+class MemoryBankSummaryDto {
+  final String id;
+  final String name;
+  final String description;
+  final String backendId;
+  final String backendName;
+  final MemoryBackendKindDto backendKind;
+  final String namespace;
+  final ExtractionModeDto extractionMode;
+  final BigInt coreCount;
+  final BigInt episodeCount;
+  final int tokenBudget;
+  final String updatedHlc;
+
+  const MemoryBankSummaryDto({
+    required this.id,
+    required this.name,
+    required this.description,
+    required this.backendId,
+    required this.backendName,
+    required this.backendKind,
+    required this.namespace,
+    required this.extractionMode,
+    required this.coreCount,
+    required this.episodeCount,
+    required this.tokenBudget,
+    required this.updatedHlc,
+  });
+
+  @override
+  int get hashCode =>
+      id.hashCode ^
+      name.hashCode ^
+      description.hashCode ^
+      backendId.hashCode ^
+      backendName.hashCode ^
+      backendKind.hashCode ^
+      namespace.hashCode ^
+      extractionMode.hashCode ^
+      coreCount.hashCode ^
+      episodeCount.hashCode ^
+      tokenBudget.hashCode ^
+      updatedHlc.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is MemoryBankSummaryDto &&
+          runtimeType == other.runtimeType &&
+          id == other.id &&
+          name == other.name &&
+          description == other.description &&
+          backendId == other.backendId &&
+          backendName == other.backendName &&
+          backendKind == other.backendKind &&
+          namespace == other.namespace &&
+          extractionMode == other.extractionMode &&
+          coreCount == other.coreCount &&
+          episodeCount == other.episodeCount &&
+          tokenBudget == other.tokenBudget &&
+          updatedHlc == other.updatedHlc;
+}
+
+enum MemoryEntryKindDto { core, episode }
+
+class MemoryEntryPageDto {
+  final List<CoreFactDto> coreFacts;
+  final List<MemoryEpisodeDto> episodes;
+  final int totalCore;
+  final int totalEpisodes;
+
+  const MemoryEntryPageDto({
+    required this.coreFacts,
+    required this.episodes,
+    required this.totalCore,
+    required this.totalEpisodes,
+  });
+
+  @override
+  int get hashCode =>
+      coreFacts.hashCode ^
+      episodes.hashCode ^
+      totalCore.hashCode ^
+      totalEpisodes.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is MemoryEntryPageDto &&
+          runtimeType == other.runtimeType &&
+          coreFacts == other.coreFacts &&
+          episodes == other.episodes &&
+          totalCore == other.totalCore &&
+          totalEpisodes == other.totalEpisodes;
+}
+
+class MemoryEpisodeDto {
+  final String id;
+  final String content;
+  final List<String> tags;
+  final int importance;
+  final String? sourceChatId;
+  final String? sourceMsgId;
+  final String createdAt;
+  final String updatedAt;
+
+  const MemoryEpisodeDto({
+    required this.id,
+    required this.content,
+    required this.tags,
+    required this.importance,
+    this.sourceChatId,
+    this.sourceMsgId,
+    required this.createdAt,
+    required this.updatedAt,
+  });
+
+  @override
+  int get hashCode =>
+      id.hashCode ^
+      content.hashCode ^
+      tags.hashCode ^
+      importance.hashCode ^
+      sourceChatId.hashCode ^
+      sourceMsgId.hashCode ^
+      createdAt.hashCode ^
+      updatedAt.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is MemoryEpisodeDto &&
+          runtimeType == other.runtimeType &&
+          id == other.id &&
+          content == other.content &&
+          tags == other.tags &&
+          importance == other.importance &&
+          sourceChatId == other.sourceChatId &&
+          sourceMsgId == other.sourceMsgId &&
+          createdAt == other.createdAt &&
+          updatedAt == other.updatedAt;
+}
+
+class MemoryExtractionResultDto {
+  final String bankId;
+  final int extractedMessages;
+  final int coreUpserted;
+  final int coreDeleted;
+  final int episodesAdded;
+  final int messagesIngested;
+  final bool queuedToOutbox;
+  final String? skippedReason;
+
+  const MemoryExtractionResultDto({
+    required this.bankId,
+    required this.extractedMessages,
+    required this.coreUpserted,
+    required this.coreDeleted,
+    required this.episodesAdded,
+    required this.messagesIngested,
+    required this.queuedToOutbox,
+    this.skippedReason,
+  });
+
+  @override
+  int get hashCode =>
+      bankId.hashCode ^
+      extractedMessages.hashCode ^
+      coreUpserted.hashCode ^
+      coreDeleted.hashCode ^
+      episodesAdded.hashCode ^
+      messagesIngested.hashCode ^
+      queuedToOutbox.hashCode ^
+      skippedReason.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is MemoryExtractionResultDto &&
+          runtimeType == other.runtimeType &&
+          bankId == other.bankId &&
+          extractedMessages == other.extractedMessages &&
+          coreUpserted == other.coreUpserted &&
+          coreDeleted == other.coreDeleted &&
+          episodesAdded == other.episodesAdded &&
+          messagesIngested == other.messagesIngested &&
+          queuedToOutbox == other.queuedToOutbox &&
+          skippedReason == other.skippedReason;
+}
+
+/// Non-secret key/value header pair passed over FFI for remote memory backends.
+class MemoryHeaderPairDto {
+  final String key;
+  final String value;
+
+  const MemoryHeaderPairDto({required this.key, required this.value});
+
+  @override
+  int get hashCode => key.hashCode ^ value.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is MemoryHeaderPairDto &&
+          runtimeType == other.runtimeType &&
+          key == other.key &&
+          value == other.value;
+}
+
+enum MemoryMountAccessDto { readWrite, readOnly }
+
+class MemoryMountDto {
+  final String bankId;
+  final MemoryMountAccessDto access;
+  final bool enabled;
+
+  const MemoryMountDto({
+    required this.bankId,
+    required this.access,
+    required this.enabled,
+  });
+
+  @override
+  int get hashCode => bankId.hashCode ^ access.hashCode ^ enabled.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is MemoryMountDto &&
+          runtimeType == other.runtimeType &&
+          bankId == other.bankId &&
+          access == other.access &&
+          enabled == other.enabled;
+}
+
+class MemoryOutboxFlushReportDto {
+  final int flushed;
+  final int failed;
+  final int remaining;
+
+  const MemoryOutboxFlushReportDto({
+    required this.flushed,
+    required this.failed,
+    required this.remaining,
+  });
+
+  @override
+  int get hashCode => flushed.hashCode ^ failed.hashCode ^ remaining.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is MemoryOutboxFlushReportDto &&
+          runtimeType == other.runtimeType &&
+          flushed == other.flushed &&
+          failed == other.failed &&
+          remaining == other.remaining;
+}
+
+class MemoryOutboxStatusDto {
+  final int pendingCount;
+
+  const MemoryOutboxStatusDto({required this.pendingCount});
+
+  @override
+  int get hashCode => pendingCount.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is MemoryOutboxStatusDto &&
+          runtimeType == other.runtimeType &&
+          pendingCount == other.pendingCount;
 }
 
 /// Role enum mirrored across the FFI boundary.
@@ -2328,6 +2975,60 @@ class ModelReasoningSpecDto {
           toggleable == other.toggleable;
 }
 
+enum MutateMemoryEntryKindDto {
+  upsertCore,
+  deleteCore,
+  upsertEpisode,
+  deleteEpisode,
+}
+
+class MutateMemoryEntryRequestDto {
+  final String bankId;
+  final MutateMemoryEntryKindDto kind;
+  final String? entryId;
+  final String? key;
+  final String? content;
+  final String? category;
+  final List<String> tags;
+  final int? importance;
+
+  const MutateMemoryEntryRequestDto({
+    required this.bankId,
+    required this.kind,
+    this.entryId,
+    this.key,
+    this.content,
+    this.category,
+    required this.tags,
+    this.importance,
+  });
+
+  @override
+  int get hashCode =>
+      bankId.hashCode ^
+      kind.hashCode ^
+      entryId.hashCode ^
+      key.hashCode ^
+      content.hashCode ^
+      category.hashCode ^
+      tags.hashCode ^
+      importance.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is MutateMemoryEntryRequestDto &&
+          runtimeType == other.runtimeType &&
+          bankId == other.bankId &&
+          kind == other.kind &&
+          entryId == other.entryId &&
+          key == other.key &&
+          content == other.content &&
+          category == other.category &&
+          tags == other.tags &&
+          importance == other.importance;
+}
+
 /// User Persona DTO persisted at `vault/personas/<id>.json`.
 class PersonaDto {
   final String id;
@@ -2465,6 +3166,9 @@ class PromptInspectionDto {
   final List<EngineDiagnosticDto> diagnostics;
   final String? resolvedSpeakerId;
   final String? resolvedSpeakerName;
+  final int? memoryCoreCount;
+  final int? memoryRecalledCount;
+  final List<String>? memoryWarnings;
 
   const PromptInspectionDto({
     required this.assembledMessages,
@@ -2475,6 +3179,9 @@ class PromptInspectionDto {
     required this.diagnostics,
     this.resolvedSpeakerId,
     this.resolvedSpeakerName,
+    this.memoryCoreCount,
+    this.memoryRecalledCount,
+    this.memoryWarnings,
   });
 
   @override
@@ -2486,7 +3193,10 @@ class PromptInspectionDto {
       worldInfoSuppressedTemporal.hashCode ^
       diagnostics.hashCode ^
       resolvedSpeakerId.hashCode ^
-      resolvedSpeakerName.hashCode;
+      resolvedSpeakerName.hashCode ^
+      memoryCoreCount.hashCode ^
+      memoryRecalledCount.hashCode ^
+      memoryWarnings.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -2500,7 +3210,10 @@ class PromptInspectionDto {
           worldInfoSuppressedTemporal == other.worldInfoSuppressedTemporal &&
           diagnostics == other.diagnostics &&
           resolvedSpeakerId == other.resolvedSpeakerId &&
-          resolvedSpeakerName == other.resolvedSpeakerName;
+          resolvedSpeakerName == other.resolvedSpeakerName &&
+          memoryCoreCount == other.memoryCoreCount &&
+          memoryRecalledCount == other.memoryRecalledCount &&
+          memoryWarnings == other.memoryWarnings;
 }
 
 /// Single prompt-order block inside a [`PresetDto`].
@@ -3107,6 +3820,108 @@ class SamplingParamsDto {
           presencePenalty == other.presencePenalty &&
           repetitionPenalty == other.repetitionPenalty &&
           stopSequences == other.stopSequences;
+}
+
+class SaveMemoryBackendRequestDto {
+  final String? id;
+  final String name;
+  final MemoryBackendKindDto kind;
+  final String? baseUrl;
+  final BigInt? timeoutMs;
+  final List<MemoryHeaderPairDto> extraHeaders;
+  final bool enabled;
+
+  const SaveMemoryBackendRequestDto({
+    this.id,
+    required this.name,
+    required this.kind,
+    this.baseUrl,
+    this.timeoutMs,
+    required this.extraHeaders,
+    required this.enabled,
+  });
+
+  @override
+  int get hashCode =>
+      id.hashCode ^
+      name.hashCode ^
+      kind.hashCode ^
+      baseUrl.hashCode ^
+      timeoutMs.hashCode ^
+      extraHeaders.hashCode ^
+      enabled.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is SaveMemoryBackendRequestDto &&
+          runtimeType == other.runtimeType &&
+          id == other.id &&
+          name == other.name &&
+          kind == other.kind &&
+          baseUrl == other.baseUrl &&
+          timeoutMs == other.timeoutMs &&
+          extraHeaders == other.extraHeaders &&
+          enabled == other.enabled;
+}
+
+class SaveMemoryBankRequestDto {
+  final String? id;
+  final String name;
+  final String description;
+  final String backendId;
+  final String namespace;
+  final ExtractionModeDto extractionMode;
+  final String? auxProviderProfileId;
+  final String? auxModelId;
+  final int tokenBudget;
+  final int lagTurns;
+  final int autoExtractEveryNTurns;
+
+  const SaveMemoryBankRequestDto({
+    this.id,
+    required this.name,
+    required this.description,
+    required this.backendId,
+    required this.namespace,
+    required this.extractionMode,
+    this.auxProviderProfileId,
+    this.auxModelId,
+    required this.tokenBudget,
+    required this.lagTurns,
+    required this.autoExtractEveryNTurns,
+  });
+
+  @override
+  int get hashCode =>
+      id.hashCode ^
+      name.hashCode ^
+      description.hashCode ^
+      backendId.hashCode ^
+      namespace.hashCode ^
+      extractionMode.hashCode ^
+      auxProviderProfileId.hashCode ^
+      auxModelId.hashCode ^
+      tokenBudget.hashCode ^
+      lagTurns.hashCode ^
+      autoExtractEveryNTurns.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is SaveMemoryBankRequestDto &&
+          runtimeType == other.runtimeType &&
+          id == other.id &&
+          name == other.name &&
+          description == other.description &&
+          backendId == other.backendId &&
+          namespace == other.namespace &&
+          extractionMode == other.extractionMode &&
+          auxProviderProfileId == other.auxProviderProfileId &&
+          auxModelId == other.auxModelId &&
+          tokenBudget == other.tokenBudget &&
+          lagTurns == other.lagTurns &&
+          autoExtractEveryNTurns == other.autoExtractEveryNTurns;
 }
 
 /// World Info secondary key logic mirrored across the FFI boundary.

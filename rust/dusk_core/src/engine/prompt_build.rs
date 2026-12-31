@@ -128,6 +128,101 @@ impl PromptHistoryMessage {
     }
 }
 
+/// Core facts block injected from a single mounted long-term memory bank.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PromptMemoryCoreBlock {
+    pub bank_name: String,
+    /// `(key, content)` pairs.
+    pub facts: Vec<(String, String)>,
+}
+
+/// Recalled episodic memory item injected from a mounted long-term memory bank.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PromptMemoryEpisodeItem {
+    pub bank_name: String,
+    pub content: String,
+}
+
+/// Structured long-term memory context injected after character definitions and before chat history.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct PromptMemoryContext {
+    pub core_blocks: Vec<PromptMemoryCoreBlock>,
+    pub recalled_episodes: Vec<PromptMemoryEpisodeItem>,
+}
+
+impl PromptMemoryContext {
+    /// Converts a [`crate::memory::MemoryRecallReport`] into a prompt injection context,
+    /// returning `None` when both Core and Episodes are empty.
+    pub fn from_recall_report(report: &crate::memory::MemoryRecallReport) -> Option<Self> {
+        if report.is_empty() {
+            return None;
+        }
+        let core_blocks: Vec<PromptMemoryCoreBlock> = report
+            .core_blocks
+            .iter()
+            .filter(|b| !b.facts.is_empty())
+            .map(|b| PromptMemoryCoreBlock {
+                bank_name: b.bank_name.clone(),
+                facts: b
+                    .facts
+                    .iter()
+                    .map(|f| (f.key.clone(), f.content.clone()))
+                    .collect(),
+            })
+            .collect();
+        let mut recalled_episodes = Vec::new();
+        for block in &report.episode_blocks {
+            for item in &block.items {
+                if !item.content.trim().is_empty() {
+                    recalled_episodes.push(PromptMemoryEpisodeItem {
+                        bank_name: block.bank_name.clone(),
+                        content: item.content.clone(),
+                    });
+                }
+            }
+        }
+        if core_blocks.is_empty() && recalled_episodes.is_empty() {
+            None
+        } else {
+            Some(Self {
+                core_blocks,
+                recalled_episodes,
+            })
+        }
+    }
+
+    pub fn format_core_block(&self) -> Option<String> {
+        if self.core_blocks.is_empty() {
+            return None;
+        }
+        let mut lines = vec!["[长期核心印象]".to_owned()];
+        for block in &self.core_blocks {
+            if !block.bank_name.trim().is_empty() {
+                lines.push(format!("### {}", block.bank_name.trim()));
+            }
+            for (k, v) in &block.facts {
+                lines.push(format!("- {k}: {v}"));
+            }
+        }
+        Some(lines.join("\n"))
+    }
+
+    pub fn format_recall_block(&self) -> Option<String> {
+        if self.recalled_episodes.is_empty() {
+            return None;
+        }
+        let mut lines = vec!["[相关记忆回忆]".to_owned()];
+        for ep in &self.recalled_episodes {
+            if ep.bank_name.trim().is_empty() {
+                lines.push(format!("- {}", ep.content.trim()));
+            } else {
+                lines.push(format!("- ({}) {}", ep.bank_name.trim(), ep.content.trim()));
+            }
+        }
+        Some(lines.join("\n"))
+    }
+}
+
 /// Pure, IO-free input for [`build_prompt`].
 #[derive(Debug, Clone)]
 pub struct PromptAssemblyInput {
@@ -138,6 +233,8 @@ pub struct PromptAssemblyInput {
     pub author_note: Option<AuthorNote>,
     /// Optional rolling story summary injected at its configured depth when anchored on the active branch.
     pub summary: Option<ChatSummary>,
+    /// Optional long-term memory context (Core + Recalled Episodes) injected before chat history.
+    pub memory_context: Option<PromptMemoryContext>,
     /// Optional full active-branch ancestor message IDs (including hidden nodes) for summary anchor validation.
     pub active_branch_msg_ids: Vec<String>,
     /// Active branch conversation turns ordered oldest-to-newest.
@@ -160,6 +257,7 @@ impl Default for PromptAssemblyInput {
             world_infos: Vec::new(),
             author_note: None,
             summary: None,
+            memory_context: None,
             active_branch_msg_ids: Vec::new(),
             history: Vec::new(),
             world_info_config: WorldInfoScanConfig::default(),
@@ -208,6 +306,7 @@ pub struct GroupSwapPromptInput {
     pub world_infos: Vec<WorldInfoData>,
     pub author_note: Option<AuthorNote>,
     pub summary: Option<ChatSummary>,
+    pub memory_context: Option<PromptMemoryContext>,
     /// Active branch conversation turns ordered oldest-to-newest.
     pub history: Vec<ChatMessage>,
     pub world_info_config: WorldInfoScanConfig,
@@ -285,6 +384,7 @@ pub fn build_group_swap_prompt(
         world_infos: input.world_infos.clone(),
         author_note: input.author_note.clone(),
         summary: input.summary.clone(),
+        memory_context: input.memory_context.clone(),
         active_branch_msg_ids,
         history: mapped_history,
         world_info_config: input.world_info_config.clone(),
@@ -801,6 +901,7 @@ fn build_prompt_internal(
     let mut slots: Vec<PromptSlot> = Vec::new();
     let mut char_system_emitted = false;
     let mut roster_emitted = extra_char_roster_block.is_none();
+    let mut memory_emitted = input.memory_context.is_none();
     let mut wi_before_emitted = false;
     let mut wi_after_emitted = false;
     let mut wi_an_emitted = !has_explicit_an_marker;
@@ -980,6 +1081,29 @@ fn build_prompt_internal(
                             roster_emitted = true;
                         }
                     }
+                    if !memory_emitted {
+                        if let Some(mem) = &input.memory_context {
+                            let mut mem_msgs = Vec::new();
+                            if let Some(core_text) = mem.format_core_block() {
+                                mem_msgs.push(AssembledMessage {
+                                    role: PromptRole::System,
+                                    content: core_text,
+                                    source_tag: "memory_core".to_owned(),
+                                });
+                            }
+                            if let Some(recall_text) = mem.format_recall_block() {
+                                mem_msgs.push(AssembledMessage {
+                                    role: PromptRole::System,
+                                    content: recall_text,
+                                    source_tag: "memory_recall".to_owned(),
+                                });
+                            }
+                            if !mem_msgs.is_empty() {
+                                slots.push(PromptSlot::Messages(mem_msgs));
+                            }
+                        }
+                        memory_emitted = true;
+                    }
                     slots.push(PromptSlot::ChatHistoryPlaceholder);
                 }
                 "post_history" => {
@@ -1005,6 +1129,29 @@ fn build_prompt_internal(
                 content: roster.to_owned(),
                 source_tag: "group_roster".to_owned(),
             }]));
+        }
+    }
+
+    if !memory_emitted {
+        if let Some(mem) = &input.memory_context {
+            let mut mem_msgs = Vec::new();
+            if let Some(core_text) = mem.format_core_block() {
+                mem_msgs.push(AssembledMessage {
+                    role: PromptRole::System,
+                    content: core_text,
+                    source_tag: "memory_core".to_owned(),
+                });
+            }
+            if let Some(recall_text) = mem.format_recall_block() {
+                mem_msgs.push(AssembledMessage {
+                    role: PromptRole::System,
+                    content: recall_text,
+                    source_tag: "memory_recall".to_owned(),
+                });
+            }
+            if !mem_msgs.is_empty() {
+                slots.push(PromptSlot::Messages(mem_msgs));
+            }
         }
     }
 
