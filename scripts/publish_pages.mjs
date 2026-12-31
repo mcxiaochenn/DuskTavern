@@ -49,10 +49,12 @@ export function detectPlatformArch(filename) {
   if (lower.endsWith('.apk')) {
     return { platform: 'android', arch: 'arm64' };
   }
-  if (lower.endsWith('.zip') && lower.includes('windows')) {
+  // Windows ships both the portable .zip and the Inno Setup installer (-setup.exe).
+  if (lower.includes('windows') && (lower.endsWith('.zip') || lower.endsWith('.exe'))) {
     return { platform: 'windows', arch: 'x64' };
   }
-  if (lower.endsWith('.tar.gz') && lower.includes('linux')) {
+  // Linux ships both the portable .tar.gz and the single-file .AppImage.
+  if (lower.includes('linux') && (lower.endsWith('.tar.gz') || lower.endsWith('.appimage'))) {
     return { platform: 'linux', arch: 'x64' };
   }
   return null;

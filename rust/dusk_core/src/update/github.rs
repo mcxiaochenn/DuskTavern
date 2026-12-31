@@ -655,11 +655,14 @@ pub async fn check_update_with_base(
 
             let mut parsed_assets = Vec::new();
             for (name, dl) in &url_by_name {
-                let (platform, arch) = if name.ends_with(".apk") && name.contains("arm64") {
+                let lower = name.to_ascii_lowercase();
+                let is_windows = lower.contains("windows");
+                let is_linux = lower.contains("linux");
+                let (platform, arch) = if lower.ends_with(".apk") && lower.contains("arm64") {
                     ("android", "arm64")
-                } else if name.ends_with(".zip") && name.contains("windows") {
+                } else if is_windows && (lower.ends_with(".zip") || lower.ends_with(".exe")) {
                     ("windows", "x64")
-                } else if name.ends_with(".tar.gz") && name.contains("linux") {
+                } else if is_linux && (lower.ends_with(".tar.gz") || lower.ends_with(".appimage")) {
                     ("linux", "x64")
                 } else {
                     continue;

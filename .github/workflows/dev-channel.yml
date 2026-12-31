@@ -45,10 +45,14 @@ jobs:
           set -euo pipefail
           APK_FILE="$(find dev-assets -maxdepth 1 -type f -name '*.apk' | head -n 1 || true)"
           WIN_FILE="$(find dev-assets -maxdepth 1 -type f -name '*.zip' | head -n 1 || true)"
+          WIN_SETUP_FILE="$(find dev-assets -maxdepth 1 -type f -name '*-windows-x64-setup.exe' | head -n 1 || true)"
           LIN_FILE="$(find dev-assets -maxdepth 1 -type f -name '*.tar.gz' | head -n 1 || true)"
+          LIN_APPIMAGE_FILE="$(find dev-assets -maxdepth 1 -type f -name '*.AppImage' | head -n 1 || true)"
           test -s "$APK_FILE"
           test -s "$WIN_FILE"
+          test -s "$WIN_SETUP_FILE"
           test -s "$LIN_FILE"
+          test -s "$LIN_APPIMAGE_FILE"
 
           SDK_ROOT="${ANDROID_SDK_ROOT:-${ANDROID_HOME:-}}"
           APKSIGNER="$(find "$SDK_ROOT/build-tools" -maxdepth 2 -type f -name apksigner | sort -V | tail -n 1)"
@@ -65,7 +69,9 @@ jobs:
           GIT_SHA="$(git rev-parse --short HEAD)"
           echo "apk_file=$APK_FILE" >> "$GITHUB_OUTPUT"
           echo "win_file=$WIN_FILE" >> "$GITHUB_OUTPUT"
+          echo "win_setup_file=$WIN_SETUP_FILE" >> "$GITHUB_OUTPUT"
           echo "lin_file=$LIN_FILE" >> "$GITHUB_OUTPUT"
+          echo "lin_appimage_file=$LIN_APPIMAGE_FILE" >> "$GITHUB_OUTPUT"
           echo "version=$VERSION" >> "$GITHUB_OUTPUT"
           echo "build=$BUILD" >> "$GITHUB_OUTPUT"
           echo "git_sha=$GIT_SHA" >> "$GITHUB_OUTPUT"
@@ -74,7 +80,9 @@ jobs:
         env:
           APK_FILE: ${{ steps.assets.outputs.apk_file }}
           WIN_FILE: ${{ steps.assets.outputs.win_file }}
+          WIN_SETUP_FILE: ${{ steps.assets.outputs.win_setup_file }}
           LIN_FILE: ${{ steps.assets.outputs.lin_file }}
+          LIN_APPIMAGE_FILE: ${{ steps.assets.outputs.lin_appimage_file }}
           VERSION: ${{ steps.assets.outputs.version }}
           BUILD: ${{ steps.assets.outputs.build }}
           GIT_SHA: ${{ steps.assets.outputs.git_sha }}
@@ -84,12 +92,16 @@ jobs:
           mkdir -p stage
           cp "$APK_FILE" stage/
           cp "$WIN_FILE" stage/
+          cp "$WIN_SETUP_FILE" stage/
           cp "$LIN_FILE" stage/
+          cp "$LIN_APPIMAGE_FILE" stage/
           cd stage
           APK_NAME="$(basename "$APK_FILE")"
           WIN_NAME="$(basename "$WIN_FILE")"
+          WIN_SETUP_NAME="$(basename "$WIN_SETUP_FILE")"
           LIN_NAME="$(basename "$LIN_FILE")"
-          sha256sum "$APK_NAME" "$WIN_NAME" "$LIN_NAME" > SHA256SUMS.txt
+          LIN_APPIMAGE_NAME="$(basename "$LIN_APPIMAGE_FILE")"
+          sha256sum "$APK_NAME" "$WIN_NAME" "$WIN_SETUP_NAME" "$LIN_NAME" "$LIN_APPIMAGE_NAME" > SHA256SUMS.txt
 
           python3 - <<'PY'
           import datetime, hashlib, json, os
@@ -99,7 +111,9 @@ jobs:
           entries = [
               ("android", "arm64", os.path.basename(os.environ["APK_FILE"])),
               ("windows", "x64", os.path.basename(os.environ["WIN_FILE"])),
+              ("windows", "x64", os.path.basename(os.environ["WIN_SETUP_FILE"])),
               ("linux", "x64", os.path.basename(os.environ["LIN_FILE"])),
+              ("linux", "x64", os.path.basename(os.environ["LIN_APPIMAGE_FILE"])),
           ]
           assets = []
           for plat, arch, name in entries:

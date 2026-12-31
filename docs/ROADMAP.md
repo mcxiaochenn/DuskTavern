@@ -13,7 +13,7 @@
 | **v0.1** | 单人本地畅玩 MVP | Android 优先可用：角色卡 V2/V3 与 `.charx` 导入、世界书基础、宏、三厂商 SSE、本地文件库+索引 | ✅ 已完成 |
 | **v0.1.1** | 易用性、诊断隔离与体验打磨 | API Key 验活/预设/自动拉模型、手写与编辑角色卡、脱敏变更日志、隐藏开发者选项、关于页（一言+设备信息）、移动端聊天布局与安全键盘修复 | ✅ 已完成 |
 | **v0.2** | 体验升级版 | 双通道自动更新与 CDN 预留规范、外观二级菜单与动态取色、液态/毛玻璃、SVG 深浅双图标、模型目录与思考/上下文、用量统计、排版字体与分色、备份与存储管理、动效与侧滑返回 | ✅ 已完成 |
-| **v0.3** | 多端同步、基础群聊与深度兼容 | WebDAV / S3 双向增量同步 + 冲突中心、基础双角色/群聊调度、CharX 导出、递归世界书、正则管线、Prompt 编排 | 🚧 开发中 |
+| **v0.3** | 多端同步、基础群聊与深度兼容 | WebDAV / S3 双向增量同步 + 冲突中心、基础双角色/群聊调度、CharX 导出、递归世界书、正则管线、Prompt 编排、桌面安装器/AppImage | ✅ 已完成（待真机 / 真实云存储验收） |
 | **v0.4** | 高阶群聊、E2EE 与全平台打磨 | 群聊高阶模式、可选客户端 E2EE、变量宏、多语言、高刷性能基准与 macOS/iOS CI 扩展 | 📅 规划中 |
 
 ---
@@ -113,17 +113,22 @@
   - 落地 `natural`（自然提及/权重）、`list`（列表轮询）与 `manual`（手动点名）三种基础发言调度引擎及 `swap` 单视角提示词拼装。
 - **深度 SillyTavern 生态兼容**：
   - `.charx`（ZIP + `card.json` + `assets/`）完整导出补齐（衔接 v0.1 已落地的安全导入能力）。
-  - 世界书正则关键词、多级递归扫描与时效状态（`sticky` / `cooldown` / `delay`）。
+  - 世界书正则关键词、多级递归扫描与时效状态（`sticky` / `cooldown` / `delay`）及 `probability` 概率触发。
   - 完整作用域正则管线（用户输入 / AI 输出 / 仅展示 / 仅提示词 / 深度范围）。
   - 可视化 Prompt Manager（块顺序拖拽与启用控制）与外部预设 JSON 导入导出。
 - **桌面端效率增强**：
   - 完整三栏工作台布局 + 右侧实时检查器（命中世界书条目、Token 分布、最终 Prompt 预览）。
+- **桌面分发与 CI 产物**：
+  - Windows x64 Inno Setup 安装器（`PrivilegesRequired=lowest` 免管理员安装到用户态目录、开始菜单与可选桌面快捷方式、卸载只删应用文件不删用户数据）与 Linux x64 单文件 AppImage（CI 固定 `appimagetool` 1.9.1 并校验 SHA256，以 `APPIMAGE_EXTRACT_AND_RUN=1 ARCH=x86_64` 适配无 FUSE Runner）。
+  - CI / Release / `dev-latest` 渠道产物与 `update-manifest.json` 同步纳入 `.exe` 与 `.AppImage`；`select_asset_for_platform` 对同平台多形态产物（便携归档优先、其次安装器/AppImage、最后未知后缀，同级按文件名排序）做确定性选择。
 
 ### 验收标准
-- [ ] Android 与 Windows/Linux 双端同时离线续写或编辑同一会话后联网同步：`messages.jsonl` 按 `UUIDv7 + HLC` 自动完成行级合并，不产生冗余整文件 `.conflict`；同 `message_id` 分叉完整保留为分支/候选回复，冲突中心可正确裁决普通实体冲突。
-- [ ] 双角色及 3~4 人群聊场景下，自然提及触发、列表轮询、手动点名与静音跳过行为严格符合 `ST_COMPAT_SPEC.md` 定义，且群聊会话可跨端增量同步。
-- [ ] 针对坚果云 / MinIO / Cloudflare R2 完成端到端同步集成测试，增量修改单条消息时不重复上传未变更的头像与历史聊天文件。
-- [ ] `.charx` 导出与世界书递归/时效/正则管线均具备独立净室单元测试套件（覆盖边界与防环逻辑）。
+- [ ] Android 与 Windows/Linux 双端同时离线续写或编辑同一会话后联网同步：`messages.jsonl` 按 `UUIDv7 + HLC` 自动完成行级合并，不产生冗余整文件 `.conflict`；同 `message_id` 分叉完整保留为分支/候选回复，冲突中心可正确裁决普通实体冲突。（行级合并、分支保留与冲突裁决引擎已由 `sync_state_and_conflict_test` / `sync_three_way_merge_test` 等单元测试覆盖；双端真机离线续写联调待真机验收）
+- [ ] 双角色及 3~4 人群聊场景下，自然提及触发、列表轮询、手动点名与静音跳过行为严格符合 `ST_COMPAT_SPEC.md` 定义，且群聊会话可跨端增量同步。（调度与存储/恢复由 Rust `group_chat_engine_test` 覆盖、群聊 4 步合并由 `sync_state_and_conflict_test` 覆盖、Flutter 群聊组件测试覆盖创建与成员管理；跨端真机同步待真机 / 真实云存储验收）
+- [ ] 针对坚果云 / MinIO / Cloudflare R2 完成端到端同步集成测试，增量修改单条消息时不重复上传未变更的头像与历史聊天文件。（Mock 后端、CAS 探测降级与不可变清单单元测试已覆盖；真实云存储端到端实测待真实云存储 / 真机验收）
+- [x] `.charx` 导出与世界书递归/时效/正则管线均具备独立净室单元测试套件（覆盖边界与防环逻辑）。（`formats_card_test` 覆盖 CharX 导出/往返/防穿越与 Zip Bomb，`engine_pipeline_test` 覆盖递归防环、时效与概率，`regex_pipeline_test` 覆盖双路径安全预算与展示/提示词隔离）
+
+> **v0.3 验收状态**：核心代码已合入 `main` 且 CI 流水线全绿；同步引擎、群聊调度、CharX 导出、世界书与正则管线均具备净室单元测试，Windows 安装器 / Linux AppImage 打包链路已接入 CI。尚需在 Android / Windows / Linux 真机与真实云存储（坚果云 / MinIO / Cloudflare R2）完成端到端验收后推送 `v0.3.0` Tag。
 
 ---
 
@@ -153,6 +158,6 @@
 | :--- | :--- | :--- | :---: |
 | **许可证与静态门禁** | `ubuntu-latest` | `cargo-deny` + Dart 许可审计 + `clippy` + `flutter analyze` + 单测 | Round 2 |
 | **Android（优先）** | `ubuntu-latest` | `arm64-v8a` APK（主推）/ AAB（发布可选） | Round 2 |
-| **Windows 桌面** | `windows-2022` | `x86_64` 便携 ZIP（v0.3 增补安装器） | Round 2 |
-| **Linux 桌面** | `ubuntu-latest` | `x86_64` `tar.gz`（v0.3 增补 AppImage） | Round 2 |
+| **Windows 桌面** | `windows-2022` | `x86_64` 便携 ZIP（`DuskTavern-<ver>-windows-x64.zip`）+ Inno Setup 安装器 `.exe`（`DuskTavern-<ver>-windows-x64-setup.exe`） | Round 2 / v0.3 |
+| **Linux 桌面** | `ubuntu-latest` | `x86_64` 便携 `tar.gz`（`DuskTavern-<ver>-linux-x64.tar.gz`）+ 单文件 `.AppImage`（`DuskTavern-<ver>-linux-x86_64.AppImage`） | Round 2 / v0.3 |
 | **macOS / iOS** | `macos-latest` | macOS `.dmg` / iOS 归档（社区自签） | v0.4 |

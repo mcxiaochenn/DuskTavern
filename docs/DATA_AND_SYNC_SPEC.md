@@ -281,11 +281,14 @@
       { "id": "chat_history", "kind": "marker", "enabled": true },
       { "id": "post_history", "kind": "marker", "enabled": true }
     ],
+    "regex_scripts": [],
     "extensions": {}
   }
 }
 ```
 > **注**：`provider_profile_ref` 仅关联本机安全存储的端点配置 ID，绝不存放任何 API Key。
+>
+> **注（v0.3）**：`PresetData.regex_scripts` 为预设级全局正则脚本列表（`RegexScript`，与角色卡 `Character.data.regex_scripts` 同构），序列化标注 `#[serde(default, skip_serializing_if = "Vec::is_empty")]`——为空时不写入 JSON，旧预设的 `content_hash` 保持字节级不变；非空时随预设实体一起参与 `content_hash` 校准与跨端同步。执行时预设/全局脚本先于角色绑定脚本（`collect_ordered_scripts`），两者均受作用域、深度与安全预算约束。
 
 ### 3.5 Chat（`vault/chats/<chat_id>/meta.json` + `messages.jsonl`）
 
@@ -330,7 +333,7 @@
   - `members`: `[{ "character_id": "...", "enabled": true, "muted": false, "talkativeness": 0.6, "order": 0 }]`
   - `activation_strategy`: `"natural" | "list" | "manual"`
   - `allow_self_response`: `bool`
-  - `generation_mode`: `"swap" | "join"`（单角色视图切换或拼接全部群成员设定）
+  - `generation_mode`: `"swap" | "join"`（单角色视图切换或拼接全部群成员设定；v0.3 中 `join` 会在提示词拼装时回退为 `swap` 并记录非致命诊断）
 
 ---
 
@@ -360,20 +363,22 @@ SQLite 仅保存查询投影与全文检索（FTS5）表：
 
 ### 5.1 统一后端抽象（`SyncBackend` Trait）与条件写（CAS）契约
 ```rust
-#[async_trait]
+pub type BoxFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
+
 pub trait SyncBackend: Send + Sync {
-    async fn list(&self, prefix: &str) -> Result<Vec<RemoteObjectMeta>, DuskError>;
-    async fn head(&self, path: &str) -> Result<Option<RemoteObjectMeta>, DuskError>;
-    async fn get(&self, path: &str) -> Result<Vec<u8>, DuskError>;
-    /// expected_etag == None       => 仅创建语义 (If-None-Match: *)
-    /// expected_etag == Some(etag) => 条件更新语义 (If-Match: <etag>)
-    async fn put(&self, path: &str, bytes: Vec<u8>, expected_etag: Option<&str>) -> Result<RemoteObjectMeta, DuskError>;
+    fn list(&self, prefix: &str) -> BoxFuture<'_, Result<Vec<RemoteObjectMeta>, DuskError>>;
+    fn head(&self, path: &str) -> BoxFuture<'_, Result<Option<RemoteObjectMeta>, DuskError>>;
+    fn get(&self, path: &str) -> BoxFuture<'_, Result<Vec<u8>, DuskError>>;
+    /// PutCondition::IfNoneMatchAny        => 仅创建语义 (If-None-Match: *)
+    /// PutCondition::IfMatch(etag)         => 条件更新语义 (If-Match: <etag>)
+    /// PutCondition::Unconditional         => 仅用于能力探测与不可变清单上传
+    fn put(&self, path: &str, bytes: Vec<u8>, condition: PutCondition) -> BoxFuture<'_, Result<RemoteObjectMeta, DuskError>>;
     /// expected_etag == Some(etag) => 条件删除语义 (If-Match: <etag>)
-    async fn delete(&self, path: &str, expected_etag: Option<&str>) -> Result<(), DuskError>;
+    fn delete(&self, path: &str, expected_etag: Option<&str>) -> BoxFuture<'_, Result<(), DuskError>>;
 }
 ```
 - **条件写与并发冲突重试（CAS）**：
-  - 任何覆盖远端已有对象的 `put` 或 `delete` 必须携带基线 `expected_etag`；新建对象必须携带 `expected_etag = None`（`If-None-Match: *`）。
+  - 任何覆盖远端已有对象的 `put` 或 `delete` 必须携带基线前置条件：`put` 使用 `PutCondition::IfMatch(etag)`、`delete` 携带 `expected_etag = Some(etag)`；新建对象使用 `PutCondition::IfNoneMatchAny`（`If-None-Match: *`）；无条件的 `PutCondition::Unconditional` 仅用于能力探测与不可变清单上传。
   - 若服务端返回 **`412 Precondition Failed`** 或 **`409 Conflict`**，同步引擎**必须中止当前写入、严禁推进 `local/sync_state.json`**，立即重新 Pull 远端最新对象、重放三方合并后以新 `etag` 重试（默认最多 3 次并配合退避；超限则返回 `SyncConflict` 提示用户）。
   - **`local/sync_state.json` 提交铁律**：仅在远端写入返回确认成功（HTTP `2xx` 且获取/核验新 `ETag`）后，才允许原子更新对应路径的本地同步基线。
 
@@ -382,13 +387,13 @@ pub trait SyncBackend: Send + Sync {
    - 适配 **坚果云（Nutstore）** 等公共 WebDAV 服务的 QPS 限流（默认并发 `<= 2`，遇到 `429` / `503` 执行指数退避 + Jitter）。
    - 采用浅层目录列举（`PROPFIND Depth: 1`）遍历固定子目录，避免部分服务端禁用 `Depth: infinity`。
    - **弱 ETag / 无条件写能力的显式降级**：接入 WebDAV 时执行能力探测（是否支持强 `ETag` 与 `If-Match` / `If-None-Match`）。若服务端不支持条件写或仅返回弱 ETag，**严禁将共享可变的 `sync_index.json` 当作并发保护**，必须显式降级为以下安全模式之一并在设置页告知用户：
-     - **版本化不可变清单 / 每设备追加日志**：各设备只写自身不可变增量对象（如 `vault/meta/manifests/manifest.<hlc>.<device_short>.json` 或 `vault/meta/devices/<device_id>.log.jsonl`），拉取时合并所有设备清单，规避原地覆盖竞态；或
-     - **单写端模式（Single-Writer）**：其余设备设为只读拉取端。
+     - **不可变逐设备增量清单（`SyncConcurrencyMode::ImmutableManifestLog`）**：各设备只追加写入自身不可变清单 `vault/meta/manifests/<device_id>/<seq:010>_<hlc>.json`，清单项指向内容寻址快照 `vault/meta/snapshots/<sha256[0..2]>/<sha256>.bin`；拉取时由 `merge_device_manifests` 合并所有设备清单（同设备仅保留最新 `(seq, hlc)`，跨设备相同 `(content_hash, deleted)` 去重、分歧状态全部保留并参与三方合并），规避原地覆盖竞态；或
+     - **单写端只读模式（`SyncConcurrencyMode::SingleWriterReadOnly`）**：后端仅允许读/列举时跳过推送，作为只读拉取端。
 2. **S3 兼容存储**（AWS S3 / Cloudflare R2 / MinIO / 阿里云 OSS 等）：
    - 原生 AWS SigV4 签名，支持 Path-Style 与 Virtual-Host-Style 端点切换；利用 `ListObjectsV2` 分页拉取前缀清单，不可变 `blobs/` 命中已存在即跳过上传（天然去重）。
    - **强制 CAS 能力探测与显式降级**：S3 兼容仅代表 API 形状兼容，不保证各厂商的条件写语义一致（例如阿里云 OSS 对 `PutObject` 传入 `If-Match` / `If-None-Match` 条件头会返回 `400` / 未实现错误）。因此所有 S3 兼容后端在首次配置与建立会话前**必须对探测对象执行能力探测**，实测强 `ETag`、`If-None-Match: *` 与 `If-Match` 是否真实可用：
      - **探测通过**：启用原生 CAS 条件写（`If-None-Match: *` / `If-Match`）与 412/409 重放重试。
-     - **探测失败**：**严禁假装支持无条件 CAS**，必须显式降级并复用与 WebDAV 相同的安全降级模式（版本化不可变清单 / 每设备追加日志，或单写端模式），同时在设置页向用户清晰提示当前后端已运行于降级同步模式。
+     - **探测失败**：**严禁假装支持无条件 CAS**，必须显式降级并复用与 WebDAV 相同的安全降级模式（`ImmutableManifestLog` 不可变逐设备增量清单，或 `SingleWriterReadOnly` 单写端只读模式），同时在设置页向用户清晰提示当前后端已运行于降级同步模式。
 
 ### 5.3 双向增量同步流程（三方比对）
 
@@ -449,6 +454,7 @@ sequenceDiagram
 }
 ```
 > **注**：`gc_epoch` 为无符号 64 位整数（`u64`，新建 Vault 默认值为 `1`），仅在剔除或隔离失联设备并准备物理清理其未确认墓碑前单调递增（`+1`）。
+> **注（v0.3 实现）**：`sync/envelope.rs` 当前仅支持明文 `envelope_version: 0` 直通；遇到 `encryption.enabled == true`、`envelope_version > 0` 或带 `DSKE1` 魔数头的载荷时直接以 `FormatUnsupported` 拒绝，防止旧客户端写入破坏 v0.4 加密 Vault。
 
 当未来开启 `envelope_version: 1` 时：
 - 远端存储对象仅保存加密信封（`magic("DSKE1") || nonce(24B) || ciphertext || poly1305_tag(16B)`），主密钥由用户口令经 `Argon2id` 在本地派生并存于系统安全存储，WebDAV / S3 服务端全程无法窥探对话内容与角色设定。
