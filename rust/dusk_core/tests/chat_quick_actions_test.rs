@@ -319,7 +319,7 @@ async fn end_to_end_hide_continue_and_impersonate_in_single_and_group_chats() {
     init_core(CoreInitConfig {
         vault_dir: tmp.path().join("vault").to_string_lossy().into_owned(),
         local_dir: tmp.path().join("local").to_string_lossy().into_owned(),
-        device_id: None,
+        device_id: "quick-actions-test-dev".to_owned(),
         app_version: "0.3.2".to_owned(),
     })
     .await
