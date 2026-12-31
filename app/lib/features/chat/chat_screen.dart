@@ -7,6 +7,7 @@ import 'package:dusk_tavern/core/providers/gallery_provider.dart';
 import 'package:dusk_tavern/core/providers/group_chat_provider.dart';
 import 'package:dusk_tavern/core/providers/settings_providers.dart';
 import 'package:dusk_tavern/core/providers/usage_provider.dart';
+import 'package:dusk_tavern/core/router/adaptive_scaffold.dart';
 import 'package:dusk_tavern/core/router/app_router.dart';
 import 'package:dusk_tavern/core/security/credential_store.dart';
 import 'package:dusk_tavern/core/utils/user_error_formatter.dart';
@@ -19,20 +20,385 @@ import 'package:dusk_tavern/design_system/widgets/dusk_glass_surface.dart';
 import 'package:dusk_tavern/design_system/widgets/dusk_pill_button.dart';
 import 'package:dusk_tavern/design_system/widgets/squircle_card.dart';
 import 'package:dusk_tavern/features/chat/widgets/author_note_sheet.dart';
+import 'package:dusk_tavern/features/chat/widgets/chat_clipboard.dart';
 import 'package:dusk_tavern/features/chat/widgets/composer_dock.dart';
 import 'package:dusk_tavern/features/chat/widgets/group_member_sheet.dart';
 import 'package:dusk_tavern/features/chat/widgets/group_speaker_bar.dart';
 import 'package:dusk_tavern/features/chat/widgets/message_bubble.dart';
+import 'package:dusk_tavern/features/chat/widgets/prompt_inspector_panel.dart';
 import 'package:dusk_tavern/features/gallery/gallery_screen.dart';
 import 'package:dusk_tavern/src/rust/api/types.dart';
 import 'package:dusk_tavern/src/rust/domain/common.dart';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:share_plus/share_plus.dart';
+
+/// Desktop workbench pane widths (`docs/DESIGN_SYSTEM.md` §6).
+const double _kWorkbenchSidebarWidth = 280.0;
+const double _kWorkbenchInspectorWidth = 350.0;
+
+/// Minimum central reading width preserved before a pane is auto-hidden.
+const double _kWorkbenchMinCenterWidth = 480.0;
+
+/// Whether the desktop three-pane workbench fits the current window.
+bool isDesktopWorkbench(BuildContext context) =>
+    MediaQuery.sizeOf(context).width >= DuskBreakpoints.desktop;
+
+/// Whether the right inspector pane still leaves enough reading width.
+bool workbenchInspectorFits(BuildContext context, {required bool sidebarOpen}) {
+  final available =
+      MediaQuery.sizeOf(context).width - DuskBreakpoints.desktopRailWidth;
+  final sidebarWidth = sidebarOpen ? _kWorkbenchSidebarWidth : 0.0;
+  return available - sidebarWidth - _kWorkbenchInspectorWidth >=
+      _kWorkbenchMinCenterWidth;
+}
+
+/// Desktop three-pane workbench: session / member sidebar + stage + inspector.
+///
+/// Narrow windows (`< 1024`) keep the single-column stage untouched; the
+/// inspector is opened from the top bar as a modal sheet instead.
+class _ChatWorkbench extends StatelessWidget {
+  const _ChatWorkbench({
+    required this.stage,
+    required this.sidebar,
+    required this.inspector,
+    required this.sidebarOpen,
+    required this.inspectorOpen,
+  });
+
+  final Widget stage;
+  final Widget sidebar;
+  final Widget inspector;
+  final bool sidebarOpen;
+  final bool inspectorOpen;
+
+  @override
+  Widget build(BuildContext context) {
+    if (!isDesktopWorkbench(context)) {
+      return stage;
+    }
+    final showInspector =
+        inspectorOpen &&
+        workbenchInspectorFits(context, sidebarOpen: sidebarOpen);
+    return Row(
+      key: const Key('chat_workbench'),
+      children: <Widget>[
+        if (sidebarOpen)
+          SizedBox(width: _kWorkbenchSidebarWidth, child: sidebar),
+        Expanded(child: stage),
+        if (showInspector)
+          SizedBox(width: _kWorkbenchInspectorWidth, child: inspector),
+      ],
+    );
+  }
+}
+
+/// Flat (zero-blur) frame for the left workbench sidebar.
+class _WorkbenchSidebarFrame extends StatelessWidget {
+  const _WorkbenchSidebarFrame({required this.title, required this.child});
+
+  final String title;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = DuskThemeColors.of(context);
+    final uiStyle = DuskUiStyleTheme.of(context);
+    final background =
+        uiStyle.hasBackgroundImage
+            ? uiStyle.resolveCardColor(colors.surfaceBase)
+            : colors.surfaceBase;
+    return DecoratedBox(
+      key: const Key('chat_workbench_sidebar'),
+      decoration: BoxDecoration(
+        color: background,
+        border: Border(right: BorderSide(color: colors.borderSubtle)),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: <Widget>[
+          Padding(
+            padding: const EdgeInsets.fromLTRB(
+              DuskSpacing.space4,
+              DuskSpacing.space4,
+              DuskSpacing.space4,
+              DuskSpacing.space2,
+            ),
+            child: Text(
+              title,
+              style: DuskTypography.subtitle(colors.textPrimary),
+            ),
+          ),
+          Expanded(child: child),
+        ],
+      ),
+    );
+  }
+}
+
+/// Flat (zero-blur) frame for the right inspector pane.
+class _WorkbenchInspectorFrame extends StatelessWidget {
+  const _WorkbenchInspectorFrame({required this.child});
+
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = DuskThemeColors.of(context);
+    final uiStyle = DuskUiStyleTheme.of(context);
+    final background =
+        uiStyle.hasBackgroundImage
+            ? uiStyle.resolveCardColor(colors.surfaceBase)
+            : colors.surfaceBase;
+    return DecoratedBox(
+      key: const Key('chat_workbench_inspector'),
+      decoration: BoxDecoration(
+        color: background,
+        border: Border(left: BorderSide(color: colors.borderSubtle)),
+      ),
+      child: child,
+    );
+  }
+}
+
+/// Session switcher rendered inside the desktop workbench sidebar.
+class _SessionSidebarList extends ConsumerWidget {
+  const _SessionSidebarList({this.currentChatId});
+
+  final String? currentChatId;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final colors = DuskThemeColors.of(context);
+    final chats = switch (ref.watch(chatListProvider)) {
+      AsyncData(:final value) => value,
+      _ => const <ChatSummaryDto>[],
+    };
+    final groups = switch (ref.watch(groupChatListProvider)) {
+      AsyncData(:final value) => value,
+      _ => const <GroupChatSummaryDto>[],
+    };
+    if (chats.isEmpty && groups.isEmpty) {
+      return Center(
+        child: Padding(
+          padding: const EdgeInsets.all(DuskSpacing.space4),
+          child: Text(
+            '暂无会话',
+            style: DuskTypography.bodyCompact(colors.textMuted),
+          ),
+        ),
+      );
+    }
+    return ListView(
+      key: const Key('chat_workbench_session_list'),
+      padding: const EdgeInsets.fromLTRB(
+        DuskSpacing.space2,
+        0,
+        DuskSpacing.space2,
+        DuskSpacing.space4,
+      ),
+      children: <Widget>[
+        for (final group in groups)
+          _WorkbenchTile(
+            key: Key('workbench_group_${group.id}'),
+            title: group.title,
+            icon: Icons.groups_rounded,
+            selected: false,
+            onTap: () => context.go(AppRoutes.groupChatDetail(group.id)),
+          ),
+        for (final chat in chats)
+          _WorkbenchTile(
+            key: Key('workbench_chat_${chat.id}'),
+            title: chat.title,
+            icon: Icons.chat_bubble_outline_rounded,
+            selected: chat.id == currentChatId,
+            onTap: () => context.go(AppRoutes.chatDetail(chat.id)),
+          ),
+      ],
+    );
+  }
+}
+
+/// Present group members rendered inside the desktop workbench sidebar.
+class _GroupMemberSidebarList extends StatelessWidget {
+  const _GroupMemberSidebarList({
+    required this.members,
+    required this.characters,
+  });
+
+  final List<GroupMemberDto> members;
+  final Map<String, CharacterSummaryDto> characters;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = DuskThemeColors.of(context);
+    if (members.isEmpty) {
+      return Center(
+        child: Padding(
+          padding: const EdgeInsets.all(DuskSpacing.space4),
+          child: Text(
+            '暂无在场成员',
+            style: DuskTypography.bodyCompact(colors.textMuted),
+          ),
+        ),
+      );
+    }
+    return ListView(
+      key: const Key('chat_workbench_member_list'),
+      padding: const EdgeInsets.fromLTRB(
+        DuskSpacing.space2,
+        0,
+        DuskSpacing.space2,
+        DuskSpacing.space4,
+      ),
+      children: <Widget>[
+        for (final member in members)
+          _WorkbenchTile(
+            key: Key('workbench_member_${member.characterId}'),
+            title: characters[member.characterId]?.name ?? member.characterId,
+            icon:
+                member.muted
+                    ? Icons.volume_off_rounded
+                    : Icons.record_voice_over_rounded,
+            selected: false,
+            onTap: null,
+          ),
+      ],
+    );
+  }
+}
+
+class _WorkbenchTile extends StatelessWidget {
+  const _WorkbenchTile({
+    super.key,
+    required this.title,
+    required this.icon,
+    required this.selected,
+    required this.onTap,
+  });
+
+  final String title;
+  final IconData icon;
+  final bool selected;
+  final VoidCallback? onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = DuskThemeColors.of(context);
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: DuskSpacing.space1),
+      child: Material(
+        color: selected ? colors.brandTintSubtle : Colors.transparent,
+        shape: DuskRadius.squircle(DuskRadius.sm),
+        clipBehavior: Clip.antiAlias,
+        child: InkWell(
+          onTap: onTap,
+          child: Padding(
+            padding: const EdgeInsets.symmetric(
+              horizontal: DuskSpacing.space3,
+              vertical: DuskSpacing.space2,
+            ),
+            child: Row(
+              children: <Widget>[
+                Icon(icon, size: 18, color: colors.textSecondary),
+                const SizedBox(width: DuskSpacing.space2),
+                Expanded(
+                  child: Text(
+                    title,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: DuskTypography.bodyCompact(
+                      selected ? colors.brandPrimaryDeep : colors.textPrimary,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Compact icon button used by the workbench top-bar toggles.
+class _WorkbenchToggleButton extends StatelessWidget {
+  const _WorkbenchToggleButton({
+    required this.buttonKey,
+    required this.tooltip,
+    required this.icon,
+    required this.onPressed,
+  });
+
+  final Key buttonKey;
+  final String tooltip;
+  final IconData icon;
+  final VoidCallback? onPressed;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = DuskThemeColors.of(context);
+    return IconButton(
+      key: buttonKey,
+      tooltip: tooltip,
+      constraints: const BoxConstraints(
+        minWidth: DuskSpacing.minTouchTarget,
+        minHeight: DuskSpacing.minTouchTarget,
+      ),
+      onPressed: onPressed,
+      icon: Icon(
+        icon,
+        color: onPressed == null ? colors.textMuted : colors.textSecondary,
+      ),
+    );
+  }
+}
+
+/// Builds the sidebar / inspector toggles mounted in the chat top bar.
+///
+/// Desktop windows get collapsible pane toggles; narrow windows get a single
+/// button opening the same inspector as a modal sheet.
+List<Widget> buildWorkbenchTopBarButtons(
+  BuildContext context, {
+  required String keyPrefix,
+  required bool sidebarOpen,
+  required bool inspectorOpen,
+  required VoidCallback onToggleSidebar,
+  required VoidCallback onToggleInspector,
+  required VoidCallback onOpenInspectorSheet,
+}) {
+  if (!isDesktopWorkbench(context)) {
+    return <Widget>[
+      _WorkbenchToggleButton(
+        buttonKey: Key('${keyPrefix}_inspector_sheet_button'),
+        tooltip: '打开检查器',
+        icon: Icons.fact_check_outlined,
+        onPressed: onOpenInspectorSheet,
+      ),
+    ];
+  }
+  final fits = workbenchInspectorFits(context, sidebarOpen: sidebarOpen);
+  return <Widget>[
+    _WorkbenchToggleButton(
+      buttonKey: Key('${keyPrefix}_sidebar_toggle_button'),
+      tooltip: sidebarOpen ? '收起侧栏' : '展开侧栏',
+      icon:
+          sidebarOpen
+              ? Icons.view_sidebar_rounded
+              : Icons.view_sidebar_outlined,
+      onPressed: onToggleSidebar,
+    ),
+    _WorkbenchToggleButton(
+      buttonKey: Key('${keyPrefix}_inspector_toggle_button'),
+      tooltip: fits ? (inspectorOpen ? '收起检查器' : '展开检查器') : '窗口较窄，先收起侧栏再展开检查器',
+      icon: Icons.fact_check_outlined,
+      onPressed: fits ? onToggleInspector : null,
+    ),
+  ];
+}
 
 /// Immersive Dusklight Glass single-character chat stage (`/chat/:chatId`).
 ///
@@ -56,6 +422,47 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
   final FocusNode _composerFocusNode = FocusNode();
   final ScrollController _scrollController = ScrollController();
   bool _hasPerformedInitialScroll = false;
+  bool _workbenchSidebarOpen = true;
+  bool _workbenchInspectorOpen = true;
+
+  static String _sessionSignature(ChatSessionState session) {
+    final note = session.meta.authorNote;
+    return <String>[
+      session.activePathMessages.length.toString(),
+      session.activeLeafMsgId ?? '',
+      note.enabled.toString(),
+      note.depth.toString(),
+      note.content,
+      session.meta.presetId ?? '',
+      session.meta.personaId ?? '',
+      session.reasoningOverride?.mode?.name ?? '',
+      session.reasoningOverride?.effort?.name ?? '',
+      session.reasoningOverride?.budgetTokens?.toString() ?? '',
+    ].join('|');
+  }
+
+  Future<void> _openInspectorSheet(ChatSessionState session) async {
+    final colors = DuskThemeColors.of(context);
+    await showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: colors.surfaceBase,
+      shape: DuskRadius.squircleTop(DuskRadius.lg),
+      builder:
+          (sheetContext) => SafeArea(
+            child: SizedBox(
+              height: MediaQuery.sizeOf(sheetContext).height * 0.82,
+              child: PromptInspectorPanel(
+                chatId: widget.chatId,
+                isGroup: false,
+                composerController: _composerController,
+                reasoningOverride: session.reasoningOverride,
+                sessionSignature: _sessionSignature(session),
+              ),
+            ),
+          ),
+    );
+  }
 
   @override
   void initState() {
@@ -536,7 +943,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
         session.activeLeafMessage?.parentId == null &&
         session.activeLeafMessage?.role == MessageRoleDto.assistant;
 
-    return Column(
+    final stage = Column(
       children: <Widget>[
         Padding(
           padding: const EdgeInsets.fromLTRB(
@@ -620,6 +1027,24 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
                           ),
                         ],
                       ),
+                    ),
+                    ...buildWorkbenchTopBarButtons(
+                      context,
+                      keyPrefix: 'chat',
+                      sidebarOpen: _workbenchSidebarOpen,
+                      inspectorOpen: _workbenchInspectorOpen,
+                      onToggleSidebar:
+                          () => setState(
+                            () =>
+                                _workbenchSidebarOpen = !_workbenchSidebarOpen,
+                          ),
+                      onToggleInspector:
+                          () => setState(
+                            () =>
+                                _workbenchInspectorOpen =
+                                    !_workbenchInspectorOpen,
+                          ),
+                      onOpenInspectorSheet: () => _openInspectorSheet(session),
                     ),
                     IconButton(
                       key: const Key('chat_author_note_button'),
@@ -932,6 +1357,25 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
                   : MediaQuery.viewPaddingOf(context).bottom,
         ),
       ],
+    );
+
+    return _ChatWorkbench(
+      stage: stage,
+      sidebar: _WorkbenchSidebarFrame(
+        title: '会话',
+        child: _SessionSidebarList(currentChatId: widget.chatId),
+      ),
+      inspector: _WorkbenchInspectorFrame(
+        child: PromptInspectorPanel(
+          chatId: widget.chatId,
+          isGroup: false,
+          composerController: _composerController,
+          reasoningOverride: session.reasoningOverride,
+          sessionSignature: _sessionSignature(session),
+        ),
+      ),
+      sidebarOpen: _workbenchSidebarOpen,
+      inspectorOpen: _workbenchInspectorOpen,
     );
   }
 
@@ -1298,29 +1742,6 @@ class _ChatUsageSheet extends ConsumerWidget {
   }
 }
 
-/// Copies [content] to the system clipboard with plain-language feedback.
-Future<void> copyMessageToClipboard(
-  BuildContext context,
-  String content,
-) async {
-  try {
-    await Clipboard.setData(ClipboardData(text: content));
-    if (!context.mounted) {
-      return;
-    }
-    final messenger = ScaffoldMessenger.of(context);
-    messenger.hideCurrentSnackBar();
-    messenger.showSnackBar(const SnackBar(content: Text('已复制消息内容')));
-  } catch (_) {
-    if (!context.mounted) {
-      return;
-    }
-    final messenger = ScaffoldMessenger.of(context);
-    messenger.hideCurrentSnackBar();
-    messenger.showSnackBar(const SnackBar(content: Text('复制失败，请检查系统剪贴板权限')));
-  }
-}
-
 /// Resolves the default provider profile (explicit default first, else first).
 ProviderProfile? resolveDefaultProviderProfile(List<ProviderProfile> profiles) {
   if (profiles.isEmpty) {
@@ -1363,6 +1784,58 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen> {
   final FocusNode _composerFocusNode = FocusNode();
   final ScrollController _scrollController = ScrollController();
   bool _hasPerformedInitialScroll = false;
+  bool _workbenchSidebarOpen = true;
+  bool _workbenchInspectorOpen = true;
+
+  static String _groupSessionSignature(GroupChatSessionState session) {
+    final note = session.meta.authorNote;
+    return <String>[
+      session.activePathMessages.length.toString(),
+      session.activeLeafMsgId ?? '',
+      note.enabled.toString(),
+      note.depth.toString(),
+      note.content,
+      session.meta.presetId ?? '',
+      session.meta.personaId ?? '',
+      session.meta.generationMode.name,
+      session.meta.activationStrategy.name,
+      session.meta.allowSelfResponse.toString(),
+      for (final member in session.meta.members)
+        '${member.characterId}:${member.enabled}:${member.muted}:${member.order}',
+    ].join('|');
+  }
+
+  Future<void> _openInspectorSheet(GroupChatSessionState session) async {
+    final colors = DuskThemeColors.of(context);
+    final members = session.presentMembers;
+    final characters = switch (ref.read(galleryProvider)) {
+      AsyncData(:final value) => value,
+      _ => const <CharacterSummaryDto>[],
+    };
+    final names = <String, String>{
+      for (final character in characters) character.id: character.name,
+    };
+    await showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: colors.surfaceBase,
+      shape: DuskRadius.squircleTop(DuskRadius.lg),
+      builder:
+          (sheetContext) => SafeArea(
+            child: SizedBox(
+              height: MediaQuery.sizeOf(sheetContext).height * 0.82,
+              child: PromptInspectorPanel(
+                chatId: widget.groupId,
+                isGroup: true,
+                composerController: _composerController,
+                sessionSignature: _groupSessionSignature(session),
+                groupMembers: members,
+                memberNames: names,
+              ),
+            ),
+          ),
+    );
+  }
 
   @override
   void dispose() {
@@ -1524,7 +1997,7 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen> {
     final baseCount = session.activePathMessages.length;
     final totalItems = baseCount + (session.isStreaming ? 1 : 0);
 
-    return Column(
+    final stage = Column(
       children: <Widget>[
         Padding(
           padding: const EdgeInsets.fromLTRB(
@@ -1594,6 +2067,24 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen> {
                           ),
                         ],
                       ),
+                    ),
+                    ...buildWorkbenchTopBarButtons(
+                      context,
+                      keyPrefix: 'group',
+                      sidebarOpen: _workbenchSidebarOpen,
+                      inspectorOpen: _workbenchInspectorOpen,
+                      onToggleSidebar:
+                          () => setState(
+                            () =>
+                                _workbenchSidebarOpen = !_workbenchSidebarOpen,
+                          ),
+                      onToggleInspector:
+                          () => setState(
+                            () =>
+                                _workbenchInspectorOpen =
+                                    !_workbenchInspectorOpen,
+                          ),
+                      onOpenInspectorSheet: () => _openInspectorSheet(session),
                     ),
                     IconButton(
                       key: const Key('group_members_button'),
@@ -1783,6 +2274,32 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen> {
                   : MediaQuery.viewPaddingOf(context).bottom,
         ),
       ],
+    );
+
+    return _ChatWorkbench(
+      stage: stage,
+      sidebar: _WorkbenchSidebarFrame(
+        title: '在场成员',
+        child: _GroupMemberSidebarList(
+          members: members,
+          characters: characters,
+        ),
+      ),
+      inspector: _WorkbenchInspectorFrame(
+        child: PromptInspectorPanel(
+          chatId: widget.groupId,
+          isGroup: true,
+          composerController: _composerController,
+          sessionSignature: _groupSessionSignature(session),
+          groupMembers: members,
+          memberNames: <String, String>{
+            for (final character in characters.values)
+              character.id: character.name,
+          },
+        ),
+      ),
+      sidebarOpen: _workbenchSidebarOpen,
+      inspectorOpen: _workbenchInspectorOpen,
     );
   }
 
