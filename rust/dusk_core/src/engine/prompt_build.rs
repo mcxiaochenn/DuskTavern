@@ -100,7 +100,7 @@ impl PromptHistoryMessage {
     ) -> Vec<Self> {
         messages
             .iter()
-            .filter(|msg| !msg.deleted)
+            .filter(|msg| !msg.deleted && !msg.is_hidden())
             .filter_map(|msg| {
                 let swipe = msg.active_swipe_ref()?;
                 let content = if include_reasoning {
@@ -368,7 +368,7 @@ fn map_group_history_for_swap(
 ) -> Vec<PromptHistoryMessage> {
     history
         .iter()
-        .filter(|msg| !msg.deleted)
+        .filter(|msg| !msg.deleted && !msg.is_hidden())
         .filter_map(|msg| {
             let swipe = msg.active_swipe_ref()?;
             let is_active_assistant = msg.role == MessageRole::Assistant
@@ -1191,4 +1191,92 @@ fn weave_depth_injections(
     }
 
     merged
+}
+
+/// Inserts a concise system continuation instruction immediately before the trailing `Assistant`
+/// message (so Claude preserves assistant prefill, OpenAI sees the partial assistant turn last,
+/// and Gemini consolidates the system instruction while appending its synthetic continue turn).
+pub fn apply_continue_prompt(messages: &mut Vec<AssembledMessage>, speaker_name: &str) {
+    let trimmed_speaker = speaker_name.trim();
+    let instruction = if trimmed_speaker.is_empty() {
+        "请紧接着上一条回复的末尾自然续写，不要重复已写出的内容，保持相同的口吻、视角与叙事节奏。"
+            .to_owned()
+    } else {
+        format!(
+            "请以「{trimmed_speaker}」的身份紧接着上一条回复的末尾自然续写，不要重复已写出的内容，保持相同的口吻、视角与叙事节奏。"
+        )
+    };
+    let msg = AssembledMessage {
+        role: PromptRole::System,
+        content: instruction,
+        source_tag: "continue_instruction".to_owned(),
+    };
+    if let Some(last) = messages.last() {
+        if last.role == PromptRole::Assistant {
+            let insert_at = messages.len() - 1;
+            messages.insert(insert_at, msg);
+            return;
+        }
+    }
+    messages.push(msg);
+}
+
+/// Appends a user-perspective impersonation directive so the LLM drafts the next message for
+/// `{{user}}` without persisting anything to chat history.
+pub fn apply_impersonate_prompt(
+    messages: &mut Vec<AssembledMessage>,
+    user_name: &str,
+    persona_desc: &str,
+    draft_hint: Option<&str>,
+) {
+    let name = if user_name.trim().is_empty() {
+        "User"
+    } else {
+        user_name.trim()
+    };
+    let mut prompt =
+        format!("[代写指令]\n请完全代入「{name}」的身份与口吻，承接当前对话写出下一条自然回应。");
+    let persona_trimmed = persona_desc.trim();
+    if !persona_trimmed.is_empty() {
+        prompt.push_str("\n角色设定参考：");
+        prompt.push_str(persona_trimmed);
+    }
+    if let Some(hint) = draft_hint.map(str::trim).filter(|s| !s.is_empty()) {
+        prompt.push_str("\n请围绕或延续以下草稿意图来写：");
+        prompt.push_str(hint);
+    }
+    prompt.push_str(&format!(
+        "\n直接输出「{name}」的发言与动作正文，不要添加角色名前缀、解释或多余提示。"
+    ));
+    messages.push(AssembledMessage {
+        role: PromptRole::User,
+        content: prompt,
+        source_tag: "impersonate_instruction".to_owned(),
+    });
+}
+
+/// Merges a streamed continuation delta onto the existing swipe content cleanly.
+pub fn merge_continued_text(existing: &str, continuation: &str) -> String {
+    if continuation.is_empty() {
+        return existing.to_owned();
+    }
+    if existing.is_empty() {
+        return continuation.to_owned();
+    }
+    let needs_space = existing
+        .chars()
+        .last()
+        .is_some_and(|c| c.is_ascii_alphanumeric())
+        && continuation
+            .chars()
+            .next()
+            .is_some_and(|c| c.is_ascii_alphanumeric());
+    let mut out =
+        String::with_capacity(existing.len() + continuation.len() + usize::from(needs_space));
+    out.push_str(existing);
+    if needs_space {
+        out.push(' ');
+    }
+    out.push_str(continuation);
+    out
 }
