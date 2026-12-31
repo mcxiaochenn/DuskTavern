@@ -50,7 +50,9 @@ impl LocalVaultBackend {
                 false,
             )
         })?;
-        Ok(guard.tick(now.as_millisecond())?.to_canonical_string())
+        Ok(guard
+            .send_local(now.as_millisecond())?
+            .to_canonical_string())
     }
 
     fn load_or_init_core(

@@ -26,7 +26,7 @@ fn open_test_storage() -> (TempDir, Arc<StorageEngine>, Arc<Mutex<HlcClock>>) {
     let vault = dir.path().join("vault");
     let local = dir.path().join("local");
     let storage = Arc::new(StorageEngine::open(vault, local).expect("open storage"));
-    let clock = Arc::new(Mutex::new(HlcClock::new("device-memory-test-1")));
+    let clock = Arc::new(Mutex::new(HlcClock::new("device-memory-test-1".to_owned())));
     (dir, storage, clock)
 }
 
@@ -39,7 +39,7 @@ fn create_local_bank(
     let hlc = clock
         .lock()
         .unwrap()
-        .tick(now.as_millisecond())
+        .send_local(now.as_millisecond())
         .unwrap()
         .to_canonical_string();
     let id = new_uuid_v7();
@@ -362,14 +362,14 @@ fn index_db_schema_v2_rebuilds_memory_tables_losslessly_from_vault() {
     let bank_id;
     {
         let storage = StorageEngine::open(vault_dir.clone(), local_dir.clone()).unwrap();
-        let clock = Mutex::new(HlcClock::new("device-rebuild-test"));
+        let clock = Mutex::new(HlcClock::new("device-rebuild-test".to_owned()));
         let now = Timestamp::now();
 
         // Save a remote backend profile.
         let b_hlc = clock
             .lock()
             .unwrap()
-            .tick(now.as_millisecond())
+            .send_local(now.as_millisecond())
             .unwrap()
             .to_canonical_string();
         let mut backend_entity = MemoryBackendProfile {
@@ -393,7 +393,7 @@ fn index_db_schema_v2_rebuilds_memory_tables_losslessly_from_vault() {
         let c_hlc = clock
             .lock()
             .unwrap()
-            .tick(now.as_millisecond())
+            .send_local(now.as_millisecond())
             .unwrap()
             .to_canonical_string();
         let mut core = MemoryCoreDoc::new_empty(&bank_id, c_hlc, now).unwrap();
@@ -411,7 +411,7 @@ fn index_db_schema_v2_rebuilds_memory_tables_losslessly_from_vault() {
         let e_hlc = clock
             .lock()
             .unwrap()
-            .tick(now.as_millisecond())
+            .send_local(now.as_millisecond())
             .unwrap()
             .to_canonical_string();
         let mut ep = MemoryEpisode {

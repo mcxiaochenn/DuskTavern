@@ -249,8 +249,8 @@ async fn two_devices_sync_memory_backends_and_concurrent_episodes_without_loss()
         StorageEngine::open(dir_b.path().join("vault"), dir_b.path().join("local")).unwrap();
 
     // Share vault_id by syncing A first, then B.
-    let mut clock_a = HlcClock::new("device-sync-a");
-    let mut clock_b = HlcClock::new("device-sync-b");
+    let mut clock_a = HlcClock::new("device-sync-a".to_owned());
+    let mut clock_b = HlcClock::new("device-sync-b".to_owned());
     let now = Timestamp::now();
 
     // Device A creates a remote backend config + a local bank + core + 1 episode.
@@ -258,7 +258,7 @@ async fn two_devices_sync_memory_backends_and_concurrent_episodes_without_loss()
         meta: EntityMeta::new(
             new_uuid_v7(),
             clock_a
-                .tick(now.as_millisecond())
+                .send_local(now.as_millisecond())
                 .unwrap()
                 .to_canonical_string(),
             now,
@@ -281,7 +281,7 @@ async fn two_devices_sync_memory_backends_and_concurrent_episodes_without_loss()
         meta: EntityMeta::new(
             bank_id.clone(),
             clock_a
-                .tick(now.as_millisecond())
+                .send_local(now.as_millisecond())
                 .unwrap()
                 .to_canonical_string(),
             now,
@@ -306,7 +306,7 @@ async fn two_devices_sync_memory_backends_and_concurrent_episodes_without_loss()
     let mut core = MemoryCoreDoc::new_empty(
         &bank_id,
         clock_a
-            .tick(now.as_millisecond())
+            .send_local(now.as_millisecond())
             .unwrap()
             .to_canonical_string(),
         now,
@@ -326,7 +326,7 @@ async fn two_devices_sync_memory_backends_and_concurrent_episodes_without_loss()
     let ep1 = make_episode(
         &new_uuid_v7(),
         &clock_a
-            .tick(now.as_millisecond())
+            .send_local(now.as_millisecond())
             .unwrap()
             .to_canonical_string(),
         "初遇于暮光酒馆",
@@ -372,7 +372,7 @@ async fn two_devices_sync_memory_backends_and_concurrent_episodes_without_loss()
     let ep_a2 = make_episode(
         &new_uuid_v7(),
         &clock_a
-            .tick(now.as_millisecond() + 100)
+            .send_local(now.as_millisecond() + 100)
             .unwrap()
             .to_canonical_string(),
         "A端在北港发现失落日志",
@@ -383,7 +383,7 @@ async fn two_devices_sync_memory_backends_and_concurrent_episodes_without_loss()
     let ep_b2 = make_episode(
         &new_uuid_v7(),
         &clock_b
-            .tick(now.as_millisecond() + 200)
+            .send_local(now.as_millisecond() + 200)
             .unwrap()
             .to_canonical_string(),
         "B端在酒馆学会了新配方",
