@@ -438,6 +438,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
       session.activeLeafMsgId ?? '',
       note.enabled.toString(),
       note.depth.toString(),
+      note.role.name,
       note.content,
       session.meta.presetId ?? '',
       session.meta.personaId ?? '',
@@ -2184,6 +2185,7 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen> {
       session.activeLeafMsgId ?? '',
       note.enabled.toString(),
       note.depth.toString(),
+      note.role.name,
       note.content,
       session.meta.presetId ?? '',
       session.meta.personaId ?? '',
@@ -2191,7 +2193,7 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen> {
       session.meta.activationStrategy.name,
       session.meta.allowSelfResponse.toString(),
       for (final member in session.meta.members)
-        '${member.characterId}:${member.enabled}:${member.muted}:${member.order}',
+        '${member.characterId}:${member.enabled}:${member.muted}:${member.talkativeness}:${member.order}',
     ].join('|');
   }
 

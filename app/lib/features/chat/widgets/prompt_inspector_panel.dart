@@ -72,7 +72,7 @@ class _PromptInspectorPanelState extends ConsumerState<PromptInspectorPanel> {
   bool _loading = true;
   Timer? _debounce;
   int _requestSeq = 0;
-  final Set<int> _expandedBlocks = <int>{};
+  final Set<String> _expandedBlocks = <String>{};
 
   @override
   void initState() {
@@ -84,11 +84,11 @@ class _PromptInspectorPanelState extends ConsumerState<PromptInspectorPanel> {
   @override
   void didUpdateWidget(covariant PromptInspectorPanel oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (!identical(widget.composerController, oldWidget.composerController)) {
+    final composerChanged =
+        !identical(widget.composerController, oldWidget.composerController);
+    if (composerChanged) {
       oldWidget.composerController?.removeListener(_scheduleRefresh);
       widget.composerController?.addListener(_scheduleRefresh);
-      _scheduleRefresh();
-      return;
     }
     final sessionChanged =
         widget.chatId != oldWidget.chatId ||
@@ -96,12 +96,12 @@ class _PromptInspectorPanelState extends ConsumerState<PromptInspectorPanel> {
         widget.sessionSignature != oldWidget.sessionSignature ||
         !identical(widget.reasoningOverride, oldWidget.reasoningOverride) ||
         !_sameMembers(widget.groupMembers, oldWidget.groupMembers);
-    if (sessionChanged) {
-      if (widget.chatId != oldWidget.chatId ||
-          widget.isGroup != oldWidget.isGroup) {
-        _speakerId = null;
-        _expandedBlocks.clear();
-      }
+    if (widget.chatId != oldWidget.chatId ||
+        widget.isGroup != oldWidget.isGroup) {
+      _speakerId = null;
+      _expandedBlocks.clear();
+    }
+    if (sessionChanged || composerChanged) {
       _scheduleRefresh();
     }
   }
@@ -130,6 +130,7 @@ class _PromptInspectorPanelState extends ConsumerState<PromptInspectorPanel> {
       if (a.characterId != b.characterId ||
           a.enabled != b.enabled ||
           a.muted != b.muted ||
+          a.talkativeness != b.talkativeness ||
           a.order != b.order) {
         return false;
       }
@@ -223,10 +224,10 @@ class _PromptInspectorPanelState extends ConsumerState<PromptInspectorPanel> {
     setState(() => _tab = tab);
   }
 
-  void _toggleBlock(int index) {
+  void _toggleBlock(String blockKey) {
     setState(() {
-      if (!_expandedBlocks.remove(index)) {
-        _expandedBlocks.add(index);
+      if (!_expandedBlocks.remove(blockKey)) {
+        _expandedBlocks.add(blockKey);
       }
     });
   }
@@ -771,7 +772,7 @@ class _PromptInspectorPanelState extends ConsumerState<PromptInspectorPanel> {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: <Widget>[
                   Text(
-                    entry.uid,
+                    _entryTitle(entry.uid, entry.name),
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                     style: DuskTypography.bodyCompact(colors.textPrimary),
@@ -805,6 +806,13 @@ class _PromptInspectorPanelState extends ConsumerState<PromptInspectorPanel> {
       'sticky' => '持续激活（剩余 ${entry.remainingTurns ?? 0} 轮）',
       _ => '已激活',
     };
+  }
+
+  /// Entry title shown to the user; falls back to the raw uid when the
+  /// entry carries no comment.
+  String _entryTitle(String uid, String name) {
+    final trimmed = name.trim();
+    return trimmed.isEmpty ? uid : trimmed;
   }
 
   Widget _buildUidRow(BuildContext context, String uid, String hint) {
@@ -862,7 +870,7 @@ class _PromptInspectorPanelState extends ConsumerState<PromptInspectorPanel> {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: <Widget>[
                   Text(
-                    entry.uid,
+                    _entryTitle(entry.uid, entry.name),
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                     style: DuskTypography.bodyCompact(colors.textPrimary),
@@ -990,6 +998,7 @@ class _PromptInspectorPanelState extends ConsumerState<PromptInspectorPanel> {
 
   Widget _buildPromptTab(BuildContext context, PromptInspectionDto data) {
     final messages = data.assembledMessages;
+    final occurrences = <String, int>{};
     return ListView(
       key: const Key('inspector_prompt_list'),
       padding: const EdgeInsets.fromLTRB(
@@ -1001,18 +1010,32 @@ class _PromptInspectorPanelState extends ConsumerState<PromptInspectorPanel> {
       children: <Widget>[
         if (messages.isEmpty) _buildEmptyHint(context, '暂时没有可预览的内容。'),
         for (var i = 0; i < messages.length; i++)
-          _buildPromptBlock(context, messages[i], i),
+          _buildPromptBlock(
+            context,
+            messages[i],
+            i,
+            _blockKey(messages[i].sourceTag, occurrences),
+          ),
       ],
     );
+  }
+
+  /// Stable per-block key: the source tag plus its occurrence index, so an
+  /// expanded block keeps its state when a refresh reorders the messages.
+  String _blockKey(String sourceTag, Map<String, int> occurrences) {
+    final seen = occurrences[sourceTag] ?? 0;
+    occurrences[sourceTag] = seen + 1;
+    return '$sourceTag#$seen';
   }
 
   Widget _buildPromptBlock(
     BuildContext context,
     AssembledMessageDto message,
     int index,
+    String blockKey,
   ) {
     final colors = DuskThemeColors.of(context);
-    final expanded = _expandedBlocks.contains(index);
+    final expanded = _expandedBlocks.contains(blockKey);
     return Padding(
       key: Key('inspector_prompt_block_$index'),
       padding: const EdgeInsets.symmetric(vertical: DuskSpacing.space1),
@@ -1050,7 +1073,7 @@ class _PromptInspectorPanelState extends ConsumerState<PromptInspectorPanel> {
                     minHeight: DuskSpacing.minTouchTarget,
                   ),
                   padding: EdgeInsets.zero,
-                  onPressed: () => _toggleBlock(index),
+                  onPressed: () => _toggleBlock(blockKey),
                   icon: Icon(
                     expanded
                         ? Icons.expand_less_rounded
@@ -1115,6 +1138,7 @@ class _PromptInspectorPanelState extends ConsumerState<PromptInspectorPanel> {
       return '世界书';
     }
     return switch (sourceTag) {
+      'main_system' => '全局系统提示词',
       'persona' => '人设',
       'author_note' => '作者注释',
       'chat_history' => '历史消息',
@@ -1125,7 +1149,7 @@ class _PromptInspectorPanelState extends ConsumerState<PromptInspectorPanel> {
       'dialogue_examples' => '对话示例',
       'post_history' => '历史后指令',
       'group_roster' => '群成员名单',
-      final other => other,
+      _ => '其他内容',
     };
   }
 }
