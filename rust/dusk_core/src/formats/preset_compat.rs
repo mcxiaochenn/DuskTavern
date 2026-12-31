@@ -341,11 +341,104 @@ fn is_safe_token_parameter_key(norm: &str) -> bool {
         || norm.ends_with("tokenbudget")
 }
 
+/// Unambiguous credential stems: a key whose normalized form contains any of these is always
+/// stripped, and neither the token-parameter allowlist nor the benign-word exemption may
+/// shadow them.
+const STRONG_SECRET_SUBSTRINGS: &[&str] = &[
+    "apikey",
+    "secret",
+    "authorization",
+    "authentication",
+    "bearer",
+    "password",
+    "passwd",
+    "passphrase",
+    "privatekey",
+    "accesskey",
+    "authkey",
+    "authtoken",
+    "accesstoken",
+    "refreshtoken",
+    "bearertoken",
+    "sessiontoken",
+    "apitoken",
+    "idtoken",
+    "credential",
+];
+
+/// Generic credential stems, decisive once a key is read as delimited words (`snake_case`,
+/// `kebab-case`, `camelCase`, dot paths) or as a concatenated compound, so compound names such
+/// as `token_value`, `proxy_key`, `key_id` or `auth_header` can no longer slip through.
+const GENERIC_SECRET_STEMS: &[&str] = &["key", "token", "auth", "pwd"];
+
+/// Words that merely embed a generic stem and can never denote a credential on their own.
+/// The exemption applies to an exact whole word only, so compounds such as `author_token`
+/// or `keyword_api_key` are still stripped.
+const BENIGN_KEY_WORDS: &[&str] = &[
+    "author",
+    "authors",
+    "authored",
+    "authorship",
+    "authority",
+    "authorities",
+    "authoritative",
+    "keyword",
+    "keywords",
+    "keyframe",
+    "keyframes",
+    "tokenizer",
+    "tokenizers",
+    "tokenize",
+    "tokenized",
+    "tokenization",
+];
+
+/// Splits a raw key into lowercase words on non-alphanumeric separators and on camelCase /
+/// acronym boundaries (`apiKey` → `api`, `key`; `APIKey` → `api`, `key`; `auth-header` →
+/// `auth`, `header`).
+fn split_key_words(raw: &str) -> Vec<String> {
+    let mut words = Vec::new();
+    for segment in raw.split(|c: char| !c.is_alphanumeric()) {
+        if segment.is_empty() {
+            continue;
+        }
+        let chars: Vec<char> = segment.chars().collect();
+        let mut current = String::new();
+        for (idx, &ch) in chars.iter().enumerate() {
+            let starts_new_word = if idx == 0 {
+                false
+            } else {
+                let prev = chars[idx - 1];
+                let next_is_lowercase = chars.get(idx + 1).is_some_and(|c| c.is_lowercase());
+                ((prev.is_lowercase() || prev.is_numeric()) && ch.is_uppercase())
+                    || (prev.is_uppercase() && ch.is_uppercase() && next_is_lowercase)
+            };
+            if starts_new_word && !current.is_empty() {
+                words.push(std::mem::take(&mut current));
+            }
+            current.extend(ch.to_lowercase());
+        }
+        if !current.is_empty() {
+            words.push(current);
+        }
+    }
+    words
+}
+
+/// Returns `true` when a single delimited word carries a generic credential stem.
+fn word_carries_credential_stem(word: &str) -> bool {
+    !BENIGN_KEY_WORDS.contains(&word) && GENERIC_SECRET_STEMS.iter().any(|stem| word.contains(stem))
+}
+
 /// Returns `true` when `raw` looks like a credential/secret key.
 ///
-/// Explicit high-risk substrings and exact credential names are evaluated FIRST so no safe
-/// token-parameter pattern can ever bypass scrubbing (e.g. `token_budget_api_key` or
-/// `my_token_budget_secret` are always stripped).
+/// Evaluation stays fail-closed: exact credential names and unambiguous credential stems are
+/// checked FIRST so no safe token-parameter pattern can ever bypass scrubbing (e.g.
+/// `token_budget_api_key` or `my_token_budget_secret` are always stripped). Only afterwards is
+/// the documented token-parameter allowlist honoured, and the generic `key` / `token` / `auth`
+/// stems are then applied per delimited word so compound names (`token_value`, `my_token_here`,
+/// `proxy_key`, `key_id`, `auth_header`, `authentication`, ...) are stripped instead of being
+/// silently kept in `PresetData.extensions`.
 fn is_sensitive_secret_key(raw: &str) -> bool {
     let norm = normalize_key_for_secret_check(raw);
 
@@ -383,31 +476,29 @@ fn is_sensitive_secret_key(raw: &str) -> bool {
         return true;
     }
 
-    // 2. High-risk substrings (cannot be shadowed by any parameter allowlist).
-    if norm.contains("apikey")
-        || norm.contains("secret")
-        || norm.contains("authorization")
-        || norm.contains("bearer")
-        || norm.contains("password")
-        || norm.contains("passwd")
-        || norm.contains("privatekey")
-        || norm.contains("accesskey")
-        || norm.contains("authkey")
-        || norm.contains("authtoken")
-        || norm.contains("accesstoken")
-        || norm.contains("refreshtoken")
-        || norm.contains("bearertoken")
-        || norm.contains("sessiontoken")
-        || norm.contains("apitoken")
+    // 2. Unambiguous credential stems (cannot be shadowed by any parameter allowlist).
+    if STRONG_SECRET_SUBSTRINGS
+        .iter()
+        .any(|stem| norm.contains(stem))
     {
         return true;
     }
 
-    // 3. Explicit safe token-parameter names/suffixes before the generic `*token` catch-all.
+    // 3. Explicit safe token-parameter names/suffixes before any generic stem check, so
+    //    `max_tokens` / `openai_max_tokens` / `budget_tokens` / `token_budget` survive intact.
     if is_safe_token_parameter_key(&norm) {
         return false;
     }
 
+    // 4. Generic `key` / `token` / `auth` stems, evaluated per delimited word.
+    if split_key_words(raw)
+        .iter()
+        .any(|word| word_carries_credential_stem(word))
+    {
+        return true;
+    }
+
+    // 5. Trailing `token` catch-all (defense in depth for concatenated names).
     norm.ends_with("token")
 }
 
@@ -669,6 +760,105 @@ fn insert_opt_f64(map: &mut Map<String, Value>, key: &str, value: Option<f64>) {
     if let Some(f) = value {
         if let Some(num) = serde_json::Number::from_f64(f) {
             map.insert(key.to_string(), Value::Number(num));
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{is_sensitive_secret_key, split_key_words};
+
+    #[test]
+    fn split_key_words_handles_separators_and_camel_case() {
+        assert_eq!(split_key_words("token_value"), vec!["token", "value"]);
+        assert_eq!(split_key_words("auth-header"), vec!["auth", "header"]);
+        assert_eq!(split_key_words("apiKey"), vec!["api", "key"]);
+        assert_eq!(split_key_words("APIKey"), vec!["api", "key"]);
+        assert_eq!(
+            split_key_words("my_token_here"),
+            vec!["my", "token", "here"]
+        );
+        assert_eq!(
+            split_key_words("openai_max_tokens"),
+            vec!["openai", "max", "tokens"]
+        );
+    }
+
+    #[test]
+    fn compound_credential_key_names_are_sensitive() {
+        for key in [
+            "token_value",
+            "token_id",
+            "my_token_here",
+            "proxy_key",
+            "my_key",
+            "key_value",
+            "key_id",
+            "auth_header",
+            "authentication",
+            "tokenValue",
+            "proxyKey",
+            "authHeader",
+            "keyValue",
+        ] {
+            assert!(
+                is_sensitive_secret_key(key),
+                "compound credential key '{key}' must be scrubbed"
+            );
+        }
+    }
+
+    #[test]
+    fn legitimate_token_parameters_are_not_sensitive() {
+        for key in [
+            "max_tokens",
+            "openai_max_tokens",
+            "budget_tokens",
+            "token_budget",
+            "max_context",
+            "max_context_tokens",
+            "openai_max_context",
+            "max_response_tokens",
+            "max_completion_tokens",
+            "max_output_tokens",
+            "prompt_tokens",
+            "completion_tokens",
+            "context_tokens",
+            "custom_token_budget",
+            "token_limit",
+            "token_count",
+            "author",
+            "keywords",
+            "tokenizer",
+            "temperature",
+            "top_p",
+            "stop_sequences",
+            "prompt_order",
+        ] {
+            assert!(
+                !is_sensitive_secret_key(key),
+                "legitimate parameter key '{key}' must be preserved"
+            );
+        }
+    }
+
+    #[test]
+    fn allowlist_cannot_shadow_credential_stems() {
+        for key in [
+            "token_budget_api_key",
+            "my_token_budget_secret",
+            "token_limit_password",
+            "token_count_authorization",
+            "token_budget_access_token",
+            "token_limit_bearer",
+            "token_budget_key",
+            "max_tokens_auth",
+            "author_token",
+        ] {
+            assert!(
+                is_sensitive_secret_key(key),
+                "credential-bearing key '{key}' must never bypass scrubbing"
+            );
         }
     }
 }

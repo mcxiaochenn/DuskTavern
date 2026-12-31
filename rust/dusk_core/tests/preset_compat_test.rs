@@ -255,3 +255,178 @@ fn missing_fields_use_defaults_and_malformed_json_errors_cleanly() {
         import_external_preset_json("{broken", None).expect_err("malformed JSON must be rejected");
     assert_eq!(syntax_err.code, DuskErrorCode::FormatCorrupted);
 }
+
+/// Regression: compound credential key names must never reach `PresetData.extensions`,
+/// the persisted preset entity, or the exported JSON (TASK 5 secret-scrub Major).
+#[test]
+fn import_scrubs_compound_credential_key_names_and_keeps_token_parameters() {
+    let raw = json!({
+        "name": "Compound Secret Preset",
+        "openai_max_tokens": 2048,
+        "max_tokens": 1024,
+        "budget_tokens": 4096,
+        "token_budget": 512,
+        "max_context": 32768,
+        "token_value": "tok-VALUE-LEAK",
+        "token_id": "tok-ID-LEAK",
+        "my_token_here": "tok-HERE-LEAK",
+        "proxy_key": "proxy-KEY-LEAK",
+        "my_key": "my-KEY-LEAK",
+        "key_value": "key-VALUE-LEAK",
+        "key_id": "key-ID-LEAK",
+        "auth_header": "auth-HEADER-LEAK",
+        "authentication": "auth-ENTICATION-LEAK",
+        "nested": {
+            "token_value": "nested-TOKEN-LEAK",
+            "key_id": "nested-KEY-LEAK",
+            "auth_header": "nested-AUTH-LEAK",
+            "safe_note": "keep this"
+        },
+        "custom_list": [
+            { "my_key": "list-KEY-LEAK", "label": "ok" }
+        ]
+    });
+
+    let bundle =
+        import_external_preset_json(&serde_json::to_string(&raw).unwrap(), None).expect("import");
+
+    for expected_key in [
+        "token_value",
+        "token_id",
+        "my_token_here",
+        "proxy_key",
+        "my_key",
+        "key_value",
+        "key_id",
+        "auth_header",
+        "authentication",
+        "nested.token_value",
+        "nested.key_id",
+        "nested.auth_header",
+        "custom_list[0].my_key",
+    ] {
+        assert!(
+            bundle
+                .scrubbed_secret_keys
+                .iter()
+                .any(|k| k == expected_key),
+            "missing scrubbed key '{expected_key}' in {:?}",
+            bundle.scrubbed_secret_keys
+        );
+    }
+
+    // Legitimate token/context parameters must survive untouched.
+    assert_eq!(bundle.preset.max_response_tokens, 2048);
+    assert_eq!(bundle.preset.max_context_tokens, 32768);
+    assert_eq!(
+        bundle.preset.extensions.get("budget_tokens"),
+        Some(&json!(4096))
+    );
+    assert_eq!(
+        bundle.preset.extensions.get("token_budget"),
+        Some(&json!(512))
+    );
+    assert_eq!(
+        bundle.preset.extensions["nested"]["safe_note"],
+        json!("keep this")
+    );
+    assert_eq!(
+        bundle.preset.extensions["custom_list"][0]["label"],
+        json!("ok")
+    );
+
+    // Neither the persisted entity nor the exported JSON may contain any credential value.
+    let persisted = serde_json::to_string(&bundle.preset).expect("serialize preset entity");
+    let exported = export_external_preset_json(&bundle.preset).expect("export");
+    for leaked in [
+        "tok-VALUE-LEAK",
+        "tok-ID-LEAK",
+        "tok-HERE-LEAK",
+        "proxy-KEY-LEAK",
+        "my-KEY-LEAK",
+        "key-VALUE-LEAK",
+        "key-ID-LEAK",
+        "auth-HEADER-LEAK",
+        "auth-ENTICATION-LEAK",
+        "nested-TOKEN-LEAK",
+        "nested-KEY-LEAK",
+        "nested-AUTH-LEAK",
+        "list-KEY-LEAK",
+    ] {
+        assert!(
+            !persisted.contains(leaked),
+            "credential value persisted in preset entity: {leaked}"
+        );
+        assert!(
+            !exported.contains(leaked),
+            "credential value leaked into exported JSON: {leaked}"
+        );
+    }
+
+    for key in [
+        "token_value",
+        "token_id",
+        "my_token_here",
+        "proxy_key",
+        "my_key",
+        "key_value",
+        "key_id",
+        "auth_header",
+        "authentication",
+    ] {
+        assert!(
+            !bundle.preset.extensions.contains_key(key),
+            "sensitive key '{key}' must not enter PresetData.extensions"
+        );
+    }
+
+    for warning in &bundle.warnings {
+        assert!(!warning.contains("LEAK"), "warning leaked value: {warning}");
+    }
+}
+
+/// Regression: the export path must re-scrub compound credential keys even when a preset was
+/// assembled outside the importer (defensive second pass).
+#[test]
+fn export_scrubs_compound_credential_keys_from_extensions() {
+    let mut ext = serde_json::Map::new();
+    ext.insert("token_value".to_string(), json!("exp-TOKEN-VALUE"));
+    ext.insert("token_id".to_string(), json!("exp-TOKEN-ID"));
+    ext.insert("my_token_here".to_string(), json!("exp-TOKEN-HERE"));
+    ext.insert("proxy_key".to_string(), json!("exp-PROXY-KEY"));
+    ext.insert("my_key".to_string(), json!("exp-MY-KEY"));
+    ext.insert("key_value".to_string(), json!("exp-KEY-VALUE"));
+    ext.insert("key_id".to_string(), json!("exp-KEY-ID"));
+    ext.insert("auth_header".to_string(), json!("exp-AUTH-HEADER"));
+    ext.insert("authentication".to_string(), json!("exp-AUTHENTICATION"));
+    ext.insert("budget_tokens".to_string(), json!(4096));
+    ext.insert("token_budget".to_string(), json!(512));
+
+    let preset = PresetData {
+        name: "Export Guard".to_string(),
+        extensions: ext,
+        ..PresetData::default()
+    };
+
+    let exported = export_external_preset_json(&preset).expect("export");
+    for leaked in [
+        "exp-TOKEN-VALUE",
+        "exp-TOKEN-ID",
+        "exp-TOKEN-HERE",
+        "exp-PROXY-KEY",
+        "exp-MY-KEY",
+        "exp-KEY-VALUE",
+        "exp-KEY-ID",
+        "exp-AUTH-HEADER",
+        "exp-AUTHENTICATION",
+    ] {
+        assert!(
+            !exported.contains(leaked),
+            "credential value leaked into exported JSON: {leaked}"
+        );
+    }
+
+    let exported_val: Value = serde_json::from_str(&exported).expect("parse exported");
+    assert_eq!(exported_val["budget_tokens"], json!(4096));
+    assert_eq!(exported_val["token_budget"], json!(512));
+}
