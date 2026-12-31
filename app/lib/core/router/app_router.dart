@@ -21,6 +21,7 @@ import 'package:dusk_tavern/features/settings/presets_screen.dart';
 import 'package:dusk_tavern/features/settings/provider_profiles_screen.dart';
 import 'package:dusk_tavern/features/settings/settings_screen.dart';
 import 'package:dusk_tavern/features/settings/storage/storage_screen.dart';
+import 'package:dusk_tavern/features/settings/sync/sync_settings_screen.dart';
 import 'package:dusk_tavern/features/settings/update/update_screen.dart';
 import 'package:dusk_tavern/features/settings/usage/pricing_rules_screen.dart';
 import 'package:dusk_tavern/features/settings/usage/usage_screen.dart';
@@ -50,6 +51,7 @@ abstract final class AppRoutes {
   static const settingsUsage = '/settings/usage';
   static const usagePricing = '/settings/usage/pricing';
   static const settingsBackup = '/settings/backup';
+  static const settingsSync = '/settings/sync';
   static const settingsStorage = '/settings/storage';
   static const settingsUpdate = '/settings/update';
   static const settingsLogs = '/settings/logs';
@@ -249,6 +251,10 @@ GoRouter createAppRouter({String initialLocation = AppRoutes.gallery}) {
                   GoRoute(
                     path: 'backup',
                     builder: (context, state) => const BackupScreen(),
+                  ),
+                  GoRoute(
+                    path: 'sync',
+                    builder: (context, state) => const SyncSettingsScreen(),
                   ),
                   GoRoute(
                     path: 'storage',

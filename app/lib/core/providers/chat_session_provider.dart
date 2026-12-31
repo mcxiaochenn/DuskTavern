@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:dusk_tavern/core/providers/core_provider.dart';
+import 'package:dusk_tavern/core/providers/sync_provider.dart';
 import 'package:dusk_tavern/core/providers/usage_provider.dart';
 import 'package:dusk_tavern/core/security/credential_store.dart';
 import 'package:dusk_tavern/core/utils/user_error_formatter.dart';
@@ -1276,6 +1277,9 @@ class ChatSessionNotifier extends AsyncNotifier<ChatSessionState> {
           ref.invalidate(chatListProvider);
           ref.invalidate(usageSummaryProvider);
           ref.invalidate(chatUsageProvider(chatId));
+          if (streamError == null) {
+            ref.read(syncControllerProvider.notifier).schedulePostReplySync();
+          }
         }
       } catch (error) {
         if (ref.mounted) {

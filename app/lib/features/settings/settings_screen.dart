@@ -6,6 +6,7 @@ import 'package:dusk_tavern/core/providers/core_provider.dart';
 import 'package:dusk_tavern/core/providers/developer_mode_provider.dart';
 import 'package:dusk_tavern/core/providers/preset_provider.dart';
 import 'package:dusk_tavern/core/providers/settings_providers.dart';
+import 'package:dusk_tavern/core/providers/sync_provider.dart';
 import 'package:dusk_tavern/core/providers/update_provider.dart';
 import 'package:dusk_tavern/core/router/app_router.dart';
 import 'package:dusk_tavern/design_system/theme/dusk_theme.dart';
@@ -70,7 +71,7 @@ class SettingsScreen extends ConsumerWidget {
                   const SizedBox(height: DuskSpacing.space5),
                   _buildAppearanceHubCard(context: context, ref: ref),
                   const SizedBox(height: DuskSpacing.space5),
-                  _buildDataCard(context: context),
+                  _buildDataCard(context: context, ref: ref),
                   const SizedBox(height: DuskSpacing.space5),
                   _buildMoreCard(
                     context: context,
@@ -163,10 +164,23 @@ class SettingsScreen extends ConsumerWidget {
     );
   }
 
-  Widget _buildDataCard({required BuildContext context}) {
+  Widget _buildDataCard({
+    required BuildContext context,
+    required WidgetRef ref,
+  }) {
+    final syncConfig = ref.watch(syncControllerProvider).config;
+    final syncSubtitle =
+        syncConfig.isConfigured ? '已配置 · 点击管理同步与设备' : '跨设备同步对话、角色卡与设定';
     return DuskGroupedCard(
       title: '数据与用量',
       children: <Widget>[
+        DuskNavTile(
+          key: const Key('settings_nav_sync'),
+          icon: Icons.cloud_sync_outlined,
+          title: '多端同步',
+          subtitle: syncSubtitle,
+          onTap: () => context.go(AppRoutes.settingsSync),
+        ),
         DuskNavTile(
           key: const Key('settings_nav_usage'),
           icon: Icons.bar_chart_rounded,
