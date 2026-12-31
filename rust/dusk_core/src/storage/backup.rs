@@ -23,7 +23,7 @@ use zip::{CompressionMethod, ZipArchive, ZipWriter};
 
 use crate::domain::{
     compare_hlc_with_tie_breaker, new_uuid_v7, ChatMessage, ChatMeta, DuskError, DuskErrorCode,
-    Hlc, MessageRole,
+    GroupChatMeta, Hlc, MessageRole,
 };
 use crate::storage::blobs::validate_blob_rel_path;
 use crate::storage::vault::{
@@ -631,33 +631,53 @@ pub fn create_backup(
         }
     }
 
-    // 5. Chats
+    // 5. Chats (single and group chats under `BackupScope.chats`)
     if opts.scope.chats {
-        let chats_dir = vault_root.join("chats");
-        if let Ok(rd) = fs::read_dir(&chats_dir) {
-            for entry in rd.flatten() {
-                let dir = entry.path();
-                if !dir.is_dir() {
-                    continue;
-                }
-                let meta_path = dir.join("meta.json");
-                if let Some(ref filter) = selected_chars {
-                    let keep = fs::read_to_string(&meta_path)
-                        .ok()
-                        .and_then(|t| serde_json::from_str::<ChatMeta>(&t).ok())
-                        .is_some_and(|m| filter.contains(&m.data.character_id));
-                    if !keep {
+        for (subdir, is_group) in [("chats", false), ("group_chats", true)] {
+            let chats_dir = vault_root.join(subdir);
+            if let Ok(rd) = fs::read_dir(&chats_dir) {
+                for entry in rd.flatten() {
+                    let Ok(ft) = entry.file_type() else {
+                        continue;
+                    };
+                    if ft.is_symlink() || !ft.is_dir() {
                         continue;
                     }
-                }
-                counts.chats += 1;
-                let mut chat_files = Vec::new();
-                collect_files_recursive(&dir, vault_root, &mut chat_files);
-                for (rel, path) in chat_files {
-                    if let Ok(text) = fs::read_to_string(&path) {
-                        extract_blob_refs_from_text(&text, &mut referenced_blobs);
+                    if entry.file_name().to_string_lossy().starts_with('.') {
+                        continue;
                     }
-                    files.push((format!("vault/{rel}"), path));
+                    let dir = entry.path();
+                    let meta_path = dir.join("meta.json");
+                    if let Some(ref filter) = selected_chars {
+                        let keep = if is_group {
+                            fs::read_to_string(&meta_path)
+                                .ok()
+                                .and_then(|t| serde_json::from_str::<GroupChatMeta>(&t).ok())
+                                .is_some_and(|m| {
+                                    m.data
+                                        .members
+                                        .iter()
+                                        .any(|mem| filter.contains(&mem.character_id))
+                                })
+                        } else {
+                            fs::read_to_string(&meta_path)
+                                .ok()
+                                .and_then(|t| serde_json::from_str::<ChatMeta>(&t).ok())
+                                .is_some_and(|m| filter.contains(&m.data.character_id))
+                        };
+                        if !keep {
+                            continue;
+                        }
+                    }
+                    counts.chats += 1;
+                    let mut chat_files = Vec::new();
+                    collect_files_recursive(&dir, vault_root, &mut chat_files);
+                    for (rel, path) in chat_files {
+                        if let Ok(text) = fs::read_to_string(&path) {
+                            extract_blob_refs_from_text(&text, &mut referenced_blobs);
+                        }
+                        files.push((format!("vault/{rel}"), path));
+                    }
                 }
             }
         }
@@ -1699,7 +1719,7 @@ fn merge_jsonl_messages(
             out.push('\n');
         }
     }
-    atomic_write_bytes(target, out.as_bytes(), "vault/chats/*/messages.jsonl")
+    atomic_write_bytes(target, out.as_bytes(), "vault/*chats/*/messages.jsonl")
 }
 
 pub fn load_auto_backup_policy(local_root: &Path) -> Result<AutoBackupPolicy, DuskError> {

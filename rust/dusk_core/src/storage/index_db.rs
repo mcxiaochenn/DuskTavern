@@ -11,7 +11,7 @@ use rusqlite::{params, Connection, OptionalExtension, Transaction};
 
 use crate::domain::{
     CharacterEntity, ChatMessage, ChatMetaEntity, DuskError, DuskErrorCode, GroupChatMetaEntity,
-    PersonaEntity, PresetEntity, WorldInfoEntity,
+    GroupMember, PersonaEntity, PresetEntity, WorldInfoEntity,
 };
 
 /// File name of the derived SQLite index inside `local/`.
@@ -512,23 +512,39 @@ pub fn upsert_chat_meta(
     Ok(())
 }
 
+/// Deterministically selects the primary display member ID for a group chat:
+/// lowest-`order` enabled member (tie-broken by `character_id ASC`), falling back to
+/// lowest-`order` member overall.
+pub(crate) fn primary_group_member_id(members: &[GroupMember]) -> Option<&str> {
+    members
+        .iter()
+        .filter(|m| m.enabled)
+        .min_by(|a, b| {
+            a.order
+                .cmp(&b.order)
+                .then_with(|| a.character_id.cmp(&b.character_id))
+        })
+        .or_else(|| {
+            members.iter().min_by(|a, b| {
+                a.order
+                    .cmp(&b.order)
+                    .then_with(|| a.character_id.cmp(&b.character_id))
+            })
+        })
+        .map(|m| m.character_id.as_str())
+}
+
 /// Upserts a group chat projection row into `idx_chats`.
 ///
-/// Picks the lowest-`order` enabled member (falling back to lowest-`order` member overall)
-/// as `primary_char_id` for deterministic display regardless of array ordering.
+/// Picks the lowest-`order` enabled member (tie-breaking by `character_id ASC`, falling back to
+/// lowest-`order` member overall) as `primary_char_id` for deterministic display regardless of
+/// array ordering.
 pub fn upsert_group_chat_meta(
     conn: &Connection,
     entity: &GroupChatMetaEntity,
     message_count: u64,
 ) -> Result<(), DuskError> {
-    let primary_char_id = entity
-        .data
-        .members
-        .iter()
-        .filter(|m| m.enabled)
-        .min_by_key(|m| m.order)
-        .or_else(|| entity.data.members.iter().min_by_key(|m| m.order))
-        .map(|m| m.character_id.as_str());
+    let primary_char_id = primary_group_member_id(&entity.data.members);
     let count_i64 = i64::try_from(message_count).unwrap_or(i64::MAX);
     conn.execute(
         "INSERT OR REPLACE INTO idx_chats
@@ -1094,6 +1110,58 @@ pub fn list_chats(
 
     let mut result = Vec::with_capacity(raw_rows.len());
     for (id, kind_raw, title, primary_char_id, count, updated_hlc, deleted) in raw_rows {
+        result.push(ChatIndexRow {
+            id,
+            kind: ChatKind::parse(&kind_raw)?,
+            title,
+            primary_char_id,
+            message_count: u64::try_from(count).unwrap_or(0),
+            updated_hlc,
+            deleted: deleted != 0,
+        });
+    }
+    Ok(result)
+}
+
+/// Lists group chat index rows (`kind = 'group'`), ordered by `updated_hlc DESC, id ASC`.
+pub fn list_group_chats(
+    conn: &Connection,
+    include_deleted: bool,
+) -> Result<Vec<ChatIndexRow>, DuskError> {
+    let sql = if include_deleted {
+        "SELECT id, kind, title, primary_char_id, message_count, updated_hlc, deleted
+         FROM idx_chats
+         WHERE kind = 'group'
+         ORDER BY updated_hlc DESC, id ASC"
+    } else {
+        "SELECT id, kind, title, primary_char_id, message_count, updated_hlc, deleted
+         FROM idx_chats
+         WHERE kind = 'group' AND deleted = 0
+         ORDER BY updated_hlc DESC, id ASC"
+    };
+
+    let mut stmt = conn
+        .prepare(sql)
+        .map_err(|err| map_sqlite_err(err, "prepare list_group_chats"))?;
+
+    let iter = stmt
+        .query_map([], |row| {
+            Ok((
+                row.get::<_, String>(0)?,
+                row.get::<_, String>(1)?,
+                row.get::<_, String>(2)?,
+                row.get::<_, Option<String>>(3)?,
+                row.get::<_, i64>(4)?,
+                row.get::<_, String>(5)?,
+                row.get::<_, i64>(6)?,
+            ))
+        })
+        .map_err(|err| map_sqlite_err(err, "query list_group_chats"))?;
+
+    let mut result = Vec::new();
+    for item in iter {
+        let (id, kind_raw, title, primary_char_id, count, updated_hlc, deleted) =
+            item.map_err(|err| map_sqlite_err(err, "read idx_chats group row"))?;
         result.push(ChatIndexRow {
             id,
             kind: ChatKind::parse(&kind_raw)?,

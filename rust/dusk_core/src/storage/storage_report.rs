@@ -9,8 +9,9 @@ use std::path::Path;
 
 use serde::{Deserialize, Serialize};
 
-use crate::domain::{ChatMeta, DuskError, DuskErrorCode};
+use crate::domain::{ChatMeta, DuskError, DuskErrorCode, GroupChatMeta};
 use crate::storage::blobs::validate_blob_rel_path;
+use crate::storage::index_db::primary_group_member_id;
 use crate::storage::vault::{DIR_BLOBS, DIR_CONFLICTS};
 use crate::storage::StorageEngine;
 
@@ -255,11 +256,17 @@ pub fn get_storage_report(storage: &StorageEngine) -> Result<StorageReport, Dusk
     let chats_root = vault.join("chats");
     if let Ok(rd) = fs::read_dir(&chats_root) {
         for entry in rd.flatten() {
-            let p = entry.path();
-            if !p.is_dir() {
+            let Ok(ft) = entry.file_type() else {
+                continue;
+            };
+            if ft.is_symlink() || !ft.is_dir() {
                 continue;
             }
             let chat_id = entry.file_name().to_string_lossy().into_owned();
+            if chat_id.starts_with('.') {
+                continue;
+            }
+            let p = entry.path();
             let (size_bytes, _) = dir_stats(&p);
             let meta = fs::read_to_string(p.join("meta.json"))
                 .ok()
@@ -274,6 +281,39 @@ pub fn get_storage_report(storage: &StorageEngine) -> Result<StorageReport, Dusk
                     .map(|m| m.data.character_id.clone())
                     .unwrap_or_default(),
                 chat_id,
+                size_bytes,
+            });
+        }
+    }
+    let group_chats_root = vault.join("group_chats");
+    if let Ok(rd) = fs::read_dir(&group_chats_root) {
+        for entry in rd.flatten() {
+            let Ok(ft) = entry.file_type() else {
+                continue;
+            };
+            if ft.is_symlink() || !ft.is_dir() {
+                continue;
+            }
+            let group_id = entry.file_name().to_string_lossy().into_owned();
+            if group_id.starts_with('.') {
+                continue;
+            }
+            let p = entry.path();
+            let (size_bytes, _) = dir_stats(&p);
+            let meta = fs::read_to_string(p.join("meta.json"))
+                .ok()
+                .and_then(|s| serde_json::from_str::<GroupChatMeta>(&s).ok());
+            let primary_char_id = meta
+                .as_ref()
+                .and_then(|m| primary_group_member_id(&m.data.members).map(str::to_owned))
+                .unwrap_or_default();
+            largest_chats.push(LargestChatItem {
+                title: meta
+                    .as_ref()
+                    .map(|m| m.data.title.clone())
+                    .unwrap_or_else(|| group_id.clone()),
+                character_id: primary_char_id,
+                chat_id: group_id,
                 size_bytes,
             });
         }

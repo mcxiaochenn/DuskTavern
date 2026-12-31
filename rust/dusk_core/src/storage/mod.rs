@@ -16,7 +16,7 @@ use rusqlite::{Connection, Transaction, TransactionBehavior};
 
 use crate::domain::{
     CharacterEntity, ChatMessage, ChatMetaEntity, DuskError, DuskErrorCode, GroupChatMetaEntity,
-    Hlc, PersonaEntity, PresetEntity, WorldInfoEntity,
+    Hlc, PersonaEntity, PresetEntity, Timestamp, WorldInfoEntity,
 };
 
 pub mod audit_log;
@@ -417,16 +417,54 @@ impl StorageEngine {
     }
 
     // -------------------------------------------------------------------------
-    // Group Chats (`vault/group_chats/<group_id>/`, reserved schema support)
+    // Group Chats (`vault/group_chats/<group_id>/`)
     // -------------------------------------------------------------------------
+
+    /// Creates a new group chat directory and `meta.json`, rejecting duplicate IDs
+    /// (including collisions with single chats sharing `idx_chats`).
+    pub fn create_group_chat(&self, entity: &GroupChatMetaEntity) -> Result<(), DuskError> {
+        let _write = self.write_vault()?;
+        let mut conn = self.lock_index()?;
+        vault::validate_safe_id(&entity.meta.id, "group_id")?;
+        let meta_path = self
+            .vault_root
+            .join(vault::DIR_GROUP_CHATS)
+            .join(&entity.meta.id)
+            .join(vault::FILE_CHAT_META);
+        let single_meta_path = self
+            .vault_root
+            .join(vault::DIR_CHATS)
+            .join(&entity.meta.id)
+            .join(vault::FILE_CHAT_META);
+        if meta_path.exists()
+            || single_meta_path.exists()
+            || index_db::get_chat_deleted_state(&conn, &entity.meta.id)?.is_some()
+        {
+            return Err(DuskError::new(
+                DuskErrorCode::InvalidInput,
+                "error.storage.already_exists",
+                format!("chat or group_chat '{}' already exists", entity.meta.id),
+                false,
+            ));
+        }
+        vault::save_group_chat_meta(&self.vault_root, entity)?;
+        self.sync_group_chat_meta_index_locked(&mut conn, entity)
+    }
 
     /// Atomically saves group chat metadata to `vault/group_chats/<id>/meta.json` and updates index.
     pub fn save_group_chat_meta(&self, entity: &GroupChatMetaEntity) -> Result<(), DuskError> {
         let _write = self.write_vault()?;
         let mut conn = self.lock_index()?;
         vault::save_group_chat_meta(&self.vault_root, entity)?;
+        self.sync_group_chat_meta_index_locked(&mut conn, entity)
+    }
 
-        let tx = begin_immediate(&mut conn, "save_group_chat_meta")?;
+    fn sync_group_chat_meta_index_locked(
+        &self,
+        conn: &mut Connection,
+        entity: &GroupChatMetaEntity,
+    ) -> Result<(), DuskError> {
+        let tx = begin_immediate(conn, "save_group_chat_meta")?;
         let existing_deleted = index_db::get_chat_deleted_state(&tx, &entity.meta.id)?;
 
         match existing_deleted {
@@ -483,7 +521,37 @@ impl StorageEngine {
         vault::load_group_chat_meta(&self.vault_root, group_id)
     }
 
-    /// Appends a message to `vault/group_chats/<group_id>/messages.jsonl` and updates index in $O(\log N)$.
+    /// Alias of [`Self::load_group_chat_meta`] matching the group chat CRUD surface.
+    pub fn get_group_chat_meta(&self, group_id: &str) -> Result<GroupChatMetaEntity, DuskError> {
+        self.load_group_chat_meta(group_id)
+    }
+
+    /// Lists group chat projections (`kind = 'group'`) from `local/index.db`.
+    pub fn list_group_chats(&self, include_deleted: bool) -> Result<Vec<ChatIndexRow>, DuskError> {
+        let conn = self.lock_index()?;
+        index_db::list_group_chats(&conn, include_deleted)
+    }
+
+    /// Marks a group chat as soft-deleted (creating a tombstone with refreshed `content_hash`)
+    /// and removes its messages from FTS5 search.
+    pub fn soft_delete_group_chat(
+        &self,
+        group_id: &str,
+        hlc: &str,
+        now: Timestamp,
+    ) -> Result<GroupChatMetaEntity, DuskError> {
+        let _write = self.write_vault()?;
+        let mut conn = self.lock_index()?;
+        let mut meta = vault::load_group_chat_meta(&self.vault_root, group_id)?;
+        let _ = meta.mark_deleted(hlc, now)?;
+        vault::save_group_chat_meta(&self.vault_root, &meta)?;
+        self.sync_group_chat_meta_index_locked(&mut conn, &meta)?;
+        Ok(meta)
+    }
+
+    /// Appends a message to `vault/group_chats/<group_id>/messages.jsonl`, updates derived
+    /// `message_count`/`last_message_preview` in `meta.json` (when present), and synchronizes
+    /// `idx_chats` & FTS5.
     pub fn append_group_chat_message(
         &self,
         group_id: &str,
@@ -494,16 +562,92 @@ impl StorageEngine {
         vault::append_group_chat_message(&self.vault_root, group_id, msg)?;
 
         let tx = begin_immediate(&mut conn, "append_group_chat_message")?;
+        let existed_in_map: bool = tx
+            .query_row(
+                "SELECT EXISTS(SELECT 1 FROM idx_message_fts_map WHERE chat_id = ?1 AND msg_id = ?2)",
+                rusqlite::params![group_id, msg.id],
+                |row| row.get(0),
+            )
+            .map_err(|err| {
+                DuskError::new(
+                    DuskErrorCode::IoFailure,
+                    "error.index.sqlite_error",
+                    format!("check existing group message in map: {err}"),
+                    false,
+                )
+            })?;
         let chat_deleted = index_db::get_chat_deleted_state(&tx, group_id)? == Some(true);
         index_db::upsert_fts_message(&tx, group_id, msg, !chat_deleted)?;
         let (active_msg_count, max_msg_hlc) = index_db::query_chat_message_stats(&tx, group_id)?;
         let candidate_hlc = max_msg_hlc.as_deref().unwrap_or(msg.hlc.as_str());
         index_db::update_chat_message_stats(&tx, group_id, active_msg_count, candidate_hlc)?;
+
+        // Update derived summary fields in `meta.json` BEFORE committing SQLite so an I/O or
+        // parse error rolls back the index transaction instead of leaving partial drift.
+        let meta_opt = match vault::load_group_chat_meta(&self.vault_root, group_id) {
+            Ok(meta) => Some(meta),
+            Err(err) if err.code == DuskErrorCode::NotFound => None,
+            Err(err) => return Err(err),
+        };
+        if let Some(mut meta) = meta_opt {
+            let (derived_count, derived_preview) = if !existed_in_map && !msg.deleted {
+                (active_msg_count, preview_for_chat_message(msg))
+            } else {
+                let deduped = vault::load_group_chat_messages(&self.vault_root, group_id)?;
+                compute_group_summary(&deduped)
+            };
+            if meta.data.message_count != derived_count
+                || meta.data.last_message_preview != derived_preview
+            {
+                meta.data.message_count = derived_count;
+                meta.data.last_message_preview = derived_preview;
+                vault::save_group_chat_meta(&self.vault_root, &meta)?;
+            }
+        }
         commit_tx(tx, "append_group_chat_message")
     }
 
-    /// Atomically rewrites `vault/group_chats/<group_id>/messages.jsonl` and refreshes FTS5 & stats
-    /// with exact parity against `rebuild_index()`.
+    /// Updates an existing message node inside `vault/group_chats/<group_id>/messages.jsonl`,
+    /// recomputes derived `message_count`/`last_message_preview` in `meta.json`, and refreshes
+    /// `idx_chats` & FTS5 with exact parity against `rebuild_index()`.
+    pub fn update_group_chat_message(
+        &self,
+        group_id: &str,
+        msg: &ChatMessage,
+    ) -> Result<(), DuskError> {
+        let _write = self.write_vault()?;
+        let mut conn = self.lock_index()?;
+        vault::validate_safe_id(&msg.id, "message_id")?;
+
+        let mut messages = vault::load_group_chat_messages(&self.vault_root, group_id)?;
+        let Some(pos) = messages.iter().position(|m| m.id == msg.id) else {
+            return Err(DuskError::new(
+                DuskErrorCode::NotFound,
+                "error.storage.message_not_found",
+                format!("message '{}' not found in group_chat '{group_id}'", msg.id),
+                false,
+            ));
+        };
+        let existing = &messages[pos];
+        if (msg.hlc.as_str(), msg.rev) < (existing.hlc.as_str(), existing.rev) {
+            return Err(DuskError::new(
+                DuskErrorCode::InvalidInput,
+                "error.storage.stale_message_revision",
+                format!(
+                    "cannot overwrite group message '{}' with strictly older (hlc, rev)",
+                    msg.id
+                ),
+                false,
+            ));
+        }
+        messages[pos] = msg.clone();
+
+        self.rewrite_and_sync_group_messages_locked(&mut conn, group_id, &messages)
+    }
+
+    /// Atomically rewrites `vault/group_chats/<group_id>/messages.jsonl`, recomputes derived
+    /// `message_count`/`last_message_preview` in `meta.json` (when present), and refreshes
+    /// FTS5 & stats with exact parity against `rebuild_index()`.
     pub fn rewrite_group_chat_messages(
         &self,
         group_id: &str,
@@ -511,19 +655,38 @@ impl StorageEngine {
     ) -> Result<(), DuskError> {
         let _write = self.write_vault()?;
         let mut conn = self.lock_index()?;
+        self.rewrite_and_sync_group_messages_locked(&mut conn, group_id, messages)
+    }
+
+    fn rewrite_and_sync_group_messages_locked(
+        &self,
+        conn: &mut Connection,
+        group_id: &str,
+        messages: &[ChatMessage],
+    ) -> Result<(), DuskError> {
         vault::rewrite_group_chat_messages(&self.vault_root, group_id, messages)?;
 
         let deduped = vault::load_group_chat_messages(&self.vault_root, group_id)?;
-        let meta_hlc = match vault::load_group_chat_meta(&self.vault_root, group_id) {
-            Ok(meta) => Some(meta.meta.hlc),
+        let (active_msg_count, last_preview) = compute_group_summary(&deduped);
+
+        let mut meta_opt = match vault::load_group_chat_meta(&self.vault_root, group_id) {
+            Ok(meta) => Some(meta),
             Err(err) if err.code == DuskErrorCode::NotFound => None,
             Err(err) => return Err(err),
         };
-        let active_msg_count =
-            u64::try_from(deduped.iter().filter(|m| !m.deleted).count()).unwrap_or(u64::MAX);
+        let meta_hlc = meta_opt.as_ref().map(|m| m.meta.hlc.clone());
+        if let Some(ref mut meta) = meta_opt {
+            if meta.data.message_count != active_msg_count
+                || meta.data.last_message_preview != last_preview
+            {
+                meta.data.message_count = active_msg_count;
+                meta.data.last_message_preview = last_preview;
+                vault::save_group_chat_meta(&self.vault_root, meta)?;
+            }
+        }
         let effective_hlc = vault::compute_effective_chat_hlc(meta_hlc.as_deref(), &deduped);
 
-        let tx = begin_immediate(&mut conn, "rewrite_group_chat_messages")?;
+        let tx = begin_immediate(conn, "rewrite_group_chat_messages")?;
         let chat_deleted = index_db::get_chat_deleted_state(&tx, group_id)? == Some(true);
         index_db::delete_fts_messages_for_chat(&tx, group_id)?;
         for msg in &deduped {
@@ -939,4 +1102,44 @@ fn commit_tx(tx: Transaction<'_>, context: &str) -> Result<(), DuskError> {
             false,
         )
     })
+}
+
+const PREVIEW_MAX_CHARS: usize = 120;
+
+fn preview_for_chat_message(msg: &ChatMessage) -> String {
+    let Some(swipe) = msg.active_swipe_ref() else {
+        return String::new();
+    };
+    let source = if !swipe.content.trim().is_empty() {
+        swipe.content.as_str()
+    } else if let Some(reasoning) = swipe
+        .reasoning
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        reasoning
+    } else {
+        return String::new();
+    };
+    let collapsed: String = source.split_whitespace().collect::<Vec<_>>().join(" ");
+    let mut chars = collapsed.chars();
+    let prefix: String = chars.by_ref().take(PREVIEW_MAX_CHARS).collect();
+    if chars.next().is_some() {
+        format!("{prefix}...")
+    } else {
+        prefix
+    }
+}
+
+fn compute_group_summary(messages: &[ChatMessage]) -> (u64, String) {
+    let active_count =
+        u64::try_from(messages.iter().filter(|m| !m.deleted).count()).unwrap_or(u64::MAX);
+    let last_preview = messages
+        .iter()
+        .rev()
+        .find(|m| !m.deleted)
+        .map(preview_for_chat_message)
+        .unwrap_or_default();
+    (active_count, last_preview)
 }
