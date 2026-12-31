@@ -1,6 +1,6 @@
 # DuskTavern SillyTavern 公开数据格式兼容规范
 
-本文档基于 **公开数据格式规范**（Character Card V2 / V3、CharX 公开容器规范、通用 Lorebook JSON 结构及各模型厂商公开 API 文档），以 **MIT Clean-Room（净室实现）** 原则定义 DuskTavern 的数据导入/导出兼容范围与 `v0.1` / `v0.2` / `v0.3` 分阶段交付边界。
+本文档基于 **公开数据格式规范**（Character Card V2 / V3、CharX 公开容器规范、通用 Lorebook JSON 结构及各模型厂商公开 API 文档），以 **MIT Clean-Room（净室实现）** 原则定义 DuskTavern 的数据导入/导出兼容范围与 `v0.1` / `v0.3` / `v0.4` 分阶段交付边界（`v0.2` 为体验升级版，未变更兼容协议范围）。
 
 > [!IMPORTANT]
 > 本规范涉及的所有编解码器、触发引擎、宏展开器与正则管线均按公开标准独立设计实现，**严禁**参考或搬运任何 GPL / AGPL 项目的源码实现。
@@ -9,12 +9,12 @@
 
 ## 1. 分阶段兼容总览矩阵
 
-| 能力域 | 子项 | v0.1 (MVP) | v0.2 (同步/基础群聊/兼容) | v0.3 (高阶群聊与完善) |
+| 能力域 | 子项 | v0.1 (MVP) | v0.3 (同步/基础群聊/兼容) | v0.4 (高阶群聊与完善) |
 | :--- | :--- | :---: | :---: | :---: |
 | **角色卡格式** | PNG `tEXt` chunk（V2 `chara` / V3 `ccv3`）导入导出 | ✅ | ✅ | ✅ |
 | | 原始 JSON（V2 / V3）导入导出 | ✅ | ✅ | ✅ |
 | | `.charx`（ZIP + `card.json` + `assets/`）导入（含路径穿越与 Zip Bomb 防护） | ✅ | ✅ | ✅ |
-| | `.charx`（ZIP + `card.json` + `assets/`）导出 | ⏳ 留待 v0.2 | ✅ | ✅ |
+| | `.charx`（ZIP + `card.json` + `assets/`）导出 | ⏳ 留待 v0.3 | ✅ | ✅ |
 | | 未知 `extensions` 字段无损往返保留 | ✅ | ✅ | ✅ |
 | **世界书 (World Info)** | 常驻（Constant）与主关键词触发 | ✅ | ✅ | ✅ |
 | | 次级关键词逻辑（`AND_ANY`/`AND_ALL`/`NOT_ANY`/`NOT_ALL`） | ✅ | ✅ | ✅ |
@@ -47,10 +47,10 @@
   - 若原卡包含嵌入的 `character_book`（世界书），导入时自动提取为关联的独立 `WorldInfo` 实体并记录绑定关系，导出时重新内嵌回 `character_book`。
 - **Fixture 测试要求**：Rust 核心层必须维护 V2 单块、V3 单块、V3+V2 双块及含未知 `extensions` 的 PNG/JSON fixture 单元测试集，验证：(1) 导入优先级 `ccv3 > chara`；(2) 双块导出后 V2 解析器读 `chara` 合法且 V3 解析器读 `ccv3` 无损；(3) V3 专属字段触发精确降级警告；(4) 未知 `extensions` 往返字节语义零丢失。
 
-### 2.2 `.charx` 容器规范（v0.1 支持导入 / v0.2 补齐导出）
+### 2.2 `.charx` 容器规范（v0.1 支持导入 / v0.3 补齐导出）
 - 本质为标准 ZIP 归档，根目录含 `card.json`（符合 V3 Schema）与 `assets/` 资源目录。
 - **v0.1 导入**：解析 `card.json` 中的 `assets` 数组，将图片/图标/背景等二进制资源流式哈希后去重写入 `vault/blobs/`；硬性拦截任何路径穿越（`../`、反斜杠、绝对路径、符号链接）与超出解压体积上限（默认单文件 `32 MiB` / 总解压 `128 MiB`，流式有界校验、不轻信 ZIP header 声明体积，防 Zip Bomb）的恶意压缩包。
-- **v0.2 导出**：从 `vault/blobs/` 按需回填 `assets/` 并打包为标准 `.charx`。
+- **v0.3 导出**：从 `vault/blobs/` 按需回填 `assets/` 并打包为标准 `.charx`。
 
 ### 2.3 未知字段无损保留（Round-Trip Preservation）
 - 所有未在核心结构中显式建模的字段（尤其是 `data.extensions` 下任意社区扩展命名空间），必须完整序列化并保存在 `Character.data.extensions` 中。
@@ -72,7 +72,7 @@
      - `not_all`：次级词不得全部命中。
    - 支持 `case_sensitive`（区分大小写）、`match_whole_words`（全词边界，对英文使用词边界，对 CJK 字符按精确子串匹配）与正则模式 `/pattern/flags`（执行引擎与安全预算遵循 §5 双路径正则策略，防止不支持语法被静默忽略或 ReDoS 卡死）。
 
-### 3.2 递归扫描与防环保护（v0.2）
+### 3.2 递归扫描与防环保护（v0.3）
 - 启用 `recursive_scanning` 时，已命中条目（且未标记 `prevent_recursion`）的正文内容将被追加至下一轮扫描缓冲区，尝试触发其他未标记 `exclude_recursion` 的条目。
 - 强制受 `max_recursion_steps`（默认 3，硬上限 10）与已激活条目集合去重保护，杜绝无限循环。
 
@@ -83,7 +83,7 @@
   - `before_an` / `after_an`：插入作者注释之前/之后。
   - `at_depth`：按指定 `depth`（距最新消息倒数层数）与指定 `role`（`system` / `user` / `assistant`）精准注入对话历史中。
 
-### 3.4 时效状态（v0.2）
+### 3.4 时效状态（v0.3）
 - **`sticky`**：条目触发后在后续 N 轮对话内强制保持激活。
 - **`cooldown`**：条目触发并结束 Sticky 后进入 N 轮冷却期，冷却期内不再触发。
 - **`delay`**：仅当会话有效消息数达到 N 条后才允许触发。
@@ -109,12 +109,12 @@
 | `{{random::a::b::c}}` | 从 `::` 分隔候选中等概率随机选一项 |
 | `{{roll:NdM}}` / `{{roll:d20}}` | 标准桌游骰子表达式求值（支持 `1d20+3`） |
 
-### 4.2 v0.3 变量宏
+### 4.2 v0.4 变量宏
 - 会话局部变量：`{{setvar::name::val}}`、`{{getvar::name}}`、`{{addvar::name::delta}}`、`{{incvar::name}}`、`{{decvar::name}}`（状态持久化于当前消息节点 `extra.vars` 中，切分支时自动回溯变量状态）。
 
 ---
 
-## 5. 正则处理管线（Regex Pipeline — v0.2）
+## 5. 正则处理管线（Regex Pipeline — v0.3）
 
 - **作用域（Placement）**：`user_input`（用户输入）、`ai_output`（AI 回复）、`world_info`（世界书注入内容）。
 - **双轨隔离标志**：
@@ -150,13 +150,13 @@
 
 ---
 
-## 7. 双角色与群聊调度规范（v0.2 基础落地 / v0.3 高阶完善）
+## 7. 双角色与群聊调度规范（v0.3 基础落地 / v0.4 高阶完善）
 
-- **基础发言调度模式（v0.2）**：
+- **基础发言调度模式（v0.3）**：
   - `natural`（自然触发）：优先检测最新消息中提及的角色名/别名，若均未提及则按成员 `talkativeness` 权重加权随机抽取。
   - `list`（列表轮询）：严格按成员顺序依次发言，跳过 `muted` 或 `enabled == false` 成员。
   - `manual`（手动点名）：完全由用户点击指定角色头像触发回复。
 - **角色提示词拼装策略**：
-  - `swap` 模式（v0.2）：生成某成员回复时以该成员为主视角，将其余在场成员简介以精简背景块注入。
-  - `join` 模式（v0.3）：合并全部活跃群成员的核心设定块，确保群体互动一致性。
-- **群聊首句（v0.3）**：支持使用角色卡中的 `group_only_greetings` 或自定义群聊开场白。
+  - `swap` 模式（v0.3）：生成某成员回复时以该成员为主视角，将其余在场成员简介以精简背景块注入。
+  - `join` 模式（v0.4）：合并全部活跃群成员的核心设定块，确保群体互动一致性。
+- **群聊首句（v0.4）**：支持使用角色卡中的 `group_only_greetings` 或自定义群聊开场白。

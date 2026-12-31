@@ -431,7 +431,7 @@ sequenceDiagram
 
 ## 6. 预留客户端端到端加密（E2EE）信封结构
 
-为保护角色扮演对话隐私，协议从 v0.1 起在 `vault/meta/vault.json` 与同步传输编解码层预留 E2EE 信封接口（**v0.2 先行落地明文同步 `envelope_version: 0`，v0.3 开放可选 E2EE `envelope_version: 1`**）：
+为保护角色扮演对话隐私，协议从 v0.1 起在 `vault/meta/vault.json` 与同步传输编解码层预留 E2EE 信封接口（**v0.3 先行落地明文同步 `envelope_version: 0`，v0.4 开放可选 E2EE `envelope_version: 1`**）：
 
 ```json
 {
