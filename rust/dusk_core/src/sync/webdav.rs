@@ -982,8 +982,13 @@ fn parse_multistatus_xml(xml: &str) -> Result<Vec<DavEntry>, SyncBackendError> {
             }
             Ok(Event::Text(e)) => {
                 if field != DavField::None {
-                    let decoded = e.unescape().map_err(|err| SyncBackendError::Protocol {
-                        detail: format!("invalid XML entity in WebDAV multistatus: {err}"),
+                    let raw = e.decode().map_err(|err| SyncBackendError::Protocol {
+                        detail: format!("invalid encoding in WebDAV multistatus: {err}"),
+                    })?;
+                    let decoded = quick_xml::escape::unescape(&raw).map_err(|err| {
+                        SyncBackendError::Protocol {
+                            detail: format!("invalid XML entity in WebDAV multistatus: {err}"),
+                        }
                     })?;
                     text_buf.push_str(&decoded);
                 }

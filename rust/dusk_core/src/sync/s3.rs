@@ -952,8 +952,15 @@ fn parse_list_objects_v2_xml(xml: &str) -> Result<ListObjectsV2Page, SyncBackend
             }
             Ok(Event::Text(e)) => {
                 if field != ListField::None {
-                    let decoded = e.unescape().map_err(|err| SyncBackendError::Protocol {
-                        detail: format!("invalid XML entity in S3 ListObjectsV2 response: {err}"),
+                    let raw = e.decode().map_err(|err| SyncBackendError::Protocol {
+                        detail: format!("invalid encoding in S3 ListObjectsV2 response: {err}"),
+                    })?;
+                    let decoded = quick_xml::escape::unescape(&raw).map_err(|err| {
+                        SyncBackendError::Protocol {
+                            detail: format!(
+                                "invalid XML entity in S3 ListObjectsV2 response: {err}"
+                            ),
+                        }
                     })?;
                     text_buf.push_str(&decoded);
                 }
