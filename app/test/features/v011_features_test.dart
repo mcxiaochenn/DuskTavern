@@ -235,6 +235,12 @@ class _FakeFileTransfer implements CharacterFileTransfer {
     required String suggestedFileName,
     required Uint8List pngBytes,
   }) async => '/tmp/$suggestedFileName';
+
+  @override
+  Future<String?> saveExportedCharx({
+    required String suggestedFileName,
+    required Uint8List charxBytes,
+  }) async => '/tmp/$suggestedFileName';
 }
 
 class _InMemoryGalleryRepo implements GalleryRepository {
@@ -314,6 +320,10 @@ class _InMemoryGalleryRepo implements GalleryRepository {
     required String id,
     required bool writeV2Backfill,
   }) => throw UnimplementedError();
+
+  @override
+  Future<ExportCharxResultDto> exportCharacterCharx({required String id}) =>
+      throw UnimplementedError();
 
   @override
   Future<void> deleteCharacter(String id) async {
