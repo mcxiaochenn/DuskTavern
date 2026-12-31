@@ -485,6 +485,13 @@ pub fn load_vault_meta(vault_root: &Path) -> Result<VaultMeta, DuskError> {
     Ok(meta)
 }
 
+/// Validates and atomically persists `vault/meta/vault.json`.
+pub fn save_vault_meta(vault_root: &Path, meta: &VaultMeta) -> Result<(), DuskError> {
+    meta.validate()?;
+    let meta_path = vault_meta_path(vault_root);
+    atomic_write_json(&meta_path, meta, "vault/meta/vault.json")
+}
+
 fn vault_meta_path(vault_root: &Path) -> PathBuf {
     vault_root.join(DIR_META).join(FILE_VAULT_META)
 }
@@ -1119,7 +1126,8 @@ pub fn list_conflict_files(vault_root: &Path) -> Result<Vec<ConflictFileEntry>, 
     Ok(conflicts)
 }
 
-fn parse_conflict_filename(file_name: &str) -> (String, String) {
+/// Parses `<entity_type>_<entity_id>.conflict...` into `(entity_type, entity_id)`.
+pub fn parse_conflict_filename(file_name: &str) -> (String, String) {
     let without_ext = file_name
         .strip_suffix(".jsonl")
         .or_else(|| file_name.strip_suffix(".json"))
@@ -1132,6 +1140,10 @@ fn parse_conflict_filename(file_name: &str) -> (String, String) {
     const KNOWN_TYPES: &[&str] = &[
         "world_info",
         "group_chat",
+        "groupmeta",
+        "groupmsg",
+        "chatmeta",
+        "chatmsg",
         "character",
         "persona",
         "preset",
