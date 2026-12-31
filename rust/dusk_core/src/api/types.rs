@@ -2530,6 +2530,8 @@ pub struct PromptTokenBreakdownDto {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ActivatedWorldInfoDto {
     pub uid: String,
+    /// Entry title shown to the user; empty when the entry has no comment.
+    pub name: String,
     pub activation_reason: String,
     pub remaining_turns: Option<u32>,
     pub step: Option<u32>,
@@ -2540,6 +2542,8 @@ pub struct ActivatedWorldInfoDto {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SuppressedTemporalDto {
     pub uid: String,
+    /// Entry title shown to the user; empty when the entry has no comment.
+    pub name: String,
     pub reason: String,
     pub remaining_turns: u32,
 }
