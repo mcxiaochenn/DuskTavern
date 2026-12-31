@@ -7,6 +7,7 @@ use serde_json::{Map, Value};
 
 use crate::domain::common::DuskError;
 use crate::domain::hash::compute_entity_content_hash;
+use crate::domain::memory::MemoryMount;
 use crate::domain::{EntityMeta, Timestamp};
 
 /// Binary asset reference attached to a character card (e.g., icon, background, emotion sprite).
@@ -92,6 +93,9 @@ pub struct CharacterData {
     pub source_spec: String,
     #[serde(default)]
     pub bound_world_info_ids: Vec<String>,
+    /// Default long-term memory mounts inherited by new chats with this character (`1 R/W + N R/O`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub default_memory_mounts: Vec<MemoryMount>,
     #[serde(default)]
     pub assets: Vec<CharacterAsset>,
     #[serde(default)]
@@ -126,6 +130,7 @@ impl Default for CharacterData {
             tags: Vec::new(),
             source_spec: default_source_spec(),
             bound_world_info_ids: Vec::new(),
+            default_memory_mounts: Vec::new(),
             assets: Vec::new(),
             regex_scripts: Vec::new(),
             extensions: Map::new(),

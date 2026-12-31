@@ -11,6 +11,7 @@ pub mod chat;
 pub mod common;
 pub mod hash;
 pub mod hlc;
+pub mod memory;
 pub mod persona;
 pub mod preset;
 pub mod world_info;
@@ -33,6 +34,15 @@ pub use hlc::{
     MAX_CLOCK_DRIFT_MS, MAX_HLC_COUNTER, MAX_WALL_MS, MIN_WALL_MS,
 };
 pub use jiff::Timestamp;
+pub use memory::{
+    resolve_effective_mounts, validate_memory_mounts, validate_non_secret_headers, CoreFact,
+    ExtractionMode, MemoryBackendKind, MemoryBackendProfile, MemoryBackendProfileData,
+    MemoryBackendProfileEntity, MemoryBankMeta, MemoryBankMetaData, MemoryBankMetaEntity,
+    MemoryCoreDoc, MemoryCoreDocData, MemoryCoreDocEntity, MemoryEpisode, MemoryMount,
+    MemoryMountAccess, BUILTIN_LOCAL_VAULT_BACKEND_ID, DEFAULT_EPISODE_IMPORTANCE,
+    DEFAULT_MEMORY_AUTO_EXTRACT_TURNS, DEFAULT_MEMORY_LAG_TURNS, DEFAULT_MEMORY_TIMEOUT_MS,
+    DEFAULT_MEMORY_TOKEN_BUDGET, MAX_MEMORY_TIMEOUT_MS, MIN_MEMORY_TIMEOUT_MS,
+};
 pub use persona::{Persona, PersonaData, PersonaEntity, PersonaInjectionPosition};
 pub use preset::{
     ContextParams, Preset, PresetData, PresetEntity, PromptBlockKind, PromptOrderItem,

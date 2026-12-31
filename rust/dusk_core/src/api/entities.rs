@@ -381,6 +381,10 @@ pub(crate) fn upsert_character_in(
         tags: dto.tags,
         source_spec,
         bound_world_info_ids: dto.bound_world_info_ids,
+        default_memory_mounts: existing
+            .as_ref()
+            .map(|prev| prev.data.default_memory_mounts.clone())
+            .unwrap_or_default(),
         assets: validated_assets,
         regex_scripts,
         extensions,

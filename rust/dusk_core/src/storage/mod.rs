@@ -16,7 +16,8 @@ use rusqlite::{Connection, Transaction, TransactionBehavior};
 
 use crate::domain::{
     CharacterEntity, ChatMessage, ChatMetaEntity, DuskError, DuskErrorCode, GroupChatMetaEntity,
-    Hlc, PersonaEntity, PresetEntity, Timestamp, WorldInfoEntity,
+    Hlc, MemoryBackendProfileEntity, MemoryBankMetaEntity, MemoryCoreDocEntity, MemoryEpisode,
+    PersonaEntity, PresetEntity, Timestamp, WorldInfoEntity,
 };
 
 pub mod audit_log;
@@ -37,8 +38,9 @@ pub use audit_log::{
 };
 
 pub use index_db::{
-    CharacterIndexRow, ChatIndexRow, ChatKind, ConflictIndexRow, MessageSearchHit, PersonaIndexRow,
-    PresetIndexRow, WorldInfoIndexRow, INDEX_DB_FILE_NAME, INDEX_SCHEMA_VERSION,
+    CharacterIndexRow, ChatIndexRow, ChatKind, ConflictIndexRow, MemoryBackendIndexRow,
+    MemoryBankIndexRow, MemoryEpisodeSearchHit, MessageSearchHit, PersonaIndexRow, PresetIndexRow,
+    WorldInfoIndexRow, INDEX_DB_FILE_NAME, INDEX_SCHEMA_VERSION,
 };
 pub use rebuilder::RebuildStats;
 pub use vault::{
@@ -281,6 +283,239 @@ impl StorageEngine {
     ) -> Result<Vec<PresetIndexRow>, DuskError> {
         let conn = self.lock_index()?;
         index_db::list_presets(&conn, include_deleted)
+    }
+
+    // -------------------------------------------------------------------------
+    // Memory Backends (`vault/memory_backends/<id>.json`)
+    // -------------------------------------------------------------------------
+
+    /// Atomically saves a memory backend profile to `vault/` and updates `idx_memory_backends`.
+    pub fn save_memory_backend(
+        &self,
+        entity: &MemoryBackendProfileEntity,
+    ) -> Result<(), DuskError> {
+        let _write = self.write_vault()?;
+        let conn = self.lock_index()?;
+        vault::save_memory_backend(&self.vault_root, entity)?;
+        index_db::upsert_memory_backend(&conn, entity)
+    }
+
+    /// Loads a memory backend profile directly from `vault/memory_backends/<id>.json`.
+    pub fn load_memory_backend(&self, id: &str) -> Result<MemoryBackendProfileEntity, DuskError> {
+        let _read = self.read_vault()?;
+        vault::load_memory_backend(&self.vault_root, id)
+    }
+
+    /// Lists memory backend projections from `local/index.db`.
+    pub fn list_memory_backends_index(
+        &self,
+        include_deleted: bool,
+    ) -> Result<Vec<MemoryBackendIndexRow>, DuskError> {
+        let conn = self.lock_index()?;
+        index_db::list_memory_backends(&conn, include_deleted)
+    }
+
+    // -------------------------------------------------------------------------
+    // Memory Banks (`vault/memory_banks/<bank_id>/`)
+    // -------------------------------------------------------------------------
+
+    /// Atomically saves memory bank metadata to `vault/memory_banks/<id>/meta.json` and updates index.
+    pub fn save_memory_bank_meta(&self, entity: &MemoryBankMetaEntity) -> Result<(), DuskError> {
+        let _write = self.write_vault()?;
+        let mut conn = self.lock_index()?;
+        vault::save_memory_bank_meta(&self.vault_root, entity)?;
+
+        let core_doc = match vault::load_memory_core_doc(&self.vault_root, &entity.meta.id) {
+            Ok(doc) => Some(doc),
+            Err(err) if err.code == DuskErrorCode::NotFound => None,
+            Err(err) => return Err(err),
+        };
+        let active_core_count = core_doc
+            .as_ref()
+            .filter(|c| !c.meta.deleted)
+            .map(|c| u64::try_from(c.active_facts().len()).unwrap_or(u64::MAX))
+            .unwrap_or(0);
+        let core_hlc = core_doc.as_ref().map(|c| c.meta.hlc.as_str());
+
+        let tx = begin_immediate(&mut conn, "save_memory_bank_meta")?;
+        let existing_deleted = index_db::get_memory_bank_deleted_state(&tx, &entity.meta.id)?;
+
+        match existing_deleted {
+            Some(prev_deleted) if prev_deleted == entity.meta.deleted => {
+                let (active_ep_count, max_ep_hlc) =
+                    index_db::query_memory_bank_episode_stats(&tx, &entity.meta.id)?;
+                let mut indexed = entity.clone();
+                if let Some(c_hlc) = core_hlc {
+                    if c_hlc > indexed.meta.hlc.as_str() {
+                        indexed.meta.hlc = c_hlc.to_owned();
+                    }
+                }
+                if let Some(e_hlc) = max_ep_hlc {
+                    if e_hlc > indexed.meta.hlc {
+                        indexed.meta.hlc = e_hlc;
+                    }
+                }
+                index_db::upsert_memory_bank(&tx, &indexed, active_core_count, active_ep_count)?;
+            }
+            Some(false) if entity.meta.deleted => {
+                index_db::clear_fts_memory_episodes_keeping_map(&tx, &entity.meta.id)?;
+                let (active_ep_count, max_ep_hlc) =
+                    index_db::query_memory_bank_episode_stats(&tx, &entity.meta.id)?;
+                let mut indexed = entity.clone();
+                if let Some(c_hlc) = core_hlc {
+                    if c_hlc > indexed.meta.hlc.as_str() {
+                        indexed.meta.hlc = c_hlc.to_owned();
+                    }
+                }
+                if let Some(e_hlc) = max_ep_hlc {
+                    if e_hlc > indexed.meta.hlc {
+                        indexed.meta.hlc = e_hlc;
+                    }
+                }
+                index_db::upsert_memory_bank(&tx, &indexed, active_core_count, active_ep_count)?;
+            }
+            _ => {
+                let episodes = vault::load_memory_episodes(&self.vault_root, &entity.meta.id)?;
+                let active_ep_count = u64::try_from(episodes.iter().filter(|e| !e.deleted).count())
+                    .unwrap_or(u64::MAX);
+                let mut indexed = entity.clone();
+                indexed.meta.hlc = vault::compute_effective_memory_bank_hlc(
+                    Some(&entity.meta.hlc),
+                    core_hlc,
+                    &episodes,
+                );
+                index_db::upsert_memory_bank(&tx, &indexed, active_core_count, active_ep_count)?;
+                index_db::delete_fts_memory_episodes_for_bank(&tx, &entity.meta.id)?;
+                for ep in &episodes {
+                    index_db::insert_fts_memory_episode_unchecked(
+                        &tx,
+                        &entity.meta.id,
+                        ep,
+                        !entity.meta.deleted,
+                    )?;
+                }
+            }
+        }
+
+        commit_tx(tx, "save_memory_bank_meta")
+    }
+
+    /// Loads memory bank metadata directly from `vault/memory_banks/<bank_id>/meta.json`.
+    pub fn load_memory_bank_meta(&self, bank_id: &str) -> Result<MemoryBankMetaEntity, DuskError> {
+        let _read = self.read_vault()?;
+        vault::load_memory_bank_meta(&self.vault_root, bank_id)
+    }
+
+    /// Lists memory bank projections from `local/index.db`.
+    pub fn list_memory_banks_index(
+        &self,
+        backend_id: Option<&str>,
+        include_deleted: bool,
+    ) -> Result<Vec<MemoryBankIndexRow>, DuskError> {
+        let conn = self.lock_index()?;
+        index_db::list_memory_banks(&conn, backend_id, include_deleted)
+    }
+
+    /// Atomically saves a core memory document to `vault/memory_banks/<bank_id>/core.json`
+    /// and updates `core_count` & `updated_hlc` in `idx_memory_banks`.
+    pub fn save_memory_core_doc(&self, entity: &MemoryCoreDocEntity) -> Result<(), DuskError> {
+        let _write = self.write_vault()?;
+        let conn = self.lock_index()?;
+        vault::save_memory_core_doc(&self.vault_root, entity)?;
+        let active_core_count = if entity.meta.deleted {
+            0
+        } else {
+            u64::try_from(entity.active_facts().len()).unwrap_or(u64::MAX)
+        };
+        index_db::update_memory_bank_core_stats(
+            &conn,
+            &entity.meta.id,
+            active_core_count,
+            &entity.meta.hlc,
+        )
+    }
+
+    /// Loads a core memory document from `vault/memory_banks/<bank_id>/core.json`.
+    pub fn load_memory_core_doc(&self, bank_id: &str) -> Result<MemoryCoreDocEntity, DuskError> {
+        let _read = self.read_vault()?;
+        vault::load_memory_core_doc(&self.vault_root, bank_id)
+    }
+
+    /// Appends a memory episode to `vault/memory_banks/<bank_id>/episodes.jsonl` and updates FTS5.
+    pub fn append_memory_episode(
+        &self,
+        bank_id: &str,
+        episode: &MemoryEpisode,
+    ) -> Result<(), DuskError> {
+        let _write = self.write_vault()?;
+        let mut conn = self.lock_index()?;
+        vault::append_memory_episode(&self.vault_root, bank_id, episode)?;
+
+        let tx = begin_immediate(&mut conn, "append_memory_episode")?;
+        let bank_deleted = index_db::get_memory_bank_deleted_state(&tx, bank_id)? == Some(true);
+        index_db::upsert_fts_memory_episode(&tx, bank_id, episode, !bank_deleted)?;
+        let (active_ep_count, max_ep_hlc) =
+            index_db::query_memory_bank_episode_stats(&tx, bank_id)?;
+        let candidate_hlc = max_ep_hlc.as_deref().unwrap_or(episode.hlc.as_str());
+        index_db::update_memory_bank_episode_stats(&tx, bank_id, active_ep_count, candidate_hlc)?;
+        commit_tx(tx, "append_memory_episode")
+    }
+
+    /// Atomically rewrites `vault/memory_banks/<bank_id>/episodes.jsonl` and refreshes FTS5.
+    pub fn rewrite_memory_episodes(
+        &self,
+        bank_id: &str,
+        episodes: &[MemoryEpisode],
+    ) -> Result<(), DuskError> {
+        let _write = self.write_vault()?;
+        let mut conn = self.lock_index()?;
+        vault::rewrite_memory_episodes(&self.vault_root, bank_id, episodes)?;
+
+        let deduped = vault::load_memory_episodes(&self.vault_root, bank_id)?;
+        let meta_hlc = match vault::load_memory_bank_meta(&self.vault_root, bank_id) {
+            Ok(meta) => Some(meta.meta.hlc),
+            Err(err) if err.code == DuskErrorCode::NotFound => None,
+            Err(err) => return Err(err),
+        };
+        let core_hlc = match vault::load_memory_core_doc(&self.vault_root, bank_id) {
+            Ok(core) => Some(core.meta.hlc),
+            Err(err) if err.code == DuskErrorCode::NotFound => None,
+            Err(err) => return Err(err),
+        };
+        let active_ep_count =
+            u64::try_from(deduped.iter().filter(|e| !e.deleted).count()).unwrap_or(u64::MAX);
+        let effective_hlc = vault::compute_effective_memory_bank_hlc(
+            meta_hlc.as_deref(),
+            core_hlc.as_deref(),
+            &deduped,
+        );
+
+        let tx = begin_immediate(&mut conn, "rewrite_memory_episodes")?;
+        let bank_deleted = index_db::get_memory_bank_deleted_state(&tx, bank_id)? == Some(true);
+        index_db::delete_fts_memory_episodes_for_bank(&tx, bank_id)?;
+        for ep in &deduped {
+            index_db::insert_fts_memory_episode_unchecked(&tx, bank_id, ep, !bank_deleted)?;
+        }
+        index_db::set_memory_bank_episode_stats(&tx, bank_id, active_ep_count, &effective_hlc)?;
+        commit_tx(tx, "rewrite_memory_episodes")
+    }
+
+    /// Loads deduplicated memory episodes from `vault/memory_banks/<bank_id>/episodes.jsonl`.
+    pub fn load_memory_episodes(&self, bank_id: &str) -> Result<Vec<MemoryEpisode>, DuskError> {
+        let _read = self.read_vault()?;
+        vault::load_memory_episodes(&self.vault_root, bank_id)
+    }
+
+    /// Searches active episodes within a memory bank via FTS5 (`unicode61`).
+    pub fn search_memory_episodes_fts(
+        &self,
+        bank_id: &str,
+        query: &str,
+        limit: usize,
+    ) -> Result<Vec<MemoryEpisodeSearchHit>, DuskError> {
+        vault::validate_safe_id(bank_id, "bank_id")?;
+        let conn = self.lock_index()?;
+        index_db::search_memory_episodes_fts(&conn, bank_id, query, limit)
     }
 
     // -------------------------------------------------------------------------
@@ -936,6 +1171,8 @@ impl StorageEngine {
         let mut personas = std::collections::BTreeSet::new();
         let mut world_infos = std::collections::BTreeSet::new();
         let mut presets = std::collections::BTreeSet::new();
+        let mut memory_backends = std::collections::BTreeSet::new();
+        let mut memory_banks = std::collections::BTreeSet::new();
         let mut chats = std::collections::BTreeSet::new();
         let mut group_chats = std::collections::BTreeSet::new();
         let mut conflicts = std::collections::BTreeSet::new();
@@ -971,6 +1208,18 @@ impl StorageEngine {
                         if vault::validate_safe_id(id, "preset_id").is_ok() {
                             presets.insert(id.to_owned());
                         }
+                    }
+                }
+                ["memory_backends", file] => {
+                    if let Some(id) = file.strip_suffix(".json") {
+                        if vault::validate_safe_id(id, "memory_backend_id").is_ok() {
+                            memory_backends.insert(id.to_owned());
+                        }
+                    }
+                }
+                ["memory_banks", bank_id, _] => {
+                    if vault::validate_safe_id(bank_id, "bank_id").is_ok() {
+                        memory_banks.insert((*bank_id).to_owned());
                     }
                 }
                 ["chats", chat_id, _] => {
@@ -1043,6 +1292,60 @@ impl StorageEngine {
                 index_db::upsert_preset(&tx, &entity)?;
             } else {
                 index_db::delete_preset(&tx, &id)?;
+            }
+        }
+
+        for id in memory_backends {
+            let path = self
+                .vault_root
+                .join(vault::DIR_MEMORY_BACKENDS)
+                .join(format!("{id}.json"));
+            if path.is_file() {
+                let entity = vault::load_memory_backend(&self.vault_root, &id)?;
+                index_db::upsert_memory_backend(&tx, &entity)?;
+            } else {
+                index_db::delete_memory_backend(&tx, &id)?;
+            }
+        }
+
+        for bank_id in memory_banks {
+            let dir = self.vault_root.join(vault::DIR_MEMORY_BANKS).join(&bank_id);
+            let meta_path = dir.join(vault::FILE_MEMORY_META);
+            let core_path = dir.join(vault::FILE_MEMORY_CORE);
+            let core = if core_path.is_file() {
+                Some(vault::load_memory_core_doc(&self.vault_root, &bank_id)?)
+            } else {
+                None
+            };
+            let episodes = if dir.is_dir() {
+                vault::load_memory_episodes(&self.vault_root, &bank_id)?
+            } else {
+                Vec::new()
+            };
+            let active_core_count = core
+                .as_ref()
+                .filter(|c| !c.meta.deleted)
+                .map(|c| u64::try_from(c.active_facts().len()).unwrap_or(u64::MAX))
+                .unwrap_or(0);
+            let active_ep_count =
+                u64::try_from(episodes.iter().filter(|e| !e.deleted).count()).unwrap_or(u64::MAX);
+            let bank_deleted = if meta_path.is_file() {
+                let mut meta = vault::load_memory_bank_meta(&self.vault_root, &bank_id)?;
+                let deleted = meta.meta.deleted;
+                meta.meta.hlc = vault::compute_effective_memory_bank_hlc(
+                    Some(&meta.meta.hlc),
+                    core.as_ref().map(|c| c.meta.hlc.as_str()),
+                    &episodes,
+                );
+                index_db::upsert_memory_bank(&tx, &meta, active_core_count, active_ep_count)?;
+                deleted
+            } else {
+                index_db::delete_memory_bank(&tx, &bank_id)?;
+                false
+            };
+            index_db::delete_fts_memory_episodes_for_bank(&tx, &bank_id)?;
+            for ep in &episodes {
+                index_db::insert_fts_memory_episode_unchecked(&tx, &bank_id, ep, !bank_deleted)?;
             }
         }
 

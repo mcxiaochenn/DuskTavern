@@ -10,15 +10,16 @@ use std::path::{Path, PathBuf};
 use rusqlite::{params, Connection, OptionalExtension, Transaction};
 
 use crate::domain::{
-    CharacterEntity, ChatMessage, ChatMetaEntity, DuskError, DuskErrorCode, GroupChatMetaEntity,
-    GroupMember, PersonaEntity, PresetEntity, WorldInfoEntity,
+    CharacterEntity, ChatMessage, ChatMetaEntity, DuskError, DuskErrorCode, ExtractionMode,
+    GroupChatMetaEntity, GroupMember, MemoryBackendKind, MemoryBackendProfileEntity,
+    MemoryBankMetaEntity, MemoryEpisode, PersonaEntity, PresetEntity, WorldInfoEntity,
 };
 
 /// File name of the derived SQLite index inside `local/`.
 pub const INDEX_DB_FILE_NAME: &str = "index.db";
 
 /// Current schema version of `local/index.db`. Bumping triggers automatic full rebuild on open.
-pub const INDEX_SCHEMA_VERSION: u32 = 1;
+pub const INDEX_SCHEMA_VERSION: u32 = 2;
 
 const META_KEY_SCHEMA_VERSION: &str = "index_schema_version";
 const META_KEY_LAST_REBUILT_AT: &str = "last_rebuilt_at";
@@ -30,6 +31,10 @@ const REQUIRED_TABLES: &[&str] = &[
     "idx_world_info",
     "idx_presets",
     "idx_personas",
+    "idx_memory_backends",
+    "idx_memory_banks",
+    "idx_memory_episodes_fts_map",
+    "fts_memory_episodes",
     "idx_message_fts_map",
     "fts_messages",
     "idx_conflicts",
@@ -136,6 +141,44 @@ pub struct MessageSearchHit {
     pub msg_id: String,
     pub speaker_name: String,
     pub snippet: String,
+    pub rank: f64,
+}
+
+/// Projection row returned from `idx_memory_backends`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MemoryBackendIndexRow {
+    pub id: String,
+    pub name: String,
+    pub kind: MemoryBackendKind,
+    pub base_url: Option<String>,
+    pub enabled: bool,
+    pub updated_hlc: String,
+    pub deleted: bool,
+}
+
+/// Projection row returned from `idx_memory_banks`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MemoryBankIndexRow {
+    pub id: String,
+    pub name: String,
+    pub backend_id: String,
+    pub namespace: String,
+    pub extraction_mode: ExtractionMode,
+    pub core_count: u64,
+    pub episode_count: u64,
+    pub updated_hlc: String,
+    pub deleted: bool,
+}
+
+/// Ranked FTS5 recall hit returned from `fts_memory_episodes`.
+#[derive(Debug, Clone, PartialEq)]
+pub struct MemoryEpisodeSearchHit {
+    pub bank_id: String,
+    pub episode_id: String,
+    pub content: String,
+    pub tags: Vec<String>,
+    pub importance: u8,
+    pub created_at: String,
     pub rank: f64,
 }
 
@@ -327,6 +370,52 @@ pub fn init_schema(conn: &Connection) -> Result<(), DuskError> {
             deleted INTEGER NOT NULL
         );
 
+        CREATE TABLE IF NOT EXISTS idx_memory_backends (
+            id TEXT PRIMARY KEY NOT NULL,
+            name TEXT NOT NULL,
+            kind TEXT NOT NULL,
+            base_url TEXT,
+            enabled INTEGER NOT NULL,
+            updated_hlc TEXT NOT NULL,
+            deleted INTEGER NOT NULL
+        );
+
+        CREATE TABLE IF NOT EXISTS idx_memory_banks (
+            id TEXT PRIMARY KEY NOT NULL,
+            name TEXT NOT NULL,
+            backend_id TEXT NOT NULL,
+            namespace TEXT NOT NULL,
+            extraction_mode TEXT NOT NULL,
+            core_count INTEGER NOT NULL,
+            episode_count INTEGER NOT NULL,
+            updated_hlc TEXT NOT NULL,
+            deleted INTEGER NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS idx_memory_banks_backend
+            ON idx_memory_banks (deleted, backend_id, updated_hlc DESC);
+
+        CREATE TABLE IF NOT EXISTS idx_memory_episodes_fts_map (
+            bank_id TEXT NOT NULL,
+            episode_id TEXT NOT NULL,
+            fts_rowid INTEGER,
+            hlc TEXT NOT NULL,
+            rev INTEGER NOT NULL,
+            importance INTEGER NOT NULL,
+            created_at TEXT NOT NULL,
+            deleted INTEGER NOT NULL,
+            PRIMARY KEY (bank_id, episode_id)
+        );
+        CREATE INDEX IF NOT EXISTS idx_memory_episodes_map_bank
+            ON idx_memory_episodes_fts_map (bank_id, deleted);
+
+        CREATE VIRTUAL TABLE IF NOT EXISTS fts_memory_episodes USING fts5(
+            bank_id UNINDEXED,
+            episode_id UNINDEXED,
+            tags,
+            content,
+            tokenize='unicode61'
+        );
+
         CREATE TABLE IF NOT EXISTS idx_message_fts_map (
             chat_id TEXT NOT NULL,
             msg_id TEXT NOT NULL,
@@ -366,6 +455,10 @@ pub fn clear_all_index_tables(tx: &Transaction<'_>) -> Result<(), DuskError> {
          DELETE FROM idx_world_info;
          DELETE FROM idx_presets;
          DELETE FROM idx_personas;
+         DELETE FROM idx_memory_backends;
+         DELETE FROM idx_memory_banks;
+         DELETE FROM idx_memory_episodes_fts_map;
+         DELETE FROM fts_memory_episodes;
          DELETE FROM idx_message_fts_map;
          DELETE FROM fts_messages;
          DELETE FROM idx_conflicts;
@@ -867,6 +960,565 @@ pub fn delete_conflict(conn: &Connection, file_name: &str) -> Result<(), DuskErr
     Ok(())
 }
 
+/// Upserts a memory backend projection row into `idx_memory_backends`.
+pub fn upsert_memory_backend(
+    conn: &Connection,
+    entity: &MemoryBackendProfileEntity,
+) -> Result<(), DuskError> {
+    conn.execute(
+        "INSERT OR REPLACE INTO idx_memory_backends
+            (id, name, kind, base_url, enabled, updated_hlc, deleted)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+        params![
+            entity.meta.id,
+            entity.data.name,
+            entity.data.kind.as_str(),
+            entity.data.base_url,
+            i64::from(entity.data.enabled),
+            entity.meta.hlc,
+            i64::from(entity.meta.deleted),
+        ],
+    )
+    .map_err(|err| map_sqlite_err(err, "upsert idx_memory_backends"))?;
+    Ok(())
+}
+
+/// Removes a memory backend projection row from `idx_memory_backends`.
+pub fn delete_memory_backend(conn: &Connection, id: &str) -> Result<(), DuskError> {
+    conn.execute("DELETE FROM idx_memory_backends WHERE id = ?1", params![id])
+        .map_err(|err| map_sqlite_err(err, "delete idx_memory_backends"))?;
+    Ok(())
+}
+
+/// Lists memory backend index rows ordered by `updated_hlc DESC, id ASC`.
+pub fn list_memory_backends(
+    conn: &Connection,
+    include_deleted: bool,
+) -> Result<Vec<MemoryBackendIndexRow>, DuskError> {
+    let sql = if include_deleted {
+        "SELECT id, name, kind, base_url, enabled, updated_hlc, deleted
+         FROM idx_memory_backends
+         ORDER BY updated_hlc DESC, id ASC"
+    } else {
+        "SELECT id, name, kind, base_url, enabled, updated_hlc, deleted
+         FROM idx_memory_backends
+         WHERE deleted = 0
+         ORDER BY updated_hlc DESC, id ASC"
+    };
+    let mut stmt = conn
+        .prepare(sql)
+        .map_err(|err| map_sqlite_err(err, "prepare list_memory_backends"))?;
+    let iter = stmt
+        .query_map([], |row| {
+            Ok((
+                row.get::<_, String>(0)?,
+                row.get::<_, String>(1)?,
+                row.get::<_, String>(2)?,
+                row.get::<_, Option<String>>(3)?,
+                row.get::<_, i64>(4)?,
+                row.get::<_, String>(5)?,
+                row.get::<_, i64>(6)?,
+            ))
+        })
+        .map_err(|err| map_sqlite_err(err, "query list_memory_backends"))?;
+
+    let mut out = Vec::new();
+    for item in iter {
+        let (id, name, kind_raw, base_url, enabled, updated_hlc, deleted) =
+            item.map_err(|err| map_sqlite_err(err, "read idx_memory_backends row"))?;
+        out.push(MemoryBackendIndexRow {
+            id,
+            name,
+            kind: MemoryBackendKind::parse(&kind_raw)?,
+            base_url,
+            enabled: enabled != 0,
+            updated_hlc,
+            deleted: deleted != 0,
+        });
+    }
+    Ok(out)
+}
+
+/// Upserts a memory bank projection row into `idx_memory_banks`.
+pub fn upsert_memory_bank(
+    conn: &Connection,
+    entity: &MemoryBankMetaEntity,
+    core_count: u64,
+    episode_count: u64,
+) -> Result<(), DuskError> {
+    let core_i64 = i64::try_from(core_count).unwrap_or(i64::MAX);
+    let ep_i64 = i64::try_from(episode_count).unwrap_or(i64::MAX);
+    conn.execute(
+        "INSERT OR REPLACE INTO idx_memory_banks
+            (id, name, backend_id, namespace, extraction_mode, core_count, episode_count, updated_hlc, deleted)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
+        params![
+            entity.meta.id,
+            entity.data.name,
+            entity.data.backend_id,
+            entity.data.namespace,
+            entity.data.extraction_mode.as_str(),
+            core_i64,
+            ep_i64,
+            entity.meta.hlc,
+            i64::from(entity.meta.deleted),
+        ],
+    )
+    .map_err(|err| map_sqlite_err(err, "upsert idx_memory_banks"))?;
+    Ok(())
+}
+
+/// Removes a memory bank projection row from `idx_memory_banks`.
+pub fn delete_memory_bank(conn: &Connection, bank_id: &str) -> Result<(), DuskError> {
+    conn.execute(
+        "DELETE FROM idx_memory_banks WHERE id = ?1",
+        params![bank_id],
+    )
+    .map_err(|err| map_sqlite_err(err, "delete idx_memory_banks"))?;
+    Ok(())
+}
+
+/// Returns `Some(true)` if bank is indexed & deleted, `Some(false)` if active, or `None`.
+pub fn get_memory_bank_deleted_state(
+    conn: &Connection,
+    bank_id: &str,
+) -> Result<Option<bool>, DuskError> {
+    let deleted: Option<i64> = conn
+        .query_row(
+            "SELECT deleted FROM idx_memory_banks WHERE id = ?1",
+            params![bank_id],
+            |row| row.get(0),
+        )
+        .optional()
+        .map_err(|err| map_sqlite_err(err, "check idx_memory_banks deleted status"))?;
+    Ok(deleted.map(|v| v != 0))
+}
+
+/// Updates derived `core_count` and advances `updated_hlc` on `idx_memory_banks`.
+pub fn update_memory_bank_core_stats(
+    conn: &Connection,
+    bank_id: &str,
+    core_count: u64,
+    candidate_hlc: &str,
+) -> Result<(), DuskError> {
+    let core_i64 = i64::try_from(core_count).unwrap_or(i64::MAX);
+    conn.execute(
+        "UPDATE idx_memory_banks
+         SET core_count = ?1,
+             updated_hlc = CASE WHEN ?2 > updated_hlc THEN ?2 ELSE updated_hlc END
+         WHERE id = ?3",
+        params![core_i64, candidate_hlc, bank_id],
+    )
+    .map_err(|err| map_sqlite_err(err, "update idx_memory_banks core stats"))?;
+    Ok(())
+}
+
+/// Updates derived `episode_count` and advances `updated_hlc` on `idx_memory_banks`.
+pub fn update_memory_bank_episode_stats(
+    conn: &Connection,
+    bank_id: &str,
+    episode_count: u64,
+    candidate_hlc: &str,
+) -> Result<(), DuskError> {
+    let ep_i64 = i64::try_from(episode_count).unwrap_or(i64::MAX);
+    conn.execute(
+        "UPDATE idx_memory_banks
+         SET episode_count = ?1,
+             updated_hlc = CASE WHEN ?2 > updated_hlc THEN ?2 ELSE updated_hlc END
+         WHERE id = ?3",
+        params![ep_i64, candidate_hlc, bank_id],
+    )
+    .map_err(|err| map_sqlite_err(err, "update idx_memory_banks episode stats"))?;
+    Ok(())
+}
+
+/// Directly sets `episode_count` and exact `effective_hlc` on `idx_memory_banks`.
+pub fn set_memory_bank_episode_stats(
+    conn: &Connection,
+    bank_id: &str,
+    episode_count: u64,
+    effective_hlc: &str,
+) -> Result<(), DuskError> {
+    let ep_i64 = i64::try_from(episode_count).unwrap_or(i64::MAX);
+    conn.execute(
+        "UPDATE idx_memory_banks
+         SET episode_count = ?1,
+             updated_hlc = ?2
+         WHERE id = ?3",
+        params![ep_i64, effective_hlc, bank_id],
+    )
+    .map_err(|err| map_sqlite_err(err, "set idx_memory_banks episode stats"))?;
+    Ok(())
+}
+
+/// Queries `(active_episode_count, max_hlc)` for a bank from `idx_memory_episodes_fts_map`.
+pub fn query_memory_bank_episode_stats(
+    conn: &Connection,
+    bank_id: &str,
+) -> Result<(u64, Option<String>), DuskError> {
+    let (active_count, max_hlc): (i64, Option<String>) = conn
+        .query_row(
+            "SELECT COALESCE(SUM(CASE WHEN deleted = 0 THEN 1 ELSE 0 END), 0),
+                    MAX(hlc)
+             FROM idx_memory_episodes_fts_map
+             WHERE bank_id = ?1",
+            params![bank_id],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .map_err(|err| map_sqlite_err(err, "query memory bank episode stats"))?;
+    Ok((u64::try_from(active_count).unwrap_or(0), max_hlc))
+}
+
+/// Lists memory bank index rows, optionally filtered by `backend_id`.
+pub fn list_memory_banks(
+    conn: &Connection,
+    backend_id: Option<&str>,
+    include_deleted: bool,
+) -> Result<Vec<MemoryBankIndexRow>, DuskError> {
+    let sql = match (backend_id, include_deleted) {
+        (Some(_), true) => {
+            "SELECT id, name, backend_id, namespace, extraction_mode, core_count, episode_count, updated_hlc, deleted
+             FROM idx_memory_banks
+             WHERE backend_id = ?1
+             ORDER BY updated_hlc DESC, id ASC"
+        }
+        (Some(_), false) => {
+            "SELECT id, name, backend_id, namespace, extraction_mode, core_count, episode_count, updated_hlc, deleted
+             FROM idx_memory_banks
+             WHERE backend_id = ?1 AND deleted = 0
+             ORDER BY updated_hlc DESC, id ASC"
+        }
+        (None, true) => {
+            "SELECT id, name, backend_id, namespace, extraction_mode, core_count, episode_count, updated_hlc, deleted
+             FROM idx_memory_banks
+             ORDER BY updated_hlc DESC, id ASC"
+        }
+        (None, false) => {
+            "SELECT id, name, backend_id, namespace, extraction_mode, core_count, episode_count, updated_hlc, deleted
+             FROM idx_memory_banks
+             WHERE deleted = 0
+             ORDER BY updated_hlc DESC, id ASC"
+        }
+    };
+
+    let mut stmt = conn
+        .prepare(sql)
+        .map_err(|err| map_sqlite_err(err, "prepare list_memory_banks"))?;
+    let mut raw_rows = Vec::new();
+    if let Some(bid) = backend_id {
+        let iter = stmt
+            .query_map(params![bid], |row| {
+                Ok((
+                    row.get::<_, String>(0)?,
+                    row.get::<_, String>(1)?,
+                    row.get::<_, String>(2)?,
+                    row.get::<_, String>(3)?,
+                    row.get::<_, String>(4)?,
+                    row.get::<_, i64>(5)?,
+                    row.get::<_, i64>(6)?,
+                    row.get::<_, String>(7)?,
+                    row.get::<_, i64>(8)?,
+                ))
+            })
+            .map_err(|err| map_sqlite_err(err, "query list_memory_banks by backend"))?;
+        for item in iter {
+            raw_rows.push(item.map_err(|err| map_sqlite_err(err, "read idx_memory_banks row"))?);
+        }
+    } else {
+        let iter = stmt
+            .query_map([], |row| {
+                Ok((
+                    row.get::<_, String>(0)?,
+                    row.get::<_, String>(1)?,
+                    row.get::<_, String>(2)?,
+                    row.get::<_, String>(3)?,
+                    row.get::<_, String>(4)?,
+                    row.get::<_, i64>(5)?,
+                    row.get::<_, i64>(6)?,
+                    row.get::<_, String>(7)?,
+                    row.get::<_, i64>(8)?,
+                ))
+            })
+            .map_err(|err| map_sqlite_err(err, "query list_memory_banks"))?;
+        for item in iter {
+            raw_rows.push(item.map_err(|err| map_sqlite_err(err, "read idx_memory_banks row"))?);
+        }
+    }
+
+    let mut out = Vec::with_capacity(raw_rows.len());
+    for (id, name, bid, namespace, mode_raw, core_c, ep_c, updated_hlc, deleted) in raw_rows {
+        out.push(MemoryBankIndexRow {
+            id,
+            name,
+            backend_id: bid,
+            namespace,
+            extraction_mode: ExtractionMode::parse(&mode_raw)?,
+            core_count: u64::try_from(core_c).unwrap_or(0),
+            episode_count: u64::try_from(ep_c).unwrap_or(0),
+            updated_hlc,
+            deleted: deleted != 0,
+        });
+    }
+    Ok(out)
+}
+
+fn insert_memory_episode_fts_if_searchable(
+    conn: &Connection,
+    bank_id: &str,
+    ep: &MemoryEpisode,
+    index_into_fts: bool,
+) -> Result<Option<i64>, DuskError> {
+    if !index_into_fts || ep.deleted {
+        return Ok(None);
+    }
+    let tags_str = ep.tags.join(" ");
+    if ep.content.trim().is_empty() && tags_str.trim().is_empty() {
+        return Ok(None);
+    }
+    conn.execute(
+        "INSERT INTO fts_memory_episodes (bank_id, episode_id, tags, content)
+         VALUES (?1, ?2, ?3, ?4)",
+        params![bank_id, ep.id, tags_str, ep.content],
+    )
+    .map_err(|err| map_sqlite_err(err, "insert fts_memory_episodes entry"))?;
+    Ok(Some(conn.last_insert_rowid()))
+}
+
+/// Inserts a deduplicated memory episode directly into `idx_memory_episodes_fts_map` & FTS5.
+pub fn insert_fts_memory_episode_unchecked(
+    conn: &Connection,
+    bank_id: &str,
+    ep: &MemoryEpisode,
+    index_into_fts: bool,
+) -> Result<bool, DuskError> {
+    let fts_rowid = insert_memory_episode_fts_if_searchable(conn, bank_id, ep, index_into_fts)?;
+    let rev_i64 = i64::try_from(ep.rev).unwrap_or(i64::MAX);
+    let created_str = crate::domain::rfc3339_ms::format_rfc3339_ms(ep.created_at);
+    conn.execute(
+        "INSERT INTO idx_memory_episodes_fts_map
+            (bank_id, episode_id, fts_rowid, hlc, rev, importance, created_at, deleted)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+        params![
+            bank_id,
+            ep.id,
+            fts_rowid,
+            ep.hlc,
+            rev_i64,
+            i64::from(ep.importance),
+            created_str,
+            i64::from(ep.deleted),
+        ],
+    )
+    .map_err(|err| map_sqlite_err(err, "insert idx_memory_episodes_fts_map entry"))?;
+    Ok(fts_rowid.is_some())
+}
+
+/// Incrementally upserts a [`MemoryEpisode`] into `idx_memory_episodes_fts_map` & `fts_memory_episodes`.
+pub fn upsert_fts_memory_episode(
+    conn: &Connection,
+    bank_id: &str,
+    ep: &MemoryEpisode,
+    index_into_fts: bool,
+) -> Result<bool, DuskError> {
+    let existing: Option<(Option<i64>, String, i64)> = conn
+        .query_row(
+            "SELECT fts_rowid, hlc, rev
+             FROM idx_memory_episodes_fts_map
+             WHERE bank_id = ?1 AND episode_id = ?2",
+            params![bank_id, ep.id],
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+        )
+        .optional()
+        .map_err(|err| map_sqlite_err(err, "lookup idx_memory_episodes_fts_map"))?;
+
+    if let Some((old_rowid, existing_hlc, existing_rev_i64)) = existing {
+        let existing_rev = u64::try_from(existing_rev_i64).unwrap_or(0);
+        if (ep.hlc.as_str(), ep.rev) < (existing_hlc.as_str(), existing_rev) {
+            return Ok(false);
+        }
+        if let Some(rowid) = old_rowid {
+            conn.execute(
+                "DELETE FROM fts_memory_episodes WHERE rowid = ?1",
+                params![rowid],
+            )
+            .map_err(|err| map_sqlite_err(err, "delete prior fts_memory_episodes row"))?;
+        }
+    }
+
+    let fts_rowid = insert_memory_episode_fts_if_searchable(conn, bank_id, ep, index_into_fts)?;
+    let rev_i64 = i64::try_from(ep.rev).unwrap_or(i64::MAX);
+    let created_str = crate::domain::rfc3339_ms::format_rfc3339_ms(ep.created_at);
+    conn.execute(
+        "INSERT OR REPLACE INTO idx_memory_episodes_fts_map
+            (bank_id, episode_id, fts_rowid, hlc, rev, importance, created_at, deleted)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+        params![
+            bank_id,
+            ep.id,
+            fts_rowid,
+            ep.hlc,
+            rev_i64,
+            i64::from(ep.importance),
+            created_str,
+            i64::from(ep.deleted),
+        ],
+    )
+    .map_err(|err| map_sqlite_err(err, "upsert idx_memory_episodes_fts_map entry"))?;
+
+    Ok(fts_rowid.is_some())
+}
+
+/// Deletes all FTS5 rows and mapping records for a memory bank.
+pub fn delete_fts_memory_episodes_for_bank(
+    conn: &Connection,
+    bank_id: &str,
+) -> Result<(), DuskError> {
+    conn.execute(
+        "DELETE FROM fts_memory_episodes
+         WHERE rowid IN (
+             SELECT fts_rowid
+             FROM idx_memory_episodes_fts_map
+             WHERE bank_id = ?1 AND fts_rowid IS NOT NULL
+         )",
+        params![bank_id],
+    )
+    .map_err(|err| map_sqlite_err(err, "delete fts_memory_episodes rows for bank"))?;
+
+    conn.execute(
+        "DELETE FROM idx_memory_episodes_fts_map WHERE bank_id = ?1",
+        params![bank_id],
+    )
+    .map_err(|err| map_sqlite_err(err, "delete idx_memory_episodes_fts_map rows for bank"))?;
+    Ok(())
+}
+
+/// Clears FTS5 rows for a soft-deleted memory bank while retaining `idx_memory_episodes_fts_map`.
+pub fn clear_fts_memory_episodes_keeping_map(
+    conn: &Connection,
+    bank_id: &str,
+) -> Result<(), DuskError> {
+    conn.execute(
+        "DELETE FROM fts_memory_episodes
+         WHERE rowid IN (
+             SELECT fts_rowid
+             FROM idx_memory_episodes_fts_map
+             WHERE bank_id = ?1 AND fts_rowid IS NOT NULL
+         )",
+        params![bank_id],
+    )
+    .map_err(|err| map_sqlite_err(err, "clear fts_memory_episodes for soft-deleted bank"))?;
+
+    conn.execute(
+        "UPDATE idx_memory_episodes_fts_map SET fts_rowid = NULL WHERE bank_id = ?1",
+        params![bank_id],
+    )
+    .map_err(|err| map_sqlite_err(err, "clear fts_rowid pointers for soft-deleted bank"))?;
+    Ok(())
+}
+
+/// Builds a safe FTS5 `OR` query for natural-language memory recall.
+///
+/// Splits on non-alphanumeric boundaries, deduplicates terms case-insensitively, caps term count
+/// at `max_terms`, quotes each term safely, and joins with `" OR "` so BM25 ranks partial
+/// natural-language and multi-turn matches instead of requiring every word to co-occur.
+pub fn build_fts5_or_query(raw: &str, max_terms: usize) -> Option<String> {
+    if max_terms == 0 {
+        return None;
+    }
+    let mut seen = std::collections::HashSet::new();
+    let mut terms = Vec::new();
+    let mut buf = String::new();
+
+    let flush = |buf: &mut String,
+                 seen: &mut std::collections::HashSet<String>,
+                 terms: &mut Vec<String>| {
+        if buf.is_empty() || terms.len() >= max_terms {
+            buf.clear();
+            return;
+        }
+        let lower = buf.to_lowercase();
+        if seen.insert(lower) {
+            let escaped = buf.replace('"', "\"\"");
+            terms.push(format!("\"{escaped}\""));
+        }
+        buf.clear();
+    };
+
+    for ch in raw.chars() {
+        if ch.is_alphanumeric() {
+            buf.push(ch);
+        } else {
+            flush(&mut buf, &mut seen, &mut terms);
+            if terms.len() >= max_terms {
+                break;
+            }
+        }
+    }
+    flush(&mut buf, &mut seen, &mut terms);
+
+    if terms.is_empty() {
+        None
+    } else {
+        Some(terms.join(" OR "))
+    }
+}
+
+/// Searches `fts_memory_episodes` within a single bank using BM25 ranking with `OR` semantics.
+pub fn search_memory_episodes_fts(
+    conn: &Connection,
+    bank_id: &str,
+    query: &str,
+    limit: usize,
+) -> Result<Vec<MemoryEpisodeSearchHit>, DuskError> {
+    if limit == 0 {
+        return Ok(Vec::new());
+    }
+    let Some(fts_query) = build_fts5_or_query(query, 24) else {
+        return Ok(Vec::new());
+    };
+    let limit_i64 = i64::try_from(limit).unwrap_or(i64::MAX);
+
+    let mut stmt = conn
+        .prepare(
+            "SELECT f.bank_id,
+                    f.episode_id,
+                    f.content,
+                    f.tags,
+                    m.importance,
+                    m.created_at,
+                    bm25(fts_memory_episodes) AS rank
+             FROM fts_memory_episodes f
+             JOIN idx_memory_episodes_fts_map m
+               ON m.bank_id = f.bank_id AND m.episode_id = f.episode_id
+             WHERE fts_memory_episodes MATCH ?1
+               AND f.bank_id = ?2
+               AND m.deleted = 0
+             ORDER BY rank ASC, m.importance DESC, f.episode_id ASC
+             LIMIT ?3",
+        )
+        .map_err(|err| map_sqlite_err(err, "prepare fts_memory_episodes search"))?;
+
+    let rows = stmt
+        .query_map(params![fts_query, bank_id, limit_i64], |row| {
+            let tags_raw: String = row.get(3)?;
+            let tags: Vec<String> = tags_raw.split_whitespace().map(str::to_owned).collect();
+            let importance_i64: i64 = row.get(4)?;
+            Ok(MemoryEpisodeSearchHit {
+                bank_id: row.get(0)?,
+                episode_id: row.get(1)?,
+                content: row.get(2)?,
+                tags,
+                importance: u8::try_from(importance_i64).unwrap_or(5),
+                created_at: row.get(5)?,
+                rank: row.get(6)?,
+            })
+        })
+        .map_err(|err| map_sqlite_err(err, "execute fts_memory_episodes search"))?;
+
+    rows.collect::<Result<Vec<_>, _>>()
+        .map_err(|err| map_sqlite_err(err, "read fts_memory_episodes hit"))
+}
+
 /// Lists character index rows ordered by `updated_hlc DESC, id ASC`.
 pub fn list_characters(
     conn: &Connection,
@@ -1314,13 +1966,16 @@ pub fn search_messages_fts(
 /// can never shadow valid HLC entries in the same table.
 pub fn max_persisted_hlc(conn: &Connection) -> Result<Option<crate::domain::Hlc>, DuskError> {
     const HLC_GLOB: &str = "[0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9]-[0-9][0-9][0-9][0-9]-[0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f]";
-    const QUERIES: [&str; 6] = [
+    const QUERIES: [&str; 9] = [
         "SELECT MAX(updated_hlc) FROM idx_characters WHERE length(updated_hlc) = 27 AND updated_hlc GLOB ?1",
         "SELECT MAX(updated_hlc) FROM idx_chats WHERE length(updated_hlc) = 27 AND updated_hlc GLOB ?1",
         "SELECT MAX(updated_hlc) FROM idx_world_info WHERE length(updated_hlc) = 27 AND updated_hlc GLOB ?1",
         "SELECT MAX(updated_hlc) FROM idx_presets WHERE length(updated_hlc) = 27 AND updated_hlc GLOB ?1",
         "SELECT MAX(updated_hlc) FROM idx_personas WHERE length(updated_hlc) = 27 AND updated_hlc GLOB ?1",
         "SELECT MAX(hlc) FROM idx_message_fts_map WHERE length(hlc) = 27 AND hlc GLOB ?1",
+        "SELECT MAX(updated_hlc) FROM idx_memory_backends WHERE length(updated_hlc) = 27 AND updated_hlc GLOB ?1",
+        "SELECT MAX(updated_hlc) FROM idx_memory_banks WHERE length(updated_hlc) = 27 AND updated_hlc GLOB ?1",
+        "SELECT MAX(hlc) FROM idx_memory_episodes_fts_map WHERE length(hlc) = 27 AND hlc GLOB ?1",
     ];
 
     let mut best: Option<crate::domain::Hlc> = None;

@@ -16,6 +16,7 @@ use serde_json::{Map, Value};
 
 use crate::domain::common::DuskError;
 use crate::domain::hash::{compute_entity_content_hash, compute_jcs_sha256};
+use crate::domain::memory::MemoryMount;
 use crate::domain::{rfc3339_ms, EntityMeta, MessageRole};
 
 /// Per-chat Author's Note configuration injected at a specified depth.
@@ -117,6 +118,9 @@ pub struct ChatMetaData {
     pub preset_id: Option<String>,
     #[serde(default)]
     pub extra_world_info_ids: Vec<String>,
+    /// Optional per-chat override for mounted long-term memory banks (`None` inherits character defaults).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub memory_mounts_override: Option<Vec<MemoryMount>>,
     /// Local view preference — excluded from `content_hash`.
     #[serde(default)]
     pub active_leaf_msg_id: Option<String>,
@@ -140,6 +144,8 @@ struct CanonicalChatMetaData<'a> {
     persona_id: &'a Option<String>,
     preset_id: &'a Option<String>,
     extra_world_info_ids: &'a [String],
+    #[serde(skip_serializing_if = "Option::is_none")]
+    memory_mounts_override: Option<&'a [MemoryMount]>,
     author_note: &'a AuthorNote,
     #[serde(skip_serializing_if = "Option::is_none")]
     summary: Option<&'a ChatSummary>,
@@ -164,6 +170,7 @@ impl ChatMeta {
             persona_id: &self.data.persona_id,
             preset_id: &self.data.preset_id,
             extra_world_info_ids: &self.data.extra_world_info_ids,
+            memory_mounts_override: self.data.memory_mounts_override.as_deref(),
             author_note: &self.data.author_note,
             summary: (!self.data.summary.is_default_empty()).then_some(&self.data.summary),
         };
@@ -398,6 +405,9 @@ pub struct GroupChatMetaData {
     pub preset_id: Option<String>,
     #[serde(default)]
     pub extra_world_info_ids: Vec<String>,
+    /// Optional per-group-chat override for mounted long-term memory banks (`1 R/W + N R/O`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub memory_mounts_override: Option<Vec<MemoryMount>>,
     #[serde(default)]
     pub members: Vec<GroupMember>,
     #[serde(default)]
@@ -427,6 +437,8 @@ struct CanonicalGroupChatMetaData<'a> {
     persona_id: &'a Option<String>,
     preset_id: &'a Option<String>,
     extra_world_info_ids: &'a [String],
+    #[serde(skip_serializing_if = "Option::is_none")]
+    memory_mounts_override: Option<&'a [MemoryMount]>,
     members: &'a [GroupMember],
     activation_strategy: GroupActivationStrategy,
     allow_self_response: bool,
@@ -454,6 +466,7 @@ impl GroupChatMeta {
             persona_id: &self.data.persona_id,
             preset_id: &self.data.preset_id,
             extra_world_info_ids: &self.data.extra_world_info_ids,
+            memory_mounts_override: self.data.memory_mounts_override.as_deref(),
             members: &self.data.members,
             activation_strategy: self.data.activation_strategy,
             allow_self_response: self.data.allow_self_response,

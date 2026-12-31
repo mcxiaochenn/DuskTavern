@@ -14,7 +14,8 @@ use tempfile::Builder;
 
 use crate::domain::{
     new_uuid_v7, CharacterEntity, ChatMessage, ChatMetaEntity, DuskError, DuskErrorCode,
-    GroupChatMetaEntity, PersonaEntity, PresetEntity, WorldInfoEntity,
+    GroupChatMetaEntity, MemoryBackendProfileEntity, MemoryBankMetaEntity, MemoryCoreDocEntity,
+    MemoryEpisode, PersonaEntity, PresetEntity, WorldInfoEntity,
 };
 
 /// Current on-disk vault layout format version (`DATA_AND_SYNC_SPEC.md` §6).
@@ -30,6 +31,8 @@ pub const DIR_CHARACTERS: &str = "characters";
 pub const DIR_PERSONAS: &str = "personas";
 pub const DIR_WORLD_INFO: &str = "world_info";
 pub const DIR_PRESETS: &str = "presets";
+pub const DIR_MEMORY_BACKENDS: &str = "memory_backends";
+pub const DIR_MEMORY_BANKS: &str = "memory_banks";
 pub const DIR_CHATS: &str = "chats";
 pub const DIR_GROUP_CHATS: &str = "group_chats";
 pub const DIR_BLOBS: &str = "blobs";
@@ -43,6 +46,9 @@ pub const DIR_LOCAL_LOGS: &str = "logs";
 pub const FILE_VAULT_META: &str = "vault.json";
 pub const FILE_CHAT_META: &str = "meta.json";
 pub const FILE_CHAT_MESSAGES: &str = "messages.jsonl";
+pub const FILE_MEMORY_META: &str = "meta.json";
+pub const FILE_MEMORY_CORE: &str = "core.json";
+pub const FILE_MEMORY_EPISODES: &str = "episodes.jsonl";
 
 const MAX_ENTITY_ID_LEN: usize = 128;
 
@@ -454,6 +460,8 @@ pub fn ensure_vault_layout(vault_root: &Path, local_root: &Path) -> Result<Vault
         PathBuf::from(DIR_PERSONAS),
         PathBuf::from(DIR_WORLD_INFO),
         PathBuf::from(DIR_PRESETS),
+        PathBuf::from(DIR_MEMORY_BACKENDS),
+        PathBuf::from(DIR_MEMORY_BANKS),
         PathBuf::from(DIR_CHATS),
         PathBuf::from(DIR_GROUP_CHATS),
         PathBuf::from(DIR_BLOBS),
@@ -603,6 +611,338 @@ pub fn load_preset(vault_root: &Path, id: &str) -> Result<PresetEntity, DuskErro
     let entity: PresetEntity = read_json_file(&path, &format!("preset '{id}'"))?;
     verify_loaded_id(id, &entity.meta.id, "preset")?;
     Ok(entity)
+}
+
+/// Atomically persists a [`MemoryBackendProfileEntity`] to `vault/memory_backends/<id>.json`.
+pub fn save_memory_backend(
+    vault_root: &Path,
+    entity: &MemoryBackendProfileEntity,
+) -> Result<(), DuskError> {
+    let path = entity_json_path(vault_root, DIR_MEMORY_BACKENDS, &entity.meta.id)?;
+    atomic_write_json(&path, entity, "memory_backend")
+}
+
+/// Loads a [`MemoryBackendProfileEntity`] from `vault/memory_backends/<id>.json`.
+pub fn load_memory_backend(
+    vault_root: &Path,
+    id: &str,
+) -> Result<MemoryBackendProfileEntity, DuskError> {
+    let path = entity_json_path(vault_root, DIR_MEMORY_BACKENDS, id)?;
+    let entity: MemoryBackendProfileEntity =
+        read_json_file(&path, &format!("memory_backend '{id}'"))?;
+    verify_loaded_id(id, &entity.meta.id, "memory_backend")?;
+    Ok(entity)
+}
+
+/// Atomically persists a [`MemoryBankMetaEntity`] to `vault/memory_banks/<bank_id>/meta.json`.
+pub fn save_memory_bank_meta(
+    vault_root: &Path,
+    entity: &MemoryBankMetaEntity,
+) -> Result<(), DuskError> {
+    let dir = chat_dir_path(vault_root, DIR_MEMORY_BANKS, &entity.meta.id)?;
+    let path = dir.join(FILE_MEMORY_META);
+    atomic_write_json(&path, entity, "memory_bank meta")
+}
+
+/// Loads a [`MemoryBankMetaEntity`] from `vault/memory_banks/<bank_id>/meta.json`.
+pub fn load_memory_bank_meta(
+    vault_root: &Path,
+    bank_id: &str,
+) -> Result<MemoryBankMetaEntity, DuskError> {
+    let dir = chat_dir_path(vault_root, DIR_MEMORY_BANKS, bank_id)?;
+    let path = dir.join(FILE_MEMORY_META);
+    let entity: MemoryBankMetaEntity =
+        read_json_file(&path, &format!("memory_bank meta '{bank_id}'"))?;
+    verify_loaded_id(bank_id, &entity.meta.id, "memory_bank meta")?;
+    Ok(entity)
+}
+
+/// Atomically persists a [`MemoryCoreDocEntity`] to `vault/memory_banks/<bank_id>/core.json`.
+pub fn save_memory_core_doc(
+    vault_root: &Path,
+    entity: &MemoryCoreDocEntity,
+) -> Result<(), DuskError> {
+    let dir = chat_dir_path(vault_root, DIR_MEMORY_BANKS, &entity.meta.id)?;
+    let path = dir.join(FILE_MEMORY_CORE);
+    atomic_write_json(&path, entity, "memory_bank core")
+}
+
+/// Loads a [`MemoryCoreDocEntity`] from `vault/memory_banks/<bank_id>/core.json`.
+pub fn load_memory_core_doc(
+    vault_root: &Path,
+    bank_id: &str,
+) -> Result<MemoryCoreDocEntity, DuskError> {
+    let dir = chat_dir_path(vault_root, DIR_MEMORY_BANKS, bank_id)?;
+    let path = dir.join(FILE_MEMORY_CORE);
+    let entity: MemoryCoreDocEntity =
+        read_json_file(&path, &format!("memory_bank core '{bank_id}'"))?;
+    verify_loaded_id(bank_id, &entity.meta.id, "memory_bank core")?;
+    Ok(entity)
+}
+
+/// Computes deterministic effective `updated_hlc` for a memory bank from its meta, core doc,
+/// and deduplicated episodes.
+pub fn compute_effective_memory_bank_hlc(
+    meta_hlc: Option<&str>,
+    core_hlc: Option<&str>,
+    episodes: &[MemoryEpisode],
+) -> String {
+    let mut effective = meta_hlc.unwrap_or("");
+    if let Some(c) = core_hlc {
+        if c > effective {
+            effective = c;
+        }
+    }
+    for ep in episodes {
+        if ep.hlc.as_str() > effective {
+            effective = ep.hlc.as_str();
+        }
+    }
+    effective.to_string()
+}
+
+/// Appends a single [`MemoryEpisode`] line to `vault/memory_banks/<bank_id>/episodes.jsonl` and fsyncs.
+pub fn append_memory_episode(
+    vault_root: &Path,
+    bank_id: &str,
+    episode: &MemoryEpisode,
+) -> Result<(), DuskError> {
+    validate_safe_id(&episode.id, "episode_id")?;
+    let dir = chat_dir_path(vault_root, DIR_MEMORY_BANKS, bank_id)?;
+    fs::create_dir_all(&dir).map_err(|err| {
+        DuskError::new(
+            DuskErrorCode::IoFailure,
+            "error.storage.create_dir_failed",
+            format!("failed to create {DIR_MEMORY_BANKS}/{bank_id} directory: {err}"),
+            false,
+        )
+    })?;
+
+    let serialized = serde_json::to_string(episode).map_err(|err| {
+        DuskError::new(
+            DuskErrorCode::InternalError,
+            "error.storage.serialize_failed",
+            format!("failed to serialize memory episode '{}': {err}", episode.id),
+            false,
+        )
+    })?;
+
+    let path = dir.join(FILE_MEMORY_EPISODES);
+    let mut file = OpenOptions::new()
+        .create(true)
+        .read(true)
+        .append(true)
+        .open(&path)
+        .map_err(|err| {
+            DuskError::new(
+                DuskErrorCode::IoFailure,
+                "error.storage.append_failed",
+                format!(
+                    "failed to open {DIR_MEMORY_BANKS}/{bank_id}/{FILE_MEMORY_EPISODES} for append: {err}"
+                ),
+                false,
+            )
+        })?;
+
+    let mut needs_leading_newline = false;
+    let len = file
+        .metadata()
+        .map_err(|err| {
+            DuskError::new(
+                DuskErrorCode::IoFailure,
+                "error.storage.read_failed",
+                format!(
+                    "failed to stat {DIR_MEMORY_BANKS}/{bank_id}/{FILE_MEMORY_EPISODES}: {err}"
+                ),
+                false,
+            )
+        })?
+        .len();
+    if len > 0 {
+        file.seek(SeekFrom::End(-1)).map_err(|err| {
+            DuskError::new(
+                DuskErrorCode::IoFailure,
+                "error.storage.read_failed",
+                format!(
+                    "failed to seek {DIR_MEMORY_BANKS}/{bank_id}/{FILE_MEMORY_EPISODES}: {err}"
+                ),
+                false,
+            )
+        })?;
+        let mut last = [0u8; 1];
+        file.read_exact(&mut last).map_err(|err| {
+            DuskError::new(
+                DuskErrorCode::IoFailure,
+                "error.storage.read_failed",
+                format!("failed to read tail byte of episodes.jsonl: {err}"),
+                false,
+            )
+        })?;
+        if last[0] != b'\n' {
+            needs_leading_newline = true;
+        }
+    }
+
+    let mut payload = Vec::with_capacity(serialized.len() + usize::from(needs_leading_newline) + 1);
+    if needs_leading_newline {
+        payload.push(b'\n');
+    }
+    payload.extend_from_slice(serialized.as_bytes());
+    payload.push(b'\n');
+
+    file.write_all(&payload).map_err(|err| {
+        DuskError::new(
+            DuskErrorCode::IoFailure,
+            "error.storage.append_failed",
+            format!(
+                "failed to append episode to {DIR_MEMORY_BANKS}/{bank_id}/{FILE_MEMORY_EPISODES}: {err}"
+            ),
+            false,
+        )
+    })?;
+
+    file.sync_all().map_err(|err| {
+        DuskError::new(
+            DuskErrorCode::IoFailure,
+            "error.storage.append_failed",
+            format!("failed to fsync {DIR_MEMORY_BANKS}/{bank_id}/{FILE_MEMORY_EPISODES}: {err}"),
+            false,
+        )
+    })?;
+
+    best_effort_sync_dir(&dir);
+    Ok(())
+}
+
+/// Atomically rewrites `vault/memory_banks/<bank_id>/episodes.jsonl`.
+pub fn rewrite_memory_episodes(
+    vault_root: &Path,
+    bank_id: &str,
+    episodes: &[MemoryEpisode],
+) -> Result<(), DuskError> {
+    let dir = chat_dir_path(vault_root, DIR_MEMORY_BANKS, bank_id)?;
+    let mut buf = Vec::new();
+    for ep in episodes {
+        validate_safe_id(&ep.id, "episode_id")?;
+        let line = serde_json::to_string(ep).map_err(|err| {
+            DuskError::new(
+                DuskErrorCode::InternalError,
+                "error.storage.serialize_failed",
+                format!("failed to serialize memory episode '{}': {err}", ep.id),
+                false,
+            )
+        })?;
+        buf.extend_from_slice(line.as_bytes());
+        buf.push(b'\n');
+    }
+    atomic_write_bytes(
+        &dir.join(FILE_MEMORY_EPISODES),
+        &buf,
+        &format!("{DIR_MEMORY_BANKS}/{bank_id}/{FILE_MEMORY_EPISODES}"),
+    )
+}
+
+/// Loads all deduplicated episodes from `vault/memory_banks/<bank_id>/episodes.jsonl`.
+///
+/// Returns `Ok(Vec::new())` if the bank directory exists without `episodes.jsonl` yet,
+/// and `Err(NotFound)` if the bank directory does not exist.
+pub fn load_memory_episodes(
+    vault_root: &Path,
+    bank_id: &str,
+) -> Result<Vec<MemoryEpisode>, DuskError> {
+    let dir = chat_dir_path(vault_root, DIR_MEMORY_BANKS, bank_id)?;
+    if !dir.is_dir() {
+        return Err(DuskError::new(
+            DuskErrorCode::NotFound,
+            "error.storage.memory_bank_not_found",
+            format!("{DIR_MEMORY_BANKS}/{bank_id} directory does not exist"),
+            false,
+        ));
+    }
+
+    let path = dir.join(FILE_MEMORY_EPISODES);
+    let file = match File::open(&path) {
+        Ok(f) => f,
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(err) => {
+            return Err(DuskError::new(
+                DuskErrorCode::IoFailure,
+                "error.storage.read_failed",
+                format!(
+                    "failed to open {DIR_MEMORY_BANKS}/{bank_id}/{FILE_MEMORY_EPISODES}: {err}"
+                ),
+                false,
+            ));
+        }
+    };
+
+    let reader = BufReader::new(file);
+    let mut ordered_ids: Vec<String> = Vec::new();
+    let mut by_id: HashMap<String, (MemoryEpisode, usize)> = HashMap::new();
+
+    for (zero_idx, line_res) in reader.lines().enumerate() {
+        let line_no = zero_idx + 1;
+        let line = line_res.map_err(|err| {
+            DuskError::new(
+                DuskErrorCode::IoFailure,
+                "error.storage.read_failed",
+                format!(
+                    "failed to read line {line_no} of {DIR_MEMORY_BANKS}/{bank_id}/{FILE_MEMORY_EPISODES}: {err}"
+                ),
+                false,
+            )
+        })?;
+
+        let trimmed = line.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+
+        let parsed: MemoryEpisode = serde_json::from_str(trimmed).map_err(|err| {
+            DuskError::new(
+                DuskErrorCode::FormatCorrupted,
+                "error.storage.corrupted_jsonl",
+                format!(
+                    "corrupted JSONL at {DIR_MEMORY_BANKS}/{bank_id}/{FILE_MEMORY_EPISODES} line {line_no}: {err}"
+                ),
+                false,
+            )
+        })?;
+
+        if validate_safe_id(&parsed.id, "episode_id").is_err() {
+            return Err(DuskError::new(
+                DuskErrorCode::FormatCorrupted,
+                "error.storage.corrupted_jsonl",
+                format!(
+                    "invalid episode_id '{}' at {DIR_MEMORY_BANKS}/{bank_id}/{FILE_MEMORY_EPISODES} line {line_no}",
+                    parsed.id
+                ),
+                false,
+            ));
+        }
+
+        match by_id.get(&parsed.id) {
+            None => {
+                ordered_ids.push(parsed.id.clone());
+                by_id.insert(parsed.id.clone(), (parsed, line_no));
+            }
+            Some((existing, existing_line)) => {
+                let incoming_key = (&parsed.hlc, parsed.rev, line_no);
+                let existing_key = (&existing.hlc, existing.rev, *existing_line);
+                if incoming_key >= existing_key {
+                    by_id.insert(parsed.id.clone(), (parsed, line_no));
+                }
+            }
+        }
+    }
+
+    let mut result = Vec::with_capacity(ordered_ids.len());
+    for id in ordered_ids {
+        if let Some((ep, _)) = by_id.remove(&id) {
+            result.push(ep);
+        }
+    }
+    Ok(result)
 }
 
 /// Atomically persists a [`ChatMetaEntity`] to `vault/chats/<chat_id>/meta.json`.
@@ -1056,6 +1396,14 @@ pub fn list_preset_ids(vault_root: &Path) -> Result<Vec<String>, DuskError> {
     list_json_entity_ids(vault_root, DIR_PRESETS)
 }
 
+pub fn list_memory_backend_ids(vault_root: &Path) -> Result<Vec<String>, DuskError> {
+    list_json_entity_ids(vault_root, DIR_MEMORY_BACKENDS)
+}
+
+pub fn list_memory_bank_ids(vault_root: &Path) -> Result<Vec<String>, DuskError> {
+    list_subdir_ids(vault_root, DIR_MEMORY_BANKS)
+}
+
 pub fn list_chat_ids(vault_root: &Path) -> Result<Vec<String>, DuskError> {
     list_subdir_ids(vault_root, DIR_CHATS)
 }
@@ -1138,6 +1486,10 @@ pub fn parse_conflict_filename(file_name: &str) -> (String, String) {
         .map_or(without_ext, |(head, _)| head);
 
     const KNOWN_TYPES: &[&str] = &[
+        "memory_bank_meta",
+        "memory_bank_core",
+        "memory_episodes",
+        "memory_backend",
         "world_info",
         "group_chat",
         "groupmeta",
