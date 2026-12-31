@@ -127,11 +127,7 @@ pub fn import_external_preset_json(
             .get("openai_max_context")
             .filter(|v| !v.is_null())
             .or_else(|| root_obj.get("max_context").filter(|v| !v.is_null()))
-            .or_else(|| {
-                root_obj
-                    .get("max_context_tokens")
-                    .filter(|v| !v.is_null())
-            }),
+            .or_else(|| root_obj.get("max_context_tokens").filter(|v| !v.is_null())),
     )
     .filter(|&v| v > 0)
     .unwrap_or(default_preset.max_context_tokens);
@@ -141,11 +137,7 @@ pub fn import_external_preset_json(
             .get("openai_max_tokens")
             .filter(|v| !v.is_null())
             .or_else(|| root_obj.get("max_tokens").filter(|v| !v.is_null()))
-            .or_else(|| {
-                root_obj
-                    .get("max_response_tokens")
-                    .filter(|v| !v.is_null())
-            }),
+            .or_else(|| root_obj.get("max_response_tokens").filter(|v| !v.is_null())),
     )
     .filter(|&v| v > 0)
     .unwrap_or(default_preset.max_response_tokens);

@@ -1057,6 +1057,7 @@ class GroupChatSessionNotifier extends AsyncNotifier<GroupChatSessionState> {
       }
       return '$presetVersion|$characterVersion';
     }
+
     final depthByMsgId = <String, int>{};
     for (var i = 0; i < tree.activePathIds.length; i++) {
       depthByMsgId[tree.activePathIds[i]] = tree.activePathIds.length - 1 - i;

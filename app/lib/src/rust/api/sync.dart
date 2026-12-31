@@ -8,7 +8,7 @@ import '../frb_generated.dart';
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 import 'types.dart';
 
-// These functions are ignored because they are not marked as `pub`: `apply_incoming_entity`, `build_sync_backend`, `current_entity_path`, `extract_display_fields`, `format_pretty_if_json`, `get_conflict_detail_in`, `list_conflicts_in`, `list_sync_devices_in`, `make_error_event`, `map_progress_event`, `merge_device_record`, `resolve_conflict_in`, `run_sync_in`, `run_sync_with_backend_in`, `validate_conflict_file_name`
+// These functions are ignored because they are not marked as `pub`: `apply_incoming_entity`, `build_sync_backend`, `current_entity_path`, `extract_display_fields`, `format_pretty_if_json`, `get_conflict_detail_in`, `list_conflicts_in`, `list_sync_devices_in`, `make_error_event`, `map_progress_event`, `merge_device_record`, `read_regular_conflict_bytes`, `resolve_conflict_in`, `run_sync_in`, `run_sync_with_backend_in`, `validate_conflict_file_name`
 
 /// Probes a remote sync endpoint's live CAS capability and returns the recommended mode.
 Future<BackendCapabilityDto> probeSyncBackend({

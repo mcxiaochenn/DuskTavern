@@ -3925,14 +3925,15 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   ActivatedWorldInfoDto dco_decode_activated_world_info_dto(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 5)
-      throw Exception('unexpected arr length: expect 5 but see ${arr.length}');
+    if (arr.length != 6)
+      throw Exception('unexpected arr length: expect 6 but see ${arr.length}');
     return ActivatedWorldInfoDto(
       uid: dco_decode_String(arr[0]),
-      activationReason: dco_decode_String(arr[1]),
-      remainingTurns: dco_decode_opt_box_autoadd_u_32(arr[2]),
-      step: dco_decode_opt_box_autoadd_u_32(arr[3]),
-      estimatedTokens: dco_decode_u_32(arr[4]),
+      name: dco_decode_String(arr[1]),
+      activationReason: dco_decode_String(arr[2]),
+      remainingTurns: dco_decode_opt_box_autoadd_u_32(arr[3]),
+      step: dco_decode_opt_box_autoadd_u_32(arr[4]),
+      estimatedTokens: dco_decode_u_32(arr[5]),
     );
   }
 
@@ -6034,12 +6035,13 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   SuppressedTemporalDto dco_decode_suppressed_temporal_dto(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 3)
-      throw Exception('unexpected arr length: expect 3 but see ${arr.length}');
+    if (arr.length != 4)
+      throw Exception('unexpected arr length: expect 4 but see ${arr.length}');
     return SuppressedTemporalDto(
       uid: dco_decode_String(arr[0]),
-      reason: dco_decode_String(arr[1]),
-      remainingTurns: dco_decode_u_32(arr[2]),
+      name: dco_decode_String(arr[1]),
+      reason: dco_decode_String(arr[2]),
+      remainingTurns: dco_decode_u_32(arr[3]),
     );
   }
 
@@ -6560,12 +6562,14 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   ) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     var var_uid = sse_decode_String(deserializer);
+    var var_name = sse_decode_String(deserializer);
     var var_activationReason = sse_decode_String(deserializer);
     var var_remainingTurns = sse_decode_opt_box_autoadd_u_32(deserializer);
     var var_step = sse_decode_opt_box_autoadd_u_32(deserializer);
     var var_estimatedTokens = sse_decode_u_32(deserializer);
     return ActivatedWorldInfoDto(
       uid: var_uid,
+      name: var_name,
       activationReason: var_activationReason,
       remainingTurns: var_remainingTurns,
       step: var_step,
@@ -9421,10 +9425,12 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   ) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     var var_uid = sse_decode_String(deserializer);
+    var var_name = sse_decode_String(deserializer);
     var var_reason = sse_decode_String(deserializer);
     var var_remainingTurns = sse_decode_u_32(deserializer);
     return SuppressedTemporalDto(
       uid: var_uid,
+      name: var_name,
       reason: var_reason,
       remainingTurns: var_remainingTurns,
     );
@@ -10140,6 +10146,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   ) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     sse_encode_String(self.uid, serializer);
+    sse_encode_String(self.name, serializer);
     sse_encode_String(self.activationReason, serializer);
     sse_encode_opt_box_autoadd_u_32(self.remainingTurns, serializer);
     sse_encode_opt_box_autoadd_u_32(self.step, serializer);
@@ -12471,6 +12478,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   ) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     sse_encode_String(self.uid, serializer);
+    sse_encode_String(self.name, serializer);
     sse_encode_String(self.reason, serializer);
     sse_encode_u_32(self.remainingTurns, serializer);
   }
