@@ -1,4 +1,5 @@
 import 'package:dusk_tavern/core/providers/appearance_provider.dart';
+import 'package:dusk_tavern/core/providers/conflict_provider.dart';
 import 'package:dusk_tavern/core/providers/update_provider.dart';
 import 'package:dusk_tavern/core/router/app_router.dart';
 import 'package:dusk_tavern/design_system/theme/dusk_theme.dart';
@@ -6,6 +7,7 @@ import 'package:dusk_tavern/design_system/theme/dusk_ui_style.dart';
 import 'package:dusk_tavern/design_system/tokens/dusk_motion.dart';
 import 'package:dusk_tavern/design_system/tokens/dusk_spacing.dart';
 import 'package:dusk_tavern/design_system/tokens/dusk_typography.dart';
+import 'package:dusk_tavern/design_system/widgets/dusk_count_badge.dart';
 import 'package:dusk_tavern/design_system/widgets/dusk_liquid_tab_bar.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -211,6 +213,7 @@ class _AdaptiveScaffoldState extends ConsumerState<AdaptiveScaffold>
     final appearance = ref.watch(appearanceProvider);
     final motion = ref.watch(motionSettingsProvider);
     final hasUpdate = ref.watch(hasAvailableUpdateProvider);
+    final unresolvedConflicts = ref.watch(unresolvedConflictCountProvider);
     final colors = DuskThemeColors.of(context);
     final uiStyle = DuskUiStyleTheme.of(context);
     final isLight = Theme.of(context).brightness == Brightness.light;
@@ -223,6 +226,7 @@ class _AdaptiveScaffoldState extends ConsumerState<AdaptiveScaffold>
           selectedIcon: _baseDestinations[i].selectedIcon,
           keyName: _baseDestinations[i].keyName,
           showBadge: i == 3 && hasUpdate,
+          badgeCount: i == 3 ? unresolvedConflicts : 0,
         ),
     ];
 
@@ -376,11 +380,13 @@ class _AdaptiveScaffoldState extends ConsumerState<AdaptiveScaffold>
                           icon: destinations[i].icon,
                           keyName: destinations[i].keyName,
                           showBadge: destinations[i].showBadge,
+                          badgeCount: destinations[i].badgeCount,
                         ),
                         selectedIcon: _RailIconWithBadge(
                           icon: destinations[i].selectedIcon,
                           keyName: destinations[i].keyName,
                           showBadge: destinations[i].showBadge,
+                          badgeCount: destinations[i].badgeCount,
                         ),
                         label: Text(destinations[i].label),
                       ),
@@ -416,15 +422,33 @@ class _RailIconWithBadge extends StatelessWidget {
     required this.icon,
     this.keyName,
     this.showBadge = false,
+    this.badgeCount = 0,
   });
 
   final IconData icon;
   final String? keyName;
   final bool showBadge;
+  final int badgeCount;
 
   @override
   Widget build(BuildContext context) {
     final iconWidget = Icon(icon, key: keyName == null ? null : Key(keyName!));
+    if (badgeCount > 0) {
+      return Stack(
+        clipBehavior: Clip.none,
+        children: <Widget>[
+          iconWidget,
+          Positioned(
+            right: -8,
+            top: -6,
+            child: DuskCountBadge(
+              key: const Key('nav_conflict_badge'),
+              count: badgeCount,
+            ),
+          ),
+        ],
+      );
+    }
     if (!showBadge) return iconWidget;
     final colors = DuskThemeColors.of(context);
     return Stack(

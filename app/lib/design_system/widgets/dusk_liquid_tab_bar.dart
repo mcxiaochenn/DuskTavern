@@ -6,6 +6,7 @@ import 'package:dusk_tavern/design_system/theme/dusk_theme.dart';
 import 'package:dusk_tavern/design_system/theme/dusk_ui_style.dart';
 import 'package:dusk_tavern/design_system/tokens/dusk_spacing.dart';
 import 'package:dusk_tavern/design_system/tokens/dusk_typography.dart';
+import 'package:dusk_tavern/design_system/widgets/dusk_count_badge.dart';
 import 'package:dusk_tavern/design_system/widgets/dusk_glass_scope.dart';
 import 'package:dusk_tavern/design_system/widgets/dusk_glass_surface.dart';
 import 'package:dusk_tavern/design_system/widgets/dusk_liquid_glass_box.dart';
@@ -27,6 +28,7 @@ class DuskTabDestination {
     required this.selectedIcon,
     required this.keyName,
     this.showBadge = false,
+    this.badgeCount = 0,
   });
 
   final String label;
@@ -34,6 +36,9 @@ class DuskTabDestination {
   final IconData selectedIcon;
   final String keyName;
   final bool showBadge;
+
+  /// Pending item count rendered as a numeric badge when greater than zero.
+  final int badgeCount;
 }
 
 /// Floating pill glass navigation bar powered by a single-ticker closed-form
@@ -916,6 +921,7 @@ class _LiquidTabItem extends StatelessWidget {
                     size: 20,
                     color: fg,
                     showBadge: spec.showBadge,
+                    badgeCount: spec.badgeCount,
                   ),
                   const SizedBox(height: 2),
                   Text(
@@ -940,16 +946,34 @@ class _LiquidTabIconWithBadge extends StatelessWidget {
     this.size,
     this.color,
     this.showBadge = false,
+    this.badgeCount = 0,
   });
 
   final IconData icon;
   final double? size;
   final Color? color;
   final bool showBadge;
+  final int badgeCount;
 
   @override
   Widget build(BuildContext context) {
     final iconWidget = Icon(icon, size: size, color: color);
+    if (badgeCount > 0) {
+      return Stack(
+        clipBehavior: Clip.none,
+        children: <Widget>[
+          iconWidget,
+          Positioned(
+            right: -8,
+            top: -6,
+            child: DuskCountBadge(
+              key: const Key('nav_conflict_badge'),
+              count: badgeCount,
+            ),
+          ),
+        ],
+      );
+    }
     if (!showBadge) return iconWidget;
     final colors = DuskThemeColors.of(context);
     return Stack(

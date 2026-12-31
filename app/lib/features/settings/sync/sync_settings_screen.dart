@@ -1,3 +1,4 @@
+import 'package:dusk_tavern/core/providers/conflict_provider.dart';
 import 'package:dusk_tavern/core/providers/sync_provider.dart';
 import 'package:dusk_tavern/core/router/app_router.dart';
 import 'package:dusk_tavern/core/utils/user_error_formatter.dart';
@@ -5,6 +6,7 @@ import 'package:dusk_tavern/design_system/theme/dusk_theme.dart';
 import 'package:dusk_tavern/design_system/tokens/dusk_radius.dart';
 import 'package:dusk_tavern/design_system/tokens/dusk_spacing.dart';
 import 'package:dusk_tavern/design_system/tokens/dusk_typography.dart';
+import 'package:dusk_tavern/design_system/widgets/dusk_count_badge.dart';
 import 'package:dusk_tavern/design_system/widgets/dusk_option_pill.dart';
 import 'package:dusk_tavern/design_system/widgets/dusk_pill_button.dart';
 import 'package:dusk_tavern/design_system/widgets/squircle_card.dart';
@@ -285,6 +287,9 @@ class _SyncSettingsScreenState extends ConsumerState<SyncSettingsScreen> {
                   const SizedBox(height: DuskSpacing.space4),
                   _sectionLabel(colors, '同步进度'),
                   _buildProgressCard(colors, syncState),
+                  const SizedBox(height: DuskSpacing.space4),
+                  _sectionLabel(colors, '冲突处理'),
+                  _buildConflictCenterCard(colors),
                   const SizedBox(height: DuskSpacing.space4),
                   _sectionLabel(colors, '自动同步策略'),
                   _buildAutoSyncCard(colors, syncState.config),
@@ -621,6 +626,70 @@ class _SyncSettingsScreenState extends ConsumerState<SyncSettingsScreen> {
                               .startManualSync(),
                 ),
             ],
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildConflictCenterCard(DuskThemeColors colors) {
+    final unresolved = ref.watch(unresolvedConflictCountProvider);
+    return SquircleCard(
+      key: const Key('sync_conflict_card'),
+      borderRadius: DuskRadius.lg,
+      padding: const EdgeInsets.all(DuskSpacing.space4),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: <Widget>[
+          Row(
+            children: <Widget>[
+              Icon(
+                unresolved > 0
+                    ? Icons.warning_amber_rounded
+                    : Icons.check_circle_outline_rounded,
+                color:
+                    unresolved > 0
+                        ? colors.semanticWarning
+                        : colors.semanticSuccess,
+                size: 22,
+              ),
+              const SizedBox(width: DuskSpacing.space3),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: <Widget>[
+                    Text(
+                      unresolved > 0 ? '有 $unresolved 项冲突待处理' : '当前没有待处理冲突',
+                      key: const Key('sync_conflict_summary'),
+                      style: DuskTypography.subtitle(colors.textPrimary),
+                    ),
+                    const SizedBox(height: 2),
+                    Text(
+                      '两份不同修改都会安全保留，由你决定保留哪一份。',
+                      style: DuskTypography.caption(colors.textSecondary),
+                    ),
+                  ],
+                ),
+              ),
+              if (unresolved > 0) ...<Widget>[
+                const SizedBox(width: DuskSpacing.space2),
+                DuskCountBadge(
+                  key: const Key('sync_conflict_badge'),
+                  count: unresolved,
+                ),
+              ],
+            ],
+          ),
+          const SizedBox(height: DuskSpacing.space3),
+          Align(
+            alignment: Alignment.centerRight,
+            child: DuskPillButton(
+              key: const Key('sync_open_conflict_center'),
+              label: '前往冲突中心',
+              icon: Icons.compare_arrows_rounded,
+              variant: DuskPillButtonVariant.subtle,
+              onPressed: () => context.go(AppRoutes.settingsSyncConflicts),
+            ),
           ),
         ],
       ),
