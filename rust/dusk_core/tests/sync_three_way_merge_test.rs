@@ -291,6 +291,7 @@ fn make_chat_meta(id: &str, char_id: &str, hlc: &str) -> ChatMeta {
             persona_id: None,
             preset_id: None,
             extra_world_info_ids: vec![],
+            memory_mounts_override: None,
             active_leaf_msg_id: None,
             author_note: AuthorNote::default(),
             message_count: 0,
@@ -1036,6 +1037,7 @@ fn refresh_index_for_paths_parity_for_deletions_groups_and_conflicts() {
             persona_id: None,
             preset_id: None,
             extra_world_info_ids: vec![],
+            memory_mounts_override: None,
             members: vec![GroupMember {
                 character_id: "char-1".to_string(),
                 enabled: true,

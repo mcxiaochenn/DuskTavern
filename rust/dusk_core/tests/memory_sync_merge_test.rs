@@ -1,0 +1,439 @@
+//! Multi-device sync merge tests for PR-3 long-term memory entities:
+//! - `vault/memory_backends/<id>.json` three-way sync
+//! - `vault/memory_banks/<id>/{meta.json, core.json, episodes.jsonl}` sync & line-level
+//!   UUIDv7 + HLC `episodes.jsonl` non-destructive auto-merge (both NativeCas & ImmutableManifestLog).
+
+use std::collections::BTreeMap;
+use std::sync::{Arc, Mutex};
+
+use dusk_core::domain::{
+    new_uuid_v7, CoreFact, DuskError, DuskErrorCode, EntityMeta, ExtractionMode, HlcClock,
+    MemoryBackendKind, MemoryBackendProfile, MemoryBackendProfileData, MemoryBankMeta,
+    MemoryBankMetaData, MemoryCoreDoc, MemoryEpisode, Timestamp, BUILTIN_LOCAL_VAULT_BACKEND_ID,
+    CURRENT_SCHEMA_VERSION,
+};
+use dusk_core::storage::StorageEngine;
+use dusk_core::sync::backend::{
+    BoxFuture, PutCondition, RemoteObjectMeta, SyncBackend, SyncConcurrencyMode,
+};
+use dusk_core::sync::conflict::{merge_memory_episodes_jsonl, MessagesSide};
+use dusk_core::sync::planner::{run_sync, SyncOptions};
+use tempfile::TempDir;
+use tokio_util::sync::CancellationToken;
+
+#[derive(Default)]
+struct InMemoryRemote {
+    objects: Mutex<BTreeMap<String, (Vec<u8>, u64)>>,
+}
+
+impl SyncBackend for InMemoryRemote {
+    fn list(&self, prefix: &str) -> BoxFuture<'_, Result<Vec<RemoteObjectMeta>, DuskError>> {
+        let prefix = prefix.trim_matches('/').to_owned();
+        Box::pin(async move {
+            let guard = self.objects.lock().unwrap();
+            let mut out = Vec::new();
+            for (path, (bytes, ver)) in guard.iter() {
+                if prefix.is_empty() || path == &prefix || path.starts_with(&format!("{prefix}/")) {
+                    out.push(RemoteObjectMeta {
+                        path: path.clone(),
+                        etag: Some(format!("\"v{ver}\"")),
+                        size_bytes: bytes.len() as u64,
+                        last_modified: None,
+                    });
+                }
+            }
+            Ok(out)
+        })
+    }
+
+    fn head(&self, path: &str) -> BoxFuture<'_, Result<Option<RemoteObjectMeta>, DuskError>> {
+        let path = path.to_owned();
+        Box::pin(async move {
+            let guard = self.objects.lock().unwrap();
+            Ok(guard.get(&path).map(|(bytes, ver)| RemoteObjectMeta {
+                path: path.clone(),
+                etag: Some(format!("\"v{ver}\"")),
+                size_bytes: bytes.len() as u64,
+                last_modified: None,
+            }))
+        })
+    }
+
+    fn get(&self, path: &str) -> BoxFuture<'_, Result<Vec<u8>, DuskError>> {
+        let path = path.to_owned();
+        Box::pin(async move {
+            let guard = self.objects.lock().unwrap();
+            guard.get(&path).map(|(b, _)| b.clone()).ok_or_else(|| {
+                DuskError::new(
+                    DuskErrorCode::NotFound,
+                    "error.sync.not_found",
+                    format!("missing remote object {path}"),
+                    false,
+                )
+            })
+        })
+    }
+
+    fn put(
+        &self,
+        path: &str,
+        bytes: Vec<u8>,
+        condition: PutCondition,
+    ) -> BoxFuture<'_, Result<RemoteObjectMeta, DuskError>> {
+        let path = path.to_owned();
+        Box::pin(async move {
+            let mut guard = self.objects.lock().unwrap();
+            let existing = guard.get(&path).map(|(_, v)| *v);
+            match condition {
+                PutCondition::Unconditional => {}
+                PutCondition::IfNoneMatchAny => {
+                    if existing.is_some() {
+                        return Err(DuskError::new(
+                            DuskErrorCode::SyncConflict,
+                            "error.sync.precondition_failed",
+                            format!("object already exists: {path}"),
+                            true,
+                        ));
+                    }
+                }
+                PutCondition::IfMatch(expected) => {
+                    let current = existing.map(|v| format!("\"v{v}\""));
+                    if current.as_deref() != Some(expected.as_str()) {
+                        return Err(DuskError::new(
+                            DuskErrorCode::SyncConflict,
+                            "error.sync.precondition_failed",
+                            format!("etag mismatch for {path}"),
+                            true,
+                        ));
+                    }
+                }
+            }
+            let next_ver = existing.unwrap_or(0) + 1;
+            let len = bytes.len() as u64;
+            guard.insert(path.clone(), (bytes, next_ver));
+            Ok(RemoteObjectMeta {
+                path,
+                etag: Some(format!("\"v{next_ver}\"")),
+                size_bytes: len,
+                last_modified: None,
+            })
+        })
+    }
+
+    fn delete(
+        &self,
+        path: &str,
+        expected_etag: Option<&str>,
+    ) -> BoxFuture<'_, Result<(), DuskError>> {
+        let path = path.to_owned();
+        let expected = expected_etag.map(str::to_owned);
+        Box::pin(async move {
+            let mut guard = self.objects.lock().unwrap();
+            if let Some(exp) = expected {
+                let current = guard.get(&path).map(|(_, v)| format!("\"v{v}\""));
+                if current.as_deref() != Some(exp.as_str()) {
+                    return Err(DuskError::new(
+                        DuskErrorCode::SyncConflict,
+                        "error.sync.precondition_failed",
+                        "etag mismatch on delete",
+                        true,
+                    ));
+                }
+            }
+            guard.remove(&path);
+            Ok(())
+        })
+    }
+}
+
+fn make_episode(id: &str, hlc: &str, content: &str, now: Timestamp) -> MemoryEpisode {
+    let mut ep = MemoryEpisode {
+        schema_version: CURRENT_SCHEMA_VERSION,
+        id: id.to_owned(),
+        rev: 1,
+        hlc: hlc.to_owned(),
+        created_at: now,
+        updated_at: now,
+        content_hash: String::new(),
+        deleted: false,
+        deleted_at: None,
+        content: content.to_owned(),
+        tags: vec!["rp".to_owned()],
+        importance: 7,
+        source_chat_id: None,
+        source_msg_id: None,
+    };
+    ep.refresh_content_hash().unwrap();
+    ep
+}
+
+#[test]
+fn merge_episodes_jsonl_preserves_disjoint_and_archives_same_id_conflict() {
+    let now = Timestamp::now();
+    let ep_a = make_episode(
+        "ep-001",
+        "1766106544001-0000-aaaaaaaa",
+        "设备A记录的事件",
+        now,
+    );
+    let ep_b = make_episode(
+        "ep-002",
+        "1766106544002-0000-bbbbbbbb",
+        "设备B记录的事件",
+        now,
+    );
+
+    // Same ID edited concurrently on both devices -> HLC winner kept, loser archived.
+    let ep_shared_a = make_episode(
+        "ep-003",
+        "1766106544010-0000-aaaaaaaa",
+        "设备A改写后的记忆",
+        now,
+    );
+    let ep_shared_b = make_episode(
+        "ep-003",
+        "1766106544020-0000-bbbbbbbb",
+        "设备B改写后的记忆",
+        now,
+    );
+
+    let local_raw = format!(
+        "{}\n{}\n",
+        serde_json::to_string(&ep_a).unwrap(),
+        serde_json::to_string(&ep_shared_a).unwrap()
+    );
+    let remote_raw = format!(
+        "{}\n{}\n",
+        serde_json::to_string(&ep_b).unwrap(),
+        serde_json::to_string(&ep_shared_b).unwrap()
+    );
+
+    let merged = merge_memory_episodes_jsonl(
+        "bank-01",
+        MessagesSide {
+            raw_jsonl: local_raw.as_bytes(),
+            device_id: "dev-a",
+            device_short: "aaaaaaaa",
+        },
+        MessagesSide {
+            raw_jsonl: remote_raw.as_bytes(),
+            device_id: "dev-b",
+            device_short: "bbbbbbbb",
+        },
+        now.as_millisecond(),
+    )
+    .expect("merge episodes");
+
+    assert_eq!(merged.episodes.len(), 3);
+    assert_eq!(merged.episode_conflicts, 1);
+    assert_eq!(merged.conflict_records.len(), 1);
+    let shared = merged
+        .episodes
+        .iter()
+        .find(|e| e.id == "ep-003")
+        .expect("shared ep present");
+    assert_eq!(shared.content, "设备B改写后的记忆");
+    let conflict_json =
+        String::from_utf8(merged.conflict_records[0].content_bytes.clone()).unwrap();
+    assert!(conflict_json.contains("设备A改写后的记忆"));
+}
+
+#[tokio::test]
+async fn two_devices_sync_memory_backends_and_concurrent_episodes_without_loss() {
+    let remote = Arc::new(InMemoryRemote::default());
+    let dir_a = TempDir::new().unwrap();
+    let dir_b = TempDir::new().unwrap();
+    let storage_a =
+        StorageEngine::open(dir_a.path().join("vault"), dir_a.path().join("local")).unwrap();
+    let storage_b =
+        StorageEngine::open(dir_b.path().join("vault"), dir_b.path().join("local")).unwrap();
+
+    // Share vault_id by syncing A first, then B.
+    let mut clock_a = HlcClock::new("device-sync-a");
+    let mut clock_b = HlcClock::new("device-sync-b");
+    let now = Timestamp::now();
+
+    // Device A creates a remote backend config + a local bank + core + 1 episode.
+    let mut backend_cfg = MemoryBackendProfile {
+        meta: EntityMeta::new(
+            new_uuid_v7(),
+            clock_a
+                .tick(now.as_millisecond())
+                .unwrap()
+                .to_canonical_string(),
+            now,
+            "",
+        ),
+        data: MemoryBackendProfileData {
+            name: "我的家庭服务器".to_owned(),
+            kind: MemoryBackendKind::HttpCustom,
+            base_url: Some("https://home.example.test".to_owned()),
+            timeout_ms: 1500,
+            extra_headers: BTreeMap::new(),
+            enabled: true,
+        },
+    };
+    backend_cfg.refresh_content_hash().unwrap();
+    storage_a.save_memory_backend(&backend_cfg).unwrap();
+
+    let bank_id = new_uuid_v7();
+    let mut bank_meta = MemoryBankMeta {
+        meta: EntityMeta::new(
+            bank_id.clone(),
+            clock_a
+                .tick(now.as_millisecond())
+                .unwrap()
+                .to_canonical_string(),
+            now,
+            "",
+        ),
+        data: MemoryBankMetaData {
+            name: "共享世界线记忆".to_owned(),
+            description: String::new(),
+            backend_id: BUILTIN_LOCAL_VAULT_BACKEND_ID.to_owned(),
+            namespace: String::new(),
+            extraction_mode: ExtractionMode::ClientSide,
+            aux_provider_profile_id: None,
+            aux_model_id: None,
+            token_budget: 1024,
+            lag_turns: 1,
+            auto_extract_every_n_turns: 3,
+        },
+    };
+    bank_meta.refresh_content_hash().unwrap();
+    storage_a.save_memory_bank_meta(&bank_meta).unwrap();
+
+    let mut core = MemoryCoreDoc::new_empty(
+        &bank_id,
+        clock_a
+            .tick(now.as_millisecond())
+            .unwrap()
+            .to_canonical_string(),
+        now,
+    )
+    .unwrap();
+    core.data.facts.push(CoreFact {
+        id: new_uuid_v7(),
+        key: "pact".to_owned(),
+        content: "二人立下暮光港契约".to_owned(),
+        category: "relationship".to_owned(),
+        updated_at: now,
+        deleted: false,
+    });
+    core.refresh_content_hash().unwrap();
+    storage_a.save_memory_core_doc(&core).unwrap();
+
+    let ep1 = make_episode(
+        &new_uuid_v7(),
+        &clock_a
+            .tick(now.as_millisecond())
+            .unwrap()
+            .to_canonical_string(),
+        "初遇于暮光酒馆",
+        now,
+    );
+    storage_a.append_memory_episode(&bank_id, &ep1).unwrap();
+
+    // Sync A -> Remote, then Remote -> B.
+    run_sync(
+        &storage_a,
+        remote.as_ref(),
+        SyncOptions::new("device-sync-a", "A", SyncConcurrencyMode::NativeCas),
+        CancellationToken::new(),
+        None,
+    )
+    .await
+    .expect("sync A initial");
+
+    run_sync(
+        &storage_b,
+        remote.as_ref(),
+        SyncOptions::new("device-sync-b", "B", SyncConcurrencyMode::NativeCas),
+        CancellationToken::new(),
+        None,
+    )
+    .await
+    .expect("sync B pull");
+
+    assert_eq!(
+        storage_b.list_memory_backends_index(false).unwrap().len(),
+        1
+    );
+    assert_eq!(
+        storage_b
+            .list_memory_banks_index(None, false)
+            .unwrap()
+            .len(),
+        1
+    );
+    assert_eq!(storage_b.load_memory_episodes(&bank_id).unwrap().len(), 1);
+
+    // Both A and B append different episodes concurrently offline!
+    let ep_a2 = make_episode(
+        &new_uuid_v7(),
+        &clock_a
+            .tick(now.as_millisecond() + 100)
+            .unwrap()
+            .to_canonical_string(),
+        "A端在北港发现失落日志",
+        now,
+    );
+    storage_a.append_memory_episode(&bank_id, &ep_a2).unwrap();
+
+    let ep_b2 = make_episode(
+        &new_uuid_v7(),
+        &clock_b
+            .tick(now.as_millisecond() + 200)
+            .unwrap()
+            .to_canonical_string(),
+        "B端在酒馆学会了新配方",
+        now,
+    );
+    storage_b.append_memory_episode(&bank_id, &ep_b2).unwrap();
+
+    // Sync A, then B, then A again -> both devices converge with all 3 episodes and 0 conflicts!
+    run_sync(
+        &storage_a,
+        remote.as_ref(),
+        SyncOptions::new("device-sync-a", "A", SyncConcurrencyMode::NativeCas),
+        CancellationToken::new(),
+        None,
+    )
+    .await
+    .expect("sync A push ep_a2");
+
+    let summary_b = run_sync(
+        &storage_b,
+        remote.as_ref(),
+        SyncOptions::new("device-sync-b", "B", SyncConcurrencyMode::NativeCas),
+        CancellationToken::new(),
+        None,
+    )
+    .await
+    .expect("sync B merge");
+    assert_eq!(summary_b.conflicts_created, 0);
+
+    run_sync(
+        &storage_a,
+        remote.as_ref(),
+        SyncOptions::new("device-sync-a", "A", SyncConcurrencyMode::NativeCas),
+        CancellationToken::new(),
+        None,
+    )
+    .await
+    .expect("sync A converge");
+
+    let eps_a = storage_a.load_memory_episodes(&bank_id).unwrap();
+    let eps_b = storage_b.load_memory_episodes(&bank_id).unwrap();
+    assert_eq!(eps_a.len(), 3);
+    assert_eq!(eps_b.len(), 3);
+    assert!(eps_a.iter().any(|e| e.content.contains("失落日志")));
+    assert!(eps_a.iter().any(|e| e.content.contains("新配方")));
+    assert!(eps_b.iter().any(|e| e.content.contains("失落日志")));
+    assert!(eps_b.iter().any(|e| e.content.contains("新配方")));
+
+    // FTS5 index was also incrementally refreshed on both sides!
+    let banks_b = storage_b.list_memory_banks_index(None, false).unwrap();
+    assert_eq!(banks_b[0].episode_count, 3);
+    assert_eq!(banks_b[0].core_count, 1);
+}

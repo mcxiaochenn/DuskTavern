@@ -24,7 +24,7 @@ use tempfile::Builder;
 
 use crate::domain::{
     compare_hlc_with_tie_breaker, new_uuid_v7, ChatMessage, ChatMeta, DuskError, DuskErrorCode,
-    GroupChatMeta, Hlc, MessageSwipe, Timestamp, MAX_HLC_COUNTER, MAX_WALL_MS,
+    GroupChatMeta, Hlc, MemoryEpisode, MessageSwipe, Timestamp, MAX_HLC_COUNTER, MAX_WALL_MS,
 };
 use crate::storage::vault::{validate_safe_id, DIR_CONFLICTS};
 
@@ -1039,4 +1039,272 @@ fn serialize_json_bytes<T: serde::Serialize>(val: &T, label: &str) -> Result<Vec
             false,
         )
     })
+}
+
+/// Result of line-level auto-merge for `vault/memory_banks/<bank_id>/episodes.jsonl`.
+#[derive(Debug, Clone)]
+pub struct MergedEpisodesResult {
+    pub episodes: Vec<MemoryEpisode>,
+    pub jsonl_bytes: Vec<u8>,
+    pub episode_conflicts: u32,
+    pub delete_edit_conflicts: u32,
+    pub conflict_records: Vec<ConflictArchiveRecord>,
+}
+
+/// Line-level non-destructive auto-merge of local and remote `episodes.jsonl` streams by
+/// `UUIDv7` `id` + `HLC`.
+///
+/// - Disjoint `id`s merge cleanly without conflicts and are sorted deterministically by `(hlc, id)`.
+/// - Corrupted JSONL inputs are backed up verbatim to `conflict_records` while salvaging valid lines.
+/// - Same-`id` concurrent edit vs soft-delete preserves live episode text and advances HLC/rev.
+/// - Same-`id` concurrent live edits keep the deterministic HLC winner and archive the loser snapshot
+///   under `vault/conflicts/` so no memory content is ever silently overwritten.
+pub fn merge_memory_episodes_jsonl(
+    bank_id: &str,
+    local: MessagesSide<'_>,
+    remote: MessagesSide<'_>,
+    ts_ms: i64,
+) -> Result<MergedEpisodesResult, DuskError> {
+    let mut conflict_records = Vec::new();
+    let (local_map, local_corrupt) = parse_episodes_jsonl_tolerant(local.raw_jsonl);
+    if local_corrupt {
+        let file_name =
+            format_corrupted_jsonl_filename("memory_episodes", bank_id, local.device_short, ts_ms)?;
+        conflict_records.push(ConflictArchiveRecord {
+            rel_path: format!("{DIR_CONFLICTS}/{file_name}"),
+            file_name,
+            entity_type: "memory_episodes".to_owned(),
+            entity_id: bank_id.to_owned(),
+            winner_hlc: None,
+            loser_hlc: None,
+            content_bytes: local.raw_jsonl.to_vec(),
+        });
+    }
+
+    let (remote_map, remote_corrupt) = parse_episodes_jsonl_tolerant(remote.raw_jsonl);
+    if remote_corrupt {
+        let file_name = format_corrupted_jsonl_filename(
+            "memory_episodes",
+            bank_id,
+            remote.device_short,
+            ts_ms,
+        )?;
+        conflict_records.push(ConflictArchiveRecord {
+            rel_path: format!("{DIR_CONFLICTS}/{file_name}"),
+            file_name,
+            entity_type: "memory_episodes".to_owned(),
+            entity_id: bank_id.to_owned(),
+            winner_hlc: None,
+            loser_hlc: None,
+            content_bytes: remote.raw_jsonl.to_vec(),
+        });
+    }
+
+    let mut all_ids: Vec<String> = local_map
+        .keys()
+        .chain(remote_map.keys())
+        .cloned()
+        .collect::<HashSet<_>>()
+        .into_iter()
+        .collect();
+    all_ids.sort();
+
+    let mut merged = Vec::with_capacity(all_ids.len());
+    let mut episode_conflicts = 0u32;
+    let mut delete_edit_conflicts = 0u32;
+
+    for id in all_ids {
+        match (local_map.get(&id), remote_map.get(&id)) {
+            (Some(l_ep), None) => merged.push(l_ep.clone()),
+            (None, Some(r_ep)) => merged.push(r_ep.clone()),
+            (Some(l_ep), Some(r_ep)) => {
+                let (ep, conflict_rec, del_conflict) = merge_single_episode_pair(
+                    l_ep,
+                    local.device_id,
+                    local.device_short,
+                    r_ep,
+                    remote.device_id,
+                    remote.device_short,
+                    ts_ms,
+                )?;
+                if let Some(rec) = conflict_rec {
+                    episode_conflicts = episode_conflicts.saturating_add(1);
+                    conflict_records.push(rec);
+                }
+                if del_conflict {
+                    delete_edit_conflicts = delete_edit_conflicts.saturating_add(1);
+                }
+                merged.push(ep);
+            }
+            (None, None) => {}
+        }
+    }
+
+    merged.sort_by(|a, b| compare_hlc_asc(&a.hlc, &b.hlc).then_with(|| a.id.cmp(&b.id)));
+    let jsonl_bytes = serialize_episodes_jsonl(&merged)?;
+
+    Ok(MergedEpisodesResult {
+        episodes: merged,
+        jsonl_bytes,
+        episode_conflicts,
+        delete_edit_conflicts,
+        conflict_records,
+    })
+}
+
+fn merge_single_episode_pair(
+    local: &MemoryEpisode,
+    local_device_id: &str,
+    local_device_short: &str,
+    remote: &MemoryEpisode,
+    remote_device_id: &str,
+    remote_device_short: &str,
+    ts_ms: i64,
+) -> Result<(MemoryEpisode, Option<ConflictArchiveRecord>, bool), DuskError> {
+    let local_hash = local.compute_content_hash()?;
+    let remote_hash = remote.compute_content_hash()?;
+
+    let local_wins_hlc = compare_versions(
+        &local.hlc,
+        local_device_id,
+        &local_hash,
+        &remote.hlc,
+        remote_device_id,
+        &remote_hash,
+    )
+    .is_ge();
+
+    if local_hash == remote_hash {
+        let mut winner = if local_wins_hlc {
+            local.clone()
+        } else {
+            remote.clone()
+        };
+        winner.content_hash = local_hash;
+        return Ok((winner, None, false));
+    }
+
+    let same_payload = local.content == remote.content
+        && local.tags == remote.tags
+        && local.importance == remote.importance
+        && local.source_chat_id == remote.source_chat_id
+        && local.source_msg_id == remote.source_msg_id;
+
+    // One-sided soft delete vs concurrent live edit.
+    if local.deleted != remote.deleted {
+        if same_payload {
+            let mut winner = if local_wins_hlc {
+                local.clone()
+            } else {
+                remote.clone()
+            };
+            winner.refresh_content_hash()?;
+            return Ok((winner, None, false));
+        }
+        // True concurrent edit vs delete: preserve live episode content without silent loss.
+        let (mut winner, loser) = if !local.deleted {
+            (local.clone(), remote)
+        } else {
+            (remote.clone(), local)
+        };
+        if compare_hlc_asc(&loser.hlc, &winner.hlc).is_ge() {
+            winner.rev = local.rev.max(remote.rev).saturating_add(1);
+            winner.hlc = bump_hlc_strictly_after(&loser.hlc, local_device_short);
+            winner.updated_at = winner.updated_at.max(loser.updated_at);
+        }
+        winner.refresh_content_hash()?;
+        return Ok((winner, None, true));
+    }
+
+    // Concurrent divergent edits on the same episode ID: keep HLC winner and archive loser.
+    let (mut winner, loser, loser_short) = if local_wins_hlc {
+        (local.clone(), remote, remote_device_short)
+    } else {
+        (remote.clone(), local, local_device_short)
+    };
+    winner.refresh_content_hash()?;
+    let loser_bytes = serialize_json_bytes(loser, "conflicting memory episode")?;
+    let file_name = format_conflict_filename("memory_episodes", &loser.id, loser_short, ts_ms)?;
+    let conflict_rec = ConflictArchiveRecord {
+        rel_path: format!("{DIR_CONFLICTS}/{file_name}"),
+        file_name,
+        entity_type: "memory_episodes".to_owned(),
+        entity_id: loser.id.clone(),
+        winner_hlc: Some(winner.hlc.clone()),
+        loser_hlc: Some(loser.hlc.clone()),
+        content_bytes: loser_bytes,
+    };
+    Ok((winner, Some(conflict_rec), false))
+}
+
+fn parse_episodes_jsonl_tolerant(raw: &[u8]) -> (BTreeMap<String, MemoryEpisode>, bool) {
+    let mut by_id: BTreeMap<String, (MemoryEpisode, usize)> = BTreeMap::new();
+    match std::str::from_utf8(raw) {
+        Ok(text) => parse_episode_lines(text, &mut by_id, false),
+        Err(_) => {
+            let lossy = String::from_utf8_lossy(raw);
+            parse_episode_lines(&lossy, &mut by_id, true)
+        }
+    }
+}
+
+fn parse_episode_lines(
+    text: &str,
+    by_id: &mut BTreeMap<String, (MemoryEpisode, usize)>,
+    initial_corrupt: bool,
+) -> (BTreeMap<String, MemoryEpisode>, bool) {
+    let mut had_corruption = initial_corrupt;
+    for (idx, line) in text.lines().enumerate() {
+        let line_no = idx + 1;
+        let trimmed = line.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        let Ok(parsed) = serde_json::from_str::<MemoryEpisode>(trimmed) else {
+            had_corruption = true;
+            continue;
+        };
+        if validate_safe_id(&parsed.id, "episode_id").is_err() {
+            had_corruption = true;
+            continue;
+        }
+        match by_id.get(&parsed.id) {
+            None => {
+                by_id.insert(parsed.id.clone(), (parsed, line_no));
+            }
+            Some((existing, existing_line)) => {
+                let incoming_key = (&parsed.hlc, parsed.rev, line_no);
+                let existing_key = (&existing.hlc, existing.rev, *existing_line);
+                if incoming_key >= existing_key {
+                    by_id.insert(parsed.id.clone(), (parsed, line_no));
+                }
+            }
+        }
+    }
+
+    let map = std::mem::take(by_id)
+        .into_iter()
+        .map(|(id, (ep, _))| (id, ep))
+        .collect();
+    (map, had_corruption)
+}
+
+fn serialize_episodes_jsonl(episodes: &[MemoryEpisode]) -> Result<Vec<u8>, DuskError> {
+    let mut out = Vec::new();
+    for ep in episodes {
+        let line = serde_json::to_string(ep).map_err(|err| {
+            DuskError::new(
+                DuskErrorCode::InternalError,
+                "error.sync.serialize_failed",
+                format!(
+                    "failed to serialize merged memory episode '{}': {err}",
+                    ep.id
+                ),
+                false,
+            )
+        })?;
+        out.extend_from_slice(line.as_bytes());
+        out.push(b'\n');
+    }
+    Ok(out)
 }

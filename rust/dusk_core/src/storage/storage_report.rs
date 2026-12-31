@@ -153,6 +153,8 @@ fn find_orphan_blobs(vault_root: &Path) -> Vec<(String, std::path::PathBuf, u64)
         "personas",
         "world_info",
         "presets",
+        "memory_backends",
+        "memory_banks",
         "chats",
         "group_chats",
         DIR_CONFLICTS,
@@ -196,6 +198,8 @@ pub fn get_storage_report(storage: &StorageEngine) -> Result<StorageReport, Dusk
 
     let (chats_bytes, chats_count) = dir_stats(&vault.join("chats"));
     let (group_chats_bytes, group_chats_count) = dir_stats(&vault.join("group_chats"));
+    let (memory_backends_bytes, memory_backends_count) = dir_stats(&vault.join("memory_backends"));
+    let (memory_banks_bytes, memory_banks_count) = dir_stats(&vault.join("memory_banks"));
     let (index_bytes, index_count) = index_db_total_stats(local);
 
     let defs = [
@@ -221,8 +225,10 @@ pub fn get_storage_report(storage: &StorageEngine) -> Result<StorageReport, Dusk
 
     let mut total_bytes = chats_bytes
         .saturating_add(group_chats_bytes)
+        .saturating_add(memory_backends_bytes)
+        .saturating_add(memory_banks_bytes)
         .saturating_add(index_bytes);
-    let mut categories = Vec::with_capacity(defs.len() + 2);
+    let mut categories = Vec::with_capacity(defs.len() + 3);
     for (idx, (key, label, path, clearable)) in defs.into_iter().enumerate() {
         let (size_bytes, file_count) = dir_stats(&path);
         total_bytes = total_bytes.saturating_add(size_bytes);
@@ -239,6 +245,14 @@ pub fn get_storage_report(storage: &StorageEngine) -> Result<StorageReport, Dusk
                 label: "对话记录".to_owned(),
                 size_bytes: chats_bytes.saturating_add(group_chats_bytes),
                 file_count: chats_count.saturating_add(group_chats_count),
+                clearable: false,
+            });
+        } else if idx == 3 {
+            categories.push(StorageCategoryItem {
+                key: "memory".to_owned(),
+                label: "长期记忆".to_owned(),
+                size_bytes: memory_backends_bytes.saturating_add(memory_banks_bytes),
+                file_count: memory_backends_count.saturating_add(memory_banks_count),
                 clearable: false,
             });
         } else if idx == 5 {

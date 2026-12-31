@@ -29,6 +29,13 @@
 │   │   └── <uuidv7>.json                   # 单世界书独立文件
 │   ├── presets/
 │   │   └── <uuidv7>.json                   # 单模型预设/Prompt 编排独立文件（不含密钥）
+│   ├── memory_backends/
+│   │   └── <uuidv7>.json                   # 长期记忆远端后端配置（不含 API Key / Token）
+│   ├── memory_banks/
+│   │   └── <bank_uuidv7>/
+│   │       ├── meta.json                   # 记忆库元信息（后端归属、命名空间、提取模式、Token 预算）
+│   │       ├── core.json                   # 常驻核心印象（Core Memory）
+│   │       └── episodes.jsonl              # 事件回忆记录（每行一个 UUIDv7 + HLC 独立 JSON 节点）
 │   ├── chats/
 │   │   └── <chat_uuidv7>/
 │   │       ├── meta.json                   # 会话元信息（绑定角色、人设、世界书、标题、统计）
@@ -47,6 +54,9 @@
     ├── sync_state.json                     # 上次同步基线快照（仅远端写入确认后原子更新）
     ├── view_state.json                     # 本机视图偏好覆盖（active_leaf_msg_id / active_swipe）
     ├── device.json                         # 本机唯一 device_id（UUIDv4）与设备别名
+    ├── memory_outbox.jsonl                 # [永不同步] 远端记忆写入离线补推队列（独立于 index.db，重建索引不丢失）
+    ├── memory_cache/                       # [永不同步] 远端记忆库 Core Memory 本地快照缓存
+    │   └── <bank_id>.json
     ├── thumbnails/                         # 移动端压缩头像缩略图缓存
     └── logs/                               # [永不同步] 本机脱敏变更日志（默认关闭）
         ├── config.json                     # 日志开关与自动清理策略（保留天数 / 最大条数）
@@ -152,6 +162,9 @@
     "tags": ["fantasy", "tavern"],
     "source_spec": "chara_card_v3",
     "bound_world_info_ids": ["0195a3b1-..."],
+    "default_memory_mounts": [
+      { "bank_id": "0195a3c0-...", "access": "read_write", "enabled": true }
+    ],
     "assets": [
       {
         "type": "icon",
@@ -166,6 +179,7 @@
 }
 ```
 > **注**：`data.extensions` 必须以原始 `serde_json::Map` 无损保留所有来自社区 V2/V3/CharX 卡片的未知字段。
+> **注（v0.3.2）**：`data.default_memory_mounts` 标注 `#[serde(default, skip_serializing_if = "Vec::is_empty")]`，未挂载记忆库的旧角色卡保持 `content_hash` 字节级不变；列表强约束同一时间最多启用 1 个 `read_write` 主写库（`1 R/W + N R/O`）。
 
 ### 3.2 Persona（`vault/personas/<id>.json`）
 ```json
@@ -310,6 +324,7 @@
     "persona_id": "0195a3b2-...",
     "preset_id": "0195a3b3-...",
     "extra_world_info_ids": [],
+    "memory_mounts_override": null,
     "active_leaf_msg_id": "0195a3b9-...",
     "author_note": { "content": "", "depth": 4, "role": "system", "enabled": false },
     "message_count": 24,
@@ -334,18 +349,53 @@
   - `activation_strategy`: `"natural" | "list" | "manual"`
   - `allow_self_response`: `bool`
   - `generation_mode`: `"swap" | "join"`（单角色视图切换或拼接全部群成员设定；v0.3 中 `join` 会在提示词拼装时回退为 `swap` 并记录非致命诊断）
+  - `memory_mounts_override`：会话级记忆挂载覆盖（可选，`null` 时继承角色默认挂载，非空时同样强约束 `1 R/W + N R/O`；为空时不写入序列化字段与 `content_hash`）
+
+### 3.7 MemoryBackendProfile（`vault/memory_backends/<id>.json`）
+非敏感记忆后端连接配置；API Key / Bearer Token 仅保存于各端系统安全存储并在运行时经 FFI 注入内存，禁止写入 `vault/` 或 `extra_headers`：
+```json
+{
+  "schema_version": 1,
+  "id": "0195a3bf-...",
+  "rev": 1,
+  "hlc": "1766106544123-0000-a1b2c3d4",
+  "created_at": "2026-12-19T01:00:00.000Z",
+  "updated_at": "2026-12-19T01:00:00.000Z",
+  "content_hash": "sha256:...",
+  "deleted": false,
+  "deleted_at": null,
+  "data": {
+    "name": "自建家庭 NAS 记忆服务",
+    "kind": "http_custom",
+    "base_url": "https://memory.example.internal",
+    "timeout_ms": 1500,
+    "extra_headers": {},
+    "enabled": true
+  }
+}
+```
+> 内置只读虚拟后端 ID 固定为 `builtin_local_vault`（`kind: "local_vault"`），零配置开箱即用。
+
+### 3.8 MemoryBank（`vault/memory_banks/<bank_id>/{meta.json, core.json, episodes.jsonl}`）
+- **`meta.json`**：记忆库元信息（`name`、`description`、`backend_id`、`namespace`、`extraction_mode: "client_side" | "server_side"`、`aux_provider_profile_id`、`aux_model_id`、`token_budget`、`lag_turns`、`auto_extract_every_n_turns`）。
+- **`core.json`**：常驻核心印象实体，包含 `data.facts: [{ id, key, content, category, updated_at, deleted }]`。
+- **`episodes.jsonl`**：按行追加的事件回忆记录，每行包含统一元数据头（`schema_version`、`id` UUIDv7、`rev`、`hlc`、`created_at`、`updated_at`、`content_hash`、`deleted`、`deleted_at`）以及 `content`、`tags`、`importance (1..=10)`、`source_chat_id`、`source_msg_id`。
 
 ---
 
 ## 4. 本地 SQLite 索引（`local/index.db`）与重建策略
 
-SQLite 仅保存查询投影与全文检索（FTS5）表：
+SQLite 仅保存查询投影与全文检索（FTS5）表（当前 `INDEX_SCHEMA_VERSION = 2`）：
 - `idx_characters`（id, name, tags_json, avatar_blob, updated_hlc, deleted）
 - `idx_chats`（id, kind[single|group], title, primary_char_id, message_count, updated_hlc, deleted）
 - `idx_world_info` / `idx_presets` / `idx_personas`
+- `idx_memory_backends` / `idx_memory_banks`
+- `idx_memory_episodes_fts_map` + `fts_memory_episodes`（FTS5 虚拟表：bank_id, episode_id, tags, content — 支持本地毫秒级记忆召回）
 - `fts_messages`（FTS5 虚拟表：chat_id, msg_id, speaker_name, content — 支持毫秒级历史聊天检索）
 - `idx_conflicts`（未解决冲突文件列表）
 - `meta_index_info`（`index_schema_version`、`last_rebuilt_at`）
+
+> **离线队列隔离铁律**：`local/memory_outbox.jsonl` 与 `local/memory_cache/<bank_id>.json` 严禁写入 `local/index.db`，确保 `index.db` 任意时刻删除重建绝不丢失待补推的远端记忆写入或远端 Core 快照。
 
 ### 重建与增量维护
 - **正常写入**：每当 `vault/` 完成原子写盘后，同步更新对应 `index.db` 行。
@@ -418,10 +468,13 @@ sequenceDiagram
 
 ### 5.4 非破坏性冲突解决策略与 Chat 合并顺序
 当同一路径在 **上次同步基线（Base）之后同时在本地与远端发生修改** 时，触发冲突处理，**严禁静默覆盖**：
-1. **普通实体文件（Character / Persona / WorldInfo / Preset）**：
+1. **普通实体文件（Character / Persona / WorldInfo / Preset / MemoryBackendProfile）**：
    - 若两方 `content_hash` 相同，视为收敛无冲突。
    - 若内容不同：保留 HLC 较大者作为主文件路径生效，将另一方完整写入 `vault/conflicts/<type>_<id>.conflict.<device_short>.<ts>.json`，写入 `idx_conflicts` 并在 UI「冲突中心」展示差异对比与一键选用/保留双份操作。
-2. **会话文件组（`messages.jsonl` 与 `meta.json` 严格按顺序协同合并）**：
+2. **记忆库文件组（`vault/memory_banks/<bank_id>/{meta.json, core.json, episodes.jsonl}`）**：
+   - `episodes.jsonl` 按每行记录的 `UUIDv7`（`id`）+ `HLC` 执行行级非破坏性自动合并：不同 `id` 全部保留并按 `(hlc, id)` 排序；同 `id` 发生并发分叉时保留 HLC 胜出版本并将另一端快照归档至 `vault/conflicts/`（软删除 vs 存活编辑优先保留存活内容）。
+   - `meta.json` 与 `core.json` 按普通实体三方合并处理，并发分叉时自动保留冲突副本。
+3. **会话文件组（`messages.jsonl` 与 `meta.json` 严格按顺序协同合并）**：
    为避免出现“消息合并成功，但 `meta.json` 冲突导致统计、预览或当前分支选坏”，每个会话（含群聊）必须严格按以下 **4 步固定顺序** 合并：
    - **Step 1 — `messages.jsonl` 行级自动合并**：双端并发修改时，**优先由 Rust 同步引擎按每行记录的 `UUIDv7`（`id` / `message_id`）+ `HLC` 执行行级自动合并（Line-Level Auto-Merge）**，避免日常跨端续聊频繁产生整文件 `.conflict` 副本：
      - **新增与不同 `message_id`**：按 `UUIDv7` 唯一标识合并并按 `HLC` 确定性排序，无损保留全部消息行。

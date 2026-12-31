@@ -101,6 +101,7 @@ fn make_chat_meta(id: &str, title: &str, hlc: &str, active_leaf: Option<&str>) -
             persona_id: Some("persona-1".to_string()),
             preset_id: Some("preset-1".to_string()),
             extra_world_info_ids: vec![],
+            memory_mounts_override: None,
             active_leaf_msg_id: active_leaf.map(str::to_owned),
             author_note: AuthorNote::default(),
             message_count: 999,
@@ -130,6 +131,7 @@ fn make_group_meta(id: &str, title: &str, hlc: &str) -> GroupChatMeta {
             persona_id: None,
             preset_id: None,
             extra_world_info_ids: vec![],
+            memory_mounts_override: None,
             members: vec![GroupMember {
                 character_id: "char-1".to_string(),
                 enabled: true,

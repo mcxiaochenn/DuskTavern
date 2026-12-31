@@ -6,6 +6,7 @@ pub mod engine;
 pub mod formats;
 mod frb_generated;
 pub mod llm;
+pub mod memory;
 pub mod storage;
 pub mod sync;
 pub mod update;

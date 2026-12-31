@@ -11,18 +11,23 @@ use rusqlite::{Connection, TransactionBehavior};
 
 use crate::domain::{
     rfc3339_ms, CharacterEntity, ChatMessage, ChatMetaEntity, DuskError, DuskErrorCode,
-    GroupChatMetaEntity, PersonaEntity, PresetEntity, Timestamp, WorldInfoEntity,
+    GroupChatMetaEntity, MemoryBackendProfileEntity, MemoryBankMetaEntity, MemoryCoreDocEntity,
+    MemoryEpisode, PersonaEntity, PresetEntity, Timestamp, WorldInfoEntity,
 };
 use crate::storage::index_db::{
-    clear_all_index_tables, init_schema, insert_fts_message_unchecked, upsert_character,
-    upsert_chat_meta, upsert_conflict, upsert_group_chat_meta, upsert_persona, upsert_preset,
-    upsert_world_info, write_index_meta, ConflictIndexRow,
+    clear_all_index_tables, init_schema, insert_fts_memory_episode_unchecked,
+    insert_fts_message_unchecked, upsert_character, upsert_chat_meta, upsert_conflict,
+    upsert_group_chat_meta, upsert_memory_backend, upsert_memory_bank, upsert_persona,
+    upsert_preset, upsert_world_info, write_index_meta, ConflictIndexRow,
 };
 use crate::storage::vault::{
-    compute_effective_chat_hlc, list_character_ids, list_chat_ids, list_conflict_files,
-    list_group_chat_ids, list_persona_ids, list_preset_ids, list_world_info_ids, load_character,
+    compute_effective_chat_hlc, compute_effective_memory_bank_hlc, list_character_ids,
+    list_chat_ids, list_conflict_files, list_group_chat_ids, list_memory_backend_ids,
+    list_memory_bank_ids, list_persona_ids, list_preset_ids, list_world_info_ids, load_character,
     load_chat_messages, load_chat_meta, load_group_chat_messages, load_group_chat_meta,
-    load_persona, load_preset, load_world_info, DIR_CHATS, DIR_GROUP_CHATS, FILE_CHAT_META,
+    load_memory_backend, load_memory_bank_meta, load_memory_core_doc, load_memory_episodes,
+    load_persona, load_preset, load_world_info, DIR_CHATS, DIR_GROUP_CHATS, DIR_MEMORY_BANKS,
+    FILE_CHAT_META, FILE_MEMORY_CORE, FILE_MEMORY_META,
 };
 
 /// Summary statistics returned by [`rebuild_index_from_vault`].
@@ -35,8 +40,18 @@ pub struct RebuildStats {
     pub chats: usize,
     pub group_chats: usize,
     pub messages_indexed: usize,
+    pub memory_backends: usize,
+    pub memory_banks: usize,
+    pub memory_episodes_indexed: usize,
     pub conflicts: usize,
     pub rebuilt_at: String,
+}
+
+struct LoadedMemoryBankBundle {
+    bank_id: String,
+    meta: Option<MemoryBankMetaEntity>,
+    core: Option<MemoryCoreDocEntity>,
+    episodes: Vec<MemoryEpisode>,
 }
 
 struct LoadedChatBundle {
@@ -81,6 +96,33 @@ pub fn rebuild_index_from_vault(
         .into_iter()
         .map(|id| load_preset(vault_root, &id))
         .collect::<Result<_, _>>()?;
+
+    let memory_backends: Vec<MemoryBackendProfileEntity> = list_memory_backend_ids(vault_root)?
+        .into_iter()
+        .map(|id| load_memory_backend(vault_root, &id))
+        .collect::<Result<_, _>>()?;
+
+    let mut memory_bank_bundles = Vec::new();
+    for bank_id in list_memory_bank_ids(vault_root)? {
+        let bank_dir = vault_root.join(DIR_MEMORY_BANKS).join(&bank_id);
+        let meta = if bank_dir.join(FILE_MEMORY_META).is_file() {
+            Some(load_memory_bank_meta(vault_root, &bank_id)?)
+        } else {
+            None
+        };
+        let core = if bank_dir.join(FILE_MEMORY_CORE).is_file() {
+            Some(load_memory_core_doc(vault_root, &bank_id)?)
+        } else {
+            None
+        };
+        let episodes = load_memory_episodes(vault_root, &bank_id)?;
+        memory_bank_bundles.push(LoadedMemoryBankBundle {
+            bank_id,
+            meta,
+            core,
+            episodes,
+        });
+    }
 
     let mut chat_bundles = Vec::new();
     for chat_id in list_chat_ids(vault_root)? {
@@ -148,6 +190,41 @@ pub fn rebuild_index_from_vault(
     }
     for entity in &presets {
         upsert_preset(&tx, entity)?;
+    }
+    for entity in &memory_backends {
+        upsert_memory_backend(&tx, entity)?;
+    }
+
+    let mut memory_banks_count = 0usize;
+    let mut memory_episodes_indexed = 0usize;
+    for bundle in &memory_bank_bundles {
+        let active_core_count = bundle
+            .core
+            .as_ref()
+            .filter(|c| !c.meta.deleted)
+            .map(|c| u64::try_from(c.active_facts().len()).unwrap_or(u64::MAX))
+            .unwrap_or(0);
+        let active_episode_count =
+            u64::try_from(bundle.episodes.iter().filter(|e| !e.deleted).count())
+                .unwrap_or(u64::MAX);
+        let bank_deleted = bundle.meta.as_ref().is_some_and(|m| m.meta.deleted);
+
+        if let Some(meta) = &bundle.meta {
+            let mut indexed_meta = meta.clone();
+            indexed_meta.meta.hlc = compute_effective_memory_bank_hlc(
+                Some(&meta.meta.hlc),
+                bundle.core.as_ref().map(|c| c.meta.hlc.as_str()),
+                &bundle.episodes,
+            );
+            upsert_memory_bank(&tx, &indexed_meta, active_core_count, active_episode_count)?;
+            memory_banks_count += 1;
+        }
+
+        for ep in &bundle.episodes {
+            if insert_fts_memory_episode_unchecked(&tx, &bundle.bank_id, ep, !bank_deleted)? {
+                memory_episodes_indexed += 1;
+            }
+        }
     }
 
     let mut chats_count = 0usize;
@@ -229,6 +306,9 @@ pub fn rebuild_index_from_vault(
         chats: chats_count,
         group_chats: group_chats_count,
         messages_indexed,
+        memory_backends: memory_backends.len(),
+        memory_banks: memory_banks_count,
+        memory_episodes_indexed,
         conflicts: conflict_files.len(),
         rebuilt_at,
     })

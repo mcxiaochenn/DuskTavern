@@ -33,13 +33,16 @@ use crate::domain::{
 use crate::storage::blobs::validate_blob_rel_path;
 use crate::storage::vault::{
     atomic_write_bytes, validate_safe_id, VaultMeta, DIR_BLOBS, DIR_CHARACTERS, DIR_CHATS,
-    DIR_GROUP_CHATS, DIR_PERSONAS, DIR_PRESETS, DIR_WORLD_INFO, FILE_CHAT_MESSAGES, FILE_CHAT_META,
+    DIR_GROUP_CHATS, DIR_MEMORY_BACKENDS, DIR_MEMORY_BANKS, DIR_PERSONAS, DIR_PRESETS,
+    DIR_WORLD_INFO, FILE_CHAT_MESSAGES, FILE_CHAT_META, FILE_MEMORY_CORE, FILE_MEMORY_EPISODES,
+    FILE_MEMORY_META,
 };
 use crate::storage::StorageEngine;
 use crate::sync::backend::{PutCondition, RemoteObjectMeta, SyncBackend, SyncConcurrencyMode};
 use crate::sync::conflict::{
-    merge_chat_bundle, merge_entity_three_way, merge_group_chat_bundle, write_conflict_archive,
-    EntityVersion, MessagesSide, ThreeWayMergeInput, ThreeWayMergeOutcome,
+    merge_chat_bundle, merge_entity_three_way, merge_group_chat_bundle,
+    merge_memory_episodes_jsonl, write_conflict_archive, EntityVersion, MessagesSide,
+    ThreeWayMergeInput, ThreeWayMergeOutcome,
 };
 use crate::sync::envelope::{decode_payload, ensure_plaintext_vault_compatible};
 use crate::sync::gc::{
@@ -170,6 +173,16 @@ struct PushChatTask {
 }
 
 #[derive(Debug, Clone)]
+struct PushEpisodesTask {
+    bank_id: String,
+    rel_path: String,
+    bytes: Vec<u8>,
+    content_hash: String,
+    hlc: String,
+    expected_etag: Option<String>,
+}
+
+#[derive(Debug, Clone)]
 struct PendingManifestUpload {
     rel_path: String,
     bytes: Vec<u8>,
@@ -252,6 +265,7 @@ fn scan_local_ordinary_entities(
         (DIR_PERSONAS, "persona"),
         (DIR_WORLD_INFO, "world_info"),
         (DIR_PRESETS, "preset"),
+        (DIR_MEMORY_BACKENDS, "memory_backend"),
     ];
     for (dir_name, entity_type) in dirs {
         let dir = vault_root.join(dir_name);
@@ -294,6 +308,51 @@ fn scan_local_ordinary_entities(
                     hlc,
                 },
             );
+        }
+    }
+
+    // Also include `vault/memory_banks/<bank_id>/{meta.json, core.json}` as three-way entities.
+    let banks_dir = vault_root.join(DIR_MEMORY_BANKS);
+    if let Ok(bank_entries) = fs::read_dir(&banks_dir) {
+        for entry in bank_entries.flatten() {
+            let Ok(ft) = entry.file_type() else { continue };
+            if ft.is_symlink() || !ft.is_dir() {
+                continue;
+            }
+            let Some(bank_id) = entry.file_name().to_str().map(str::to_owned) else {
+                continue;
+            };
+            if validate_safe_id(&bank_id, "bank_id").is_err() {
+                continue;
+            }
+            for fname in [FILE_MEMORY_META, FILE_MEMORY_CORE] {
+                let path = entry.path().join(fname);
+                let Ok(meta) = fs::symlink_metadata(&path) else {
+                    continue;
+                };
+                if meta.file_type().is_symlink() || !meta.is_file() {
+                    continue;
+                }
+                let bytes = fs::read(&path).map_err(|err| {
+                    DuskError::new(
+                        DuskErrorCode::IoFailure,
+                        "error.sync.local_read_failed",
+                        format!("failed to read local {DIR_MEMORY_BANKS}/{bank_id}/{fname}: {err}"),
+                        false,
+                    )
+                })?;
+                let (content_hash, hlc, _) = extract_entity_hash_and_hlc(&bytes, default_hlc);
+                let rel_path = format!("vault/{DIR_MEMORY_BANKS}/{bank_id}/{fname}");
+                out.insert(
+                    rel_path.clone(),
+                    LocalFileMeta {
+                        rel_path,
+                        bytes,
+                        content_hash,
+                        hlc,
+                    },
+                );
+            }
         }
     }
     Ok(out)
@@ -358,22 +417,68 @@ fn scan_local_chat_ids(vault_root: &Path, is_group: bool) -> BTreeSet<String> {
     ids
 }
 
+fn scan_local_memory_bank_ids(vault_root: &Path) -> BTreeSet<String> {
+    let mut ids = BTreeSet::new();
+    let root = vault_root.join(DIR_MEMORY_BANKS);
+    let Ok(entries) = fs::read_dir(&root) else {
+        return ids;
+    };
+    for entry in entries.flatten() {
+        let Ok(ft) = entry.file_type() else { continue };
+        if ft.is_symlink() || !ft.is_dir() {
+            continue;
+        }
+        let Some(id) = entry.file_name().to_str().map(str::to_owned) else {
+            continue;
+        };
+        if validate_safe_id(&id, "bank_id").is_ok() {
+            ids.insert(id);
+        }
+    }
+    ids
+}
+
 fn parse_ordinary_entity_rel(rel_path: &str) -> Option<(String, String)> {
     let sub = rel_path.strip_prefix("vault/")?;
-    let (dir, file) = sub.split_once('/')?;
-    if file.contains('/') {
+    let parts: Vec<&str> = sub.split('/').collect();
+    match parts.as_slice() {
+        [dir, file] => {
+            let id = file.strip_suffix(".json")?;
+            let entity_type = match *dir {
+                DIR_CHARACTERS => "character",
+                DIR_PERSONAS => "persona",
+                DIR_WORLD_INFO => "world_info",
+                DIR_PRESETS => "preset",
+                DIR_MEMORY_BACKENDS => "memory_backend",
+                _ => return None,
+            };
+            validate_safe_id(id, entity_type).ok()?;
+            Some((entity_type.to_owned(), id.to_owned()))
+        }
+        [DIR_MEMORY_BANKS, bank_id, file] => {
+            let entity_type = match *file {
+                FILE_MEMORY_META => "memory_bank_meta",
+                FILE_MEMORY_CORE => "memory_bank_core",
+                _ => return None,
+            };
+            validate_safe_id(bank_id, entity_type).ok()?;
+            Some((entity_type.to_owned(), (*bank_id).to_owned()))
+        }
+        _ => None,
+    }
+}
+
+fn parse_memory_episodes_rel(rel_path: &str) -> Option<String> {
+    let sub = rel_path.strip_prefix("vault/")?;
+    let mut parts = sub.split('/');
+    let dir = parts.next()?;
+    let bank_id = parts.next()?;
+    let file = parts.next()?;
+    if parts.next().is_some() || dir != DIR_MEMORY_BANKS || file != FILE_MEMORY_EPISODES {
         return None;
     }
-    let id = file.strip_suffix(".json")?;
-    let entity_type = match dir {
-        DIR_CHARACTERS => "character",
-        DIR_PERSONAS => "persona",
-        DIR_WORLD_INFO => "world_info",
-        DIR_PRESETS => "preset",
-        _ => return None,
-    };
-    validate_safe_id(id, entity_type).ok()?;
-    Some((entity_type.to_owned(), id.to_owned()))
+    validate_safe_id(bank_id, "bank_id").ok()?;
+    Some(bank_id.to_owned())
 }
 
 fn parse_chat_rel(rel_path: &str) -> Option<(bool, String)> {
@@ -463,7 +568,13 @@ struct LocalTombstoneCandidate {
 /// candidates can still be supplied explicitly through `SyncOptions::pending_tombstones`.
 fn scan_local_tombstone_candidates(vault_root: &Path) -> Vec<LocalTombstoneCandidate> {
     let mut rel_paths: Vec<String> = Vec::new();
-    for dir_name in [DIR_CHARACTERS, DIR_PERSONAS, DIR_WORLD_INFO, DIR_PRESETS] {
+    for dir_name in [
+        DIR_CHARACTERS,
+        DIR_PERSONAS,
+        DIR_WORLD_INFO,
+        DIR_PRESETS,
+        DIR_MEMORY_BACKENDS,
+    ] {
         let Ok(entries) = fs::read_dir(vault_root.join(dir_name)) else {
             continue;
         };
@@ -729,6 +840,7 @@ async fn run_sync_inner(
     let local_blobs = scan_local_blobs(vault_root);
     let local_single_chats = scan_local_chat_ids(vault_root, false);
     let local_group_chats = scan_local_chat_ids(vault_root, true);
+    let local_memory_banks = scan_local_memory_bank_ids(vault_root);
 
     let mut remote_objects: BTreeMap<String, RemoteObjectMeta> = BTreeMap::new();
     let mut remote_blobs: BTreeSet<String> = BTreeSet::new();
@@ -790,6 +902,7 @@ async fn run_sync_inner(
     let mut changed_paths: BTreeSet<String> = BTreeSet::new();
     let mut entity_push_queue: Vec<PushEntityTask> = Vec::new();
     let mut chat_push_queue: Vec<PushChatTask> = Vec::new();
+    let mut episodes_push_queue: Vec<PushEpisodesTask> = Vec::new();
     let mut manifest_uploads: Vec<PendingManifestUpload> = Vec::new();
 
     // -------------------------------------------------------------------------
@@ -1593,6 +1706,173 @@ async fn run_sync_inner(
     }
 
     // -------------------------------------------------------------------------
+    // Step 5C: Pull & line-level merge memory bank `episodes.jsonl`
+    // -------------------------------------------------------------------------
+    let mut all_memory_banks: BTreeSet<String> = local_memory_banks;
+    let remote_ep_keys: Vec<String> = if use_manifest_log {
+        manifest_heads.keys().cloned().collect()
+    } else {
+        remote_objects.keys().cloned().collect()
+    };
+    for k in remote_ep_keys {
+        if let Some(bank_id) = parse_memory_episodes_rel(&k) {
+            all_memory_banks.insert(bank_id);
+        }
+    }
+
+    for bank_id in all_memory_banks {
+        check_cancelled(&cancel)?;
+        let ep_rel = format!("vault/{DIR_MEMORY_BANKS}/{bank_id}/{FILE_MEMORY_EPISODES}");
+        let local_ep_path = local_path_for_vault_rel(vault_root, &ep_rel);
+        let local_ep_bytes = fs::read(&local_ep_path).ok();
+
+        let (remote_ep_cands, remote_ep_etag) = if use_manifest_log {
+            let mut list = Vec::new();
+            if let Some(cands) = manifest_heads.get(&ep_rel) {
+                for c in cands {
+                    let raw = backend.get(&c.snapshot_object_path).await?;
+                    list.push(decode_payload(0, &raw)?);
+                }
+            }
+            (list, None)
+        } else {
+            let r_head = remote_objects.get(&ep_rel);
+            let base_ep = prev_baselines.get(&ep_rel);
+            let local_ep_hash = local_ep_bytes.as_deref().map(sha256_prefixed);
+            let ep_same = base_ep.is_some_and(|b| {
+                b.base_etag.is_some()
+                    && b.base_etag == r_head.and_then(|h| h.etag.clone())
+                    && local_ep_hash.as_deref() == Some(b.base_content_hash.as_str())
+            });
+            if ep_same && r_head.is_some() {
+                continue;
+            }
+            let mut list = Vec::new();
+            if r_head.is_some() {
+                let raw = backend.get(&ep_rel).await?;
+                list.push(decode_payload(0, &raw)?);
+            }
+            (list, r_head.and_then(|h| h.etag.clone()))
+        };
+
+        if full_reconcile && remote_ep_cands.is_empty() && prev_baselines.contains_key(&ep_rel) {
+            let _ = fs::remove_file(&local_ep_path);
+            remove_entry_baseline(local_root, &mut sync_state, &ep_rel)?;
+            changed_paths.insert(ep_rel);
+            continue;
+        }
+
+        if local_ep_bytes.is_none() && remote_ep_cands.is_empty() {
+            continue;
+        }
+
+        let mut cur_bytes = local_ep_bytes.clone().unwrap_or_default();
+        let mut merged_hlc = default_hlc.clone();
+        let mut all_conflicts = Vec::new();
+
+        if !remote_ep_cands.is_empty() {
+            for r_bytes in &remote_ep_cands {
+                let merged = merge_memory_episodes_jsonl(
+                    &bank_id,
+                    MessagesSide {
+                        raw_jsonl: &cur_bytes,
+                        device_id: &options.device_id,
+                        device_short: &device_short,
+                    },
+                    MessagesSide {
+                        raw_jsonl: r_bytes,
+                        device_id: "remote",
+                        device_short: "remote00",
+                    },
+                    options.now.as_millisecond(),
+                )?;
+                if let Some(last) = merged.episodes.last() {
+                    merged_hlc = last.hlc.clone();
+                }
+                cur_bytes = merged.jsonl_bytes;
+                all_conflicts.extend(merged.conflict_records);
+            }
+        } else {
+            // Local-only episodes: canonicalize through merger against empty remote so HLC/order match.
+            let merged = merge_memory_episodes_jsonl(
+                &bank_id,
+                MessagesSide {
+                    raw_jsonl: &cur_bytes,
+                    device_id: &options.device_id,
+                    device_short: &device_short,
+                },
+                MessagesSide {
+                    raw_jsonl: b"",
+                    device_id: "remote",
+                    device_short: "remote00",
+                },
+                options.now.as_millisecond(),
+            )?;
+            if let Some(last) = merged.episodes.last() {
+                merged_hlc = last.hlc.clone();
+            }
+            cur_bytes = merged.jsonl_bytes;
+            all_conflicts.extend(merged.conflict_records);
+        }
+
+        for rec in all_conflicts {
+            let saved = write_conflict_archive(vault_root, &rec)?;
+            emit_progress(
+                progress,
+                SyncProgressEvent::ConflictDetected {
+                    path: ep_rel.clone(),
+                    conflict_file: saved.clone(),
+                },
+            )
+            .await;
+            changed_paths.insert(saved);
+            summary.conflicts_created = summary.conflicts_created.saturating_add(1);
+        }
+
+        let merged_hash = sha256_prefixed(&cur_bytes);
+        let local_changed = local_ep_bytes.as_deref() != Some(cur_bytes.as_slice());
+        if local_changed && !(local_ep_bytes.is_none() && cur_bytes.is_empty()) {
+            atomic_write_bytes(&local_ep_path, &cur_bytes, &ep_rel)?;
+            changed_paths.insert(ep_rel.clone());
+            summary.pulled_entities = summary.pulled_entities.saturating_add(1);
+        }
+
+        let remote_same = remote_ep_cands.len() == 1
+            && remote_ep_cands
+                .first()
+                .is_some_and(|r| r.as_slice() == cur_bytes.as_slice());
+        let need_push = !(remote_same || (remote_ep_cands.is_empty() && cur_bytes.is_empty()));
+
+        if need_push {
+            if use_manifest_log {
+                manifest_uploads.push(PendingManifestUpload {
+                    rel_path: ep_rel,
+                    bytes: cur_bytes,
+                    content_hash: merged_hash,
+                    hlc: merged_hlc,
+                    deleted: false,
+                });
+            } else {
+                episodes_push_queue.push(PushEpisodesTask {
+                    bank_id,
+                    rel_path: ep_rel,
+                    bytes: cur_bytes,
+                    content_hash: merged_hash,
+                    hlc: merged_hlc,
+                    expected_etag: remote_ep_etag,
+                });
+            }
+        } else {
+            commit_entry_baseline(
+                local_root,
+                &mut sync_state,
+                &ep_rel,
+                make_baseline_entry(remote_ep_etag, merged_hash, Some(merged_hlc), options.now),
+            )?;
+        }
+    }
+
+    // -------------------------------------------------------------------------
     // Step 6: Conditional push of new immutable `blobs/` (zero re-upload dedup)
     // -------------------------------------------------------------------------
     if !read_only {
@@ -1699,8 +1979,10 @@ async fn run_sync_inner(
             }
         } else {
             let max_retries = options.max_cas_retries;
-            let total_push_items = entity_push_queue.len() + chat_push_queue.len();
+            let total_push_items =
+                entity_push_queue.len() + chat_push_queue.len() + episodes_push_queue.len();
             let entity_push_count = entity_push_queue.len();
+            let chat_push_count = chat_push_queue.len();
 
             for (idx, mut task) in entity_push_queue.into_iter().enumerate() {
                 check_cancelled(&cancel)?;
@@ -1961,6 +2243,95 @@ async fn run_sync_inner(
                                 progress,
                             )
                             .await?;
+                        }
+                        Err(err) => return Err(err),
+                    }
+                }
+            }
+
+            for (ep_idx, mut ep_task) in episodes_push_queue.into_iter().enumerate() {
+                check_cancelled(&cancel)?;
+                emit_progress(
+                    progress,
+                    SyncProgressEvent::Pushing {
+                        done: entity_push_count + chat_push_count + ep_idx + 1,
+                        total: total_push_items,
+                        path: ep_task.rel_path.clone(),
+                    },
+                )
+                .await;
+                for attempt in 0..=max_retries {
+                    let cond = match &ep_task.expected_etag {
+                        Some(etag) => PutCondition::IfMatch(etag.clone()),
+                        None => PutCondition::IfNoneMatchAny,
+                    };
+                    match backend
+                        .put(&ep_task.rel_path, ep_task.bytes.clone(), cond)
+                        .await
+                    {
+                        Ok(meta) => {
+                            commit_entry_baseline(
+                                local_root,
+                                &mut sync_state,
+                                &ep_task.rel_path,
+                                make_baseline_entry(
+                                    meta.etag,
+                                    ep_task.content_hash.clone(),
+                                    Some(ep_task.hlc.clone()),
+                                    options.now,
+                                ),
+                            )?;
+                            summary.pushed_entities = summary.pushed_entities.saturating_add(1);
+                            break;
+                        }
+                        Err(err)
+                            if err.code == DuskErrorCode::SyncConflict && attempt < max_retries =>
+                        {
+                            summary.cas_retries = summary.cas_retries.saturating_add(1);
+                            tokio::time::sleep(Duration::from_millis(20 * (1u64 << attempt))).await;
+                            let remote_head = backend.head(&ep_task.rel_path).await?;
+                            let remote_bytes_raw = backend.get(&ep_task.rel_path).await?;
+                            let remote_bytes = decode_payload(0, &remote_bytes_raw)?;
+                            let merged = merge_memory_episodes_jsonl(
+                                &ep_task.bank_id,
+                                MessagesSide {
+                                    raw_jsonl: &ep_task.bytes,
+                                    device_id: &options.device_id,
+                                    device_short: &device_short,
+                                },
+                                MessagesSide {
+                                    raw_jsonl: &remote_bytes,
+                                    device_id: "remote",
+                                    device_short: "remote00",
+                                },
+                                options.now.as_millisecond(),
+                            )?;
+                            for rec in merged.conflict_records {
+                                let saved = write_conflict_archive(vault_root, &rec)?;
+                                emit_progress(
+                                    progress,
+                                    SyncProgressEvent::ConflictDetected {
+                                        path: ep_task.rel_path.clone(),
+                                        conflict_file: saved.clone(),
+                                    },
+                                )
+                                .await;
+                                changed_paths.insert(saved);
+                                summary.conflicts_created =
+                                    summary.conflicts_created.saturating_add(1);
+                            }
+                            atomic_write_bytes(
+                                &local_path_for_vault_rel(vault_root, &ep_task.rel_path),
+                                &merged.jsonl_bytes,
+                                &ep_task.rel_path,
+                            )?;
+                            changed_paths.insert(ep_task.rel_path.clone());
+                            ep_task.content_hash = sha256_prefixed(&merged.jsonl_bytes);
+                            if let Some(last) = merged.episodes.last() {
+                                ep_task.hlc = last.hlc.clone();
+                            }
+                            ep_task.bytes = merged.jsonl_bytes;
+                            ep_task.expected_etag = remote_head.and_then(|h| h.etag);
                         }
                         Err(err) => return Err(err),
                     }

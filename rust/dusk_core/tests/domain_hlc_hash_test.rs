@@ -800,6 +800,7 @@ fn chat_meta_hash_excludes_view_preferences_and_derived_summaries() {
             persona_id: Some("0195a3b2-7c4e-7000-8a1b-4c5d6e7f8091".to_string()),
             preset_id: Some("0195a3b3-7c4e-7000-8a1b-4c5d6e7f8091".to_string()),
             extra_world_info_ids: vec![],
+            memory_mounts_override: None,
             active_leaf_msg_id: Some("msg-1".to_string()),
             author_note: AuthorNote {
                 content: "保持克制与电影感".to_string(),
@@ -958,6 +959,7 @@ fn group_chat_meta_reserved_schema_roundtrip_and_hash_exclusions() {
             persona_id: Some("0195a3b2-7c4e-7000-8a1b-4c5d6e7f8091".to_string()),
             preset_id: None,
             extra_world_info_ids: vec!["0195a3b1-7c4e-7000-8a1b-4c5d6e7f8091".to_string()],
+            memory_mounts_override: None,
             members: vec![
                 GroupMember {
                     character_id: "char-1".to_string(),
