@@ -5,8 +5,8 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
 use dusk_core::domain::{
-    AuthorNote, CharacterData, CharacterEntity, ChatMessage, ChatMeta, ChatMetaData, DuskError,
-    DuskErrorCode, EntityMeta, MessageRole, MessageSwipe, Timestamp,
+    derive_device_short, AuthorNote, CharacterData, CharacterEntity, ChatMessage, ChatMeta,
+    ChatMetaData, DuskError, DuskErrorCode, EntityMeta, MessageRole, MessageSwipe, Timestamp,
 };
 use dusk_core::storage::StorageEngine;
 use dusk_core::sync::{
@@ -1119,4 +1119,251 @@ fn refresh_index_for_paths_parity_for_deletions_groups_and_conflicts() {
         inc_conflicts,
         vec!["chatmeta_c1.conflict.aaaaaaaa.100.json".to_string()]
     );
+}
+
+/// Plan scenario (4): a 412 on the first conditional PUT must trigger a re-pull plus three-way
+/// merge and then a SECOND conditional write that succeeds.
+///
+/// The concurrent writer re-uploads the identical base payload while bumping the ETag, so the
+/// re-pulled remote has NOT diverged from base and the merge resolves to `TakeLocal`. This is the
+/// branch that previously had zero coverage: the executor must re-PUT with the freshly fetched
+/// ETag instead of silently adopting a remote version.
+#[tokio::test]
+async fn push_412_repull_take_local_then_second_conditional_write_succeeds() {
+    let dir = TempDir::new().expect("tempdir");
+    let dev_a = open_device(&dir, "dev-a");
+    let remote = InMemoryRemote::new();
+
+    let ch_base = make_char(
+        "char-412",
+        "Alice",
+        "Base desc",
+        "1766100000001-0000-aaaaaaaa",
+        None,
+        false,
+    );
+    dev_a.save_character(&ch_base).unwrap();
+    run_sync(
+        &dev_a,
+        &remote,
+        opts("dev-a", SyncConcurrencyMode::NativeCas, 1_766_100_000_000),
+        CancellationToken::new(),
+        None,
+    )
+    .await
+    .unwrap();
+
+    // Local diverges from base while remote still sits at base.
+    let ch_local = make_char(
+        "char-412",
+        "Alice",
+        "Local wins",
+        "1766100000050-0000-aaaaaaaa",
+        None,
+        false,
+    );
+    dev_a.save_character(&ch_local).unwrap();
+
+    remote.inject_concurrent_412(
+        "vault/characters/char-412.json",
+        serde_json::to_vec_pretty(&ch_base).unwrap(),
+    );
+    remote.reset_put_counts();
+
+    let summary = run_sync(
+        &dev_a,
+        &remote,
+        opts("dev-a", SyncConcurrencyMode::NativeCas, 1_766_100_001_000),
+        CancellationToken::new(),
+        None,
+    )
+    .await
+    .unwrap();
+
+    assert_eq!(
+        summary.cas_retries, 1,
+        "exactly one 412 pull-merge-retry cycle"
+    );
+    assert_eq!(
+        remote.put_count_for_prefix("vault/characters/char-412.json"),
+        2,
+        "first conditional PUT must 412 and the retry must succeed"
+    );
+    assert!(summary.pushed_entities >= 1);
+
+    let remote_char: CharacterEntity =
+        serde_json::from_slice(&remote.get("vault/characters/char-412.json").await.unwrap())
+            .unwrap();
+    assert_eq!(remote_char.data.description, "Local wins");
+    assert_eq!(
+        dev_a.load_character("char-412").unwrap().data.description,
+        "Local wins"
+    );
+
+    // Baseline may only advance after the second conditional write returned 2xx.
+    let state = load_sync_state(dev_a.local_root()).unwrap();
+    let entry = state
+        .entries
+        .get("vault/characters/char-412.json")
+        .expect("baseline entry");
+    assert_eq!(entry.base_content_hash, ch_local.meta.content_hash);
+}
+
+/// Plan scenario (4), divergent variant: the concurrent version diverges from base but carries an
+/// EARLIER HLC, so the re-pull merge resolves to a local-won conflict. The loser must be archived
+/// and the executor must still retry the conditional write with the fresh ETag.
+#[tokio::test]
+async fn push_412_repull_local_wins_conflict_then_second_conditional_write_succeeds() {
+    let dir = TempDir::new().expect("tempdir");
+    let dev_a = open_device(&dir, "dev-a");
+    let remote = InMemoryRemote::new();
+
+    let ch_base = make_char(
+        "char-412b",
+        "Alice",
+        "Base desc",
+        "1766100000001-0000-aaaaaaaa",
+        None,
+        false,
+    );
+    dev_a.save_character(&ch_base).unwrap();
+    run_sync(
+        &dev_a,
+        &remote,
+        opts("dev-a", SyncConcurrencyMode::NativeCas, 1_766_100_000_000),
+        CancellationToken::new(),
+        None,
+    )
+    .await
+    .unwrap();
+
+    let ch_local = make_char(
+        "char-412b",
+        "Alice",
+        "Local wins",
+        "1766100000050-0000-aaaaaaaa",
+        None,
+        false,
+    );
+    let ch_concurrent = make_char(
+        "char-412b",
+        "Alice",
+        "Concurrent loser",
+        "1766100000020-0000-cccccccc",
+        None,
+        false,
+    );
+    dev_a.save_character(&ch_local).unwrap();
+
+    remote.inject_concurrent_412(
+        "vault/characters/char-412b.json",
+        serde_json::to_vec_pretty(&ch_concurrent).unwrap(),
+    );
+    remote.reset_put_counts();
+
+    let summary = run_sync(
+        &dev_a,
+        &remote,
+        opts("dev-a", SyncConcurrencyMode::NativeCas, 1_766_100_001_000),
+        CancellationToken::new(),
+        None,
+    )
+    .await
+    .unwrap();
+
+    assert_eq!(summary.cas_retries, 1);
+    assert_eq!(
+        remote.put_count_for_prefix("vault/characters/char-412b.json"),
+        2,
+        "first conditional PUT must 412 and the retry must succeed"
+    );
+    assert!(summary.conflicts_created >= 1, "loser must be archived");
+    assert!(!dev_a.list_conflicts_index().unwrap().is_empty());
+
+    let remote_char: CharacterEntity =
+        serde_json::from_slice(&remote.get("vault/characters/char-412b.json").await.unwrap())
+            .unwrap();
+    assert_eq!(remote_char.data.description, "Local wins");
+}
+
+/// NativeCas (primary mode) must advance `applied_generations` on device acknowledgement records
+/// and must physically GC a tombstone discovered by production code — with ZERO caller-supplied
+/// `pending_tombstones`.
+#[tokio::test]
+async fn native_cas_advances_applied_generations_and_gcs_production_tombstone() {
+    let dir = TempDir::new().expect("tempdir");
+    let dev_a = open_device(&dir, "dev-a");
+    let dev_b = open_device(&dir, "dev-b");
+    let remote = InMemoryRemote::new();
+
+    // The tombstone HLC must carry dev-a's real derived device_short so production discovery can
+    // resolve the origin device from the remote acknowledgement records.
+    let short_a = derive_device_short("dev-a");
+    let ch_tomb = make_char(
+        "char-tomb",
+        "Temp",
+        "Soft deleted",
+        &format!("1766100000001-0000-{short_a}"),
+        None,
+        true,
+    );
+    dev_a.save_character(&ch_tomb).unwrap();
+    run_sync(
+        &dev_a,
+        &remote,
+        opts("dev-a", SyncConcurrencyMode::NativeCas, 1_766_100_000_000),
+        CancellationToken::new(),
+        None,
+    )
+    .await
+    .unwrap();
+
+    let a_ack: DeviceAckRecord =
+        serde_json::from_slice(&remote.get("vault/meta/devices/dev-a.json").await.unwrap())
+            .unwrap();
+    assert!(
+        a_ack.applied_generations.get("dev-a").copied().unwrap_or(0) >= 1,
+        "NativeCas publisher must announce its own published generation"
+    );
+
+    run_sync(
+        &dev_b,
+        &remote,
+        opts("dev-b", SyncConcurrencyMode::NativeCas, 1_766_100_000_100),
+        CancellationToken::new(),
+        None,
+    )
+    .await
+    .unwrap();
+    let b_ack: DeviceAckRecord =
+        serde_json::from_slice(&remote.get("vault/meta/devices/dev-b.json").await.unwrap())
+            .unwrap();
+    assert!(
+        b_ack.applied_generations.get("dev-a").copied().unwrap_or(0) >= 1,
+        "NativeCas pull must advance applied_generations for peers"
+    );
+    assert!(dev_b.load_character("char-tomb").unwrap().meta.deleted);
+
+    // Retention satisfied (40d >= 30d), both devices active and applied -> production-discovered
+    // tombstone must be physically collected in the primary mode.
+    let mut gc_opts = opts(
+        "dev-a",
+        SyncConcurrencyMode::NativeCas,
+        1_766_100_000_000 + 40 * 86_400_000,
+    );
+    gc_opts.gc_policy = Some(GcPolicy::default());
+    assert!(gc_opts.pending_tombstones.is_empty());
+    let summary = run_sync(&dev_a, &remote, gc_opts, CancellationToken::new(), None)
+        .await
+        .unwrap();
+
+    assert_eq!(
+        summary.gc_deleted, 1,
+        "production tombstone discovery must GC"
+    );
+    assert!(!remote.contains("vault/characters/char-tomb.json"));
+    assert!(!dev_a
+        .vault_root()
+        .join("characters/char-tomb.json")
+        .exists());
 }

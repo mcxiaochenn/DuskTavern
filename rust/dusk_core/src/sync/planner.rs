@@ -27,8 +27,8 @@ use tokio::sync::mpsc;
 use tokio_util::sync::CancellationToken;
 
 use crate::domain::{
-    derive_device_short, rfc3339_ms, ChatMeta, DuskError, DuskErrorCode, GroupChatMeta, Hlc,
-    Timestamp, CONTENT_HASH_PREFIX,
+    derive_device_short, rfc3339_ms, ChatMeta, DuskError, DuskErrorCode, EntityMeta, GroupChatMeta,
+    Hlc, Timestamp, CONTENT_HASH_PREFIX,
 };
 use crate::storage::blobs::validate_blob_rel_path;
 use crate::storage::vault::{
@@ -63,7 +63,11 @@ pub struct SyncOptions {
     pub concurrency_mode: SyncConcurrencyMode,
     pub max_cas_retries: usize,
     pub gc_policy: Option<GcPolicy>,
-    /// Candidate tombstones eligible for safe wall-clock-free physical GC when `gc_policy` is set.
+    /// Extra caller-supplied tombstone candidates for safe wall-clock-free physical GC.
+    ///
+    /// Production candidates do **not** need to be listed here: when `gc_policy` is set, Step 8
+    /// also discovers every soft-deleted entity file in the local vault and derives its
+    /// `origin_device_id` / `tombstone_seq` from the remote device acknowledgement records.
     pub pending_tombstones: Vec<TombstoneRecord>,
     pub now: Timestamp,
 }
@@ -407,6 +411,154 @@ fn chat_paths(is_group: bool, chat_id: &str) -> (String, String) {
     )
 }
 
+/// Reads every remote device acknowledgement record under `vault/meta/devices/`.
+///
+/// `strict = true` fails closed on any unreadable, undecodable, or unparsable record (required
+/// before physical tombstone GC). `strict = false` silently skips such records, which can only
+/// ever delay — never accelerate — a peer's `applied_generations` advancement.
+async fn read_remote_device_acks(
+    backend: &dyn SyncBackend,
+    strict: bool,
+) -> Result<Vec<DeviceAckRecord>, DuskError> {
+    let mut out = Vec::new();
+    for dev_obj in backend.list(DEVICE_ACK_DIR_PREFIX).await? {
+        let raw = match backend.get(&dev_obj.path).await {
+            Ok(raw) => raw,
+            Err(err) if strict => return Err(err),
+            Err(_) => continue,
+        };
+        let decoded = match decode_payload(0, &raw) {
+            Ok(decoded) => decoded,
+            Err(err) if strict => return Err(err),
+            Err(_) => continue,
+        };
+        match serde_json::from_slice::<DeviceAckRecord>(&decoded) {
+            Ok(rec) => out.push(rec),
+            Err(err) if strict => {
+                return Err(DuskError::new(
+                    DuskErrorCode::FormatCorrupted,
+                    "error.sync.invalid_device_ack",
+                    format!("failed to parse device ack '{}': {err}", dev_obj.path),
+                    false,
+                ));
+            }
+            Err(_) => continue,
+        }
+    }
+    Ok(out)
+}
+
+/// A soft-deleted entity file discovered in the local vault, pending origin resolution.
+struct LocalTombstoneCandidate {
+    rel_path: String,
+    origin_device_short: String,
+    deleted_at: Timestamp,
+}
+
+/// Scans local single-file entities (`characters/`, `personas/`, `world_info/`, `presets/`)
+/// for soft-deleted tombstones.
+///
+/// Chat bundles are intentionally excluded: their remote representation spans `meta.json` plus
+/// `messages.jsonl`, so a single-object tombstone delete would leave a half-removed chat. Such
+/// candidates can still be supplied explicitly through `SyncOptions::pending_tombstones`.
+fn scan_local_tombstone_candidates(vault_root: &Path) -> Vec<LocalTombstoneCandidate> {
+    let mut rel_paths: Vec<String> = Vec::new();
+    for dir_name in [DIR_CHARACTERS, DIR_PERSONAS, DIR_WORLD_INFO, DIR_PRESETS] {
+        let Ok(entries) = fs::read_dir(vault_root.join(dir_name)) else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            let Ok(ft) = entry.file_type() else { continue };
+            if ft.is_symlink() || !ft.is_file() {
+                continue;
+            }
+            let Some(fname) = entry.file_name().to_str().map(str::to_owned) else {
+                continue;
+            };
+            if fname.starts_with('.') || !fname.ends_with(".json") {
+                continue;
+            }
+            rel_paths.push(format!("vault/{dir_name}/{fname}"));
+        }
+    }
+
+    let mut out = Vec::new();
+    for rel_path in rel_paths {
+        let Ok(bytes) = fs::read(local_path_for_vault_rel(vault_root, &rel_path)) else {
+            continue;
+        };
+        let Ok(meta) = serde_json::from_slice::<EntityMeta>(&bytes) else {
+            continue;
+        };
+        if !meta.deleted {
+            continue;
+        }
+        let Some(deleted_at) = meta.deleted_at else {
+            continue;
+        };
+        out.push(LocalTombstoneCandidate {
+            rel_path,
+            // Empty fallback can never match a derived device_short, so an unparsable HLC fails closed.
+            origin_device_short: hlc_device_short(&meta.hlc, "").to_owned(),
+            deleted_at,
+        });
+    }
+    out
+}
+
+/// Merges caller-supplied tombstone candidates with production-discovered ones.
+///
+/// A discovered candidate is only emitted when (a) its tombstone HLC `device_short` resolves to a
+/// known device and (b) that origin device currently announces a published generation on its
+/// remote ack record. `tombstone_seq` is bound to the origin's **currently announced** generation,
+/// which is deliberately conservative: it also requires every active device (including this one)
+/// to have applied that origin through the same generation before `can_physically_gc_tombstone`
+/// can return `true`. Unresolvable candidates are skipped (fail closed).
+fn build_pending_tombstones(
+    vault_root: &Path,
+    devices: &[DeviceAckRecord],
+    explicit: &[TombstoneRecord],
+) -> Vec<TombstoneRecord> {
+    let mut out: BTreeMap<String, TombstoneRecord> = BTreeMap::new();
+    for tomb in explicit {
+        out.insert(tomb.rel_path.clone(), tomb.clone());
+    }
+
+    let mut short_map: BTreeMap<String, &str> = BTreeMap::new();
+    for dev in devices {
+        short_map.insert(derive_device_short(&dev.device_id), dev.device_id.as_str());
+    }
+
+    for cand in scan_local_tombstone_candidates(vault_root) {
+        if out.contains_key(&cand.rel_path) {
+            continue;
+        }
+        let Some(origin_device_id) = short_map.get(&cand.origin_device_short).copied() else {
+            continue;
+        };
+        let Some(tombstone_seq) = devices
+            .iter()
+            .find(|d| d.device_id == origin_device_id)
+            .and_then(|d| d.applied_generations.get(origin_device_id).copied())
+            .filter(|seq| *seq >= 1)
+        else {
+            // Origin never announced a published generation: fail closed, never guess.
+            continue;
+        };
+        out.insert(
+            cand.rel_path.clone(),
+            TombstoneRecord {
+                rel_path: cand.rel_path,
+                origin_device_id: origin_device_id.to_owned(),
+                tombstone_seq,
+                deleted_at: cand.deleted_at,
+            },
+        );
+    }
+
+    out.into_values().collect()
+}
+
 fn make_baseline_entry(
     etag: Option<String>,
     content_hash: String,
@@ -467,6 +619,7 @@ async fn run_sync_inner(
     let local_root = storage.local_root();
     let vault_root = storage.vault_root();
     let mut sync_state = load_sync_state(local_root)?;
+    let local_device_seq_at_start = sync_state.local_device_seq;
     let local_vault_meta = storage.vault_meta()?;
 
     let remote_vault_meta = match backend.head(VAULT_META_REL).await? {
@@ -580,7 +733,28 @@ async fn run_sync_inner(
     let mut remote_objects: BTreeMap<String, RemoteObjectMeta> = BTreeMap::new();
     let mut remote_blobs: BTreeSet<String> = BTreeSet::new();
     let mut manifest_heads: BTreeMap<String, Vec<DeviceManifestEntry>> = BTreeMap::new();
+
+    // Peer published generations MUST be snapshotted BEFORE the remote listing below: a device
+    // writes its own ack record only after its pushes have landed, so every generation announced
+    // at this point is guaranteed to be visible in the listing we are about to pull and apply.
+    // Anything a peer publishes after this snapshot is deliberately NOT counted as applied, which
+    // keeps `applied_generations` advancing in NativeCas mode without ever over-claiming.
     let mut observed_device_seqs: BTreeMap<String, u64> = BTreeMap::new();
+    if !read_only {
+        check_cancelled(&cancel)?;
+        for rec in read_remote_device_acks(backend, false).await? {
+            if rec.device_id == options.device_id {
+                // Own record: this device's published generation is advanced in Step 8.
+                continue;
+            }
+            if let Some(seq) = rec.applied_generations.get(&rec.device_id).copied() {
+                let slot = observed_device_seqs
+                    .entry(rec.device_id.clone())
+                    .or_insert(0);
+                *slot = (*slot).max(seq);
+            }
+        }
+    }
 
     if use_manifest_log {
         let manifest_objs = backend.list(MANIFEST_DIR_PREFIX).await?;
@@ -1813,6 +1987,26 @@ async fn run_sync_inner(
         let max_ack_retries = options.max_cas_retries.max(3);
         let mut updated_ack: Option<DeviceAckRecord> = None;
 
+        // Announce this device's own monotonic published generation in EVERY writable mode.
+        // `ImmutableManifestLog` already consumed a sequence number when it uploaded a delta
+        // manifest in Step 7. Otherwise a fresh generation is claimed only when this run actually
+        // published objects: a counter that advanced on every heartbeat could never be caught up
+        // by peers and would deadlock tombstone GC forever.
+        let self_published_seq = match observed_device_seqs.get(&options.device_id) {
+            Some(seq) => *seq,
+            None if summary.pushed_blobs > 0 || summary.pushed_entities > 0 => {
+                sync_state.next_device_seq()
+            }
+            None => sync_state.local_device_seq,
+        };
+        observed_device_seqs.insert(options.device_id.clone(), self_published_seq);
+        if sync_state.local_device_seq != local_device_seq_at_start {
+            // Persist the counter BEFORE the remote ack PUT so a crash or cancellation can never
+            // re-announce a generation already claimed for the operations published by this run.
+            // No baseline entry is added here: only already-confirmed entries are re-serialized.
+            save_sync_state_atomic(local_root, &sync_state)?;
+        }
+
         for attempt in 0..=max_ack_retries {
             let ack_head = backend.head(&ack_path).await?;
             let mut my_ack = match ack_head.as_ref() {
@@ -1885,25 +2079,15 @@ async fn run_sync_inner(
         }
 
         if let Some(policy) = options.gc_policy {
-            if !options.pending_tombstones.is_empty() {
-                // Strict fail-closed: abort GC if ANY device ack fails to fetch, decode, or parse.
-                let mut devices = Vec::new();
-                for dev_obj in backend.list(DEVICE_ACK_DIR_PREFIX).await? {
-                    let raw = backend.get(&dev_obj.path).await?;
-                    let decoded = decode_payload(0, &raw)?;
-                    let rec: DeviceAckRecord = serde_json::from_slice(&decoded).map_err(|err| {
-                        DuskError::new(
-                            DuskErrorCode::FormatCorrupted,
-                            "error.sync.invalid_device_ack",
-                            format!("failed to parse device ack '{}': {err}", dev_obj.path),
-                            false,
-                        )
-                    })?;
-                    devices.push(rec);
-                }
-
+            // Strict fail-closed: abort GC if ANY device ack fails to fetch, decode, or parse.
+            let devices = read_remote_device_acks(backend, true).await?;
+            // Production candidates are discovered from the local vault (which already reflects
+            // every tombstone this device applied in Step 5) and merged with caller-supplied ones.
+            let pending_tombstones =
+                build_pending_tombstones(vault_root, &devices, &options.pending_tombstones);
+            if !pending_tombstones.is_empty() {
                 let mut gc_changed: Vec<String> = Vec::new();
-                for tomb in &options.pending_tombstones {
+                for tomb in &pending_tombstones {
                     if !can_physically_gc_tombstone(tomb, &devices, policy, options.now) {
                         continue;
                     }
