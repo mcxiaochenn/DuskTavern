@@ -402,8 +402,8 @@ pub async fn run_bank_memory_extraction(
                 model_id: creds.model_id.clone(),
                 messages: prompt_msgs,
                 sampling: SamplingParams {
-                    temperature: 0.2,
-                    top_p: 0.9,
+                    temperature: Some(0.2),
+                    top_p: Some(0.9),
                     ..SamplingParams::default()
                 },
                 max_response_tokens: EXTRACTION_MAX_RESPONSE_TOKENS,

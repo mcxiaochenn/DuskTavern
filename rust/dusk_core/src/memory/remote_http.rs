@@ -63,11 +63,8 @@ impl HttpCustomBackend {
         })
     }
 
-    fn secret_slice(&self) -> &str {
-        self.api_key
-            .as_ref()
-            .map(SecretApiKey::expose_secret)
-            .unwrap_or("")
+    fn secret_key(&self) -> Option<&SecretApiKey> {
+        self.api_key.as_ref()
     }
 
     fn build_headers(&self, idempotency_key: Option<&str>) -> Result<HeaderMap, DuskError> {
@@ -151,13 +148,20 @@ pub(crate) fn encode_path_segment(raw: &str) -> String {
     out
 }
 
+pub(crate) fn sanitize_memory_secret_text(text: &str, secret: Option<&SecretApiKey>) -> String {
+    match secret {
+        Some(key) => sanitize_secret_text(text, key),
+        None => sanitize_secret_text(text, &SecretApiKey::new(String::new())),
+    }
+}
+
 pub(crate) fn map_remote_status(
     status: StatusCode,
     body_preview: &str,
-    secret: &str,
+    secret: Option<&SecretApiKey>,
     context: &str,
 ) -> DuskError {
-    let safe_body = sanitize_secret_text(body_preview, secret);
+    let safe_body = sanitize_memory_secret_text(body_preview, secret);
     let snippet: String = safe_body.chars().take(240).collect();
     match status.as_u16() {
         401 | 403 => DuskError::new(
@@ -179,13 +183,13 @@ pub(crate) fn map_remote_status(
             true,
         ),
         500..=599 => DuskError::new(
-            DuskErrorCode::NetworkError,
+            DuskErrorCode::ProviderError,
             "error.memory.server_error",
             format!("{context}: HTTP {} ({snippet})", status.as_u16()),
             true,
         ),
         _ => DuskError::new(
-            DuskErrorCode::NetworkError,
+            DuskErrorCode::ProviderError,
             "error.memory.http_error",
             format!("{context}: HTTP {} ({snippet})", status.as_u16()),
             false,
@@ -195,20 +199,20 @@ pub(crate) fn map_remote_status(
 
 pub(crate) fn map_remote_transport_error(
     err: &reqwest::Error,
-    secret: &str,
+    secret: Option<&SecretApiKey>,
     context: &str,
 ) -> DuskError {
-    let safe = sanitize_secret_text(&err.to_string(), secret);
+    let safe = sanitize_memory_secret_text(&err.to_string(), secret);
     if err.is_timeout() {
         DuskError::new(
-            DuskErrorCode::NetworkError,
+            DuskErrorCode::NetworkTimeout,
             "error.memory.timeout",
             format!("{context}: request timed out ({safe})"),
             true,
         )
     } else {
         DuskError::new(
-            DuskErrorCode::NetworkError,
+            DuskErrorCode::NetworkUnreachable,
             "error.memory.network_error",
             format!("{context}: {safe}"),
             true,
@@ -218,7 +222,7 @@ pub(crate) fn map_remote_transport_error(
 
 pub(crate) async fn read_bounded_bytes(
     res: reqwest::Response,
-    secret: &str,
+    secret: Option<&SecretApiKey>,
     context: &str,
 ) -> Result<Vec<u8>, DuskError> {
     if let Some(len) = res.content_length() {
@@ -367,17 +371,17 @@ impl MemoryBackend for HttpCustomBackend {
                 .send()
                 .await
                 .map_err(|e| {
-                    map_remote_transport_error(&e, self.secret_slice(), "http_custom health")
+                    map_remote_transport_error(&e, self.secret_key(), "http_custom health")
                 })?;
             let status = res.status();
-            let bytes = read_bounded_bytes(res, self.secret_slice(), "http_custom health").await?;
+            let bytes = read_bounded_bytes(res, self.secret_key(), "http_custom health").await?;
             let latency_ms = u64::try_from(started.elapsed().as_millis()).unwrap_or(0);
             if !status.is_success() {
                 let preview = String::from_utf8_lossy(&bytes);
                 return Err(map_remote_status(
                     status,
                     &preview,
-                    self.secret_slice(),
+                    self.secret_key(),
                     "http_custom health",
                 ));
             }
@@ -420,20 +424,19 @@ impl MemoryBackend for HttpCustomBackend {
                 .send()
                 .await
                 .map_err(|e| {
-                    map_remote_transport_error(&e, self.secret_slice(), "http_custom get_core")
+                    map_remote_transport_error(&e, self.secret_key(), "http_custom get_core")
                 })?;
             let status = res.status();
             if status == StatusCode::NOT_FOUND {
                 return Ok(Vec::new());
             }
-            let bytes =
-                read_bounded_bytes(res, self.secret_slice(), "http_custom get_core").await?;
+            let bytes = read_bounded_bytes(res, self.secret_key(), "http_custom get_core").await?;
             if !status.is_success() {
                 let preview = String::from_utf8_lossy(&bytes);
                 return Err(map_remote_status(
                     status,
                     &preview,
-                    self.secret_slice(),
+                    self.secret_key(),
                     "http_custom get_core",
                 ));
             }
@@ -476,19 +479,19 @@ impl MemoryBackend for HttpCustomBackend {
                 .send()
                 .await
                 .map_err(|e| {
-                    map_remote_transport_error(&e, self.secret_slice(), "http_custom recall")
+                    map_remote_transport_error(&e, self.secret_key(), "http_custom recall")
                 })?;
             let status = res.status();
             if status == StatusCode::NOT_FOUND {
                 return Ok(Vec::new());
             }
-            let bytes = read_bounded_bytes(res, self.secret_slice(), "http_custom recall").await?;
+            let bytes = read_bounded_bytes(res, self.secret_key(), "http_custom recall").await?;
             if !status.is_success() {
                 let preview = String::from_utf8_lossy(&bytes);
                 return Err(map_remote_status(
                     status,
                     &preview,
-                    self.secret_slice(),
+                    self.secret_key(),
                     "http_custom recall",
                 ));
             }
@@ -547,21 +550,17 @@ impl MemoryBackend for HttpCustomBackend {
                 .send()
                 .await
                 .map_err(|e| {
-                    map_remote_transport_error(
-                        &e,
-                        self.secret_slice(),
-                        "http_custom apply_extracted",
-                    )
+                    map_remote_transport_error(&e, self.secret_key(), "http_custom apply_extracted")
                 })?;
             let status = res.status();
             let bytes =
-                read_bounded_bytes(res, self.secret_slice(), "http_custom apply_extracted").await?;
+                read_bounded_bytes(res, self.secret_key(), "http_custom apply_extracted").await?;
             if !status.is_success() {
                 let preview = String::from_utf8_lossy(&bytes);
                 return Err(map_remote_status(
                     status,
                     &preview,
-                    self.secret_slice(),
+                    self.secret_key(),
                     "http_custom apply_extracted",
                 ));
             }
@@ -594,21 +593,17 @@ impl MemoryBackend for HttpCustomBackend {
                 .send()
                 .await
                 .map_err(|e| {
-                    map_remote_transport_error(
-                        &e,
-                        self.secret_slice(),
-                        "http_custom ingest_messages",
-                    )
+                    map_remote_transport_error(&e, self.secret_key(), "http_custom ingest_messages")
                 })?;
             let status = res.status();
             let bytes =
-                read_bounded_bytes(res, self.secret_slice(), "http_custom ingest_messages").await?;
+                read_bounded_bytes(res, self.secret_key(), "http_custom ingest_messages").await?;
             if !status.is_success() {
                 let preview = String::from_utf8_lossy(&bytes);
                 return Err(map_remote_status(
                     status,
                     &preview,
-                    self.secret_slice(),
+                    self.secret_key(),
                     "http_custom ingest_messages",
                 ));
             }
@@ -663,20 +658,20 @@ impl MemoryBackend for HttpCustomBackend {
                 .send()
                 .await
                 .map_err(|e| {
-                    map_remote_transport_error(&e, self.secret_slice(), "http_custom list_entries")
+                    map_remote_transport_error(&e, self.secret_key(), "http_custom list_entries")
                 })?;
             let status = res.status();
             if status == StatusCode::NOT_FOUND {
                 return Ok(EntryListPage::default());
             }
             let bytes =
-                read_bounded_bytes(res, self.secret_slice(), "http_custom list_entries").await?;
+                read_bounded_bytes(res, self.secret_key(), "http_custom list_entries").await?;
             if !status.is_success() {
                 let preview = String::from_utf8_lossy(&bytes);
                 return Err(map_remote_status(
                     status,
                     &preview,
-                    self.secret_slice(),
+                    self.secret_key(),
                     "http_custom list_entries",
                 ));
             }
@@ -709,17 +704,17 @@ impl MemoryBackend for HttpCustomBackend {
                 .send()
                 .await
                 .map_err(|e| {
-                    map_remote_transport_error(&e, self.secret_slice(), "http_custom mutate_entry")
+                    map_remote_transport_error(&e, self.secret_key(), "http_custom mutate_entry")
                 })?;
             let status = res.status();
             let bytes =
-                read_bounded_bytes(res, self.secret_slice(), "http_custom mutate_entry").await?;
+                read_bounded_bytes(res, self.secret_key(), "http_custom mutate_entry").await?;
             if !status.is_success() {
                 let preview = String::from_utf8_lossy(&bytes);
                 return Err(map_remote_status(
                     status,
                     &preview,
-                    self.secret_slice(),
+                    self.secret_key(),
                     "http_custom mutate_entry",
                 ));
             }

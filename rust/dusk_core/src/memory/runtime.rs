@@ -22,7 +22,7 @@ use crate::domain::{
     CoreFact, DuskError, DuskErrorCode, HlcClock, MemoryBackendKind, MemoryBackendProfile,
     MemoryBankMeta, MemoryMount, BUILTIN_LOCAL_VAULT_BACKEND_ID,
 };
-use crate::llm::{sanitize_secret_text, SecretApiKey};
+use crate::llm::SecretApiKey;
 use crate::memory::backend::{
     ApplyResult, BackendCapabilities, BackendHealthStatus, ExtractedBatch, IngestBatch,
     MemoryBackend, RecallRequest, RecalledMemory,
@@ -31,7 +31,7 @@ use crate::memory::cache::{load_core_cache, save_core_cache};
 use crate::memory::local_vault::LocalVaultBackend;
 use crate::memory::mem0::Mem0Backend;
 use crate::memory::outbox::{MemoryOutboxFlushReport, MemoryOutboxPayload, MemoryOutboxStore};
-use crate::memory::remote_http::HttpCustomBackend;
+use crate::memory::remote_http::{sanitize_memory_secret_text, HttpCustomBackend};
 use crate::memory::zep::ZepBackend;
 use crate::storage::StorageEngine;
 
@@ -531,11 +531,8 @@ impl MemoryRuntime {
                 })
             }
             Err(err) if is_remote && should_enqueue_to_outbox(&err) => {
-                let secret = self
-                    .get_backend_secret(&profile.meta.id)
-                    .map(|s| s.expose_secret().to_owned())
-                    .unwrap_or_default();
-                let safe_err = sanitize_secret_text(&err.detail, &secret);
+                let secret = self.get_backend_secret(&profile.meta.id);
+                let safe_err = sanitize_memory_secret_text(&err.detail, secret.as_ref());
                 let idem = batch
                     .idempotency_key
                     .clone()
@@ -575,11 +572,8 @@ impl MemoryRuntime {
                 queued_to_outbox: false,
             }),
             Err(err) if is_remote && should_enqueue_to_outbox(&err) => {
-                let secret = self
-                    .get_backend_secret(&profile.meta.id)
-                    .map(|s| s.expose_secret().to_owned())
-                    .unwrap_or_default();
-                let safe_err = sanitize_secret_text(&err.detail, &secret);
+                let secret = self.get_backend_secret(&profile.meta.id);
+                let safe_err = sanitize_memory_secret_text(&err.detail, secret.as_ref());
                 let _ = self.outbox.enqueue(
                     bank.meta.id.clone(),
                     profile.meta.id.clone(),
@@ -662,11 +656,8 @@ impl MemoryRuntime {
                     flushed = flushed.saturating_add(1);
                 }
                 Err(err) => {
-                    let secret = self
-                        .get_backend_secret(&profile.meta.id)
-                        .map(|s| s.expose_secret().to_owned())
-                        .unwrap_or_default();
-                    let safe_err = sanitize_secret_text(&err.detail, &secret);
+                    let secret = self.get_backend_secret(&profile.meta.id);
+                    let safe_err = sanitize_memory_secret_text(&err.detail, secret.as_ref());
                     let _ = self.outbox.record_failure(&item.id, safe_err);
                     failed = failed.saturating_add(1);
                 }
@@ -693,6 +684,8 @@ fn should_enqueue_to_outbox(err: &DuskError) -> bool {
     err.retryable
         || matches!(
             err.code,
-            DuskErrorCode::NetworkError | DuskErrorCode::RateLimited
+            DuskErrorCode::NetworkTimeout
+                | DuskErrorCode::NetworkUnreachable
+                | DuskErrorCode::RateLimited
         )
 }

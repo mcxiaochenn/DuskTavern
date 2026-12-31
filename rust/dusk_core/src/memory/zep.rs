@@ -62,11 +62,8 @@ impl ZepBackend {
         })
     }
 
-    fn secret_slice(&self) -> &str {
-        self.api_key
-            .as_ref()
-            .map(SecretApiKey::expose_secret)
-            .unwrap_or("")
+    fn secret_key(&self) -> Option<&SecretApiKey> {
+        self.api_key.as_ref()
     }
 
     fn build_headers(&self, idempotency_key: Option<&str>) -> Result<HeaderMap, DuskError> {
@@ -191,9 +188,9 @@ impl MemoryBackend for ZepBackend {
                 .timeout(self.timeout)
                 .send()
                 .await
-                .map_err(|e| map_remote_transport_error(&e, self.secret_slice(), "zep health"))?;
+                .map_err(|e| map_remote_transport_error(&e, self.secret_key(), "zep health"))?;
             let status = res.status();
-            let bytes = read_bounded_bytes(res, self.secret_slice(), "zep health").await?;
+            let bytes = read_bounded_bytes(res, self.secret_key(), "zep health").await?;
             let latency_ms = u64::try_from(started.elapsed().as_millis()).unwrap_or(0);
             if status.is_success() || status == StatusCode::NOT_FOUND {
                 return Ok(BackendHealthStatus {
@@ -207,7 +204,7 @@ impl MemoryBackend for ZepBackend {
             Err(map_remote_status(
                 status,
                 &preview,
-                self.secret_slice(),
+                self.secret_key(),
                 "zep health",
             ))
         })
@@ -231,18 +228,18 @@ impl MemoryBackend for ZepBackend {
                 .timeout(self.timeout)
                 .send()
                 .await
-                .map_err(|e| map_remote_transport_error(&e, self.secret_slice(), "zep get_core"))?;
+                .map_err(|e| map_remote_transport_error(&e, self.secret_key(), "zep get_core"))?;
             let status = res.status();
             if status == StatusCode::NOT_FOUND {
                 return Ok(Vec::new());
             }
-            let bytes = read_bounded_bytes(res, self.secret_slice(), "zep get_core").await?;
+            let bytes = read_bounded_bytes(res, self.secret_key(), "zep get_core").await?;
             if !status.is_success() {
                 let preview = String::from_utf8_lossy(&bytes);
                 return Err(map_remote_status(
                     status,
                     &preview,
-                    self.secret_slice(),
+                    self.secret_key(),
                     "zep get_core",
                 ));
             }
@@ -291,18 +288,18 @@ impl MemoryBackend for ZepBackend {
                 .json(&payload)
                 .send()
                 .await
-                .map_err(|e| map_remote_transport_error(&e, self.secret_slice(), "zep recall"))?;
+                .map_err(|e| map_remote_transport_error(&e, self.secret_key(), "zep recall"))?;
             let status = res.status();
             if status == StatusCode::NOT_FOUND {
                 return Ok(Vec::new());
             }
-            let bytes = read_bounded_bytes(res, self.secret_slice(), "zep recall").await?;
+            let bytes = read_bounded_bytes(res, self.secret_key(), "zep recall").await?;
             if !status.is_success() {
                 let preview = String::from_utf8_lossy(&bytes);
                 return Err(map_remote_status(
                     status,
                     &preview,
-                    self.secret_slice(),
+                    self.secret_key(),
                     "zep recall",
                 ));
             }
@@ -425,15 +422,15 @@ impl MemoryBackend for ZepBackend {
                 .json(&payload)
                 .send()
                 .await
-                .map_err(|e| map_remote_transport_error(&e, self.secret_slice(), "zep ingest"))?;
+                .map_err(|e| map_remote_transport_error(&e, self.secret_key(), "zep ingest"))?;
             let status = res.status();
-            let bytes = read_bounded_bytes(res, self.secret_slice(), "zep ingest").await?;
+            let bytes = read_bounded_bytes(res, self.secret_key(), "zep ingest").await?;
             if !status.is_success() {
                 let preview = String::from_utf8_lossy(&bytes);
                 return Err(map_remote_status(
                     status,
                     &preview,
-                    self.secret_slice(),
+                    self.secret_key(),
                     "zep ingest",
                 ));
             }
@@ -464,19 +461,19 @@ impl MemoryBackend for ZepBackend {
                 .send()
                 .await
                 .map_err(|e| {
-                    map_remote_transport_error(&e, self.secret_slice(), "zep list_entries")
+                    map_remote_transport_error(&e, self.secret_key(), "zep list_entries")
                 })?;
             let status = res.status();
             if status == StatusCode::NOT_FOUND {
                 return Ok(EntryListPage::default());
             }
-            let bytes = read_bounded_bytes(res, self.secret_slice(), "zep list_entries").await?;
+            let bytes = read_bounded_bytes(res, self.secret_key(), "zep list_entries").await?;
             if !status.is_success() {
                 let preview = String::from_utf8_lossy(&bytes);
                 return Err(map_remote_status(
                     status,
                     &preview,
-                    self.secret_slice(),
+                    self.secret_key(),
                     "zep list_entries",
                 ));
             }

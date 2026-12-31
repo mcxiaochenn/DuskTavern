@@ -61,11 +61,8 @@ impl Mem0Backend {
         })
     }
 
-    fn secret_slice(&self) -> &str {
-        self.api_key
-            .as_ref()
-            .map(SecretApiKey::expose_secret)
-            .unwrap_or("")
+    fn secret_key(&self) -> Option<&SecretApiKey> {
+        self.api_key.as_ref()
     }
 
     fn build_headers(&self) -> Result<HeaderMap, DuskError> {
@@ -156,9 +153,9 @@ impl MemoryBackend for Mem0Backend {
                 .timeout(self.timeout)
                 .send()
                 .await
-                .map_err(|e| map_remote_transport_error(&e, self.secret_slice(), "mem0 health"))?;
+                .map_err(|e| map_remote_transport_error(&e, self.secret_key(), "mem0 health"))?;
             let status = res.status();
-            let bytes = read_bounded_bytes(res, self.secret_slice(), "mem0 health").await?;
+            let bytes = read_bounded_bytes(res, self.secret_key(), "mem0 health").await?;
             let latency_ms = u64::try_from(started.elapsed().as_millis()).unwrap_or(0);
             if status.is_success() || status == StatusCode::NOT_FOUND {
                 return Ok(BackendHealthStatus {
@@ -172,7 +169,7 @@ impl MemoryBackend for Mem0Backend {
             Err(map_remote_status(
                 status,
                 &preview,
-                self.secret_slice(),
+                self.secret_key(),
                 "mem0 health",
             ))
         })
@@ -217,18 +214,18 @@ impl MemoryBackend for Mem0Backend {
                 .json(&payload)
                 .send()
                 .await
-                .map_err(|e| map_remote_transport_error(&e, self.secret_slice(), "mem0 recall"))?;
+                .map_err(|e| map_remote_transport_error(&e, self.secret_key(), "mem0 recall"))?;
             let status = res.status();
             if status == StatusCode::NOT_FOUND {
                 return Ok(Vec::new());
             }
-            let bytes = read_bounded_bytes(res, self.secret_slice(), "mem0 recall").await?;
+            let bytes = read_bounded_bytes(res, self.secret_key(), "mem0 recall").await?;
             if !status.is_success() {
                 let preview = String::from_utf8_lossy(&bytes);
                 return Err(map_remote_status(
                     status,
                     &preview,
-                    self.secret_slice(),
+                    self.secret_key(),
                     "mem0 recall",
                 ));
             }
@@ -342,15 +339,15 @@ impl MemoryBackend for Mem0Backend {
                 .json(&payload)
                 .send()
                 .await
-                .map_err(|e| map_remote_transport_error(&e, self.secret_slice(), "mem0 ingest"))?;
+                .map_err(|e| map_remote_transport_error(&e, self.secret_key(), "mem0 ingest"))?;
             let status = res.status();
-            let bytes = read_bounded_bytes(res, self.secret_slice(), "mem0 ingest").await?;
+            let bytes = read_bounded_bytes(res, self.secret_key(), "mem0 ingest").await?;
             if !status.is_success() {
                 let preview = String::from_utf8_lossy(&bytes);
                 return Err(map_remote_status(
                     status,
                     &preview,
-                    self.secret_slice(),
+                    self.secret_key(),
                     "mem0 ingest",
                 ));
             }
@@ -384,19 +381,19 @@ impl MemoryBackend for Mem0Backend {
                 .send()
                 .await
                 .map_err(|e| {
-                    map_remote_transport_error(&e, self.secret_slice(), "mem0 list_entries")
+                    map_remote_transport_error(&e, self.secret_key(), "mem0 list_entries")
                 })?;
             let status = res.status();
             if status == StatusCode::NOT_FOUND {
                 return Ok(EntryListPage::default());
             }
-            let bytes = read_bounded_bytes(res, self.secret_slice(), "mem0 list_entries").await?;
+            let bytes = read_bounded_bytes(res, self.secret_key(), "mem0 list_entries").await?;
             if !status.is_success() {
                 let preview = String::from_utf8_lossy(&bytes);
                 return Err(map_remote_status(
                     status,
                     &preview,
-                    self.secret_slice(),
+                    self.secret_key(),
                     "mem0 list_entries",
                 ));
             }
@@ -523,16 +520,16 @@ impl MemoryBackend for Mem0Backend {
                             .await
                     }
                     .map_err(|e| {
-                        map_remote_transport_error(&e, self.secret_slice(), "mem0 upsert")
+                        map_remote_transport_error(&e, self.secret_key(), "mem0 upsert")
                     })?;
                     let status = res.status();
-                    let bytes = read_bounded_bytes(res, self.secret_slice(), "mem0 upsert").await?;
+                    let bytes = read_bounded_bytes(res, self.secret_key(), "mem0 upsert").await?;
                     if !status.is_success() {
                         let preview = String::from_utf8_lossy(&bytes);
                         return Err(map_remote_status(
                             status,
                             &preview,
-                            self.secret_slice(),
+                            self.secret_key(),
                             "mem0 upsert",
                         ));
                     }
@@ -549,16 +546,16 @@ impl MemoryBackend for Mem0Backend {
                         .send()
                         .await
                         .map_err(|e| {
-                            map_remote_transport_error(&e, self.secret_slice(), "mem0 delete")
+                            map_remote_transport_error(&e, self.secret_key(), "mem0 delete")
                         })?;
                     let status = res.status();
-                    let bytes = read_bounded_bytes(res, self.secret_slice(), "mem0 delete").await?;
+                    let bytes = read_bounded_bytes(res, self.secret_key(), "mem0 delete").await?;
                     if !status.is_success() && status != StatusCode::NOT_FOUND {
                         let preview = String::from_utf8_lossy(&bytes);
                         return Err(map_remote_status(
                             status,
                             &preview,
-                            self.secret_slice(),
+                            self.secret_key(),
                             "mem0 delete",
                         ));
                     }
