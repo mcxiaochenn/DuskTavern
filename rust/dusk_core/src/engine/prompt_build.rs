@@ -353,6 +353,10 @@ pub fn build_prompt(input: &PromptAssemblyInput) -> Result<PromptAssemblyOutput,
         None => enabled_positions,
     });
 
+    if wi_config.rng_seed.is_none() {
+        wi_config.rng_seed = input.rng_seed;
+    }
+
     let author_note_scanned = expanded_author_note
         .as_ref()
         .map_or("", |(_, _, content)| content.as_str());
@@ -368,8 +372,25 @@ pub fn build_prompt(input: &PromptAssemblyInput) -> Result<PromptAssemblyOutput,
         config: wi_config,
     };
 
+    let ordered_scripts =
+        collect_ordered_scripts(&input.preset.regex_scripts, &input.character.regex_scripts);
+    let regex_limits = RegexLimits::default();
+    let mut wi_regex_diagnostics: Vec<EngineDiagnostic> = Vec::new();
     let wi_eval = evaluate_world_info_with_expander(&wi_scan_input, |raw| {
-        expand_macros_with_rng(raw, &macro_ctx, &mut rng)
+        let expanded = expand_macros_with_rng(raw, &macro_ctx, &mut rng);
+        if ordered_scripts.is_empty() {
+            return expanded;
+        }
+        let res = apply_regex_scripts(
+            &expanded,
+            &ordered_scripts,
+            RegexPlacement::WorldInfo,
+            None,
+            RegexExecutionTrack::Prompt,
+            regex_limits,
+        );
+        wi_regex_diagnostics.extend(res.diagnostics);
+        res.text
     });
 
     // Partition activated World Info entries by insertion position while preserving `order` ASC.
@@ -674,9 +695,8 @@ pub fn build_prompt(input: &PromptAssemblyInput) -> Result<PromptAssemblyOutput,
 
     // 6. Trim conversation history from newest to oldest within remaining budget
     //    and optional `context.max_history_messages` cap.
-    let ordered_scripts =
-        collect_ordered_scripts(&input.preset.regex_scripts, &input.character.regex_scripts);
     let mut diagnostics = wi_eval.diagnostics;
+    diagnostics.extend(wi_regex_diagnostics);
     let history_budget = available_prompt_budget.saturating_sub(fixed_tokens);
     let (kept_history, trimmed_history_count) = if has_chat_history_marker {
         let max_msgs = input
@@ -697,7 +717,6 @@ pub fn build_prompt(input: &PromptAssemblyInput) -> Result<PromptAssemblyOutput,
         let effective_history = if ordered_scripts.is_empty() {
             sliced
         } else {
-            let limits = RegexLimits::default();
             let slice_len = sliced.len();
             transformed_history = sliced
                 .iter()
@@ -718,7 +737,7 @@ pub fn build_prompt(input: &PromptAssemblyInput) -> Result<PromptAssemblyOutput,
                         placement,
                         Some(depth),
                         RegexExecutionTrack::Prompt,
-                        limits,
+                        regex_limits,
                     );
                     diagnostics.extend(res.diagnostics);
                     PromptHistoryMessage {

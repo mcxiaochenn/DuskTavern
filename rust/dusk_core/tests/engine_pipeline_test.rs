@@ -3,13 +3,15 @@
 
 use dusk_core::domain::{
     AuthorNote, CharacterData, ChatMessage, DuskErrorCode, MessageRole, MessageSwipe, PersonaData,
-    PersonaInjectionPosition, PresetData, PromptBlockKind, PromptOrderItem, SelectiveLogic,
-    Timestamp, WorldInfoData, WorldInfoEntry, WorldInfoPosition, CURRENT_SCHEMA_VERSION,
+    PersonaInjectionPosition, PresetData, PromptBlockKind, PromptOrderItem, RegexPlacement,
+    RegexScript, SelectiveLogic, Timestamp, WorldInfoData, WorldInfoEntry, WorldInfoPosition,
+    CURRENT_SCHEMA_VERSION,
 };
 use dusk_core::engine::{
     build_prompt, estimate_chat_message_tokens, estimate_tokens, evaluate_world_info,
-    expand_macros, MacroContext, PromptAssemblyInput, PromptHistoryMessage, PromptRole,
-    WorldInfoScanConfig, WorldInfoScanInput, MESSAGE_OVERHEAD_TOKENS,
+    expand_macros, ActivationReason, MacroContext, PromptAssemblyInput, PromptHistoryMessage,
+    PromptRole, TemporalSuppressionReason, WorldInfoScanConfig, WorldInfoScanInput,
+    MAX_WORLD_INFO_RECURSION_STEPS, MESSAGE_OVERHEAD_TOKENS,
 };
 use serde_json::Map;
 
@@ -364,13 +366,22 @@ fn world_info_scan_depth_extra_sources_and_regex_diagnostic() {
         "Triggered from description.",
     );
 
-    let mut regex_entry = make_entry("wi-regex", &["/tavern/i"], "Regex deferred to v0.2.");
+    let mut regex_entry = make_entry("wi-regex", &["/tavern/i"], "Regex key matched.");
     regex_entry.use_regex = true;
+
+    let mut bad_regex_entry = make_entry("wi-bad-regex", &["/[/g"], "Broken regex key.");
+    bad_regex_entry.use_regex = true;
 
     let book = WorldInfoData {
         name: "Depth Book".to_owned(),
         scan_depth: 2,
-        entries: vec![old_entry, recent_entry, desc_entry, regex_entry],
+        entries: vec![
+            old_entry,
+            recent_entry,
+            desc_entry,
+            regex_entry,
+            bad_regex_entry,
+        ],
         ..WorldInfoData::default()
     };
 
@@ -395,12 +406,18 @@ fn world_info_scan_depth_extra_sources_and_regex_diagnostic() {
     });
 
     let uids: Vec<&str> = eval.activated.iter().map(|e| e.uid.as_str()).collect();
-    assert_eq!(uids, vec!["wi-recent", "wi-from-desc"]);
+    assert_eq!(uids, vec!["wi-recent", "wi-from-desc", "wi-regex"]);
+    let regex_act = eval
+        .activated
+        .iter()
+        .find(|e| e.uid == "wi-regex")
+        .expect("regex entry activated");
+    assert_eq!(regex_act.activation_reason, ActivationReason::RegexMatch);
 
-    // Regex entry must NOT silently downgrade to literal match; it must emit RegexUnsupported.
+    // Invalid regex must NOT silently downgrade to literal match; it must emit RegexUnsupported.
     assert_eq!(eval.diagnostics.len(), 1);
     assert_eq!(eval.diagnostics[0].code, DuskErrorCode::RegexUnsupported);
-    assert_eq!(eval.diagnostics[0].source_id, "wi-regex");
+    assert_eq!(eval.diagnostics[0].source_id, "wi-bad-regex");
 }
 
 #[test]
@@ -1276,4 +1293,397 @@ fn world_info_honors_imported_selective_false_flag() {
 
     let activated_uids: Vec<&str> = eval.activated.iter().map(|a| a.uid.as_str()).collect();
     assert_eq!(activated_uids, vec!["sel-false"]);
+}
+
+#[test]
+fn world_info_regex_primary_secondary_lookahead_and_redos_diagnostic() {
+    let mut lookahead_entry = make_entry(
+        "wi-la",
+        &[r"/\bdragon(?=\s+lair)/i"],
+        "Matched via lookahead.",
+    );
+    lookahead_entry.use_regex = true;
+    lookahead_entry.secondary_keys = vec![r"/(?<=golden\s)key/".to_owned()];
+    lookahead_entry.selective_logic = SelectiveLogic::AndAll;
+
+    let mut lookahead_miss = make_entry("wi-la-miss", &[r"/\bdragon(?=\s+nest)/i"], "No hit.");
+    lookahead_miss.use_regex = true;
+
+    let mut redos_entry = make_entry("wi-redos", &[r"/((a+)+)\1$/"], "Should abort cleanly.");
+    redos_entry.use_regex = true;
+
+    let book = WorldInfoData {
+        name: "Regex Book".to_owned(),
+        entries: vec![lookahead_entry, lookahead_miss, redos_entry],
+        ..WorldInfoData::default()
+    };
+
+    let redos_text = format!("{}!", "a".repeat(40));
+    let history = [
+        "They found a golden key outside the Dragon lair.",
+        redos_text.as_str(),
+    ];
+    let eval = evaluate_world_info(&WorldInfoScanInput {
+        books: &[book],
+        history_texts: &history,
+        character_description: "",
+        character_personality: "",
+        scenario: "",
+        persona: "",
+        author_note: "",
+        config: WorldInfoScanConfig::default(),
+    });
+
+    assert_eq!(eval.activated.len(), 1);
+    assert_eq!(eval.activated[0].uid, "wi-la");
+    assert_eq!(
+        eval.activated[0].activation_reason,
+        ActivationReason::RegexMatch
+    );
+    assert!(eval
+        .diagnostics
+        .iter()
+        .any(|d| d.code == DuskErrorCode::RegexBudgetExceeded && d.source_id == "wi-redos"));
+}
+
+#[test]
+fn world_info_recursive_chain_flags_clamp_and_cycle_safety() {
+    let entry_a = make_entry("rec-a", &["seed"], "Mentions beta.");
+    let entry_b = make_entry("rec-b", &["beta"], "Mentions gamma.");
+    let entry_c = make_entry("rec-c", &["gamma"], "Mentions delta.");
+    let entry_d = make_entry("rec-d", &["delta"], "Too deep when steps=2.");
+
+    let mut prevent_src = make_entry("rec-prevent", &["seed"], "Mentions blocked.");
+    prevent_src.prevent_recursion = true;
+    let blocked_target = make_entry("rec-blocked", &["blocked"], "Should not trigger.");
+
+    let mut excluded_target = make_entry("rec-excluded", &["beta"], "Excluded from recursion.");
+    excluded_target.exclude_recursion = true;
+
+    // Cycle pair: cyc-1 <-> cyc-2 must terminate cleanly without duplicating.
+    let cyc1 = make_entry("cyc-1", &["ring"], "Links to cyc2token.");
+    let cyc2 = make_entry("cyc-2", &["cyc2token"], "Links back to ring.");
+
+    let book = WorldInfoData {
+        name: "Recursive Book".to_owned(),
+        recursive_scanning: true,
+        max_recursion_steps: 2,
+        entries: vec![
+            entry_a,
+            entry_b,
+            entry_c,
+            entry_d,
+            prevent_src,
+            blocked_target,
+            excluded_target,
+            cyc1,
+            cyc2,
+        ],
+        ..WorldInfoData::default()
+    };
+
+    let history = ["seed ring"];
+    let eval = evaluate_world_info(&WorldInfoScanInput {
+        books: &[book],
+        history_texts: &history,
+        character_description: "",
+        character_personality: "",
+        scenario: "",
+        persona: "",
+        author_note: "",
+        config: WorldInfoScanConfig::default(),
+    });
+
+    let reason_of = |uid: &str| {
+        eval.activated
+            .iter()
+            .find(|e| e.uid == uid)
+            .map(|e| e.activation_reason)
+    };
+    assert_eq!(reason_of("rec-a"), Some(ActivationReason::DirectMatch));
+    assert_eq!(
+        reason_of("rec-b"),
+        Some(ActivationReason::Recursive { step: 1 })
+    );
+    assert_eq!(
+        reason_of("rec-c"),
+        Some(ActivationReason::Recursive { step: 2 })
+    );
+    assert_eq!(reason_of("rec-d"), None);
+    assert_eq!(
+        reason_of("rec-prevent"),
+        Some(ActivationReason::DirectMatch)
+    );
+    assert_eq!(reason_of("rec-blocked"), None);
+    assert_eq!(reason_of("rec-excluded"), None);
+    assert_eq!(reason_of("cyc-1"), Some(ActivationReason::DirectMatch));
+    assert_eq!(
+        reason_of("cyc-2"),
+        Some(ActivationReason::Recursive { step: 1 })
+    );
+
+    // Build a 12-hop chain with max_recursion_steps = 99: hard clamp at 10 steps stops at hop 10.
+    let mut chain_entries = Vec::new();
+    for i in 0..=12u32 {
+        let key = format!("hop{i}");
+        let content = format!("next hop{}", i + 1);
+        chain_entries.push(make_entry(&format!("c-{i}"), &[&key], &content));
+    }
+    let clamp_book = WorldInfoData {
+        name: "Clamp Book".to_owned(),
+        recursive_scanning: true,
+        max_recursion_steps: 99,
+        entries: chain_entries,
+        ..WorldInfoData::default()
+    };
+    let clamp_eval = evaluate_world_info(&WorldInfoScanInput {
+        books: &[clamp_book],
+        history_texts: &["hop0"],
+        character_description: "",
+        character_personality: "",
+        scenario: "",
+        persona: "",
+        author_note: "",
+        config: WorldInfoScanConfig::default(),
+    });
+    assert_eq!(MAX_WORLD_INFO_RECURSION_STEPS, 10);
+    assert!(clamp_eval.activated.iter().any(
+        |e| e.uid == "c-10" && e.activation_reason == ActivationReason::Recursive { step: 10 }
+    ));
+    assert!(!clamp_eval.activated.iter().any(|e| e.uid == "c-11"));
+}
+
+#[test]
+fn world_info_temporal_delay_sticky_cooldown_and_branch_rollback() {
+    let mut entry = make_entry("temp-dragon", &["dragon"], "Dragon lore.");
+    entry.delay = 2;
+    entry.sticky = 2;
+    entry.cooldown = 3;
+
+    let book = WorldInfoData {
+        name: "Temporal Book".to_owned(),
+        scan_depth: 1,
+        entries: vec![entry],
+        ..WorldInfoData::default()
+    };
+
+    let run = |hist: &[&str]| {
+        evaluate_world_info(&WorldInfoScanInput {
+            books: std::slice::from_ref(&book),
+            history_texts: hist,
+            character_description: "",
+            character_personality: "",
+            scenario: "",
+            persona: "",
+            author_note: "",
+            config: WorldInfoScanConfig::default(),
+        })
+    };
+
+    // Turn 1: delay=2 suppresses even though keyword is present.
+    let e1 = run(&["dragon"]);
+    assert!(e1.activated.is_empty());
+    assert_eq!(e1.suppressed_temporal.len(), 1);
+    assert_eq!(
+        e1.suppressed_temporal[0].reason,
+        TemporalSuppressionReason::Delay
+    );
+    assert_eq!(e1.suppressed_temporal[0].remaining_turns, 1);
+
+    // Turn 2: delay satisfied -> natural match.
+    let e2 = run(&["dragon", "dragon"]);
+    assert_eq!(e2.activated.len(), 1);
+    assert_eq!(
+        e2.activated[0].activation_reason,
+        ActivationReason::DirectMatch
+    );
+
+    // Turn 3: sticky (1st sticky turn, remaining=2), even without keyword.
+    let e3 = run(&["dragon", "dragon", "quiet"]);
+    assert_eq!(e3.activated.len(), 1);
+    assert_eq!(
+        e3.activated[0].activation_reason,
+        ActivationReason::Sticky { remaining_turns: 2 }
+    );
+
+    // Turn 4: sticky (2nd sticky turn, remaining=1).
+    let e4 = run(&["dragon", "dragon", "quiet", "quiet"]);
+    assert_eq!(e4.activated.len(), 1);
+    assert_eq!(
+        e4.activated[0].activation_reason,
+        ActivationReason::Sticky { remaining_turns: 1 }
+    );
+
+    // Turn 5: cooldown (1st cooldown turn, remaining=3) suppresses even with keyword present!
+    let e5 = run(&["dragon", "dragon", "quiet", "quiet", "dragon"]);
+    assert!(e5.activated.is_empty());
+    assert_eq!(e5.suppressed_temporal.len(), 1);
+    assert_eq!(
+        e5.suppressed_temporal[0].reason,
+        TemporalSuppressionReason::Cooldown
+    );
+    assert_eq!(e5.suppressed_temporal[0].remaining_turns, 3);
+
+    // Turn 7: cooldown (last cooldown turn, remaining=1).
+    let e7 = run(&[
+        "dragon", "dragon", "quiet", "quiet", "dragon", "dragon", "dragon",
+    ]);
+    assert!(e7.activated.is_empty());
+    assert_eq!(e7.suppressed_temporal[0].remaining_turns, 1);
+
+    // Turn 8: recovered! Natural match activates again.
+    let e8 = run(&[
+        "dragon", "dragon", "quiet", "quiet", "dragon", "dragon", "dragon", "dragon",
+    ]);
+    assert_eq!(e8.activated.len(), 1);
+    assert_eq!(
+        e8.activated[0].activation_reason,
+        ActivationReason::DirectMatch
+    );
+
+    // Branch rollback determinism: truncating back to turn 3 restores Sticky(2) identically.
+    let rollback = run(&["dragon", "dragon", "quiet"]);
+    assert_eq!(rollback, e3);
+}
+
+#[test]
+fn world_info_probability_zero_hundred_and_seeded_determinism() {
+    let mut prob_zero = make_entry("p-0", &["luck"], "Never.");
+    prob_zero.probability = 0;
+
+    let mut prob_hundred = make_entry("p-100", &["luck"], "Always.");
+    prob_hundred.probability = 100;
+
+    let mut prob_half = make_entry("p-50", &["luck"], "Sometimes.");
+    prob_half.probability = 50;
+
+    let mut const_zero = make_entry("const-p0", &[], "Constant ignores probability.");
+    const_zero.constant = true;
+    const_zero.probability = 0;
+
+    let mut sticky_half = make_entry("sticky-p50", &["luck"], "Sticky ignores probability.");
+    sticky_half.probability = 50;
+    sticky_half.sticky = 2;
+
+    let book = WorldInfoData {
+        name: "Prob Book".to_owned(),
+        entries: vec![prob_zero, prob_hundred, prob_half, const_zero, sticky_half],
+        ..WorldInfoData::default()
+    };
+
+    let run = |hist: &[&str], seed: u64| {
+        evaluate_world_info(&WorldInfoScanInput {
+            books: std::slice::from_ref(&book),
+            history_texts: hist,
+            character_description: "",
+            character_personality: "",
+            scenario: "",
+            persona: "",
+            author_note: "",
+            config: WorldInfoScanConfig {
+                rng_seed: Some(seed),
+                ..WorldInfoScanConfig::default()
+            },
+        })
+    };
+
+    // Identical seeds always yield identical outcomes; verify both hit and miss occur over seeds.
+    let mut saw_hit = false;
+    let mut saw_miss = false;
+    for seed in 0..40u64 {
+        let a = run(&["luck"], seed);
+        let b = run(&["luck"], seed);
+        assert_eq!(a, b);
+        assert!(!a.activated.iter().any(|e| e.uid == "p-0"));
+        assert!(a.activated.iter().any(|e| e.uid == "p-100"));
+        assert!(a.activated.iter().any(|e| e.uid == "const-p0"));
+        if a.activated.iter().any(|e| e.uid == "p-50") {
+            saw_hit = true;
+        } else {
+            saw_miss = true;
+        }
+    }
+    assert!(
+        saw_hit && saw_miss,
+        "50% probability should both hit and miss across seeds"
+    );
+
+    // Sticky continuation turn is NEVER interrupted by probability.
+    let sticky_turn = run(&["luck", "quiet"], 999);
+    assert!(sticky_turn.activated.iter().any(|e| e.uid == "sticky-p50"
+        && e.activation_reason == ActivationReason::Sticky { remaining_turns: 2 }));
+}
+
+#[test]
+fn prompt_build_applies_world_info_regex_pipeline_in_order_and_isolates_display_only() {
+    let wi_entry = make_entry("wi-rx", &["gate"], "The gate opens for {{char}}.");
+    let book = WorldInfoData {
+        name: "WI Regex Book".to_owned(),
+        entries: vec![wi_entry],
+        ..WorldInfoData::default()
+    };
+
+    let preset_rx = RegexScript {
+        id: "p-wi".to_owned(),
+        script_name: "p-wi".to_owned(),
+        find_regex: "/Aria/g".to_owned(),
+        replace_string: "Lady Aria".to_owned(),
+        placement: vec![RegexPlacement::WorldInfo],
+        disabled: false,
+        display_only: false,
+        prompt_only: true,
+        min_depth: None,
+        max_depth: None,
+        extensions: Map::new(),
+    };
+    let char_rx = RegexScript {
+        id: "c-wi".to_owned(),
+        script_name: "c-wi".to_owned(),
+        find_regex: "/Lady Aria/g".to_owned(),
+        replace_string: "Archmage Aria".to_owned(),
+        placement: vec![RegexPlacement::WorldInfo],
+        disabled: false,
+        display_only: false,
+        prompt_only: true,
+        min_depth: None,
+        max_depth: None,
+        extensions: Map::new(),
+    };
+    let display_only_rx = RegexScript {
+        id: "d-wi".to_owned(),
+        script_name: "d-wi".to_owned(),
+        find_regex: "/gate/g".to_owned(),
+        replace_string: "DISPLAY_ONLY_GATE".to_owned(),
+        placement: vec![RegexPlacement::WorldInfo],
+        disabled: false,
+        display_only: true,
+        prompt_only: false,
+        min_depth: None,
+        max_depth: None,
+        extensions: Map::new(),
+    };
+
+    let out = build_prompt(&PromptAssemblyInput {
+        preset: PresetData {
+            regex_scripts: vec![preset_rx, display_only_rx],
+            ..PresetData::default()
+        },
+        character: CharacterData {
+            name: "Aria".to_owned(),
+            regex_scripts: vec![char_rx],
+            ..CharacterData::default()
+        },
+        world_infos: vec![book],
+        history: vec![PromptHistoryMessage::new(PromptRole::User, "Open the gate")],
+        ..PromptAssemblyInput::default()
+    })
+    .expect("build_prompt should succeed");
+
+    let wi_msg = out
+        .messages
+        .iter()
+        .find(|m| m.source_tag == "world_info:wi-rx")
+        .expect("wi-rx must be present");
+    assert_eq!(wi_msg.content, "The gate opens for Archmage Aria.");
+    assert!(out.diagnostics.is_empty(), "diag: {:?}", out.diagnostics);
 }
