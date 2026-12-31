@@ -317,9 +317,10 @@ async fn drain_events(
 async fn end_to_end_hide_continue_and_impersonate_in_single_and_group_chats() {
     let tmp = TempDir::new().expect("tempdir");
     init_core(CoreInitConfig {
-        data_root: tmp.path().to_string_lossy().into_owned(),
-        device_name: "quick-actions-test".to_owned(),
-        enable_file_log: false,
+        vault_dir: tmp.path().join("vault").to_string_lossy().into_owned(),
+        local_dir: tmp.path().join("local").to_string_lossy().into_owned(),
+        device_id: None,
+        app_version: "0.3.2".to_owned(),
     })
     .await
     .expect("init_core");
@@ -329,7 +330,7 @@ async fn end_to_end_hide_continue_and_impersonate_in_single_and_group_chats() {
         name: "旅人".to_owned(),
         avatar_blob: None,
         description: "喜欢在暮光酒馆听故事的旅人。".to_owned(),
-        injection_position: PersonaInjectionPositionDto::AfterChar,
+        injection_position: PersonaInjectionPositionDto::InPrompt,
         injection_depth: 0,
         is_default: true,
         updated_at: String::new(),
@@ -489,6 +490,7 @@ async fn end_to_end_hide_continue_and_impersonate_in_single_and_group_chats() {
         pending_user_input: None,
         speaker_character_id: None,
         utc_offset_seconds: Some(28800),
+        reasoning_override: None,
     })
     .await
     .expect("preview before");
@@ -509,6 +511,7 @@ async fn end_to_end_hide_continue_and_impersonate_in_single_and_group_chats() {
         pending_user_input: None,
         speaker_character_id: None,
         utc_offset_seconds: Some(28800),
+        reasoning_override: None,
     })
     .await
     .expect("preview hidden");
@@ -751,6 +754,7 @@ async fn end_to_end_hide_continue_and_impersonate_in_single_and_group_chats() {
         member_character_ids: vec![char_a.id.clone(), char_b.id.clone()],
         persona_id: Some(persona.id.clone()),
         preset_id: None,
+        extra_world_info_ids: Vec::new(),
         activation_strategy: GroupActivationStrategyDto::Natural,
         allow_self_response: false,
         generation_mode: GroupGenerationModeDto::Swap,
