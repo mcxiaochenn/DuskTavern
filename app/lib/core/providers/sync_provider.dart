@@ -710,9 +710,9 @@ class SyncControllerNotifier extends Notifier<SyncControllerState> {
   SyncControllerState build() {
     ref.onDispose(_disposeResources);
     final config = _loadConfigFromPrefs();
-    if (config.isConfigured) {
-      unawaited(_hydrateHasSecret(config.profileId));
-    }
+    // Always hydrate: a stored secret can outlive an incomplete endpoint configuration, and
+    // hiding it would strand the "clear stored secret" entry.
+    unawaited(_hydrateHasSecret(config.profileId));
     return SyncControllerState(config: config);
   }
 
@@ -869,7 +869,12 @@ class SyncControllerNotifier extends Notifier<SyncControllerState> {
       cleanConfig = cleanConfig.copyWith(lastCapabilityMode: _lastProbedMode);
       nextProbeCapability = state.probeCapability;
     } else {
-      cleanConfig = cleanConfig.copyWith(lastCapabilityMode: null);
+      // The endpoint changed, so neither the persisted capability badge nor the previous
+      // "last synced" timestamp describes the newly selected service any more.
+      cleanConfig = cleanConfig.copyWith(
+        lastCapabilityMode: null,
+        lastSyncedAt: null,
+      );
       nextProbeCapability = null;
       _lastProbedFingerprint = null;
       _lastProbedMode = null;
