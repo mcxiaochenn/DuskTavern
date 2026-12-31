@@ -766,17 +766,17 @@ void main() {
         expect(find.byKey(const Key('group_stage_title')), findsOneWidget);
         expect(repo.displayBatchCalls, greaterThan(0));
 
-        // Each character bubble shows its own speaker name.
+        // Each character message header shows its own speaker name.
         expect(
           find.descendant(
-            of: find.byKey(const Key('chat_bubble_m1')),
+            of: find.byKey(const Key('chat_header_m1')),
             matching: find.text('Lyra'),
           ),
           findsOneWidget,
         );
         expect(
           find.descendant(
-            of: find.byKey(const Key('chat_bubble_m3')),
+            of: find.byKey(const Key('chat_header_m3')),
             matching: find.text('Mira'),
           ),
           findsOneWidget,
