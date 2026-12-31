@@ -782,7 +782,6 @@ fn build_prompt_internal(
                         source_tag: "chat_summary".to_owned(),
                     },
                 });
-                next_seq += 1;
             } else {
                 summary_diagnostics.push(EngineDiagnostic::new(
                     DuskErrorCode::InvalidInput,
