@@ -965,6 +965,22 @@ fn parse_list_objects_v2_xml(xml: &str) -> Result<ListObjectsV2Page, SyncBackend
                     text_buf.push_str(&decoded);
                 }
             }
+            Ok(Event::GeneralRef(e)) => {
+                if field != ListField::None {
+                    let name = e.decode().map_err(|err| SyncBackendError::Protocol {
+                        detail: format!("invalid encoding in S3 ListObjectsV2 response: {err}"),
+                    })?;
+                    let raw = format!("&{name};");
+                    let decoded = quick_xml::escape::unescape(&raw).map_err(|err| {
+                        SyncBackendError::Protocol {
+                            detail: format!(
+                                "invalid XML entity in S3 ListObjectsV2 response: {err}"
+                            ),
+                        }
+                    })?;
+                    text_buf.push_str(&decoded);
+                }
+            }
             Ok(Event::CData(e)) => {
                 if field != ListField::None {
                     let s = std::str::from_utf8(e.as_ref()).map_err(|_| {
