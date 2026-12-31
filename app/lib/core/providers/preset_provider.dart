@@ -1,9 +1,15 @@
+import 'dart:convert';
+import 'dart:io';
+
 import 'package:dusk_tavern/core/providers/appearance_provider.dart';
 import 'package:dusk_tavern/core/providers/core_provider.dart';
 import 'package:dusk_tavern/src/rust/api/entities.dart' as rust_entities;
 import 'package:dusk_tavern/src/rust/api/types.dart';
+import 'package:file_picker/file_picker.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:path_provider/path_provider.dart';
+import 'package:share_plus/share_plus.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 /// SharedPreferences key storing the user's preferred default Preset ID.
@@ -18,6 +24,15 @@ abstract class PresetRepository {
   Future<PresetDto> upsertPreset(PresetDto dto);
 
   Future<void> deletePreset(String id);
+
+  /// Imports an external community preset JSON document into `vault/presets/`.
+  Future<ImportPresetResultDto> importExternalPresetJson({
+    required String jsonStr,
+    String? fallbackName,
+  });
+
+  /// Exports a stored preset as an external community preset JSON string.
+  Future<String> exportExternalPresetJson({required String presetId});
 }
 
 /// Production [PresetRepository] delegating to Rust `dusk_core` via FRB.
@@ -33,12 +48,219 @@ class RustPresetRepository implements PresetRepository {
 
   @override
   Future<void> deletePreset(String id) => rust_entities.deletePreset(id: id);
+
+  @override
+  Future<ImportPresetResultDto> importExternalPresetJson({
+    required String jsonStr,
+    String? fallbackName,
+  }) => rust_entities.importExternalPresetJson(
+    jsonStr: jsonStr,
+    fallbackName: fallbackName,
+  );
+
+  @override
+  Future<String> exportExternalPresetJson({required String presetId}) =>
+      rust_entities.exportExternalPresetJson(presetId: presetId);
 }
 
 /// Overridable repository provider for Preset operations.
 final presetRepositoryProvider = Provider<PresetRepository>((ref) {
   return const RustPresetRepository();
 });
+
+/// Maximum accepted external preset JSON size (mirrors the Rust JSON input budget).
+const int kMaxPresetJsonBytes = 32 * 1024 * 1024;
+
+/// Raw external preset JSON document selected by the user.
+@immutable
+class PickedPresetJson {
+  const PickedPresetJson({required this.filename, required this.jsonText});
+
+  final String filename;
+  final String jsonText;
+}
+
+/// Delivery channel used to hand an exported preset JSON back to the user.
+enum PresetExportOutcome {
+  /// The file was written to a location chosen in the desktop save dialog.
+  saved,
+
+  /// The file was handed to the mobile system share sheet.
+  shared,
+
+  /// The user dismissed the save / share UI without exporting.
+  cancelled,
+}
+
+/// Overridable platform file bridge for external preset JSON import & export.
+abstract class PresetFileTransfer {
+  Future<PickedPresetJson?> pickPresetJson();
+
+  Future<PresetExportOutcome> exportPresetJson({
+    required String suggestedFileName,
+    required String jsonText,
+  });
+}
+
+/// Production [PresetFileTransfer] powered by `file_picker` & `share_plus`.
+///
+/// Desktop writes through the OS save dialog, mobile hands the file to the
+/// system share sheet. No business parsing ever happens here; the JSON text is
+/// passed verbatim to Rust.
+class FilePickerPresetTransfer implements PresetFileTransfer {
+  const FilePickerPresetTransfer();
+
+  @override
+  Future<PickedPresetJson?> pickPresetJson() async {
+    // Android SAF often lacks a MIME mapping for `.json` custom filters.
+    final useCustomFilter = !kIsWeb && !Platform.isAndroid;
+    final result = await FilePicker.platform.pickFiles(
+      dialogTitle: '选择预设 JSON 文件',
+      type: useCustomFilter ? FileType.custom : FileType.any,
+      allowedExtensions: useCustomFilter ? const <String>['json'] : null,
+      withData: false,
+      allowMultiple: false,
+    );
+    if (result == null || result.files.isEmpty) {
+      return null;
+    }
+    final picked = result.files.first;
+    final path = picked.path;
+    Uint8List? bytes;
+    if (path != null && path.isNotEmpty) {
+      final file = File(path);
+      final fileLength = await file.length();
+      if (fileLength > kMaxPresetJsonBytes) {
+        throw const FormatException('所选文件超过 32 MB 上限，无法作为预设导入');
+      }
+      bytes = await file.readAsBytes();
+    } else if (picked.bytes != null) {
+      if (picked.bytes!.length > kMaxPresetJsonBytes) {
+        throw const FormatException('所选文件超过 32 MB 上限，无法作为预设导入');
+      }
+      bytes = picked.bytes;
+    }
+    if (bytes == null) {
+      throw StateError('无法读取所选文件内容，请确认文件可读后重试');
+    }
+    final filename = picked.name.trim().isEmpty ? 'preset.json' : picked.name;
+    return PickedPresetJson(
+      filename: filename,
+      jsonText: utf8.decode(bytes, allowMalformed: true),
+    );
+  }
+
+  @override
+  Future<PresetExportOutcome> exportPresetJson({
+    required String suggestedFileName,
+    required String jsonText,
+  }) async {
+    final safeName = _sanitizeFileName(suggestedFileName);
+    final bytes = Uint8List.fromList(utf8.encode(jsonText));
+
+    if (!kIsWeb && (Platform.isAndroid || Platform.isIOS)) {
+      final directory = await getTemporaryDirectory();
+      final file = File('${directory.path}${Platform.pathSeparator}$safeName');
+      await file.writeAsBytes(bytes, flush: true);
+      await Share.shareXFiles(<XFile>[
+        XFile(file.path, mimeType: 'application/json'),
+      ], text: 'DuskTavern 预设文件');
+      return PresetExportOutcome.shared;
+    }
+
+    final outputPath = await FilePicker.platform.saveFile(
+      dialogTitle: '导出预设 JSON',
+      fileName: safeName,
+      type: FileType.custom,
+      allowedExtensions: const <String>['json'],
+      bytes: bytes,
+    );
+    if (outputPath == null || outputPath.trim().isEmpty) {
+      return PresetExportOutcome.cancelled;
+    }
+    // Desktop `saveFile` returns the chosen path without writing bytes.
+    if (!kIsWeb) {
+      await File(outputPath).writeAsBytes(bytes, flush: true);
+    }
+    return PresetExportOutcome.saved;
+  }
+
+  static String _sanitizeFileName(String raw) {
+    final trimmed = raw.trim();
+    final base = trimmed.isEmpty ? 'preset' : trimmed;
+    final sanitized = base.replaceAll(RegExp(r'[\\/:*?"<>|]+'), '_');
+    return sanitized.toLowerCase().endsWith('.json')
+        ? sanitized
+        : '$sanitized.json';
+  }
+}
+
+/// Overridable file bridge provider for external preset JSON import & export.
+final presetFileTransferProvider = Provider<PresetFileTransfer>((ref) {
+  return const FilePickerPresetTransfer();
+});
+
+/// Plain-language labels for the canonical prompt-order blocks understood by the
+/// Rust prompt engine.
+const Map<String, String> kStandardPromptBlockLabels = <String, String>{
+  'main_system': '主系统提示',
+  'world_info_before': '角色前世界书',
+  'persona': '用户人设',
+  'char_description': '角色描述',
+  'char_personality': '角色性格',
+  'scenario': '场景设定',
+  'world_info_after': '角色后世界书',
+  'dialogue_examples': '对话示例',
+  'chat_history': '历史对话',
+  'post_history': '历史后指令',
+  'char_system_prompt': '角色系统提示',
+  'author_note': '作者备注',
+};
+
+/// Whether [item] is a user-managed custom injection block.
+bool isCustomPromptBlock(PromptOrderItemDto item) =>
+    item.kind == PromptBlockKindDto.custom;
+
+/// Whether [id] collides with a canonical engine block identifier.
+bool isStandardPromptBlockId(String id) =>
+    kStandardPromptBlockLabels.containsKey(id);
+
+/// Returns the plain-language label shown for [item] in the Prompt Manager.
+String promptBlockLabel(PromptOrderItemDto item) {
+  final standard = kStandardPromptBlockLabels[item.id];
+  if (standard != null) {
+    return standard;
+  }
+  final trimmed = item.id.trim();
+  return trimmed.isEmpty ? '未命名提示词块' : trimmed;
+}
+
+/// Rebuilds the canonical block order while preserving every existing block.
+///
+/// No block is ever dropped: standard blocks return to their canonical
+/// position with their current enabled flag / role / content, unknown markers
+/// and custom blocks keep their relative order and are appended afterwards.
+List<PromptOrderItemDto> restoreDefaultPromptOrder(
+  List<PromptOrderItemDto> existing,
+) {
+  final standardById = <String, PromptOrderItemDto>{};
+  final extras = <PromptOrderItemDto>[];
+  for (final item in existing) {
+    if (isCustomPromptBlock(item)) {
+      extras.add(item);
+      continue;
+    }
+    standardById.putIfAbsent(item.id, () => item);
+  }
+
+  final restored = <PromptOrderItemDto>[];
+  for (final canonical in buildDefaultPromptOrder()) {
+    restored.add(standardById.remove(canonical.id) ?? canonical);
+  }
+  restored.addAll(standardById.values);
+  restored.addAll(extras);
+  return restored;
+}
 
 /// Canonical 10-block default prompt order matching Rust `PresetData::default_prompt_order`.
 List<PromptOrderItemDto> buildDefaultPromptOrder({String mainSystem = ''}) {
@@ -264,6 +486,28 @@ class PresetListNotifier extends AsyncNotifier<PresetListState> {
       await refresh();
     }
     return saved;
+  }
+
+  /// Imports an external community preset JSON document and reloads the list.
+  Future<ImportPresetResultDto> importExternalPreset({
+    required String jsonStr,
+    String? fallbackName,
+  }) async {
+    final repo = ref.read(presetRepositoryProvider);
+    final result = await repo.importExternalPresetJson(
+      jsonStr: jsonStr,
+      fallbackName: fallbackName,
+    );
+    if (ref.mounted) {
+      await refresh();
+    }
+    return result;
+  }
+
+  /// Exports a stored preset as an external community preset JSON string.
+  Future<String> exportExternalPreset(String presetId) {
+    final repo = ref.read(presetRepositoryProvider);
+    return repo.exportExternalPresetJson(presetId: presetId);
   }
 
   /// Sets (or clears when `null`) the default Preset ID used for new chats.

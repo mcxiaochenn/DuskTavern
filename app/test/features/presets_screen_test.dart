@@ -16,6 +16,7 @@ import 'package:dusk_tavern/src/rust/domain/common.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:go_router/go_router.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 class _ReadyCoreNotifier extends CoreStatusNotifier {
@@ -40,6 +41,11 @@ class _FlakyCoreNotifier extends CoreStatusNotifier {
 class _InMemoryPresetRepo implements PresetRepository {
   final List<PresetDto> items = <PresetDto>[];
   int _seq = 0;
+  String? lastImportedJson;
+  String? lastImportedFallbackName;
+  String? lastExportedPresetId;
+  List<String> importWarnings = const <String>['stripped credential'];
+  List<String> importScrubbedKeys = const <String>['api_key'];
 
   @override
   Future<List<PresetDto>> listPresets() async => List<PresetDto>.from(items);
@@ -56,6 +62,8 @@ class _InMemoryPresetRepo implements PresetRepository {
       maxResponseTokens: dto.maxResponseTokens,
       sampling: dto.sampling,
       promptOrder: dto.promptOrder,
+      reasoning: dto.reasoning,
+      context: dto.context,
       regexScripts: dto.regexScripts,
       extensionsJson: dto.extensionsJson.isEmpty ? '{}' : dto.extensionsJson,
       updatedAt: '2026-12-24T00:00:00.000Z',
@@ -68,6 +76,66 @@ class _InMemoryPresetRepo implements PresetRepository {
   @override
   Future<void> deletePreset(String id) async {
     items.removeWhere((p) => p.id == id);
+  }
+
+  @override
+  Future<ImportPresetResultDto> importExternalPresetJson({
+    required String jsonStr,
+    String? fallbackName,
+  }) async {
+    lastImportedJson = jsonStr;
+    lastImportedFallbackName = fallbackName;
+    final preset = PresetDto(
+      id: 'preset-imported-${++_seq}',
+      name: fallbackName ?? '导入的预设',
+      providerProfileRef: '',
+      modelId: '',
+      maxContextTokens: 32768,
+      maxResponseTokens: 1024,
+      sampling: const SamplingParamsDto(stopSequences: <String>[]),
+      promptOrder: buildDefaultPromptOrder(),
+      regexScripts: const <RegexScriptDto>[],
+      extensionsJson: '{}',
+      updatedAt: '2026-12-31T00:00:00.000Z',
+    );
+    items.add(preset);
+    return ImportPresetResultDto(
+      preset: preset,
+      warnings: importWarnings,
+      scrubbedSecretKeys: importScrubbedKeys,
+    );
+  }
+
+  @override
+  Future<String> exportExternalPresetJson({required String presetId}) async {
+    lastExportedPresetId = presetId;
+    return '{"name":"exported-preset"}';
+  }
+}
+
+class _FakePresetFileTransfer implements PresetFileTransfer {
+  PickedPresetJson? nextPick;
+  PresetExportOutcome outcome = PresetExportOutcome.saved;
+  int pickCalls = 0;
+  int exportCalls = 0;
+  String? lastSuggestedFileName;
+  String? lastExportedJson;
+
+  @override
+  Future<PickedPresetJson?> pickPresetJson() async {
+    pickCalls += 1;
+    return nextPick;
+  }
+
+  @override
+  Future<PresetExportOutcome> exportPresetJson({
+    required String suggestedFileName,
+    required String jsonText,
+  }) async {
+    exportCalls += 1;
+    lastSuggestedFileName = suggestedFileName;
+    lastExportedJson = jsonText;
+    return outcome;
   }
 }
 
@@ -708,4 +776,523 @@ void main() {
       },
     );
   });
+
+  group('Preset Prompt Manager & external preset JSON IO', () {
+    testWidgets(
+      'reorders prompt blocks, toggles one off, and saves without dropping reasoning/context/extensions/regexScripts',
+      (tester) async {
+        SharedPreferences.setMockInitialValues(<String, Object>{});
+        final prefs = await SharedPreferences.getInstance();
+        final presetRepo =
+            _InMemoryPresetRepo()..items.add(_promptManagerPreset());
+
+        tester.view.physicalSize = const Size(1280, 900);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(tester.view.reset);
+
+        final router = createAppRouter(
+          initialLocation: AppRoutes.settingsPresets,
+        );
+        addTearDown(router.dispose);
+
+        final container = _buildContainer(
+          prefs: prefs,
+          presetRepo: presetRepo,
+          router: router,
+        );
+        addTearDown(container.dispose);
+
+        await tester.pumpWidget(
+          UncontrolledProviderScope(
+            container: container,
+            child: const DuskTavernApp(),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        await _openPromptManagerFor(tester, 'preset-pm');
+
+        // The prompt list must never wrap rows in a frosted-glass filter.
+        expect(
+          find.descendant(
+            of: find.byKey(const Key('prompt_order_list')),
+            matching: find.byType(BackdropFilter),
+          ),
+          findsNothing,
+        );
+
+        await _dragPromptBlock(
+          tester,
+          find.byKey(const Key('prompt_block_main_system_drag')),
+          160,
+        );
+
+        final chatHistoryToggle = find.byKey(
+          const Key('prompt_block_chat_history_toggle'),
+        );
+        await _scrollPromptListTo(tester, chatHistoryToggle);
+        await tester.tap(chatHistoryToggle);
+        await tester.pumpAndSettle();
+
+        await tester.tap(find.byKey(const Key('prompt_manager_save_button')));
+        await tester.pumpAndSettle();
+
+        final saved = presetRepo.items.firstWhere((p) => p.id == 'preset-pm');
+        expect(saved.promptOrder.length, 10);
+        expect(saved.promptOrder.map((b) => b.id).toSet().length, 10);
+        expect(
+          saved.promptOrder.indexWhere((b) => b.id == 'main_system'),
+          greaterThan(0),
+        );
+        expect(
+          saved.promptOrder.firstWhere((b) => b.id == 'chat_history').enabled,
+          isFalse,
+        );
+        expect(extractMainSystemPrompt(saved), '保持沉浸。');
+
+        // No field may be dropped by the Prompt Manager save path.
+        expect(saved.extensionsJson, '{"keep":true}');
+        expect(saved.providerProfileRef, 'prov-1');
+        expect(saved.modelId, 'gpt-4o');
+        expect(saved.reasoning?.mode, ReasoningModeDto.enabled);
+        expect(saved.reasoning?.budgetTokens, 512);
+        expect(saved.context?.maxHistoryMessages, 20);
+        expect(saved.context?.includeReasoningInHistory, isTrue);
+        expect(saved.context?.autoContextFromCatalog, isFalse);
+        expect(saved.regexScripts.length, 1);
+        expect(saved.regexScripts.first.scriptName, '保留规则');
+      },
+    );
+
+    testWidgets('adds, validates, edits, and deletes a custom prompt block', (
+      tester,
+    ) async {
+      SharedPreferences.setMockInitialValues(<String, Object>{});
+      final prefs = await SharedPreferences.getInstance();
+      final presetRepo =
+          _InMemoryPresetRepo()..items.add(_promptManagerPreset());
+
+      tester.view.physicalSize = const Size(1280, 900);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.reset);
+
+      final router = createAppRouter(
+        initialLocation: AppRoutes.settingsPresets,
+      );
+      addTearDown(router.dispose);
+
+      final container = _buildContainer(
+        prefs: prefs,
+        presetRepo: presetRepo,
+        router: router,
+      );
+      addTearDown(container.dispose);
+
+      await tester.pumpWidget(
+        UncontrolledProviderScope(
+          container: container,
+          child: const DuskTavernApp(),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      await _openPromptManagerFor(tester, 'preset-pm');
+
+      final addButton = find.byKey(const Key('prompt_add_custom_button'));
+      await tester.ensureVisible(addButton);
+      await tester.pumpAndSettle();
+      await tester.tap(addButton);
+      await tester.pumpAndSettle();
+
+      // A custom block may never shadow a canonical engine block id.
+      await tester.enterText(
+        find.byKey(const Key('custom_block_name_input')),
+        'main_system',
+      );
+      await tester.enterText(
+        find.byKey(const Key('custom_block_content_input')),
+        '保持简短。',
+      );
+      await tester.tap(find.byKey(const Key('custom_block_save_button')));
+      await tester.pumpAndSettle();
+      expect(
+        find.byKey(const Key('custom_block_validation_error')),
+        findsOneWidget,
+      );
+
+      await tester.enterText(
+        find.byKey(const Key('custom_block_name_input')),
+        '风格补丁',
+      );
+      await tester.tap(find.byKey(const Key('custom_block_save_button')));
+      await tester.pumpAndSettle();
+
+      final customRow = find.byKey(const Key('prompt_block_风格补丁'));
+      await _scrollPromptListTo(tester, customRow);
+      expect(customRow, findsOneWidget);
+
+      final editButton = find.byKey(const Key('prompt_block_风格补丁_edit'));
+      await _scrollPromptListTo(tester, editButton);
+      await tester.tap(editButton);
+      await tester.pumpAndSettle();
+      await tester.enterText(
+        find.byKey(const Key('custom_block_content_input')),
+        '更简短。',
+      );
+      await tester.tap(find.byKey(const Key('custom_block_save_button')));
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.byKey(const Key('prompt_manager_save_button')));
+      await tester.pumpAndSettle();
+
+      var saved = presetRepo.items.firstWhere((p) => p.id == 'preset-pm');
+      expect(saved.promptOrder.length, 11);
+      final custom = saved.promptOrder.firstWhere((b) => b.id == '风格补丁');
+      expect(custom.kind, PromptBlockKindDto.custom);
+      expect(custom.role, MessageRoleDto.system);
+      expect(custom.content, '更简短。');
+      expect(custom.enabled, isTrue);
+
+      // Standard blocks stay undeletable.
+      expect(
+        find.byKey(const Key('prompt_block_main_system_delete')),
+        findsNothing,
+      );
+
+      await _openPromptManagerFor(tester, 'preset-pm');
+      // The previous save toast must not cover the sheet's action bar.
+      expect(find.byType(SnackBar), findsNothing);
+      final deleteButton = find.byKey(const Key('prompt_block_风格补丁_delete'));
+      await _scrollPromptListTo(tester, deleteButton);
+      await tester.tap(deleteButton);
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('prompt_manager_save_button')));
+      await tester.pumpAndSettle();
+
+      saved = presetRepo.items.firstWhere((p) => p.id == 'preset-pm');
+      expect(saved.promptOrder.length, 10);
+      expect(saved.promptOrder.any((b) => b.id == '风格补丁'), isFalse);
+    });
+
+    testWidgets(
+      'adds a preset-level regex script through the shared editor sheet',
+      (tester) async {
+        SharedPreferences.setMockInitialValues(<String, Object>{});
+        final prefs = await SharedPreferences.getInstance();
+        final presetRepo =
+            _InMemoryPresetRepo()..items.add(_promptManagerPreset());
+
+        // The shared regex editor sheet is taller than a desktop viewport, so
+        // give it room to lay out its 保存 button without scrolling.
+        tester.view.physicalSize = const Size(1280, 2200);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(tester.view.reset);
+
+        final router = createAppRouter(
+          initialLocation: AppRoutes.settingsPresets,
+        );
+        addTearDown(router.dispose);
+
+        final container = _buildContainer(
+          prefs: prefs,
+          presetRepo: presetRepo,
+          router: router,
+        );
+        addTearDown(container.dispose);
+
+        await tester.pumpWidget(
+          UncontrolledProviderScope(
+            container: container,
+            child: const DuskTavernApp(),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        await _openPromptManagerFor(tester, 'preset-pm');
+        await tester.tap(find.byKey(const Key('prompt_manager_tab_regex')));
+        await tester.pumpAndSettle();
+
+        expect(
+          find.byKey(const Key('preset_regex_order_note')),
+          findsOneWidget,
+        );
+
+        final addRegex = find.byKey(const Key('preset_add_regex_button'));
+        await tester.ensureVisible(addRegex);
+        await tester.pumpAndSettle();
+        await tester.tap(addRegex);
+        await tester.pumpAndSettle();
+
+        await tester.enterText(
+          find.byKey(const Key('regex_sheet_name_field')),
+          '全局替换',
+        );
+        await tester.enterText(
+          find.byKey(const Key('regex_sheet_find_field')),
+          '/你好/',
+        );
+        await tester.enterText(
+          find.byKey(const Key('regex_sheet_replace_field')),
+          '您好',
+        );
+        await tester.tap(
+          find.byKey(const Key('regex_sheet_placement_userInput')),
+        );
+        await tester.pumpAndSettle();
+        await tester.tap(find.byKey(const Key('regex_sheet_save_button')));
+        await tester.pumpAndSettle();
+
+        expect(find.byKey(const Key('preset_regex_row_1')), findsOneWidget);
+
+        await tester.tap(find.byKey(const Key('prompt_manager_save_button')));
+        await tester.pumpAndSettle();
+
+        final saved = presetRepo.items.firstWhere((p) => p.id == 'preset-pm');
+        expect(saved.regexScripts.length, 2);
+        expect(saved.regexScripts.first.scriptName, '保留规则');
+        expect(saved.regexScripts.last.scriptName, '全局替换');
+        expect(saved.regexScripts.last.placement, const <RegexPlacementDto>[
+          RegexPlacementDto.userInput,
+        ]);
+      },
+    );
+
+    testWidgets(
+      'imports external preset JSON with a scrub notice and exports preset JSON',
+      (tester) async {
+        SharedPreferences.setMockInitialValues(<String, Object>{});
+        final prefs = await SharedPreferences.getInstance();
+        final presetRepo = _InMemoryPresetRepo();
+        final transfer =
+            _FakePresetFileTransfer()
+              ..nextPick = const PickedPresetJson(
+                filename: 'community-preset.json',
+                jsonText: '{"name":"community"}',
+              );
+
+        tester.view.physicalSize = const Size(1280, 900);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(tester.view.reset);
+
+        final router = createAppRouter(
+          initialLocation: AppRoutes.settingsPresets,
+        );
+        addTearDown(router.dispose);
+
+        final container = _buildContainer(
+          prefs: prefs,
+          presetRepo: presetRepo,
+          router: router,
+          transfer: transfer,
+        );
+        addTearDown(container.dispose);
+
+        await tester.pumpWidget(
+          UncontrolledProviderScope(
+            container: container,
+            child: const DuskTavernApp(),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        await tester.tap(find.byKey(const Key('presets_import_json_button')));
+        await tester.pumpAndSettle();
+
+        expect(transfer.pickCalls, 1);
+        expect(presetRepo.lastImportedJson, '{"name":"community"}');
+        expect(presetRepo.lastImportedFallbackName, 'community-preset');
+        expect(
+          find.byKey(const Key('preset_import_notice_dialog')),
+          findsOneWidget,
+        );
+
+        await tester.tap(
+          find.byKey(const Key('preset_import_notice_confirm_button')),
+        );
+        await tester.pumpAndSettle();
+
+        final imported = presetRepo.items.single;
+        expect(find.byKey(Key('preset_card_${imported.id}')), findsOneWidget);
+
+        await tester.tap(find.byKey(Key('preset_export_json_${imported.id}')));
+        await tester.pumpAndSettle();
+
+        expect(transfer.exportCalls, 1);
+        expect(presetRepo.lastExportedPresetId, imported.id);
+        expect(transfer.lastExportedJson, '{"name":"exported-preset"}');
+        expect(transfer.lastSuggestedFileName, endsWith('.json'));
+      },
+    );
+
+    test(
+      'restoreDefaultPromptOrder restores canonical order without dropping blocks',
+      () {
+        final restored = restoreDefaultPromptOrder(<PromptOrderItemDto>[
+          const PromptOrderItemDto(
+            id: 'custom_a',
+            kind: PromptBlockKindDto.custom,
+            enabled: false,
+            role: MessageRoleDto.user,
+            content: 'A',
+          ),
+          const PromptOrderItemDto(
+            id: 'chat_history',
+            kind: PromptBlockKindDto.marker,
+            enabled: false,
+          ),
+          const PromptOrderItemDto(
+            id: 'main_system',
+            kind: PromptBlockKindDto.system,
+            enabled: true,
+            role: MessageRoleDto.system,
+            content: 'sys',
+          ),
+          const PromptOrderItemDto(
+            id: 'author_note',
+            kind: PromptBlockKindDto.marker,
+            enabled: true,
+          ),
+        ]);
+
+        expect(restored.length, 12);
+        expect(
+          restored.take(10).map((b) => b.id).toList(),
+          buildDefaultPromptOrder().map((b) => b.id).toList(),
+        );
+        expect(restored.first.content, 'sys');
+        expect(
+          restored.firstWhere((b) => b.id == 'chat_history').enabled,
+          isFalse,
+        );
+        expect(restored[10].id, 'author_note');
+        expect(restored.last.id, 'custom_a');
+        expect(restored.last.role, MessageRoleDto.user);
+        expect(restored.last.content, 'A');
+        expect(restored.last.enabled, isFalse);
+      },
+    );
+
+    test('prompt block helpers classify standard and custom blocks', () {
+      const marker = PromptOrderItemDto(
+        id: 'persona',
+        kind: PromptBlockKindDto.marker,
+        enabled: true,
+      );
+      const custom = PromptOrderItemDto(
+        id: '风格补丁',
+        kind: PromptBlockKindDto.custom,
+        enabled: true,
+        role: MessageRoleDto.assistant,
+        content: 'x',
+      );
+
+      expect(isCustomPromptBlock(marker), isFalse);
+      expect(isCustomPromptBlock(custom), isTrue);
+      expect(isStandardPromptBlockId('main_system'), isTrue);
+      expect(isStandardPromptBlockId('风格补丁'), isFalse);
+      expect(promptBlockLabel(marker), '用户人设');
+      expect(promptBlockLabel(custom), '风格补丁');
+    });
+  });
+}
+
+ProviderContainer _buildContainer({
+  required SharedPreferences prefs,
+  required _InMemoryPresetRepo presetRepo,
+  required GoRouter router,
+  PresetFileTransfer? transfer,
+}) {
+  return ProviderContainer(
+    overrides: [
+      sharedPreferencesProvider.overrideWithValue(prefs),
+      coreStatusProvider.overrideWith(_ReadyCoreNotifier.new),
+      presetRepositoryProvider.overrideWithValue(presetRepo),
+      if (transfer != null)
+        presetFileTransferProvider.overrideWithValue(transfer),
+      galleryRepositoryProvider.overrideWithValue(_RecordingGalleryRepo()),
+      worldInfoRepositoryProvider.overrideWithValue(_StubWorldInfoRepo()),
+      settingsRepositoryProvider.overrideWithValue(_StubSettingsRepo()),
+      auditLogRepositoryProvider.overrideWithValue(_StubAuditLogRepo()),
+      chatRepositoryProvider.overrideWithValue(_StubChatRepo()),
+      secretStorageBackendProvider.overrideWithValue(InMemorySecretBackend()),
+      appRouterProvider.overrideWithValue(router),
+    ],
+  );
+}
+
+PresetDto _promptManagerPreset() {
+  return PresetDto(
+    id: 'preset-pm',
+    name: '编排预设',
+    providerProfileRef: 'prov-1',
+    modelId: 'gpt-4o',
+    maxContextTokens: 8192,
+    maxResponseTokens: 1024,
+    sampling: const SamplingParamsDto(
+      temperature: 0.7,
+      stopSequences: <String>[],
+    ),
+    promptOrder: buildDefaultPromptOrder(mainSystem: '保持沉浸。'),
+    reasoning: const ReasoningParamsDto(
+      mode: ReasoningModeDto.enabled,
+      dialect: ReasoningDialectDto.auto,
+      showReasoning: true,
+      budgetTokens: 512,
+    ),
+    context: const ContextParamsDto(
+      maxHistoryMessages: 20,
+      includeReasoningInHistory: true,
+      autoContextFromCatalog: false,
+    ),
+    regexScripts: const <RegexScriptDto>[
+      RegexScriptDto(
+        id: 'regex-keep',
+        scriptName: '保留规则',
+        findRegex: '/foo/',
+        replaceString: 'bar',
+        placement: <RegexPlacementDto>[RegexPlacementDto.aiOutput],
+        disabled: false,
+        displayOnly: false,
+        promptOnly: false,
+        extensionsJson: '{}',
+      ),
+    ],
+    extensionsJson: '{"keep":true}',
+    updatedAt: '2026-12-31T00:00:00.000Z',
+  );
+}
+
+Future<void> _openPromptManagerFor(WidgetTester tester, String presetId) async {
+  await tester.tap(find.byKey(Key('preset_prompt_manager_$presetId')));
+  await tester.pumpAndSettle();
+}
+
+/// Scrolls the lazily built prompt list until [finder] is on screen.
+Future<void> _scrollPromptListTo(WidgetTester tester, Finder finder) async {
+  await tester.scrollUntilVisible(
+    finder,
+    120,
+    scrollable: find.descendant(
+      of: find.byKey(const Key('prompt_order_list')),
+      matching: find.byType(Scrollable),
+    ),
+  );
+  await tester.pumpAndSettle();
+}
+
+Future<void> _dragPromptBlock(
+  WidgetTester tester,
+  Finder handle,
+  double dy,
+) async {
+  await _scrollPromptListTo(tester, handle);
+  final gesture = await tester.startGesture(tester.getCenter(handle));
+  await tester.pump();
+  const steps = 8;
+  for (var i = 0; i < steps; i++) {
+    await gesture.moveBy(Offset(0, dy / steps));
+    await tester.pump();
+  }
+  await gesture.up();
+  await tester.pumpAndSettle();
 }

@@ -29,6 +29,16 @@ class _FakePresetRepository implements PresetRepository {
 
   @override
   Future<void> deletePreset(String id) async {}
+
+  @override
+  Future<ImportPresetResultDto> importExternalPresetJson({
+    required String jsonStr,
+    String? fallbackName,
+  }) => throw UnimplementedError();
+
+  @override
+  Future<String> exportExternalPresetJson({required String presetId}) =>
+      throw UnimplementedError();
 }
 
 class _FakeCoreStatusNotifier extends CoreStatusNotifier {

@@ -6,8 +6,10 @@ import 'package:dusk_tavern/design_system/tokens/dusk_radius.dart';
 import 'package:dusk_tavern/design_system/tokens/dusk_spacing.dart';
 import 'package:dusk_tavern/design_system/tokens/dusk_typography.dart';
 import 'package:dusk_tavern/design_system/widgets/dusk_floating_top_bar.dart';
+import 'package:dusk_tavern/design_system/widgets/dusk_option_pill.dart';
 import 'package:dusk_tavern/design_system/widgets/dusk_pill_button.dart';
 import 'package:dusk_tavern/design_system/widgets/squircle_card.dart';
+import 'package:dusk_tavern/features/settings/widgets/regex_script_editor_sheet.dart';
 import 'package:dusk_tavern/src/rust/api/types.dart';
 import 'package:dusk_tavern/src/rust/domain/common.dart';
 import 'package:flutter/material.dart';
@@ -15,6 +17,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
 const int _kMaxU32 = 0xFFFFFFFF;
+const int _kMaxCustomBlockNameLength = 64;
 
 /// Model sampling & system prompt Preset management screen (`/settings/presets`).
 class PresetsScreen extends ConsumerStatefulWidget {
@@ -25,6 +28,9 @@ class PresetsScreen extends ConsumerStatefulWidget {
 }
 
 class _PresetsScreenState extends ConsumerState<PresetsScreen> {
+  bool _isImporting = false;
+  String? _exportingPresetId;
+
   Future<void> _openPresetEditor({PresetDto? existing}) async {
     final currentState = switch (ref.read(presetListProvider)) {
       AsyncData(:final value) => value,
@@ -68,6 +74,46 @@ class _PresetsScreenState extends ConsumerState<PresetsScreen> {
     }
   }
 
+  Future<void> _openPromptManager(PresetDto preset) async {
+    final colors = DuskThemeColors.of(context);
+    // A confirmation toast from the previous save is hosted by a Scaffold that
+    // sits above this sheet, so it would cover the sheet's 保存 / 取消 bar and
+    // swallow taps on it.
+    ScaffoldMessenger.of(context).clearSnackBars();
+    final updated = await showModalBottomSheet<PresetDto>(
+      context: context,
+      isScrollControlled: true,
+      useSafeArea: true,
+      backgroundColor: colors.surfaceElevated1,
+      shape: DuskRadius.squircleTop(
+        DuskRadius.lg,
+        side: BorderSide(color: colors.borderStrong),
+      ),
+      builder: (sheetContext) => _PromptManagerSheet(initial: preset),
+    );
+    if (updated == null || !mounted) {
+      return;
+    }
+    try {
+      final saved = await ref
+          .read(presetListProvider.notifier)
+          .savePreset(updated);
+      if (!mounted) {
+        return;
+      }
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(SnackBar(content: Text('已保存预设「${saved.name}」')));
+    } catch (error) {
+      if (!mounted) {
+        return;
+      }
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(SnackBar(content: Text('保存预设失败：${_formatError(error)}')));
+    }
+  }
+
   Future<void> _toggleDefault(PresetDto preset, bool isDefault) async {
     try {
       await ref
@@ -81,6 +127,183 @@ class _PresetsScreenState extends ConsumerState<PresetsScreen> {
         SnackBar(content: Text('切换默认预设失败：${_formatError(error)}')),
       );
     }
+  }
+
+  Future<void> _importExternalPreset() async {
+    if (_isImporting) {
+      return;
+    }
+    setState(() => _isImporting = true);
+    try {
+      final picked =
+          await ref.read(presetFileTransferProvider).pickPresetJson();
+      if (picked == null || !mounted) {
+        return;
+      }
+      final result = await ref
+          .read(presetListProvider.notifier)
+          .importExternalPreset(
+            jsonStr: picked.jsonText,
+            fallbackName: _fallbackPresetName(picked.filename),
+          );
+      if (!mounted) {
+        return;
+      }
+      _recordImportDiagnostics(result);
+      // Stop the inline spinner before opening the notice dialog so the button
+      // does not keep animating underneath the modal.
+      setState(() => _isImporting = false);
+      if (result.scrubbedSecretKeys.isNotEmpty || result.warnings.isNotEmpty) {
+        await _showImportNoticeDialog(result);
+        if (!mounted) {
+          return;
+        }
+      }
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(SnackBar(content: Text('已导入预设「${result.preset.name}」')));
+    } catch (error) {
+      if (!mounted) {
+        return;
+      }
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(SnackBar(content: Text('导入预设失败：${_formatError(error)}')));
+    } finally {
+      if (mounted) {
+        setState(() => _isImporting = false);
+      }
+    }
+  }
+
+  Future<void> _exportExternalPreset(PresetDto preset) async {
+    if (_exportingPresetId != null) {
+      return;
+    }
+    setState(() => _exportingPresetId = preset.id);
+    try {
+      final jsonText = await ref
+          .read(presetListProvider.notifier)
+          .exportExternalPreset(preset.id);
+      if (!mounted) {
+        return;
+      }
+      final sanitized = preset.name.trim().replaceAll(
+        RegExp(r'[\\/:*?"<>|]+'),
+        '_',
+      );
+      final suggested = sanitized.isEmpty ? preset.id : sanitized;
+      final outcome = await ref
+          .read(presetFileTransferProvider)
+          .exportPresetJson(
+            suggestedFileName: '$suggested.json',
+            jsonText: jsonText,
+          );
+      if (!mounted) {
+        return;
+      }
+      switch (outcome) {
+        case PresetExportOutcome.saved:
+          ScaffoldMessenger.of(
+            context,
+          ).showSnackBar(const SnackBar(content: Text('预设 JSON 已保存到所选位置')));
+        case PresetExportOutcome.shared:
+          ScaffoldMessenger.of(
+            context,
+          ).showSnackBar(const SnackBar(content: Text('预设 JSON 已分享出去')));
+        case PresetExportOutcome.cancelled:
+          break;
+      }
+    } catch (error) {
+      if (!mounted) {
+        return;
+      }
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(SnackBar(content: Text('导出预设失败：${_formatError(error)}')));
+    } finally {
+      if (mounted) {
+        setState(() => _exportingPresetId = null);
+      }
+    }
+  }
+
+  void _recordImportDiagnostics(ImportPresetResultDto result) {
+    if (result.scrubbedSecretKeys.isEmpty && result.warnings.isEmpty) {
+      return;
+    }
+    DuskDiagnosticLog.record(
+      DuskDiagnosticEntry(
+        timestamp: DateTime.now(),
+        category: 'preset',
+        action: 'import_external_preset',
+        detail:
+            'scrubbed=${result.scrubbedSecretKeys.join(',')} '
+            'warnings=${result.warnings.length}',
+        outcome: 'success',
+      ),
+    );
+  }
+
+  Future<void> _showImportNoticeDialog(ImportPresetResultDto result) {
+    final colors = DuskThemeColors.of(context);
+    final scrubbedCount = result.scrubbedSecretKeys.length;
+    final warningCount = result.warnings.length;
+    return showDialog<void>(
+      context: context,
+      builder: (dialogContext) {
+        return AlertDialog(
+          key: const Key('preset_import_notice_dialog'),
+          backgroundColor: colors.surfaceElevated1,
+          shape: DuskRadius.squircle(
+            DuskRadius.lg,
+            side: BorderSide(color: colors.borderStrong),
+          ),
+          title: Text('导入完成', style: DuskTypography.title(colors.textPrimary)),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: <Widget>[
+              Text(
+                '已导入预设「${result.preset.name}」。',
+                style: DuskTypography.bodyCompact(colors.textPrimary),
+              ),
+              if (scrubbedCount > 0) ...<Widget>[
+                const SizedBox(height: DuskSpacing.space3),
+                Text(
+                  '为保护你的隐私，文件里的 $scrubbedCount 项敏感信息（例如密钥）已自动移除，不会保存到本机。',
+                  style: DuskTypography.bodyCompact(colors.semanticWarning),
+                ),
+              ],
+              if (warningCount > 0) ...<Widget>[
+                const SizedBox(height: DuskSpacing.space2),
+                Text(
+                  '另有 $warningCount 条提示已记录在本地日志中。',
+                  style: DuskTypography.caption(colors.textSecondary),
+                ),
+              ],
+            ],
+          ),
+          actions: <Widget>[
+            DuskPillButton(
+              key: const Key('preset_import_notice_confirm_button'),
+              label: '知道了',
+              onPressed: () => Navigator.of(dialogContext).pop(),
+            ),
+          ],
+        );
+      },
+    );
+  }
+
+  static String _fallbackPresetName(String filename) {
+    final trimmed = filename.trim();
+    if (trimmed.isEmpty) {
+      return '导入的预设';
+    }
+    final dot = trimmed.lastIndexOf('.');
+    final base = dot > 0 ? trimmed.substring(0, dot) : trimmed;
+    return base.trim().isEmpty ? '导入的预设' : base.trim();
   }
 
   Future<void> _confirmDelete(PresetDto preset) async {
@@ -173,6 +396,18 @@ class _PresetsScreenState extends ConsumerState<PresetsScreen> {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: <Widget>[
+                  Align(
+                    alignment: Alignment.centerLeft,
+                    child: DuskPillButton(
+                      key: const Key('presets_import_json_button'),
+                      label: '导入预设 JSON',
+                      icon: Icons.file_download_outlined,
+                      variant: DuskPillButtonVariant.secondary,
+                      isLoading: _isImporting,
+                      onPressed: _isImporting ? null : _importExternalPreset,
+                    ),
+                  ),
+                  const SizedBox(height: DuskSpacing.space4),
                   switch (presetsAsync) {
                     AsyncLoading() => const Padding(
                       padding: EdgeInsets.symmetric(
@@ -246,13 +481,16 @@ class _PresetsScreenState extends ConsumerState<PresetsScreen> {
                           _PresetCard(
                             preset: preset,
                             isDefault: preset.id == value.defaultPresetId,
+                            isExporting: _exportingPresetId == preset.id,
                             onEdit: () => _openPresetEditor(existing: preset),
+                            onPromptManager: () => _openPromptManager(preset),
                             onToggleDefault:
                                 () => _toggleDefault(
                                   preset,
                                   preset.id == value.defaultPresetId,
                                 ),
                             onDelete: () => _confirmDelete(preset),
+                            onExport: () => _exportExternalPreset(preset),
                           ),
                           const SizedBox(height: DuskSpacing.space3),
                         ],
@@ -273,16 +511,22 @@ class _PresetCard extends StatelessWidget {
   const _PresetCard({
     required this.preset,
     required this.isDefault,
+    required this.isExporting,
     required this.onEdit,
+    required this.onPromptManager,
     required this.onToggleDefault,
     required this.onDelete,
+    required this.onExport,
   });
 
   final PresetDto preset;
   final bool isDefault;
+  final bool isExporting;
   final VoidCallback onEdit;
+  final VoidCallback onPromptManager;
   final VoidCallback onToggleDefault;
   final VoidCallback onDelete;
+  final VoidCallback onExport;
 
   @override
   Widget build(BuildContext context) {
@@ -364,7 +608,6 @@ class _PresetCard extends StatelessWidget {
                 onPressed: onDelete,
                 icon: Icon(
                   Icons.delete_outline_rounded,
-                  size: 20,
                   color: colors.semanticDanger,
                 ),
               ),
@@ -400,6 +643,21 @@ class _PresetCard extends StatelessWidget {
                         : DuskPillButtonVariant.secondary,
                 onPressed: onToggleDefault,
               ),
+              DuskPillButton(
+                key: Key('preset_prompt_manager_${preset.id}'),
+                label: '编排提示词',
+                icon: Icons.reorder_rounded,
+                variant: DuskPillButtonVariant.secondary,
+                onPressed: onPromptManager,
+              ),
+              DuskPillButton(
+                key: Key('preset_export_json_${preset.id}'),
+                label: '导出预设 JSON',
+                icon: Icons.file_upload_outlined,
+                variant: DuskPillButtonVariant.secondary,
+                isLoading: isExporting,
+                onPressed: isExporting ? null : onExport,
+              ),
             ],
           ),
         ],
@@ -420,6 +678,18 @@ class _PresetEditorResult {
 
   final PresetDto dto;
   final bool setAsDefault;
+}
+
+class _CustomPromptBlockResult {
+  const _CustomPromptBlockResult({
+    required this.id,
+    required this.role,
+    required this.content,
+  });
+
+  final String id;
+  final MessageRoleDto role;
+  final String content;
 }
 
 class _PresetEditorDialog extends StatefulWidget {
@@ -995,6 +1265,751 @@ class _PresetEditorDialogState extends State<_PresetEditorDialog> {
       ],
     );
   }
+}
+
+/// Full-height sheet hosting the visual Prompt Manager for a single preset.
+///
+/// Kept out of [AlertDialog] on purpose: dialogs measure their content with
+/// `IntrinsicWidth`, which a shrink-wrapping reorderable viewport cannot
+/// satisfy. Here [ReorderableListView] is the primary scroller instead.
+class _PromptManagerSheet extends StatefulWidget {
+  const _PromptManagerSheet({required this.initial});
+
+  final PresetDto initial;
+
+  @override
+  State<_PromptManagerSheet> createState() => _PromptManagerSheetState();
+}
+
+class _PromptManagerSheetState extends State<_PromptManagerSheet> {
+  late List<PromptOrderItemDto> _promptOrder;
+  late List<RegexScriptDto> _regexScripts;
+  int _tab = 0;
+
+  @override
+  void initState() {
+    super.initState();
+    final existing = widget.initial.promptOrder;
+    _promptOrder = List<PromptOrderItemDto>.from(
+      existing.isEmpty ? buildDefaultPromptOrder() : existing,
+    );
+    _regexScripts = List<RegexScriptDto>.from(widget.initial.regexScripts);
+  }
+
+  /// Stable, unique widget keys for every prompt block row.
+  ///
+  /// Block IDs are unique in normal data; the occurrence suffix keeps keys
+  /// unique even when an imported preset carries duplicated identifiers.
+  List<String> _blockKeys() {
+    final seen = <String, int>{};
+    final keys = <String>[];
+    for (final item in _promptOrder) {
+      final occurrence = seen.update(
+        item.id,
+        (value) => value + 1,
+        ifAbsent: () => 0,
+      );
+      keys.add(
+        occurrence == 0
+            ? 'prompt_block_${item.id}'
+            : 'prompt_block_${item.id}#$occurrence',
+      );
+    }
+    return keys;
+  }
+
+  /// Reorders one prompt block; `onReorderItem` already compensates for the
+  /// removed item, so `newIndex` is the final insertion slot.
+  void _reorderPromptBlock(int oldIndex, int newIndex) {
+    setState(() {
+      final moved = _promptOrder.removeAt(oldIndex);
+      _promptOrder.insert(newIndex, moved);
+    });
+  }
+
+  void _togglePromptBlock(int index, bool enabled) {
+    setState(() {
+      final item = _promptOrder[index];
+      _promptOrder[index] = PromptOrderItemDto(
+        id: item.id,
+        kind: item.kind,
+        enabled: enabled,
+        role: item.role,
+        content: item.content,
+      );
+    });
+  }
+
+  Future<void> _openCustomBlockEditor({int? index}) async {
+    final existing = index == null ? null : _promptOrder[index];
+    final takenIds = <String>{
+      for (var i = 0; i < _promptOrder.length; i++)
+        if (i != index) _promptOrder[i].id,
+    };
+    final result = await showDialog<_CustomPromptBlockResult>(
+      context: context,
+      builder:
+          (dialogContext) =>
+              _CustomPromptBlockDialog(initial: existing, takenIds: takenIds),
+    );
+    if (result == null || !mounted) {
+      return;
+    }
+    setState(() {
+      final next = PromptOrderItemDto(
+        id: result.id,
+        kind: PromptBlockKindDto.custom,
+        enabled: existing?.enabled ?? true,
+        role: result.role,
+        content: result.content,
+      );
+      if (index == null) {
+        _promptOrder.add(next);
+      } else {
+        _promptOrder[index] = next;
+      }
+    });
+  }
+
+  void _deletePromptBlock(int index) {
+    setState(() => _promptOrder.removeAt(index));
+  }
+
+  void _restoreDefaultOrder() {
+    setState(() => _promptOrder = restoreDefaultPromptOrder(_promptOrder));
+  }
+
+  Future<void> _openRegexEditor({int? index}) async {
+    final existing = index == null ? null : _regexScripts[index];
+    final edited = await showRegexScriptEditorSheet(context, initial: existing);
+    if (edited == null || !mounted) {
+      return;
+    }
+    setState(() {
+      if (index == null) {
+        _regexScripts.add(edited);
+      } else {
+        _regexScripts[index] = edited;
+      }
+    });
+  }
+
+  void _toggleRegexEnabled(int index, bool enabled) {
+    final script = _regexScripts[index];
+    setState(() {
+      _regexScripts[index] = RegexScriptDto(
+        id: script.id,
+        scriptName: script.scriptName,
+        findRegex: script.findRegex,
+        replaceString: script.replaceString,
+        placement: script.placement,
+        disabled: !enabled,
+        displayOnly: script.displayOnly,
+        promptOnly: script.promptOnly,
+        minDepth: script.minDepth,
+        maxDepth: script.maxDepth,
+        extensionsJson: script.extensionsJson,
+      );
+    });
+  }
+
+  void _deleteRegexScript(int index) {
+    setState(() => _regexScripts.removeAt(index));
+  }
+
+  void _submit() {
+    final initial = widget.initial;
+    Navigator.of(context).pop(
+      PresetDto(
+        id: initial.id,
+        name: initial.name,
+        providerProfileRef: initial.providerProfileRef,
+        modelId: initial.modelId,
+        maxContextTokens: initial.maxContextTokens,
+        maxResponseTokens: initial.maxResponseTokens,
+        sampling: initial.sampling,
+        promptOrder: List<PromptOrderItemDto>.unmodifiable(_promptOrder),
+        reasoning: initial.reasoning,
+        context: initial.context,
+        regexScripts: List<RegexScriptDto>.unmodifiable(_regexScripts),
+        extensionsJson: initial.extensionsJson,
+        updatedAt: initial.updatedAt,
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = DuskThemeColors.of(context);
+    final blockKeys = _blockKeys();
+    final maxHeight =
+        (MediaQuery.sizeOf(context).height -
+            MediaQuery.viewInsetsOf(context).bottom) *
+        0.85;
+
+    return Padding(
+      padding: EdgeInsets.only(bottom: MediaQuery.viewInsetsOf(context).bottom),
+      child: ConstrainedBox(
+        constraints: BoxConstraints(maxHeight: maxHeight),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: <Widget>[
+            Padding(
+              padding: const EdgeInsets.fromLTRB(
+                DuskSpacing.pagePaddingHorizontal,
+                DuskSpacing.space4,
+                DuskSpacing.pagePaddingHorizontal,
+                DuskSpacing.space3,
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: <Widget>[
+                  Text(
+                    '编排提示词',
+                    style: DuskTypography.title(colors.textPrimary),
+                  ),
+                  const SizedBox(height: DuskSpacing.space1),
+                  Text(
+                    '预设「${widget.initial.name}」',
+                    style: DuskTypography.caption(colors.textSecondary),
+                  ),
+                  const SizedBox(height: DuskSpacing.space3),
+                  Row(
+                    children: <Widget>[
+                      DuskOptionPill(
+                        key: const Key('prompt_manager_tab_order'),
+                        label: '提示词编排',
+                        selected: _tab == 0,
+                        onTap: () => setState(() => _tab = 0),
+                      ),
+                      const SizedBox(width: DuskSpacing.space2),
+                      DuskOptionPill(
+                        key: const Key('prompt_manager_tab_regex'),
+                        label: '文本替换规则',
+                        selected: _tab == 1,
+                        onTap: () => setState(() => _tab = 1),
+                      ),
+                    ],
+                  ),
+                ],
+              ),
+            ),
+            Expanded(
+              child:
+                  _tab == 0
+                      ? _buildOrderTab(colors, blockKeys)
+                      : _buildRegexTab(colors),
+            ),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(
+                DuskSpacing.pagePaddingHorizontal,
+                DuskSpacing.space3,
+                DuskSpacing.pagePaddingHorizontal,
+                DuskSpacing.space4,
+              ),
+              child: Row(
+                mainAxisAlignment: MainAxisAlignment.end,
+                children: <Widget>[
+                  DuskPillButton(
+                    key: const Key('prompt_manager_cancel_button'),
+                    label: '取消',
+                    variant: DuskPillButtonVariant.subtle,
+                    onPressed: () => Navigator.of(context).pop(),
+                  ),
+                  const SizedBox(width: DuskSpacing.space3),
+                  DuskPillButton(
+                    key: const Key('prompt_manager_save_button'),
+                    label: '保存',
+                    onPressed: _submit,
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildOrderTab(DuskThemeColors colors, List<String> blockKeys) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: <Widget>[
+        Padding(
+          padding: const EdgeInsets.symmetric(
+            horizontal: DuskSpacing.pagePaddingHorizontal,
+          ),
+          child: Text(
+            '拖动左侧手柄调整各块进入对话的先后顺序；关掉开关即可跳过这一块。',
+            style: DuskTypography.caption(colors.textSecondary),
+          ),
+        ),
+        const SizedBox(height: DuskSpacing.space3),
+        Padding(
+          padding: const EdgeInsets.symmetric(
+            horizontal: DuskSpacing.pagePaddingHorizontal,
+          ),
+          child: Wrap(
+            spacing: DuskSpacing.space2,
+            runSpacing: DuskSpacing.space2,
+            children: <Widget>[
+              DuskPillButton(
+                key: const Key('prompt_add_custom_button'),
+                label: '新增自定义提示词块',
+                icon: Icons.add_rounded,
+                variant: DuskPillButtonVariant.subtle,
+                onPressed: () => _openCustomBlockEditor(),
+              ),
+              DuskPillButton(
+                key: const Key('prompt_restore_default_button'),
+                label: '恢复默认顺序',
+                icon: Icons.restart_alt_rounded,
+                variant: DuskPillButtonVariant.subtle,
+                onPressed: _restoreDefaultOrder,
+              ),
+            ],
+          ),
+        ),
+        const SizedBox(height: DuskSpacing.space3),
+        Expanded(
+          child: ReorderableListView.builder(
+            key: const Key('prompt_order_list'),
+            padding: const EdgeInsets.symmetric(
+              horizontal: DuskSpacing.pagePaddingHorizontal,
+            ),
+            buildDefaultDragHandles: false,
+            itemCount: _promptOrder.length,
+            onReorderItem: _reorderPromptBlock,
+            itemBuilder: (context, index) {
+              final item = _promptOrder[index];
+              final isCustom = isCustomPromptBlock(item);
+              return _PromptBlockRow(
+                key: ValueKey<String>(blockKeys[index]),
+                rowKey: blockKeys[index],
+                index: index,
+                item: item,
+                onToggle: (value) => _togglePromptBlock(index, value),
+                onEdit:
+                    isCustom
+                        ? () => _openCustomBlockEditor(index: index)
+                        : null,
+                onDelete: isCustom ? () => _deletePromptBlock(index) : null,
+              );
+            },
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildRegexTab(DuskThemeColors colors) {
+    return ListView(
+      padding: const EdgeInsets.symmetric(
+        horizontal: DuskSpacing.pagePaddingHorizontal,
+      ),
+      children: <Widget>[
+        Text(
+          '这些规则对所有使用该预设的对话生效，执行顺序为「先全局预设规则，后角色规则」。',
+          key: const Key('preset_regex_order_note'),
+          style: DuskTypography.caption(colors.textSecondary),
+        ),
+        const SizedBox(height: DuskSpacing.space3),
+        Align(
+          alignment: Alignment.centerLeft,
+          child: DuskPillButton(
+            key: const Key('preset_add_regex_button'),
+            label: '新增规则',
+            icon: Icons.add_rounded,
+            variant: DuskPillButtonVariant.subtle,
+            onPressed: () => _openRegexEditor(),
+          ),
+        ),
+        const SizedBox(height: DuskSpacing.space3),
+        if (_regexScripts.isEmpty)
+          Text(
+            '还没有规则。点击「新增规则」添加第一条。',
+            style: DuskTypography.bodyCompact(colors.textMuted),
+          )
+        else
+          for (var i = 0; i < _regexScripts.length; i++) ...<Widget>[
+            _PresetRegexRow(
+              index: i,
+              script: _regexScripts[i],
+              onToggle: (v) => _toggleRegexEnabled(i, v),
+              onEdit: () => _openRegexEditor(index: i),
+              onDelete: () => _deleteRegexScript(i),
+            ),
+            const SizedBox(height: DuskSpacing.space2),
+          ],
+      ],
+    );
+  }
+}
+
+class _PromptBlockRow extends StatelessWidget {
+  const _PromptBlockRow({
+    super.key,
+    required this.rowKey,
+    required this.index,
+    required this.item,
+    required this.onToggle,
+    this.onEdit,
+    this.onDelete,
+  });
+
+  final String rowKey;
+  final int index;
+  final PromptOrderItemDto item;
+  final ValueChanged<bool> onToggle;
+  final VoidCallback? onEdit;
+  final VoidCallback? onDelete;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = DuskThemeColors.of(context);
+
+    return Container(
+      margin: const EdgeInsets.only(bottom: DuskSpacing.space2),
+      padding: const EdgeInsets.symmetric(
+        horizontal: DuskSpacing.space2,
+        vertical: DuskSpacing.space1,
+      ),
+      decoration: ShapeDecoration(
+        color: colors.surfaceElevated2,
+        shape: DuskRadius.squircle(
+          DuskRadius.sm,
+          side: BorderSide(color: colors.borderSubtle),
+        ),
+      ),
+      child: Row(
+        children: <Widget>[
+          ReorderableDragStartListener(
+            index: index,
+            child: Padding(
+              padding: const EdgeInsets.symmetric(
+                horizontal: DuskSpacing.space1,
+                vertical: DuskSpacing.space2,
+              ),
+              child: Icon(
+                Icons.drag_indicator_rounded,
+                key: Key('${rowKey}_drag'),
+                size: 20,
+                color: colors.textSecondary,
+              ),
+            ),
+          ),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: <Widget>[
+                Text(
+                  promptBlockLabel(item),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: DuskTypography.subtitle(colors.textPrimary),
+                ),
+                const SizedBox(height: 2),
+                Text(
+                  _blockSubtitle(item),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: DuskTypography.caption(colors.textSecondary),
+                ),
+              ],
+            ),
+          ),
+          Switch(
+            key: Key('${rowKey}_toggle'),
+            value: item.enabled,
+            onChanged: onToggle,
+          ),
+          if (onEdit != null)
+            IconButton(
+              key: Key('${rowKey}_edit'),
+              tooltip: '编辑提示词块',
+              constraints: const BoxConstraints(
+                minWidth: DuskSpacing.minTouchTarget,
+                minHeight: DuskSpacing.minTouchTarget,
+              ),
+              onPressed: onEdit,
+              icon: Icon(Icons.edit_outlined, color: colors.textSecondary),
+            ),
+          if (onDelete != null)
+            IconButton(
+              key: Key('${rowKey}_delete'),
+              tooltip: '删除提示词块',
+              constraints: const BoxConstraints(
+                minWidth: DuskSpacing.minTouchTarget,
+                minHeight: DuskSpacing.minTouchTarget,
+              ),
+              onPressed: onDelete,
+              icon: Icon(
+                Icons.delete_outline_rounded,
+                color: colors.semanticDanger,
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+}
+
+class _PresetRegexRow extends StatelessWidget {
+  const _PresetRegexRow({
+    required this.index,
+    required this.script,
+    required this.onToggle,
+    required this.onEdit,
+    required this.onDelete,
+  });
+
+  final int index;
+  final RegexScriptDto script;
+  final ValueChanged<bool> onToggle;
+  final VoidCallback onEdit;
+  final VoidCallback onDelete;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = DuskThemeColors.of(context);
+    final title =
+        script.scriptName.trim().isEmpty ? '未命名规则' : script.scriptName.trim();
+
+    return Container(
+      key: Key('preset_regex_row_$index'),
+      padding: const EdgeInsets.all(DuskSpacing.space3),
+      decoration: ShapeDecoration(
+        color: colors.surfaceElevated2,
+        shape: DuskRadius.squircle(
+          DuskRadius.sm,
+          side: BorderSide(color: colors.borderSubtle),
+        ),
+      ),
+      child: Row(
+        children: <Widget>[
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: <Widget>[
+                Text(
+                  title,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: DuskTypography.subtitle(colors.textPrimary),
+                ),
+                const SizedBox(height: 2),
+                Text(
+                  regexScriptSummary(script),
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                  style: DuskTypography.caption(colors.textSecondary),
+                ),
+              ],
+            ),
+          ),
+          Switch(
+            key: Key('preset_regex_toggle_$index'),
+            value: !script.disabled,
+            onChanged: onToggle,
+          ),
+          IconButton(
+            key: Key('preset_regex_edit_$index'),
+            tooltip: '编辑规则',
+            constraints: const BoxConstraints(
+              minWidth: DuskSpacing.minTouchTarget,
+              minHeight: DuskSpacing.minTouchTarget,
+            ),
+            onPressed: onEdit,
+            icon: Icon(Icons.edit_outlined, color: colors.textSecondary),
+          ),
+          IconButton(
+            key: Key('preset_regex_delete_$index'),
+            tooltip: '删除规则',
+            constraints: const BoxConstraints(
+              minWidth: DuskSpacing.minTouchTarget,
+              minHeight: DuskSpacing.minTouchTarget,
+            ),
+            onPressed: onDelete,
+            icon: Icon(
+              Icons.delete_outline_rounded,
+              color: colors.semanticDanger,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _CustomPromptBlockDialog extends StatefulWidget {
+  const _CustomPromptBlockDialog({this.initial, required this.takenIds});
+
+  final PromptOrderItemDto? initial;
+  final Set<String> takenIds;
+
+  @override
+  State<_CustomPromptBlockDialog> createState() =>
+      _CustomPromptBlockDialogState();
+}
+
+class _CustomPromptBlockDialogState extends State<_CustomPromptBlockDialog> {
+  late final TextEditingController _nameController;
+  late final TextEditingController _contentController;
+  late MessageRoleDto _role;
+  String? _validationError;
+
+  @override
+  void initState() {
+    super.initState();
+    final initial = widget.initial;
+    _nameController = TextEditingController(text: initial?.id ?? '');
+    _contentController = TextEditingController(text: initial?.content ?? '');
+    _role = initial?.role ?? MessageRoleDto.system;
+  }
+
+  @override
+  void dispose() {
+    _nameController.dispose();
+    _contentController.dispose();
+    super.dispose();
+  }
+
+  void _submit() {
+    final name = _nameController.text.trim();
+    if (name.isEmpty) {
+      setState(() => _validationError = '请填写提示词块名称。');
+      return;
+    }
+    if (name.length > _kMaxCustomBlockNameLength) {
+      setState(() => _validationError = '名称请控制在 64 个字符以内。');
+      return;
+    }
+    if (name.contains('\n') || name.contains('\r')) {
+      setState(() => _validationError = '名称不能包含换行。');
+      return;
+    }
+    if (isStandardPromptBlockId(name)) {
+      setState(() => _validationError = '这个名称已被标准提示词块占用，请换一个。');
+      return;
+    }
+    if (widget.takenIds.contains(name)) {
+      setState(() => _validationError = '已有同名的提示词块，请换一个名称。');
+      return;
+    }
+    if (_contentController.text.trim().isEmpty) {
+      setState(() => _validationError = '请填写提示词块内容。');
+      return;
+    }
+    Navigator.of(context).pop(
+      _CustomPromptBlockResult(
+        id: name,
+        role: _role,
+        content: _contentController.text,
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = DuskThemeColors.of(context);
+
+    return AlertDialog(
+      key: const Key('custom_block_dialog'),
+      backgroundColor: colors.surfaceElevated1,
+      scrollable: true,
+      shape: DuskRadius.squircle(
+        DuskRadius.lg,
+        side: BorderSide(color: colors.borderStrong),
+      ),
+      title: Text(
+        widget.initial == null ? '新增自定义提示词块' : '编辑自定义提示词块',
+        style: DuskTypography.title(colors.textPrimary),
+      ),
+      content: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 420),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: <Widget>[
+            TextField(
+              key: const Key('custom_block_name_input'),
+              controller: _nameController,
+              decoration: const InputDecoration(
+                labelText: '名称（同时作为标识）',
+                hintText: '例如：风格补丁 / 结局引导',
+              ),
+            ),
+            const SizedBox(height: DuskSpacing.space3),
+            DropdownButtonFormField<MessageRoleDto>(
+              key: const Key('custom_block_role_dropdown'),
+              initialValue: _role,
+              decoration: const InputDecoration(labelText: '以哪个身份发送'),
+              items: const <DropdownMenuItem<MessageRoleDto>>[
+                DropdownMenuItem(
+                  value: MessageRoleDto.system,
+                  child: Text('系统'),
+                ),
+                DropdownMenuItem(value: MessageRoleDto.user, child: Text('用户')),
+                DropdownMenuItem(
+                  value: MessageRoleDto.assistant,
+                  child: Text('助手'),
+                ),
+              ],
+              onChanged: (v) {
+                if (v != null) setState(() => _role = v);
+              },
+            ),
+            const SizedBox(height: DuskSpacing.space3),
+            TextField(
+              key: const Key('custom_block_content_input'),
+              controller: _contentController,
+              minLines: 3,
+              maxLines: 8,
+              decoration: const InputDecoration(
+                labelText: '提示词内容',
+                alignLabelWithHint: true,
+              ),
+            ),
+            if (_validationError != null) ...<Widget>[
+              const SizedBox(height: DuskSpacing.space2),
+              Text(
+                _validationError!,
+                key: const Key('custom_block_validation_error'),
+                style: DuskTypography.caption(colors.semanticDanger),
+              ),
+            ],
+          ],
+        ),
+      ),
+      actions: <Widget>[
+        DuskPillButton(
+          label: '取消',
+          variant: DuskPillButtonVariant.subtle,
+          onPressed: () => Navigator.of(context).pop(),
+        ),
+        DuskPillButton(
+          key: const Key('custom_block_save_button'),
+          label: '保存',
+          onPressed: _submit,
+        ),
+      ],
+    );
+  }
+}
+
+String _blockSubtitle(PromptOrderItemDto item) {
+  if (isCustomPromptBlock(item)) {
+    final role = switch (item.role) {
+      MessageRoleDto.user => '用户',
+      MessageRoleDto.assistant => '助手',
+      _ => '系统',
+    };
+    return '自定义块 · 以「$role」身份注入';
+  }
+  if (item.kind == PromptBlockKindDto.system) {
+    return '标准块 · 内容见预设编辑页的全局系统提示词';
+  }
+  return '标准占位块 · 只能开关与拖动';
 }
 
 String _formatError(Object error) {
