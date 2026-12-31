@@ -1559,7 +1559,7 @@ pub fn restore_backup(
         // A merged `messages.jsonl` can leave stale derived fields behind because `meta.json`
         // entries with an identical `content_hash` are skipped above (derived summaries are
         // excluded from `content_hash`).
-        recompute_derived_chat_meta(vault_root)?;
+        recompute_derived_chat_meta(storage)?;
 
         let _ = storage.rebuild_index_under_write_lock()?;
     }
@@ -1574,9 +1574,13 @@ pub fn restore_backup(
 /// message set would otherwise keep stale derived fields in the vault even though the rebuilt
 /// index reports the correct numbers. Unreadable or missing entities are left untouched.
 ///
-/// Single chats reuse the sync merge derivation (leaf-aware `compute_chat_summary`); group chats
-/// reuse the storage write-path derivation (`compute_group_summary`).
-fn recompute_derived_chat_meta(vault_root: &Path) -> Result<(), DuskError> {
+/// Single chats resolve the leaf from `local/view_state.json` (falling back to the highest-HLC
+/// live leaf) and reuse the sync merge derivation (`resolve_active_leaf_msg_id` +
+/// `compute_chat_summary`); group chats reuse the storage write-path derivation
+/// (`compute_group_summary`).
+fn recompute_derived_chat_meta(storage: &StorageEngine) -> Result<(), DuskError> {
+    let vault_root = storage.vault_root();
+    let view_state = storage.load_view_state().ok();
     for chat_id in crate::storage::vault::list_chat_ids(vault_root)? {
         let Ok(mut meta) = crate::storage::vault::load_chat_meta(vault_root, &chat_id) else {
             continue;
@@ -1584,8 +1588,11 @@ fn recompute_derived_chat_meta(vault_root: &Path) -> Result<(), DuskError> {
         let Ok(messages) = crate::storage::vault::load_chat_messages(vault_root, &chat_id) else {
             continue;
         };
-        let leaf = meta.data.active_leaf_msg_id.as_deref();
-        let (derived_count, derived_preview) = crate::sync::compute_chat_summary(&messages, leaf);
+        let chat_view = view_state.as_ref().and_then(|state| state.chat(&chat_id));
+        let view_leaf = chat_view.and_then(|chat| chat.active_leaf_msg_id.as_deref());
+        let resolved = crate::sync::resolve_active_leaf_msg_id(&messages, view_leaf);
+        let (derived_count, derived_preview) =
+            crate::sync::compute_chat_summary(&messages, resolved.as_deref());
         if meta.data.message_count != derived_count
             || meta.data.last_message_preview != derived_preview
         {

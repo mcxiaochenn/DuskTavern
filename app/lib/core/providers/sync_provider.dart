@@ -862,6 +862,13 @@ class SyncControllerNotifier extends Notifier<SyncControllerState> {
     final sameAsSaved = cleanConfig.sameEndpointAs(previous);
     final matchesLastProbe =
         _lastProbedFingerprint == cleanConfig.endpointFingerprint;
+    if (!sameAsSaved) {
+      // The endpoint changed, so the previous "last synced" timestamp belongs to
+      // another service and must never be shown next to the newly selected one,
+      // even when a probe for the new endpoint has just succeeded.
+      cleanConfig = cleanConfig.copyWith(lastSyncedAt: null);
+    }
+
     BackendCapabilityDto? nextProbeCapability;
     if (sameAsSaved) {
       nextProbeCapability = state.probeCapability;
@@ -869,12 +876,9 @@ class SyncControllerNotifier extends Notifier<SyncControllerState> {
       cleanConfig = cleanConfig.copyWith(lastCapabilityMode: _lastProbedMode);
       nextProbeCapability = state.probeCapability;
     } else {
-      // The endpoint changed, so neither the persisted capability badge nor the previous
-      // "last synced" timestamp describes the newly selected service any more.
-      cleanConfig = cleanConfig.copyWith(
-        lastCapabilityMode: null,
-        lastSyncedAt: null,
-      );
+      // Neither the persisted badge nor a pending probe describes the newly
+      // selected endpoint any more.
+      cleanConfig = cleanConfig.copyWith(lastCapabilityMode: null);
       nextProbeCapability = null;
       _lastProbedFingerprint = null;
       _lastProbedMode = null;
