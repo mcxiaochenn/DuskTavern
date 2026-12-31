@@ -4,6 +4,7 @@ import 'package:dusk_tavern/core/providers/appearance_provider.dart';
 import 'package:dusk_tavern/core/providers/backup_storage_provider.dart';
 import 'package:dusk_tavern/core/providers/chat_session_provider.dart';
 import 'package:dusk_tavern/core/providers/gallery_provider.dart';
+import 'package:dusk_tavern/core/providers/group_chat_provider.dart';
 import 'package:dusk_tavern/core/providers/settings_providers.dart';
 import 'package:dusk_tavern/core/providers/usage_provider.dart';
 import 'package:dusk_tavern/core/router/app_router.dart';
@@ -19,6 +20,8 @@ import 'package:dusk_tavern/design_system/widgets/dusk_pill_button.dart';
 import 'package:dusk_tavern/design_system/widgets/squircle_card.dart';
 import 'package:dusk_tavern/features/chat/widgets/author_note_sheet.dart';
 import 'package:dusk_tavern/features/chat/widgets/composer_dock.dart';
+import 'package:dusk_tavern/features/chat/widgets/group_member_sheet.dart';
+import 'package:dusk_tavern/features/chat/widgets/group_speaker_bar.dart';
 import 'package:dusk_tavern/features/chat/widgets/message_bubble.dart';
 import 'package:dusk_tavern/features/gallery/gallery_screen.dart';
 import 'package:dusk_tavern/src/rust/api/types.dart';
@@ -133,36 +136,11 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
     return 'User';
   }
 
-  Future<void> _copyMessageContent(String content) async {
-    try {
-      await Clipboard.setData(ClipboardData(text: content));
-      if (!mounted) {
-        return;
-      }
-      final messenger = ScaffoldMessenger.of(context);
-      messenger.hideCurrentSnackBar();
-      messenger.showSnackBar(const SnackBar(content: Text('已复制消息内容')));
-    } catch (_) {
-      if (!mounted) {
-        return;
-      }
-      final messenger = ScaffoldMessenger.of(context);
-      messenger.hideCurrentSnackBar();
-      messenger.showSnackBar(const SnackBar(content: Text('复制失败，请检查系统剪贴板权限')));
-    }
-  }
+  Future<void> _copyMessageContent(String content) =>
+      copyMessageToClipboard(context, content);
 
-  ProviderProfile? _resolveDefaultProvider(List<ProviderProfile> profiles) {
-    if (profiles.isEmpty) {
-      return null;
-    }
-    for (final profile in profiles) {
-      if (profile.isDefault) {
-        return profile;
-      }
-    }
-    return profiles.first;
-  }
+  ProviderProfile? _resolveDefaultProvider(List<ProviderProfile> profiles) =>
+      resolveDefaultProviderProfile(profiles);
 
   Future<void> _handleSend() async {
     final text = _composerController.text.trim();
@@ -1314,6 +1292,588 @@ class _ChatUsageSheet extends ConsumerWidget {
               ],
             );
           },
+        ),
+      ),
+    );
+  }
+}
+
+/// Copies [content] to the system clipboard with plain-language feedback.
+Future<void> copyMessageToClipboard(
+  BuildContext context,
+  String content,
+) async {
+  try {
+    await Clipboard.setData(ClipboardData(text: content));
+    if (!context.mounted) {
+      return;
+    }
+    final messenger = ScaffoldMessenger.of(context);
+    messenger.hideCurrentSnackBar();
+    messenger.showSnackBar(const SnackBar(content: Text('已复制消息内容')));
+  } catch (_) {
+    if (!context.mounted) {
+      return;
+    }
+    final messenger = ScaffoldMessenger.of(context);
+    messenger.hideCurrentSnackBar();
+    messenger.showSnackBar(const SnackBar(content: Text('复制失败，请检查系统剪贴板权限')));
+  }
+}
+
+/// Resolves the default provider profile (explicit default first, else first).
+ProviderProfile? resolveDefaultProviderProfile(List<ProviderProfile> profiles) {
+  if (profiles.isEmpty) {
+    return null;
+  }
+  for (final profile in profiles) {
+    if (profile.isDefault) {
+      return profile;
+    }
+  }
+  return profiles.first;
+}
+
+/// Plain-language label for a group scheduling mode.
+String groupStrategyLabel(GroupActivationStrategyDto strategy) =>
+    switch (strategy) {
+      GroupActivationStrategyDto.natural => '自然触发',
+      GroupActivationStrategyDto.list => '列表轮询',
+      GroupActivationStrategyDto.manual => '手动点名',
+    };
+
+/// Immersive Dusklight Glass group chat stage (`/chat/group/:groupId`).
+///
+/// Performance guardrail (`AGENTS.md` §4.2, `DESIGN_SYSTEM.md` §5.2):
+/// - Exactly THREE frosted surfaces exist on screen in `full` / `balanced`
+///   quality: top bar + speaker bar + composer dock.
+/// - Message items inside `ListView.builder` NEVER use `BackdropFilter`.
+/// - In `GlassQuality.lowOverhead`, zero `BackdropFilter` nodes are mounted.
+class GroupChatScreen extends ConsumerStatefulWidget {
+  const GroupChatScreen({super.key, required this.groupId});
+
+  final String groupId;
+
+  @override
+  ConsumerState<GroupChatScreen> createState() => _GroupChatScreenState();
+}
+
+class _GroupChatScreenState extends ConsumerState<GroupChatScreen> {
+  final TextEditingController _composerController = TextEditingController();
+  final FocusNode _composerFocusNode = FocusNode();
+  final ScrollController _scrollController = ScrollController();
+  bool _hasPerformedInitialScroll = false;
+
+  @override
+  void dispose() {
+    _composerController.dispose();
+    _composerFocusNode.dispose();
+    _scrollController.dispose();
+    super.dispose();
+  }
+
+  void _jumpToBottomNow({bool settleOnceMore = false}) {
+    if (!mounted || !_scrollController.hasClients) {
+      return;
+    }
+    _scrollController.jumpTo(_scrollController.position.maxScrollExtent);
+    if (settleOnceMore) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted || !_scrollController.hasClients) {
+          return;
+        }
+        final nextMax = _scrollController.position.maxScrollExtent;
+        if ((nextMax - _scrollController.position.pixels).abs() > 1.0) {
+          _scrollController.jumpTo(nextMax);
+        }
+      });
+    }
+  }
+
+  void _scrollToBottomIfNearEnd({
+    bool force = false,
+    bool settleTwice = false,
+  }) {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || !_scrollController.hasClients) {
+        return;
+      }
+      final position = _scrollController.position;
+      final distanceFromBottom = position.maxScrollExtent - position.pixels;
+      if (force || distanceFromBottom <= 160) {
+        _jumpToBottomNow(settleOnceMore: settleTwice);
+      }
+    });
+  }
+
+  Future<void> _openMemberSheet() async {
+    await showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: Colors.transparent,
+      builder: (sheetContext) => GroupMemberSheet(groupId: widget.groupId),
+    );
+  }
+
+  Future<void> _handleSend() async {
+    final text = _composerController.text.trim();
+    if (text.isEmpty) {
+      return;
+    }
+    await ref
+        .read(groupChatSessionProvider(widget.groupId).notifier)
+        .sendMessage(
+          text,
+          onAccepted: () {
+            if (mounted) {
+              _composerController.clear();
+              _scrollToBottomIfNearEnd(force: true);
+            }
+          },
+        );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = DuskThemeColors.of(context);
+    final appearance = ref.watch(appearanceProvider);
+    final sessionAsync = ref.watch(groupChatSessionProvider(widget.groupId));
+    final profiles = switch (ref.watch(providerProfilesProvider)) {
+      AsyncData(:final value) => value,
+      _ => const <ProviderProfile>[],
+    };
+    final characters = switch (ref.watch(galleryProvider)) {
+      AsyncData(:final value) => <String, CharacterSummaryDto>{
+        for (final c in value) c.id: c,
+      },
+      _ => const <String, CharacterSummaryDto>{},
+    };
+    final activeProvider = resolveDefaultProviderProfile(profiles);
+
+    ref.listen<AsyncValue<GroupChatSessionState>>(
+      groupChatSessionProvider(widget.groupId),
+      (prev, next) {
+        final nextData = switch (next) {
+          AsyncData(:final value) => value,
+          _ => null,
+        };
+        if (nextData == null) {
+          return;
+        }
+        final prevLen = switch (prev) {
+          AsyncData(:final value) => value.activePathMessages.length,
+          _ => 0,
+        };
+        if (!_hasPerformedInitialScroll &&
+            nextData.activePathMessages.isNotEmpty) {
+          _hasPerformedInitialScroll = true;
+          _scrollToBottomIfNearEnd(force: true, settleTwice: true);
+          return;
+        }
+        if (nextData.activePathMessages.length > prevLen ||
+            nextData.isStreaming) {
+          _scrollToBottomIfNearEnd();
+        }
+      },
+    );
+
+    final hasBg = DuskUiStyleTheme.of(context).hasBackgroundImage;
+
+    return ColoredBox(
+      color: hasBg ? Colors.transparent : colors.surfaceBase,
+      child: SafeArea(
+        bottom: false,
+        child: switch (sessionAsync) {
+          AsyncLoading() => Center(
+            child: CircularProgressIndicator(color: colors.brandPrimary),
+          ),
+          AsyncError(:final error) => _ChatErrorFallback(
+            error: error,
+            onBack: () => context.go(AppRoutes.chat),
+            onRetry:
+                () =>
+                    ref
+                        .read(groupChatSessionProvider(widget.groupId).notifier)
+                        .refresh(),
+          ),
+          AsyncData(:final value) => _buildStage(
+            context,
+            session: value,
+            quality: appearance.glassQuality,
+            activeProvider: activeProvider,
+            characters: characters,
+          ),
+        },
+      ),
+    );
+  }
+
+  Widget _buildStage(
+    BuildContext context, {
+    required GroupChatSessionState session,
+    required GlassQuality quality,
+    required ProviderProfile? activeProvider,
+    required Map<String, CharacterSummaryDto> characters,
+  }) {
+    final colors = DuskThemeColors.of(context);
+    final notifier = ref.read(
+      groupChatSessionProvider(widget.groupId).notifier,
+    );
+    final members = session.presentMembers;
+
+    final baseCount = session.activePathMessages.length;
+    final totalItems = baseCount + (session.isStreaming ? 1 : 0);
+
+    return Column(
+      children: <Widget>[
+        Padding(
+          padding: const EdgeInsets.fromLTRB(
+            DuskSpacing.pagePaddingHorizontal,
+            DuskSpacing.space2,
+            DuskSpacing.pagePaddingHorizontal,
+            DuskSpacing.space2,
+          ),
+          child: Center(
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(
+                maxWidth: DuskSpacing.maxReadingWidth,
+              ),
+              child: DuskGlassSurface(
+                key: const Key('group_top_glass_bar'),
+                tier: GlassTier.standard,
+                quality: quality,
+                borderRadius: DuskRadius.lg,
+                padding: const EdgeInsets.symmetric(
+                  horizontal: DuskSpacing.space2,
+                  vertical: DuskSpacing.space1,
+                ),
+                child: Row(
+                  children: <Widget>[
+                    IconButton(
+                      key: const Key('group_back_button'),
+                      tooltip: '返回对话列表',
+                      constraints: const BoxConstraints(
+                        minWidth: DuskSpacing.minTouchTarget,
+                        minHeight: DuskSpacing.minTouchTarget,
+                      ),
+                      onPressed: () => context.go(AppRoutes.chat),
+                      icon: Icon(
+                        Icons.arrow_back_rounded,
+                        color: colors.textPrimary,
+                      ),
+                    ),
+                    const SizedBox(width: DuskSpacing.space1),
+                    _GroupAvatarCluster(
+                      memberIds: <String>[
+                        for (final m in members) m.characterId,
+                      ],
+                      characters: characters,
+                    ),
+                    const SizedBox(width: DuskSpacing.space3),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        mainAxisSize: MainAxisSize.min,
+                        children: <Widget>[
+                          Text(
+                            session.meta.title,
+                            key: const Key('group_stage_title'),
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: DuskTypography.subtitle(colors.textPrimary),
+                          ),
+                          Text(
+                            _groupSubtitle(session),
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: DuskTypography.caption(
+                              session.isStreaming
+                                  ? colors.semanticInfo
+                                  : colors.textSecondary,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                    IconButton(
+                      key: const Key('group_members_button'),
+                      tooltip: '成员与发言设置',
+                      constraints: const BoxConstraints(
+                        minWidth: DuskSpacing.minTouchTarget,
+                        minHeight: DuskSpacing.minTouchTarget,
+                      ),
+                      onPressed: _openMemberSheet,
+                      icon: Icon(
+                        Icons.groups_rounded,
+                        color: colors.textSecondary,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ),
+        if (session.lastError != null)
+          Padding(
+            padding: const EdgeInsets.fromLTRB(
+              DuskSpacing.pagePaddingHorizontal,
+              0,
+              DuskSpacing.pagePaddingHorizontal,
+              DuskSpacing.space2,
+            ),
+            child: Center(
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(
+                  maxWidth: DuskSpacing.maxReadingWidth,
+                ),
+                child: _ChatErrorBanner(
+                  error: session.lastError!,
+                  canRetry:
+                      !session.isStreaming && session.lastError!.retryable,
+                  onRetry: () {
+                    _scrollToBottomIfNearEnd(force: true);
+                    notifier.generateTurn();
+                  },
+                  onDismiss: notifier.clearError,
+                ),
+              ),
+            ),
+          ),
+        Expanded(
+          child: Center(
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(
+                maxWidth: DuskSpacing.maxReadingWidth,
+              ),
+              child:
+                  totalItems == 0
+                      ? const _GroupEmptyStage()
+                      : ListView.builder(
+                        key: const Key('group_message_list'),
+                        controller: _scrollController,
+                        padding: const EdgeInsets.fromLTRB(
+                          DuskSpacing.pagePaddingHorizontal,
+                          DuskSpacing.space2,
+                          DuskSpacing.pagePaddingHorizontal,
+                          DuskSpacing.space4,
+                        ),
+                        itemCount: totalItems,
+                        itemBuilder: (context, index) {
+                          if (index < baseCount) {
+                            final msg = session.activePathMessages[index];
+                            final prevRole =
+                                index > 0
+                                    ? session.activePathMessages[index - 1].role
+                                    : null;
+                            final topGap =
+                                prevRole == null
+                                    ? 0.0
+                                    : prevRole == msg.role
+                                    ? DuskSpacing.messageGapSameRole
+                                    : DuskSpacing.messageGapOtherRole;
+
+                            final swipeIdx = session.effectiveSwipeIndex(msg);
+                            final storedText = session.storedText(
+                              msg,
+                              swipeIdx,
+                            );
+                            final displayText = session.displayText(
+                              msg,
+                              swipeIdx,
+                            );
+                            final activeSwipe =
+                                msg.swipes.isEmpty
+                                    ? null
+                                    : msg.swipes[swipeIdx];
+                            final avatarBlob =
+                                msg.role == MessageRoleDto.assistant
+                                    ? characters[msg.speakerId]?.avatarBlob
+                                    : null;
+
+                            return Padding(
+                              padding: EdgeInsets.only(top: topGap),
+                              child: MessageBubble(
+                                key: ValueKey<String>(msg.id),
+                                msgId: msg.id,
+                                role: msg.role,
+                                speakerName: msg.speakerName,
+                                content: displayText,
+                                reasoning: activeSwipe?.reasoning,
+                                model: activeSwipe?.model,
+                                tokenCount: activeSwipe?.tokenCount,
+                                avatarBlob: avatarBlob,
+                                activeSwipe: swipeIdx,
+                                swipeCount: msg.swipes.length,
+                                mergedSwipeIndexes: session.mergedSwipeIndexes(
+                                  msg,
+                                ),
+                                actionsDisabled: session.isStreaming,
+                                onSwitchSwipe:
+                                    msg.swipes.length > 1
+                                        ? (nextIdx) => notifier.switchCandidate(
+                                          msg.id,
+                                          nextIdx,
+                                        )
+                                        : null,
+                                onCopy:
+                                    storedText.isNotEmpty
+                                        ? () => copyMessageToClipboard(
+                                          context,
+                                          storedText,
+                                        )
+                                        : null,
+                              ),
+                            );
+                          }
+
+                          return Padding(
+                            padding: const EdgeInsets.only(
+                              top: DuskSpacing.messageGapOtherRole,
+                            ),
+                            child: MessageBubble(
+                              key: const ValueKey<String>(
+                                'group_streaming_assistant',
+                              ),
+                              msgId: 'group_streaming_assistant',
+                              role: MessageRoleDto.assistant,
+                              speakerName: session.streamingSpeakerName ?? '角色',
+                              content: session.streamingContent,
+                              reasoning: session.streamingReasoning,
+                              avatarBlob:
+                                  characters[session.streamingSpeakerId]
+                                      ?.avatarBlob,
+                              model: activeProvider?.defaultModelId,
+                              isStreaming: true,
+                              actionsDisabled: true,
+                            ),
+                          );
+                        },
+                      ),
+            ),
+          ),
+        ),
+        GroupSpeakerBar(
+          members: members,
+          characters: characters,
+          quality: quality,
+          isStreaming: session.isStreaming,
+          canAutoSchedule: session.canAutoSchedule,
+          activeSpeakerId: session.streamingSpeakerId,
+          onCallSpeaker:
+              (characterId) =>
+                  notifier.generateTurn(manualCharacterId: characterId),
+          onNextSpeaker: () => notifier.generateTurn(),
+          onStop: notifier.stopGeneration,
+        ),
+        ComposerDock(
+          controller: _composerController,
+          focusNode: _composerFocusNode,
+          quality: quality,
+          isStreaming: session.isStreaming,
+          activeProvider: activeProvider,
+          onSend: _handleSend,
+          onStop: notifier.stopGeneration,
+          onConfigureProvider: () => context.go(AppRoutes.settingsProviders),
+        ),
+        SizedBox(
+          height:
+              MediaQuery.viewInsetsOf(context).bottom > 0
+                  ? 0
+                  : MediaQuery.viewPaddingOf(context).bottom,
+        ),
+      ],
+    );
+  }
+
+  static String _groupSubtitle(GroupChatSessionState session) {
+    if (session.isStreaming) {
+      return '正在回复…';
+    }
+    final parts = <String>[
+      '${session.presentMembers.length} 位在场',
+      groupStrategyLabel(session.meta.activationStrategy),
+    ];
+    if (session.meta.allowSelfResponse) {
+      parts.add('允许连续发言');
+    }
+    return parts.join(' · ');
+  }
+}
+
+/// Overlapping avatar cluster distinguishing group chats from single chats.
+class _GroupAvatarCluster extends StatelessWidget {
+  const _GroupAvatarCluster({
+    required this.memberIds,
+    required this.characters,
+  });
+
+  final List<String> memberIds;
+  final Map<String, CharacterSummaryDto> characters;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = DuskThemeColors.of(context);
+    final ids = memberIds.take(2).toList(growable: false);
+    if (ids.isEmpty) {
+      return SizedBox(
+        width: 36,
+        height: 36,
+        child: Icon(Icons.groups_rounded, color: colors.textSecondary),
+      );
+    }
+    return SizedBox(
+      width: ids.length == 1 ? 36 : 52,
+      height: 36,
+      child: Stack(
+        children: <Widget>[
+          for (var i = 0; i < ids.length; i++)
+            Positioned(
+              left: i * 16.0,
+              child: ClipPath(
+                clipper: DuskRadius.clipper(DuskRadius.squircle(DuskRadius.sm)),
+                child: SizedBox(
+                  width: 36,
+                  height: 36,
+                  child: CharacterAvatarView(
+                    name: characters[ids[i]]?.name ?? ids[i],
+                    avatarBlob: characters[ids[i]]?.avatarBlob,
+                  ),
+                ),
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+}
+
+class _GroupEmptyStage extends StatelessWidget {
+  const _GroupEmptyStage();
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = DuskThemeColors.of(context);
+    return Center(
+      child: Padding(
+        padding: const EdgeInsets.all(DuskSpacing.space6),
+        child: SquircleCard(
+          borderRadius: DuskRadius.lg,
+          padding: const EdgeInsets.all(DuskSpacing.space5),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: <Widget>[
+              Icon(Icons.groups_rounded, size: 28, color: colors.brandPrimary),
+              const SizedBox(height: DuskSpacing.space3),
+              Text('群聊舞台已就绪', style: DuskTypography.title(colors.textPrimary)),
+              const SizedBox(height: DuskSpacing.space2),
+              Text(
+                '在下方输入第一句话，或点击上方头像点名角色发言。',
+                textAlign: TextAlign.center,
+                style: DuskTypography.bodyCompact(colors.textSecondary),
+              ),
+            ],
+          ),
         ),
       ),
     );
