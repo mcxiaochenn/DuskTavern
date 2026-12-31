@@ -12,6 +12,7 @@ pub mod card_v3;
 pub mod charx;
 pub mod lorebook;
 pub mod png_chunk;
+pub mod preset_compat;
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
@@ -26,6 +27,9 @@ pub use charx::{
     DEFAULT_MAX_CHARX_SINGLE_FILE_BYTES, DEFAULT_MAX_CHARX_TOTAL_BYTES,
 };
 pub use lorebook::{export_lorebook_to_json, import_lorebook_from_json_str};
+pub use preset_compat::{
+    export_external_preset_json, import_external_preset_json, ImportedPresetBundle,
+};
 
 /// Maximum accepted raw PNG input size (64 MiB) to guard against memory exhaustion.
 pub const MAX_PNG_INPUT_BYTES: usize = 64 * 1024 * 1024;
