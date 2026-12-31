@@ -30,6 +30,11 @@ abstract class CharacterFileTransfer {
     required String suggestedFileName,
     required Uint8List pngBytes,
   });
+
+  Future<String?> saveExportedCharx({
+    required String suggestedFileName,
+    required Uint8List charxBytes,
+  });
 }
 
 /// Maximum single import file size read into memory before handing off to Rust
@@ -147,6 +152,33 @@ class FilePickerCharacterTransfer implements CharacterFileTransfer {
     }
     return outputPath;
   }
+
+  @override
+  Future<String?> saveExportedCharx({
+    required String suggestedFileName,
+    required Uint8List charxBytes,
+  }) async {
+    final safeName =
+        suggestedFileName.toLowerCase().endsWith('.charx')
+            ? suggestedFileName
+            : '$suggestedFileName.charx';
+    final outputPath = await FilePicker.platform.saveFile(
+      dialogTitle: '导出角色资源包',
+      fileName: safeName,
+      type: FileType.custom,
+      allowedExtensions: const <String>['charx'],
+      bytes: charxBytes,
+    );
+    if (outputPath == null || outputPath.trim().isEmpty) {
+      return null;
+    }
+    // Desktop `saveFile` returns the chosen path without writing bytes; mobile
+    // writes through SAF. Never mutate the filename confirmed by the OS dialog.
+    if (!kIsWeb && !Platform.isAndroid && !Platform.isIOS) {
+      await File(outputPath).writeAsBytes(charxBytes, flush: true);
+    }
+    return outputPath;
+  }
 }
 
 /// Overridable Rust FFI gateway for character gallery & chat creation operations.
@@ -169,6 +201,8 @@ abstract class GalleryRepository {
     required String id,
     required bool writeV2Backfill,
   });
+
+  Future<ExportCharxResultDto> exportCharacterCharx({required String id});
 
   Future<void> deleteCharacter(String id);
 
@@ -215,6 +249,10 @@ class RustGalleryRepository implements GalleryRepository {
     id: id,
     writeV2Backfill: writeV2Backfill,
   );
+
+  @override
+  Future<ExportCharxResultDto> exportCharacterCharx({required String id}) =>
+      rust_entities.exportCharacterCharx(id: id);
 
   @override
   Future<void> deleteCharacter(String id) =>
@@ -432,6 +470,13 @@ class GalleryNotifier extends AsyncNotifier<List<CharacterSummaryDto>> {
   }) {
     final repo = ref.read(galleryRepositoryProvider);
     return repo.exportCharacterPng(id: id, writeV2Backfill: writeV2Backfill);
+  }
+
+  /// Exports a character card with all stored multi-assets and its bound
+  /// lorebook as a `.charx` archive via Rust.
+  Future<ExportCharxResultDto> exportCharx({required String id}) {
+    final repo = ref.read(galleryRepositoryProvider);
+    return repo.exportCharacterCharx(id: id);
   }
 
   /// Soft-deletes a character and refreshes the gallery.

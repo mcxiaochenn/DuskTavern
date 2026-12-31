@@ -64,6 +64,12 @@ class _FakeFileTransfer implements CharacterFileTransfer {
     savedBytes = pngBytes;
     return '/tmp/$suggestedFileName';
   }
+
+  @override
+  Future<String?> saveExportedCharx({
+    required String suggestedFileName,
+    required Uint8List charxBytes,
+  }) => throw UnimplementedError();
 }
 
 class _StubAuditLogRepository implements AuditLogRepository {
@@ -255,6 +261,10 @@ class _FakeGalleryRepository implements GalleryRepository {
       wroteV2Backfill: writeV2Backfill,
     );
   }
+
+  @override
+  Future<ExportCharxResultDto> exportCharacterCharx({required String id}) =>
+      throw UnimplementedError();
 
   @override
   Future<void> deleteCharacter(String id) async {

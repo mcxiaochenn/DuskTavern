@@ -248,6 +248,11 @@ class _FakeGalleryRepo implements GalleryRepository {
   }) async => throw UnimplementedError();
 
   @override
+  Future<ExportCharxResultDto> exportCharacterCharx({
+    required String id,
+  }) async => throw UnimplementedError();
+
+  @override
   Future<void> deleteCharacter(String id) async {}
 
   @override

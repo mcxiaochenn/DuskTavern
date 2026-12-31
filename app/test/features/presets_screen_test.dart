@@ -132,6 +132,10 @@ class _RecordingGalleryRepo implements GalleryRepository {
   }) => throw UnimplementedError();
 
   @override
+  Future<ExportCharxResultDto> exportCharacterCharx({required String id}) =>
+      throw UnimplementedError();
+
+  @override
   Future<void> deleteCharacter(String id) async {}
 
   @override

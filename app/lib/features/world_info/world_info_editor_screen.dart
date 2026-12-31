@@ -37,6 +37,8 @@ class _WorldInfoEditorScreenState extends ConsumerState<WorldInfoEditorScreen> {
 
   WorldInfoDto? _loadedSource;
   List<WorldInfoEntryDto> _entries = <WorldInfoEntryDto>[];
+  bool _recursiveScanning = false;
+  int _maxRecursionSteps = 3;
   bool _dirty = false;
   bool _isSaving = false;
 
@@ -83,6 +85,8 @@ class _WorldInfoEditorScreenState extends ConsumerState<WorldInfoEditorScreen> {
     _descController.text = book.description;
     _scanDepthController.text = book.scanDepth.toString();
     _tokenBudgetController.text = book.tokenBudget.toString();
+    _recursiveScanning = book.recursiveScanning;
+    _maxRecursionSteps = book.maxRecursionSteps.clamp(1, 10);
     _entries = List<WorldInfoEntryDto>.from(book.entries);
     _dirty = false;
   }
@@ -176,8 +180,8 @@ class _WorldInfoEditorScreenState extends ConsumerState<WorldInfoEditorScreen> {
               description: _descController.text.trim(),
               scanDepth: scanDepth,
               tokenBudget: tokenBudget,
-              recursiveScanning: source.recursiveScanning,
-              maxRecursionSteps: source.maxRecursionSteps,
+              recursiveScanning: _recursiveScanning,
+              maxRecursionSteps: _maxRecursionSteps,
               entries: List<WorldInfoEntryDto>.unmodifiable(_entries),
               extensionsJson: source.extensionsJson,
               updatedAt: source.updatedAt,
@@ -441,6 +445,44 @@ class _WorldInfoEditorScreenState extends ConsumerState<WorldInfoEditorScreen> {
                             ),
                           ],
                         ),
+                        const SizedBox(height: DuskSpacing.space3),
+                        SwitchListTile(
+                          key: const Key('world_info_recursive_switch'),
+                          contentPadding: EdgeInsets.zero,
+                          value: _recursiveScanning,
+                          onChanged:
+                              (value) => setState(() {
+                                _recursiveScanning = value;
+                                _dirty = true;
+                              }),
+                          title: Text(
+                            '启用递归扫描',
+                            style: DuskTypography.subtitle(colors.textPrimary),
+                          ),
+                          subtitle: Text(
+                            '让已命中条目的内容继续参与关键词匹配，自动带出关联设定。',
+                            style: DuskTypography.caption(colors.textSecondary),
+                          ),
+                        ),
+                        const SizedBox(height: DuskSpacing.space2),
+                        Text(
+                          '最多继续查找 $_maxRecursionSteps 步',
+                          key: const Key('world_info_max_recursion_label'),
+                          style: DuskTypography.subtitle(colors.textPrimary),
+                        ),
+                        Slider(
+                          key: const Key('world_info_max_recursion_slider'),
+                          value: _maxRecursionSteps.toDouble(),
+                          min: 1,
+                          max: 10,
+                          divisions: 9,
+                          label: '$_maxRecursionSteps 步',
+                          onChanged:
+                              (value) => setState(() {
+                                _maxRecursionSteps = value.round();
+                                _dirty = true;
+                              }),
+                        ),
                       ],
                     ),
                   ),
@@ -580,6 +622,48 @@ class _WorldInfoEntryCard extends StatelessWidget {
                   fg: colors.textSecondary,
                   tint: colors.borderSubtle,
                 ),
+              if (entry.useRegex)
+                _EntryChip(
+                  label: '正则匹配',
+                  fg: colors.semanticInfo,
+                  tint: colors.semanticInfoTint,
+                ),
+              if (entry.probability < 100)
+                _EntryChip(
+                  label: '触发概率 ${entry.probability}%',
+                  fg: colors.textSecondary,
+                  tint: colors.borderSubtle,
+                ),
+              if (entry.excludeRecursion)
+                _EntryChip(
+                  label: '不参与递归',
+                  fg: colors.textSecondary,
+                  tint: colors.borderSubtle,
+                ),
+              if (entry.preventRecursion)
+                _EntryChip(
+                  label: '阻止递归',
+                  fg: colors.textSecondary,
+                  tint: colors.borderSubtle,
+                ),
+              if (entry.sticky > 0)
+                _EntryChip(
+                  label: '持续 ${entry.sticky} 轮',
+                  fg: colors.textSecondary,
+                  tint: colors.borderSubtle,
+                ),
+              if (entry.cooldown > 0)
+                _EntryChip(
+                  label: '冷却 ${entry.cooldown} 轮',
+                  fg: colors.textSecondary,
+                  tint: colors.borderSubtle,
+                ),
+              if (entry.delay > 0)
+                _EntryChip(
+                  label: '延迟 ${entry.delay} 轮',
+                  fg: colors.textSecondary,
+                  tint: colors.borderSubtle,
+                ),
             ],
           ),
           if (entry.content.trim().isNotEmpty) ...<Widget>[
@@ -640,11 +724,18 @@ class _WorldInfoEntryDialogState extends State<_WorldInfoEntryDialog> {
   late final TextEditingController _depthController;
   late final TextEditingController _orderController;
   late final TextEditingController _priorityController;
+  late final TextEditingController _stickyController;
+  late final TextEditingController _cooldownController;
+  late final TextEditingController _delayController;
 
   late bool _enabled;
   late bool _constant;
   late bool _caseSensitive;
   late bool _matchWholeWords;
+  late bool _useRegex;
+  late bool _excludeRecursion;
+  late bool _preventRecursion;
+  late int _probability;
   late SelectiveLogicDto _selectiveLogic;
   late WorldInfoPositionDto _position;
   late MessageRoleDto _role;
@@ -670,11 +761,22 @@ class _WorldInfoEntryDialogState extends State<_WorldInfoEntryDialog> {
     _priorityController = TextEditingController(
       text: (e?.priority ?? 10).toString(),
     );
+    _stickyController = TextEditingController(
+      text: (e?.sticky ?? 0).toString(),
+    );
+    _cooldownController = TextEditingController(
+      text: (e?.cooldown ?? 0).toString(),
+    );
+    _delayController = TextEditingController(text: (e?.delay ?? 0).toString());
 
     _enabled = e?.enabled ?? true;
     _constant = e?.constant ?? false;
     _caseSensitive = e?.caseSensitive ?? false;
     _matchWholeWords = e?.matchWholeWords ?? false;
+    _useRegex = e?.useRegex ?? false;
+    _excludeRecursion = e?.excludeRecursion ?? false;
+    _preventRecursion = e?.preventRecursion ?? false;
+    _probability = (e?.probability ?? 100).clamp(0, 100);
     _selectiveLogic = e?.selectiveLogic ?? SelectiveLogicDto.andAny;
     _position = e?.position ?? WorldInfoPositionDto.beforeChar;
     _role = e?.role ?? MessageRoleDto.system;
@@ -689,6 +791,9 @@ class _WorldInfoEntryDialogState extends State<_WorldInfoEntryDialog> {
     _depthController.dispose();
     _orderController.dispose();
     _priorityController.dispose();
+    _stickyController.dispose();
+    _cooldownController.dispose();
+    _delayController.dispose();
     super.dispose();
   }
 
@@ -701,6 +806,48 @@ class _WorldInfoEntryDialogState extends State<_WorldInfoEntryDialog> {
         .map((s) => s.trim())
         .where((s) => s.isNotEmpty)
         .toList(growable: false);
+  }
+
+  int? _parseTemporal(String raw) {
+    final parsed = int.tryParse(raw.trim());
+    if (parsed == null || parsed < 0 || parsed > _kMaxU32) {
+      return null;
+    }
+    return parsed;
+  }
+
+  Widget _temporalField({
+    required DuskThemeColors colors,
+    required Key fieldKey,
+    required TextEditingController controller,
+    required String label,
+    required String caption,
+  }) {
+    return Padding(
+      padding: const EdgeInsets.only(bottom: DuskSpacing.space2),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.center,
+        children: <Widget>[
+          SizedBox(
+            width: 120,
+            child: TextField(
+              key: fieldKey,
+              controller: controller,
+              keyboardType: TextInputType.number,
+              style: DuskTypography.mono(colors.textPrimary),
+              decoration: _fieldDecoration(colors, label),
+            ),
+          ),
+          const SizedBox(width: DuskSpacing.space3),
+          Expanded(
+            child: Text(
+              caption,
+              style: DuskTypography.caption(colors.textSecondary),
+            ),
+          ),
+        ],
+      ),
+    );
   }
 
   void _submit() {
@@ -721,7 +868,14 @@ class _WorldInfoEntryDialogState extends State<_WorldInfoEntryDialog> {
       return;
     }
 
-    final useRegex = prev?.useRegex ?? false;
+    final useRegex = _useRegex;
+    final sticky = _parseTemporal(_stickyController.text);
+    final cooldown = _parseTemporal(_cooldownController.text);
+    final delay = _parseTemporal(_delayController.text);
+    if (sticky == null || cooldown == null || delay == null) {
+      setState(() => _validationError = '时效轮数必须为 0 ~ 4294967295 的整数');
+      return;
+    }
     final result = WorldInfoEntryDto(
       uid: prev?.uid ?? '',
       comment: _commentController.text.trim(),
@@ -742,12 +896,12 @@ class _WorldInfoEntryDialogState extends State<_WorldInfoEntryDialog> {
       role: _role,
       order: order,
       priority: priority,
-      probability: prev?.probability ?? 100,
-      excludeRecursion: prev?.excludeRecursion ?? false,
-      preventRecursion: prev?.preventRecursion ?? false,
-      sticky: prev?.sticky ?? 0,
-      cooldown: prev?.cooldown ?? 0,
-      delay: prev?.delay ?? 0,
+      probability: _probability,
+      excludeRecursion: _excludeRecursion,
+      preventRecursion: _preventRecursion,
+      sticky: sticky,
+      cooldown: cooldown,
+      delay: delay,
       extensionsJson: prev?.extensionsJson ?? '{}',
     );
     Navigator.of(context).pop(result);
@@ -756,7 +910,7 @@ class _WorldInfoEntryDialogState extends State<_WorldInfoEntryDialog> {
   @override
   Widget build(BuildContext context) {
     final colors = DuskThemeColors.of(context);
-    final isRegexEntry = widget.initial?.useRegex ?? false;
+    final isRegexEntry = _useRegex;
     return AlertDialog(
       backgroundColor: colors.surfaceElevated1,
       shape: DuskRadius.squircle(
@@ -789,6 +943,20 @@ class _WorldInfoEntryDialogState extends State<_WorldInfoEntryDialog> {
                 title: Text(
                   '始终生效（无需关键词触发）',
                   style: DuskTypography.bodyCompact(colors.textPrimary),
+                ),
+              ),
+              SwitchListTile(
+                key: const Key('wi_entry_use_regex_switch'),
+                contentPadding: EdgeInsets.zero,
+                value: _useRegex,
+                onChanged: (v) => setState(() => _useRegex = v),
+                title: Text(
+                  '正则关键词匹配',
+                  style: DuskTypography.bodyCompact(colors.textPrimary),
+                ),
+                subtitle: Text(
+                  '把关键词当作匹配规则（每行一条），可以实现更灵活的触发条件。',
+                  style: DuskTypography.caption(colors.textSecondary),
                 ),
               ),
               TextField(
@@ -959,6 +1127,78 @@ class _WorldInfoEntryDialogState extends State<_WorldInfoEntryDialog> {
                     onSelected: (v) => setState(() => _enabled = v),
                   ),
                 ],
+              ),
+              const SizedBox(height: DuskSpacing.space3),
+              Text(
+                '触发概率：$_probability%',
+                key: const Key('wi_entry_probability_label'),
+                style: DuskTypography.subtitle(colors.textPrimary),
+              ),
+              Slider(
+                key: const Key('wi_entry_probability_slider'),
+                value: _probability.toDouble(),
+                min: 0,
+                max: 100,
+                divisions: 100,
+                label: '$_probability%',
+                onChanged: (v) => setState(() => _probability = v.round()),
+              ),
+              SwitchListTile(
+                key: const Key('wi_entry_exclude_recursion_switch'),
+                contentPadding: EdgeInsets.zero,
+                value: _excludeRecursion,
+                onChanged: (v) => setState(() => _excludeRecursion = v),
+                title: Text(
+                  '排除被递归触发',
+                  style: DuskTypography.bodyCompact(colors.textPrimary),
+                ),
+                subtitle: Text(
+                  '其他条目做递归查找时，不会带出这一条。',
+                  style: DuskTypography.caption(colors.textSecondary),
+                ),
+              ),
+              SwitchListTile(
+                key: const Key('wi_entry_prevent_recursion_switch'),
+                contentPadding: EdgeInsets.zero,
+                value: _preventRecursion,
+                onChanged: (v) => setState(() => _preventRecursion = v),
+                title: Text(
+                  '阻止继续触发递归',
+                  style: DuskTypography.bodyCompact(colors.textPrimary),
+                ),
+                subtitle: Text(
+                  '这一条命中后，不再用它的内容去触发其他条目。',
+                  style: DuskTypography.caption(colors.textSecondary),
+                ),
+              ),
+              const SizedBox(height: DuskSpacing.space2),
+              Text('时效控制', style: DuskTypography.subtitle(colors.textPrimary)),
+              const SizedBox(height: DuskSpacing.space1),
+              Text(
+                '按轮次控制这一条在对话中何时生效，填 0 表示不做限制。',
+                style: DuskTypography.caption(colors.textSecondary),
+              ),
+              const SizedBox(height: DuskSpacing.space2),
+              _temporalField(
+                colors: colors,
+                fieldKey: const Key('wi_entry_sticky_field'),
+                controller: _stickyController,
+                label: '持续激活轮数',
+                caption: '命中后继续保持生效的轮数。',
+              ),
+              _temporalField(
+                colors: colors,
+                fieldKey: const Key('wi_entry_cooldown_field'),
+                controller: _cooldownController,
+                label: '触发后冷却轮数',
+                caption: '结束生效后暂停多少轮才能再次触发。',
+              ),
+              _temporalField(
+                colors: colors,
+                fieldKey: const Key('wi_entry_delay_field'),
+                controller: _delayController,
+                label: '延迟生效轮数',
+                caption: '命中后需要等待多少轮才开始生效。',
               ),
               const SizedBox(height: DuskSpacing.space3),
               TextField(

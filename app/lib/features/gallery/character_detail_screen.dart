@@ -47,6 +47,7 @@ class CharacterDetailScreen extends ConsumerStatefulWidget {
 class _CharacterDetailScreenState extends ConsumerState<CharacterDetailScreen> {
   bool _isStartingChat = false;
   bool _isExporting = false;
+  bool _isExportingCharx = false;
   bool _isDeleting = false;
   int _greetingIndex = 0;
 
@@ -234,6 +235,156 @@ class _CharacterDetailScreenState extends ConsumerState<CharacterDetailScreen> {
         setState(() => _isExporting = false);
       }
     }
+  }
+
+  Future<void> _openCharxExportFlow(CharacterDetailDto detail) async {
+    if (_isExportingCharx) {
+      return;
+    }
+    final colors = DuskThemeColors.of(context);
+
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) {
+        return AlertDialog(
+          backgroundColor: colors.surfaceElevated1,
+          shape: DuskRadius.squircle(
+            DuskRadius.lg,
+            side: BorderSide(color: colors.borderStrong),
+          ),
+          title: Text(
+            '导出为资源包',
+            style: DuskTypography.title(colors.textPrimary),
+          ),
+          content: Text(
+            '把角色连同全部随卡资源与绑定的世界书打包成一个资源包文件，方便在其他设备上完整导入。',
+            style: DuskTypography.bodyCompact(colors.textSecondary),
+          ),
+          actions: <Widget>[
+            DuskPillButton(
+              label: '取消',
+              variant: DuskPillButtonVariant.subtle,
+              onPressed: () => Navigator.of(dialogContext).pop(false),
+            ),
+            DuskPillButton(
+              key: const Key('charx_export_confirm_button'),
+              label: '生成资源包',
+              variant: DuskPillButtonVariant.primary,
+              onPressed: () => Navigator.of(dialogContext).pop(true),
+            ),
+          ],
+        );
+      },
+    );
+
+    if (confirmed != true || !mounted) {
+      return;
+    }
+
+    setState(() => _isExportingCharx = true);
+    try {
+      final result = await ref
+          .read(galleryProvider.notifier)
+          .exportCharx(id: detail.id);
+      if (!mounted) {
+        return;
+      }
+
+      if (result.warnings.isNotEmpty) {
+        setState(() => _isExportingCharx = false);
+        final proceed = await _showCharxWarningsDialog(result.warnings);
+        if (proceed != true || !mounted) {
+          return;
+        }
+        setState(() => _isExportingCharx = true);
+      }
+
+      final sanitized = detail.name.trim().replaceAll(
+        RegExp(r'[\\/:*?"<>|]+'),
+        '_',
+      );
+      final suggested = sanitized.isEmpty ? detail.id : sanitized;
+      final savedPath = await ref
+          .read(characterFileTransferProvider)
+          .saveExportedCharx(
+            suggestedFileName: '$suggested.charx',
+            charxBytes: result.charxBytes,
+          );
+      if (!mounted) {
+        return;
+      }
+      if (savedPath != null) {
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(SnackBar(content: Text('角色资源包已保存：$savedPath')));
+      }
+    } catch (error) {
+      if (!mounted) {
+        return;
+      }
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(SnackBar(content: Text('导出失败：${_formatError(error)}')));
+    } finally {
+      if (mounted) {
+        setState(() => _isExportingCharx = false);
+      }
+    }
+  }
+
+  Future<bool?> _showCharxWarningsDialog(List<String> warnings) {
+    final colors = DuskThemeColors.of(context);
+    return showDialog<bool>(
+      context: context,
+      builder: (dialogContext) {
+        return AlertDialog(
+          key: const Key('charx_warnings_dialog'),
+          backgroundColor: colors.surfaceElevated1,
+          shape: DuskRadius.squircle(
+            DuskRadius.lg,
+            side: BorderSide(color: colors.borderStrong),
+          ),
+          title: Text(
+            '导出提示',
+            style: DuskTypography.title(colors.semanticWarning),
+          ),
+          content: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: <Widget>[
+                Text(
+                  '打包过程中产生以下提示信息，请确认是否继续保存：',
+                  style: DuskTypography.bodyCompact(colors.textSecondary),
+                ),
+                const SizedBox(height: DuskSpacing.space3),
+                for (final warning in warnings)
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: DuskSpacing.space2),
+                    child: Text(
+                      '• $warning',
+                      style: DuskTypography.bodyCompact(colors.textPrimary),
+                    ),
+                  ),
+              ],
+            ),
+          ),
+          actions: <Widget>[
+            DuskPillButton(
+              label: '取消',
+              variant: DuskPillButtonVariant.subtle,
+              onPressed: () => Navigator.of(dialogContext).pop(false),
+            ),
+            DuskPillButton(
+              key: const Key('charx_warnings_proceed_button'),
+              label: '继续保存',
+              variant: DuskPillButtonVariant.primary,
+              onPressed: () => Navigator.of(dialogContext).pop(true),
+            ),
+          ],
+        );
+      },
+    );
   }
 
   Future<bool?> _showExportWarningsDialog(
@@ -766,6 +917,14 @@ class _CharacterDetailScreenState extends ConsumerState<CharacterDetailScreen> {
                               variant: DuskPillButtonVariant.secondary,
                               isLoading: _isExporting,
                               onPressed: () => _openExportFlow(detail),
+                            ),
+                            DuskPillButton(
+                              key: const Key('char_export_charx_button'),
+                              label: '导出资源包',
+                              icon: Icons.inventory_2_outlined,
+                              variant: DuskPillButtonVariant.secondary,
+                              isLoading: _isExportingCharx,
+                              onPressed: () => _openCharxExportFlow(detail),
                             ),
                           ],
                         ),

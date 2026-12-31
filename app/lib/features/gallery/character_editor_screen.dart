@@ -9,6 +9,7 @@ import 'package:dusk_tavern/design_system/widgets/dusk_floating_top_bar.dart';
 import 'package:dusk_tavern/design_system/widgets/dusk_pill_button.dart';
 import 'package:dusk_tavern/design_system/widgets/squircle_card.dart';
 import 'package:dusk_tavern/features/gallery/gallery_screen.dart';
+import 'package:dusk_tavern/features/settings/widgets/regex_script_editor_sheet.dart';
 import 'package:dusk_tavern/src/rust/api/types.dart';
 import 'package:dusk_tavern/src/rust/domain/common.dart';
 import 'package:flutter/material.dart';
@@ -49,6 +50,8 @@ class _CharacterEditorScreenState extends ConsumerState<CharacterEditorScreen> {
 
   final List<TextEditingController> _altGreetingControllers =
       <TextEditingController>[];
+
+  List<RegexScriptDto> _regexScripts = <RegexScriptDto>[];
 
   CharacterDetailDto? _loadedSource;
   String? _avatarBlob;
@@ -120,6 +123,7 @@ class _CharacterEditorScreenState extends ConsumerState<CharacterEditorScreen> {
       ..addAll(
         detail.alternateGreetings.map((g) => TextEditingController(text: g)),
       );
+    _regexScripts = List<RegexScriptDto>.from(detail.regexScripts);
     _dirty = false;
   }
 
@@ -264,7 +268,7 @@ class _CharacterEditorScreenState extends ConsumerState<CharacterEditorScreen> {
       sourceSpec: src?.sourceSpec ?? 'chara_card_v3',
       boundWorldInfoIds: src?.boundWorldInfoIds ?? const <String>[],
       assets: src?.assets ?? const <CharacterAssetDto>[],
-      regexScripts: src?.regexScripts ?? const <RegexScriptDto>[],
+      regexScripts: List<RegexScriptDto>.unmodifiable(_regexScripts),
       extensionsJson: src?.extensionsJson ?? '{}',
     );
 
@@ -294,6 +298,49 @@ class _CharacterEditorScreenState extends ConsumerState<CharacterEditorScreen> {
         context,
       ).showSnackBar(SnackBar(content: Text('保存失败：${_formatError(error)}')));
     }
+  }
+
+  Future<void> _openRegexEditor({int? index}) async {
+    final existing = index == null ? null : _regexScripts[index];
+    final edited = await showRegexScriptEditorSheet(context, initial: existing);
+    if (edited == null || !mounted) {
+      return;
+    }
+    setState(() {
+      if (index == null) {
+        _regexScripts.add(edited);
+      } else {
+        _regexScripts[index] = edited;
+      }
+      _dirty = true;
+    });
+  }
+
+  void _toggleRegexEnabled(int index, bool enabled) {
+    final script = _regexScripts[index];
+    setState(() {
+      _regexScripts[index] = RegexScriptDto(
+        id: script.id,
+        scriptName: script.scriptName,
+        findRegex: script.findRegex,
+        replaceString: script.replaceString,
+        placement: script.placement,
+        disabled: !enabled,
+        displayOnly: script.displayOnly,
+        promptOnly: script.promptOnly,
+        minDepth: script.minDepth,
+        maxDepth: script.maxDepth,
+        extensionsJson: script.extensionsJson,
+      );
+      _dirty = true;
+    });
+  }
+
+  void _deleteRegexScript(int index) {
+    setState(() {
+      _regexScripts.removeAt(index);
+      _dirty = true;
+    });
   }
 
   List<String> _parseTags(String raw) {
@@ -668,6 +715,69 @@ class _CharacterEditorScreenState extends ConsumerState<CharacterEditorScreen> {
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.stretch,
                         children: <Widget>[
+                          Row(
+                            children: <Widget>[
+                              Expanded(
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: <Widget>[
+                                    Text(
+                                      '文本替换规则（正则脚本）',
+                                      style: DuskTypography.title(
+                                        colors.textPrimary,
+                                      ),
+                                    ),
+                                    Text(
+                                      '对用户输入、AI 回复或世界书内容做自动替换。',
+                                      style: DuskTypography.caption(
+                                        colors.textSecondary,
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                              DuskPillButton(
+                                key: const Key('char_editor_add_regex_button'),
+                                label: '新增规则',
+                                icon: Icons.add_rounded,
+                                variant: DuskPillButtonVariant.subtle,
+                                onPressed: () => _openRegexEditor(),
+                              ),
+                            ],
+                          ),
+                          const SizedBox(height: DuskSpacing.space3),
+                          if (_regexScripts.isEmpty)
+                            Text(
+                              '还没有规则。点击「新增规则」添加第一条。',
+                              style: DuskTypography.bodyCompact(
+                                colors.textMuted,
+                              ),
+                            )
+                          else
+                            for (
+                              var i = 0;
+                              i < _regexScripts.length;
+                              i++
+                            ) ...<Widget>[
+                              _RegexScriptRow(
+                                index: i,
+                                script: _regexScripts[i],
+                                onToggle: (v) => _toggleRegexEnabled(i, v),
+                                onEdit: () => _openRegexEditor(index: i),
+                                onDelete: () => _deleteRegexScript(i),
+                              ),
+                              const SizedBox(height: DuskSpacing.space2),
+                            ],
+                        ],
+                      ),
+                    ),
+                    const SizedBox(height: DuskSpacing.space4),
+                    SquircleCard(
+                      borderRadius: DuskRadius.lg,
+                      padding: const EdgeInsets.all(DuskSpacing.space5),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: <Widget>[
                           InkWell(
                             key: const Key('char_editor_advanced_toggle'),
                             onTap:
@@ -887,4 +997,113 @@ class _CharacterEditorScreenState extends ConsumerState<CharacterEditorScreen> {
       ),
     );
   }
+}
+
+class _RegexScriptRow extends StatelessWidget {
+  const _RegexScriptRow({
+    required this.index,
+    required this.script,
+    required this.onToggle,
+    required this.onEdit,
+    required this.onDelete,
+  });
+
+  final int index;
+  final RegexScriptDto script;
+  final ValueChanged<bool> onToggle;
+  final VoidCallback onEdit;
+  final VoidCallback onDelete;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = DuskThemeColors.of(context);
+    final title =
+        script.scriptName.trim().isEmpty ? '未命名规则' : script.scriptName.trim();
+
+    return Container(
+      key: Key('char_editor_regex_row_$index'),
+      padding: const EdgeInsets.all(DuskSpacing.space3),
+      decoration: ShapeDecoration(
+        color: colors.surfaceElevated2,
+        shape: DuskRadius.squircle(
+          DuskRadius.sm,
+          side: BorderSide(color: colors.borderSubtle),
+        ),
+      ),
+      child: Row(
+        children: <Widget>[
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: <Widget>[
+                Text(
+                  title,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: DuskTypography.subtitle(colors.textPrimary),
+                ),
+                const SizedBox(height: 2),
+                Text(
+                  _regexScriptSummary(script),
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                  style: DuskTypography.caption(colors.textSecondary),
+                ),
+              ],
+            ),
+          ),
+          Switch(
+            key: Key('char_editor_regex_toggle_$index'),
+            value: !script.disabled,
+            onChanged: onToggle,
+          ),
+          IconButton(
+            key: Key('char_editor_regex_edit_$index'),
+            tooltip: '编辑规则',
+            constraints: const BoxConstraints(
+              minWidth: DuskSpacing.minTouchTarget,
+              minHeight: DuskSpacing.minTouchTarget,
+            ),
+            onPressed: onEdit,
+            icon: Icon(Icons.edit_outlined, color: colors.textSecondary),
+          ),
+          IconButton(
+            key: Key('char_editor_regex_delete_$index'),
+            tooltip: '删除规则',
+            constraints: const BoxConstraints(
+              minWidth: DuskSpacing.minTouchTarget,
+              minHeight: DuskSpacing.minTouchTarget,
+            ),
+            onPressed: onDelete,
+            icon: Icon(
+              Icons.delete_outline_rounded,
+              color: colors.semanticDanger,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+String _regexScriptSummary(RegexScriptDto script) {
+  final scopes = <String>[
+    for (final placement in script.placement) _regexPlacementLabel(placement),
+  ];
+  final scopeText = scopes.isEmpty ? '未选择作用范围' : scopes.join('、');
+  final track =
+      script.displayOnly
+          ? '仅界面展示'
+          : script.promptOnly
+          ? '仅发送给模型'
+          : '同时生效';
+  return '$scopeText · $track';
+}
+
+String _regexPlacementLabel(RegexPlacementDto placement) {
+  return switch (placement) {
+    RegexPlacementDto.userInput => '用户输入',
+    RegexPlacementDto.aiOutput => 'AI 回复',
+    RegexPlacementDto.worldInfo => '世界书',
+  };
 }
