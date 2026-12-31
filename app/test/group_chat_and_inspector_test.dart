@@ -370,6 +370,17 @@ class _FakeChatRepository implements ChatRepository {
   @override
   Stream<ChatStreamEventDto> streamImpersonate(ImpersonateRequestDto req) =>
       const Stream<ChatStreamEventDto>.empty();
+
+  @override
+  Future<ChatStorySummaryDto> updateChatSummary({
+    required String chatId,
+    required bool isGroup,
+    required ChatStorySummaryDto summary,
+  }) async => summary;
+
+  @override
+  Stream<ChatStreamEventDto> streamSummarizeChat(SummarizeChatRequestDto req) =>
+      const Stream<ChatStreamEventDto>.empty();
 }
 
 class _StoredGroup {
@@ -500,6 +511,16 @@ class _FakeGroupChatRepository implements GroupChatRepository {
 
   @override
   Stream<ChatStreamEventDto> streamImpersonate(ImpersonateRequestDto req) =>
+      const Stream<ChatStreamEventDto>.empty();
+
+  @override
+  Future<ChatStorySummaryDto> updateChatSummary({
+    required String groupId,
+    required ChatStorySummaryDto summary,
+  }) async => summary;
+
+  @override
+  Stream<ChatStreamEventDto> streamSummarizeChat(SummarizeChatRequestDto req) =>
       const Stream<ChatStreamEventDto>.empty();
 }
 
@@ -640,6 +661,12 @@ _StoredChat _buildSeededChat() {
       messageCount: BigInt.from(2),
       lastMessagePreview: '今晚有什么故事？',
       updatedAt: '2026-12-31T00:00:00.000Z',
+      summary: const ChatStorySummaryDto(
+        enabled: false,
+        content: '',
+        injectDepth: 4,
+        autoEveryNTurns: 0,
+      ),
     ),
     messages: <ChatMessageDto>[
       ChatMessageDto(
@@ -717,6 +744,12 @@ _StoredGroup _buildSeededGroup() {
       messageCount: BigInt.from(2),
       lastMessagePreview: '今晚有什么故事？',
       updatedAt: '2026-12-31T00:00:00.000Z',
+      summary: const ChatStorySummaryDto(
+        enabled: false,
+        content: '',
+        injectDepth: 4,
+        autoEveryNTurns: 0,
+      ),
     ),
     messages: <ChatMessageDto>[
       ChatMessageDto(

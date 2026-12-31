@@ -37,7 +37,7 @@ flutter_rust_bridge::frb_generated_boilerplate!(
     default_rust_auto_opaque = RustAutoOpaqueMoi,
 );
 pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_VERSION: &str = "2.11.1";
-pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_CONTENT_HASH: i32 = 40735951;
+pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_CONTENT_HASH: i32 = 1931266216;
 
 // Section: executor
 
@@ -196,6 +196,39 @@ fn wire__crate__api__lifecycle__cancel_job_impl(
                     })()
                     .await,
                 )
+            }
+        },
+    )
+}
+fn wire__crate__api__types__chat_story_summary_dto_default_impl(
+    port_: flutter_rust_bridge::for_generated::MessagePort,
+    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+    rust_vec_len_: i32,
+    data_len_: i32,
+) {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_normal::<flutter_rust_bridge::for_generated::SseCodec, _, _>(
+        flutter_rust_bridge::for_generated::TaskInfo {
+            debug_name: "chat_story_summary_dto_default",
+            port: Some(port_),
+            mode: flutter_rust_bridge::for_generated::FfiCallMode::Normal,
+        },
+        move || {
+            let message = unsafe {
+                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
+                    ptr_,
+                    rust_vec_len_,
+                    data_len_,
+                )
+            };
+            let mut deserializer =
+                flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            deserializer.end();
+            move |context| {
+                transform_result_sse::<_, ()>((move || {
+                    let output_ok =
+                        Result::<_, ()>::Ok(crate::api::types::ChatStorySummaryDto::default())?;
+                    Ok(output_ok)
+                })())
             }
         },
     )
@@ -3728,6 +3761,48 @@ fn wire__crate__api__chat__stream_send_message_impl(
         },
     )
 }
+fn wire__crate__api__chat__stream_summarize_chat_impl(
+    port_: flutter_rust_bridge::for_generated::MessagePort,
+    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+    rust_vec_len_: i32,
+    data_len_: i32,
+) {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_async::<flutter_rust_bridge::for_generated::SseCodec, _, _, _>(
+        flutter_rust_bridge::for_generated::TaskInfo {
+            debug_name: "stream_summarize_chat",
+            port: Some(port_),
+            mode: flutter_rust_bridge::for_generated::FfiCallMode::Normal,
+        },
+        move || {
+            let message = unsafe {
+                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
+                    ptr_,
+                    rust_vec_len_,
+                    data_len_,
+                )
+            };
+            let mut deserializer =
+                flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            let api_req =
+                <crate::api::types::SummarizeChatRequestDto>::sse_decode(&mut deserializer);
+            let api_sink = <StreamSink<
+                crate::api::types::ChatStreamEventDto,
+                flutter_rust_bridge::for_generated::SseCodec,
+            >>::sse_decode(&mut deserializer);
+            deserializer.end();
+            move |context| async move {
+                transform_result_sse::<_, crate::domain::common::DuskError>(
+                    (move || async move {
+                        let output_ok =
+                            crate::api::chat::stream_summarize_chat(api_req, api_sink).await?;
+                        Ok(output_ok)
+                    })()
+                    .await,
+                )
+            }
+        },
+    )
+}
 fn wire__crate__api__entities__test_regex_script_impl(
     port_: flutter_rust_bridge::for_generated::MessagePort,
     ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
@@ -3841,6 +3916,50 @@ fn wire__crate__api__chat__update_author_note_impl(
                     (move || async move {
                         let output_ok =
                             crate::api::chat::update_author_note(api_chat_id, api_note).await?;
+                        Ok(output_ok)
+                    })()
+                    .await,
+                )
+            }
+        },
+    )
+}
+fn wire__crate__api__chat__update_chat_summary_impl(
+    port_: flutter_rust_bridge::for_generated::MessagePort,
+    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+    rust_vec_len_: i32,
+    data_len_: i32,
+) {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_async::<flutter_rust_bridge::for_generated::SseCodec, _, _, _>(
+        flutter_rust_bridge::for_generated::TaskInfo {
+            debug_name: "update_chat_summary",
+            port: Some(port_),
+            mode: flutter_rust_bridge::for_generated::FfiCallMode::Normal,
+        },
+        move || {
+            let message = unsafe {
+                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
+                    ptr_,
+                    rust_vec_len_,
+                    data_len_,
+                )
+            };
+            let mut deserializer =
+                flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            let api_chat_id = <String>::sse_decode(&mut deserializer);
+            let api_is_group = <bool>::sse_decode(&mut deserializer);
+            let api_summary =
+                <crate::api::types::ChatStorySummaryDto>::sse_decode(&mut deserializer);
+            deserializer.end();
+            move |context| async move {
+                transform_result_sse::<_, crate::domain::common::DuskError>(
+                    (move || async move {
+                        let output_ok = crate::api::chat::update_chat_summary(
+                            api_chat_id,
+                            api_is_group,
+                            api_summary,
+                        )
+                        .await?;
                         Ok(output_ok)
                     })()
                     .await,
@@ -4734,6 +4853,7 @@ impl SseDecode for crate::api::types::ChatMetaDto {
         let mut var_extraWorldInfoIds = <Vec<String>>::sse_decode(deserializer);
         let mut var_activeLeafMsgId = <Option<String>>::sse_decode(deserializer);
         let mut var_authorNote = <crate::api::types::AuthorNoteDto>::sse_decode(deserializer);
+        let mut var_summary = <crate::api::types::ChatStorySummaryDto>::sse_decode(deserializer);
         let mut var_messageCount = <u64>::sse_decode(deserializer);
         let mut var_lastMessagePreview = <String>::sse_decode(deserializer);
         let mut var_updatedAt = <String>::sse_decode(deserializer);
@@ -4746,9 +4866,32 @@ impl SseDecode for crate::api::types::ChatMetaDto {
             extra_world_info_ids: var_extraWorldInfoIds,
             active_leaf_msg_id: var_activeLeafMsgId,
             author_note: var_authorNote,
+            summary: var_summary,
             message_count: var_messageCount,
             last_message_preview: var_lastMessagePreview,
             updated_at: var_updatedAt,
+        };
+    }
+}
+
+impl SseDecode for crate::api::types::ChatStorySummaryDto {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut var_enabled = <bool>::sse_decode(deserializer);
+        let mut var_content = <String>::sse_decode(deserializer);
+        let mut var_coveredUntilMsgId = <Option<String>>::sse_decode(deserializer);
+        let mut var_injectDepth = <u32>::sse_decode(deserializer);
+        let mut var_autoEveryNTurns = <u32>::sse_decode(deserializer);
+        let mut var_auxProviderProfileId = <Option<String>>::sse_decode(deserializer);
+        let mut var_auxModelId = <Option<String>>::sse_decode(deserializer);
+        return crate::api::types::ChatStorySummaryDto {
+            enabled: var_enabled,
+            content: var_content,
+            covered_until_msg_id: var_coveredUntilMsgId,
+            inject_depth: var_injectDepth,
+            auto_every_n_turns: var_autoEveryNTurns,
+            aux_provider_profile_id: var_auxProviderProfileId,
+            aux_model_id: var_auxModelId,
         };
     }
 }
@@ -5290,6 +5433,7 @@ impl SseDecode for crate::api::types::GroupChatMetaDto {
             <crate::api::types::GroupGenerationModeDto>::sse_decode(deserializer);
         let mut var_activeLeafMsgId = <Option<String>>::sse_decode(deserializer);
         let mut var_authorNote = <crate::api::types::AuthorNoteDto>::sse_decode(deserializer);
+        let mut var_summary = <crate::api::types::ChatStorySummaryDto>::sse_decode(deserializer);
         let mut var_messageCount = <u64>::sse_decode(deserializer);
         let mut var_lastMessagePreview = <String>::sse_decode(deserializer);
         let mut var_updatedAt = <String>::sse_decode(deserializer);
@@ -5305,6 +5449,7 @@ impl SseDecode for crate::api::types::GroupChatMetaDto {
             generation_mode: var_generationMode,
             active_leaf_msg_id: var_activeLeafMsgId,
             author_note: var_authorNote,
+            summary: var_summary,
             message_count: var_messageCount,
             last_message_preview: var_lastMessagePreview,
             updated_at: var_updatedAt,
@@ -6982,6 +7127,32 @@ impl SseDecode for crate::api::types::StorageReportDto {
     }
 }
 
+impl SseDecode for crate::api::types::SummarizeChatRequestDto {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut var_chatId = <String>::sse_decode(deserializer);
+        let mut var_isGroup = <bool>::sse_decode(deserializer);
+        let mut var_incremental = <bool>::sse_decode(deserializer);
+        let mut var_provider = <crate::api::types::LlmProviderKindDto>::sse_decode(deserializer);
+        let mut var_baseUrl = <String>::sse_decode(deserializer);
+        let mut var_apiKey = <String>::sse_decode(deserializer);
+        let mut var_modelId = <String>::sse_decode(deserializer);
+        let mut var_utcOffsetSeconds = <Option<i32>>::sse_decode(deserializer);
+        let mut var_providerProfileId = <Option<String>>::sse_decode(deserializer);
+        return crate::api::types::SummarizeChatRequestDto {
+            chat_id: var_chatId,
+            is_group: var_isGroup,
+            incremental: var_incremental,
+            provider: var_provider,
+            base_url: var_baseUrl,
+            api_key: var_apiKey,
+            model_id: var_modelId,
+            utc_offset_seconds: var_utcOffsetSeconds,
+            provider_profile_id: var_providerProfileId,
+        };
+    }
+}
+
 impl SseDecode for crate::api::types::SuppressedTemporalDto {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
@@ -7667,246 +7838,258 @@ fn pde_ffi_dispatcher_primary_impl(
             data_len,
         ),
         4 => wire__crate__api__lifecycle__cancel_job_impl(port, ptr, rust_vec_len, data_len),
-        5 => wire__crate__api__update__check_for_update_impl(port, ptr, rust_vec_len, data_len),
-        6 => wire__crate__api__logs__clear_audit_logs_impl(port, ptr, rust_vec_len, data_len),
-        7 => wire__crate__api__storage__clear_storage_cache_impl(port, ptr, rust_vec_len, data_len),
-        8 => wire__crate__api__usage__clear_usage_records_impl(port, ptr, rust_vec_len, data_len),
-        9 => wire__crate__api__backup__create_backup_impl(port, ptr, rust_vec_len, data_len),
-        10 => wire__crate__api__chat__create_chat_impl(port, ptr, rust_vec_len, data_len),
-        11 => wire__crate__api__chat__create_group_chat_impl(port, ptr, rust_vec_len, data_len),
-        12 => wire__crate__api__entities__delete_character_impl(port, ptr, rust_vec_len, data_len),
-        13 => wire__crate__api__chat__delete_chat_impl(port, ptr, rust_vec_len, data_len),
-        14 => wire__crate__api__chat__delete_group_chat_impl(port, ptr, rust_vec_len, data_len),
-        15 => {
+        5 => wire__crate__api__types__chat_story_summary_dto_default_impl(
+            port,
+            ptr,
+            rust_vec_len,
+            data_len,
+        ),
+        6 => wire__crate__api__update__check_for_update_impl(port, ptr, rust_vec_len, data_len),
+        7 => wire__crate__api__logs__clear_audit_logs_impl(port, ptr, rust_vec_len, data_len),
+        8 => wire__crate__api__storage__clear_storage_cache_impl(port, ptr, rust_vec_len, data_len),
+        9 => wire__crate__api__usage__clear_usage_records_impl(port, ptr, rust_vec_len, data_len),
+        10 => wire__crate__api__backup__create_backup_impl(port, ptr, rust_vec_len, data_len),
+        11 => wire__crate__api__chat__create_chat_impl(port, ptr, rust_vec_len, data_len),
+        12 => wire__crate__api__chat__create_group_chat_impl(port, ptr, rust_vec_len, data_len),
+        13 => wire__crate__api__entities__delete_character_impl(port, ptr, rust_vec_len, data_len),
+        14 => wire__crate__api__chat__delete_chat_impl(port, ptr, rust_vec_len, data_len),
+        15 => wire__crate__api__chat__delete_group_chat_impl(port, ptr, rust_vec_len, data_len),
+        16 => {
             wire__crate__api__backup__delete_local_backups_impl(port, ptr, rust_vec_len, data_len)
         }
-        16 => wire__crate__api__chat__delete_message_soft_impl(port, ptr, rust_vec_len, data_len),
-        17 => wire__crate__api__usage__delete_model_pricing_rule_impl(
+        17 => wire__crate__api__chat__delete_message_soft_impl(port, ptr, rust_vec_len, data_len),
+        18 => wire__crate__api__usage__delete_model_pricing_rule_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        18 => wire__crate__api__entities__delete_persona_impl(port, ptr, rust_vec_len, data_len),
-        19 => wire__crate__api__entities__delete_preset_impl(port, ptr, rust_vec_len, data_len),
-        20 => wire__crate__api__fonts__delete_user_font_impl(port, ptr, rust_vec_len, data_len),
-        21 => wire__crate__api__entities__delete_world_info_impl(port, ptr, rust_vec_len, data_len),
-        22 => {
+        19 => wire__crate__api__entities__delete_persona_impl(port, ptr, rust_vec_len, data_len),
+        20 => wire__crate__api__entities__delete_preset_impl(port, ptr, rust_vec_len, data_len),
+        21 => wire__crate__api__fonts__delete_user_font_impl(port, ptr, rust_vec_len, data_len),
+        22 => wire__crate__api__entities__delete_world_info_impl(port, ptr, rust_vec_len, data_len),
+        23 => {
             wire__crate__api__update__download_update_asset_impl(port, ptr, rust_vec_len, data_len)
         }
-        23 => wire__crate__api__chat__edit_message_content_impl(port, ptr, rust_vec_len, data_len),
-        24 => {
+        24 => wire__crate__api__chat__edit_message_content_impl(port, ptr, rust_vec_len, data_len),
+        25 => {
             wire__crate__api__logs__export_audit_logs_jsonl_impl(port, ptr, rust_vec_len, data_len)
         }
-        25 => wire__crate__api__entities__export_character_charx_impl(
+        26 => wire__crate__api__entities__export_character_charx_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        26 => {
+        27 => {
             wire__crate__api__entities__export_character_png_impl(port, ptr, rust_vec_len, data_len)
         }
-        27 => wire__crate__api__backup__export_chat_impl(port, ptr, rust_vec_len, data_len),
-        28 => wire__crate__api__entities__export_external_preset_json_impl(
+        28 => wire__crate__api__backup__export_chat_impl(port, ptr, rust_vec_len, data_len),
+        29 => wire__crate__api__entities__export_external_preset_json_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        29 => wire__crate__api__usage__export_usage_csv_impl(port, ptr, rust_vec_len, data_len),
-        30 => {
+        30 => wire__crate__api__usage__export_usage_csv_impl(port, ptr, rust_vec_len, data_len),
+        31 => {
             wire__crate__api__providers__fetch_github_avatar_impl(port, ptr, rust_vec_len, data_len)
         }
-        31 => wire__crate__api__providers__fetch_hitokoto_quote_impl(
+        32 => wire__crate__api__providers__fetch_hitokoto_quote_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        32 => wire__crate__api__storage__gc_orphan_blobs_impl(port, ptr, rust_vec_len, data_len),
-        33 => wire__crate__api__logs__get_audit_log_policy_impl(port, ptr, rust_vec_len, data_len),
-        34 => {
+        33 => wire__crate__api__storage__gc_orphan_blobs_impl(port, ptr, rust_vec_len, data_len),
+        34 => wire__crate__api__logs__get_audit_log_policy_impl(port, ptr, rust_vec_len, data_len),
+        35 => {
             wire__crate__api__backup__get_auto_backup_policy_impl(port, ptr, rust_vec_len, data_len)
         }
-        35 => wire__crate__api__entities__get_blob_bytes_impl(port, ptr, rust_vec_len, data_len),
-        36 => wire__crate__api__entities__get_character_impl(port, ptr, rust_vec_len, data_len),
-        37 => wire__crate__api__chat__get_chat_generation_override_impl(
+        36 => wire__crate__api__entities__get_blob_bytes_impl(port, ptr, rust_vec_len, data_len),
+        37 => wire__crate__api__entities__get_character_impl(port, ptr, rust_vec_len, data_len),
+        38 => wire__crate__api__chat__get_chat_generation_override_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        38 => wire__crate__api__chat__get_chat_tree_impl(port, ptr, rust_vec_len, data_len),
-        39 => wire__crate__api__usage__get_chat_usage_impl(port, ptr, rust_vec_len, data_len),
-        40 => wire__crate__api__sync__get_conflict_detail_impl(port, ptr, rust_vec_len, data_len),
-        41 => wire__crate__api__lifecycle__get_core_status_impl(port, ptr, rust_vec_len, data_len),
-        42 => wire__crate__api__fonts__get_font_bytes_impl(port, ptr, rust_vec_len, data_len),
-        43 => wire__crate__api__chat__get_group_chat_impl(port, ptr, rust_vec_len, data_len),
-        44 => wire__crate__api__storage__get_storage_report_impl(port, ptr, rust_vec_len, data_len),
-        45 => wire__crate__api__usage__get_usage_budget_impl(port, ptr, rust_vec_len, data_len),
-        46 => wire__crate__api__entities__get_world_info_impl(port, ptr, rust_vec_len, data_len),
-        47 => wire__crate__api__types__group_activation_strategy_dto_default_impl(
+        39 => wire__crate__api__chat__get_chat_tree_impl(port, ptr, rust_vec_len, data_len),
+        40 => wire__crate__api__usage__get_chat_usage_impl(port, ptr, rust_vec_len, data_len),
+        41 => wire__crate__api__sync__get_conflict_detail_impl(port, ptr, rust_vec_len, data_len),
+        42 => wire__crate__api__lifecycle__get_core_status_impl(port, ptr, rust_vec_len, data_len),
+        43 => wire__crate__api__fonts__get_font_bytes_impl(port, ptr, rust_vec_len, data_len),
+        44 => wire__crate__api__chat__get_group_chat_impl(port, ptr, rust_vec_len, data_len),
+        45 => wire__crate__api__storage__get_storage_report_impl(port, ptr, rust_vec_len, data_len),
+        46 => wire__crate__api__usage__get_usage_budget_impl(port, ptr, rust_vec_len, data_len),
+        47 => wire__crate__api__entities__get_world_info_impl(port, ptr, rust_vec_len, data_len),
+        48 => wire__crate__api__types__group_activation_strategy_dto_default_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        48 => wire__crate__api__types__group_generation_mode_dto_default_impl(
+        49 => wire__crate__api__types__group_generation_mode_dto_default_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        49 => wire__crate__api__lifecycle__heartbeat_stream_impl(port, ptr, rust_vec_len, data_len),
-        50 => wire__crate__api__entities__import_character_bytes_impl(
+        50 => wire__crate__api__lifecycle__heartbeat_stream_impl(port, ptr, rust_vec_len, data_len),
+        51 => wire__crate__api__entities__import_character_bytes_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        51 => wire__crate__api__entities__import_external_preset_json_impl(
+        52 => wire__crate__api__entities__import_external_preset_json_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        52 => wire__crate__api__fonts__import_font_impl(port, ptr, rust_vec_len, data_len),
-        53 => wire__crate__api__lifecycle__init_core_impl(port, ptr, rust_vec_len, data_len),
-        54 => wire__crate__api__backup__inspect_backup_impl(port, ptr, rust_vec_len, data_len),
-        55 => wire__crate__api__logs__list_audit_logs_impl(port, ptr, rust_vec_len, data_len),
-        56 => wire__crate__api__entities__list_characters_impl(port, ptr, rust_vec_len, data_len),
-        57 => wire__crate__api__chat__list_chats_impl(port, ptr, rust_vec_len, data_len),
-        58 => wire__crate__api__sync__list_conflicts_impl(port, ptr, rust_vec_len, data_len),
-        59 => wire__crate__api__chat__list_group_chats_impl(port, ptr, rust_vec_len, data_len),
-        60 => wire__crate__api__backup__list_local_backups_impl(port, ptr, rust_vec_len, data_len),
-        61 => wire__crate__api__usage__list_model_catalog_impl(port, ptr, rust_vec_len, data_len),
-        62 => wire__crate__api__entities__list_personas_impl(port, ptr, rust_vec_len, data_len),
-        63 => wire__crate__api__entities__list_presets_impl(port, ptr, rust_vec_len, data_len),
-        64 => wire__crate__api__providers__list_provider_models_impl(
+        53 => wire__crate__api__fonts__import_font_impl(port, ptr, rust_vec_len, data_len),
+        54 => wire__crate__api__lifecycle__init_core_impl(port, ptr, rust_vec_len, data_len),
+        55 => wire__crate__api__backup__inspect_backup_impl(port, ptr, rust_vec_len, data_len),
+        56 => wire__crate__api__logs__list_audit_logs_impl(port, ptr, rust_vec_len, data_len),
+        57 => wire__crate__api__entities__list_characters_impl(port, ptr, rust_vec_len, data_len),
+        58 => wire__crate__api__chat__list_chats_impl(port, ptr, rust_vec_len, data_len),
+        59 => wire__crate__api__sync__list_conflicts_impl(port, ptr, rust_vec_len, data_len),
+        60 => wire__crate__api__chat__list_group_chats_impl(port, ptr, rust_vec_len, data_len),
+        61 => wire__crate__api__backup__list_local_backups_impl(port, ptr, rust_vec_len, data_len),
+        62 => wire__crate__api__usage__list_model_catalog_impl(port, ptr, rust_vec_len, data_len),
+        63 => wire__crate__api__entities__list_personas_impl(port, ptr, rust_vec_len, data_len),
+        64 => wire__crate__api__entities__list_presets_impl(port, ptr, rust_vec_len, data_len),
+        65 => wire__crate__api__providers__list_provider_models_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        65 => wire__crate__api__sync__list_sync_devices_impl(port, ptr, rust_vec_len, data_len),
-        66 => wire__crate__api__fonts__list_system_fonts_impl(port, ptr, rust_vec_len, data_len),
-        67 => wire__crate__api__fonts__list_user_fonts_impl(port, ptr, rust_vec_len, data_len),
-        68 => wire__crate__api__entities__list_world_infos_impl(port, ptr, rust_vec_len, data_len),
-        69 => {
+        66 => wire__crate__api__sync__list_sync_devices_impl(port, ptr, rust_vec_len, data_len),
+        67 => wire__crate__api__fonts__list_system_fonts_impl(port, ptr, rust_vec_len, data_len),
+        68 => wire__crate__api__fonts__list_user_fonts_impl(port, ptr, rust_vec_len, data_len),
+        69 => wire__crate__api__entities__list_world_infos_impl(port, ptr, rust_vec_len, data_len),
+        70 => {
             wire__crate__api__usage__match_model_profile_api_impl(port, ptr, rust_vec_len, data_len)
         }
-        70 => wire__crate__api__chat__preview_chat_prompt_impl(port, ptr, rust_vec_len, data_len),
-        71 => wire__crate__api__sync__probe_sync_backend_impl(port, ptr, rust_vec_len, data_len),
-        72 => wire__crate__api__logs__prune_audit_logs_impl(port, ptr, rust_vec_len, data_len),
-        73 => wire__crate__api__entities__put_blob_bytes_impl(port, ptr, rust_vec_len, data_len),
-        74 => wire__crate__api__usage__query_usage_summary_impl(port, ptr, rust_vec_len, data_len),
-        75 => wire__crate__api__types__reasoning_dialect_dto_default_impl(
+        71 => wire__crate__api__chat__preview_chat_prompt_impl(port, ptr, rust_vec_len, data_len),
+        72 => wire__crate__api__sync__probe_sync_backend_impl(port, ptr, rust_vec_len, data_len),
+        73 => wire__crate__api__logs__prune_audit_logs_impl(port, ptr, rust_vec_len, data_len),
+        74 => wire__crate__api__entities__put_blob_bytes_impl(port, ptr, rust_vec_len, data_len),
+        75 => wire__crate__api__usage__query_usage_summary_impl(port, ptr, rust_vec_len, data_len),
+        76 => wire__crate__api__types__reasoning_dialect_dto_default_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        76 => wire__crate__api__types__reasoning_effort_dto_default_impl(
+        77 => wire__crate__api__types__reasoning_effort_dto_default_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        77 => wire__crate__api__types__reasoning_mode_dto_default_impl(
+        78 => wire__crate__api__types__reasoning_mode_dto_default_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        78 => wire__crate__api__types__reasoning_override_dto_default_impl(
+        79 => wire__crate__api__types__reasoning_override_dto_default_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        79 => {
+        80 => {
             wire__crate__api__entities__rebuild_local_index_impl(port, ptr, rust_vec_len, data_len)
         }
-        80 => wire__crate__api__sync__resolve_conflict_impl(port, ptr, rust_vec_len, data_len),
-        81 => wire__crate__api__backup__restore_backup_impl(port, ptr, rust_vec_len, data_len),
-        82 => wire__crate__api__sync__revoke_sync_device_impl(port, ptr, rust_vec_len, data_len),
-        83 => {
+        81 => wire__crate__api__sync__resolve_conflict_impl(port, ptr, rust_vec_len, data_len),
+        82 => wire__crate__api__backup__restore_backup_impl(port, ptr, rust_vec_len, data_len),
+        83 => wire__crate__api__sync__revoke_sync_device_impl(port, ptr, rust_vec_len, data_len),
+        84 => {
             wire__crate__api__backup__run_auto_backup_if_due_impl(port, ptr, rust_vec_len, data_len)
         }
-        84 => wire__crate__api__chat__set_active_branch_impl(port, ptr, rust_vec_len, data_len),
-        85 => wire__crate__api__chat__set_active_swipe_impl(port, ptr, rust_vec_len, data_len),
-        86 => {
+        85 => wire__crate__api__chat__set_active_branch_impl(port, ptr, rust_vec_len, data_len),
+        86 => wire__crate__api__chat__set_active_swipe_impl(port, ptr, rust_vec_len, data_len),
+        87 => {
             wire__crate__api__backup__set_auto_backup_policy_impl(port, ptr, rust_vec_len, data_len)
         }
-        87 => wire__crate__api__usage__set_builtin_model_rule_enabled_impl(
+        88 => wire__crate__api__usage__set_builtin_model_rule_enabled_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        88 => wire__crate__api__chat__set_chat_generation_override_impl(
+        89 => wire__crate__api__chat__set_chat_generation_override_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        89 => wire__crate__api__chat__set_message_hidden_impl(port, ptr, rust_vec_len, data_len),
-        90 => wire__crate__api__usage__set_usage_budget_impl(port, ptr, rust_vec_len, data_len),
-        91 => wire__crate__api__sync__start_sync_impl(port, ptr, rust_vec_len, data_len),
-        92 => {
+        90 => wire__crate__api__chat__set_message_hidden_impl(port, ptr, rust_vec_len, data_len),
+        91 => wire__crate__api__usage__set_usage_budget_impl(port, ptr, rust_vec_len, data_len),
+        92 => wire__crate__api__sync__start_sync_impl(port, ptr, rust_vec_len, data_len),
+        93 => {
             wire__crate__api__chat__stream_continue_message_impl(port, ptr, rust_vec_len, data_len)
         }
-        93 => {
+        94 => {
             wire__crate__api__backup__stream_create_backup_impl(port, ptr, rust_vec_len, data_len)
         }
-        94 => {
+        95 => {
             wire__crate__api__update__stream_download_update_impl(port, ptr, rust_vec_len, data_len)
         }
-        95 => {
+        96 => {
             wire__crate__api__chat__stream_group_chat_turn_impl(port, ptr, rust_vec_len, data_len)
         }
-        96 => wire__crate__api__chat__stream_impersonate_impl(port, ptr, rust_vec_len, data_len),
-        97 => {
+        97 => wire__crate__api__chat__stream_impersonate_impl(port, ptr, rust_vec_len, data_len),
+        98 => {
             wire__crate__api__chat__stream_regenerate_swipe_impl(port, ptr, rust_vec_len, data_len)
         }
-        98 => wire__crate__api__chat__stream_send_message_impl(port, ptr, rust_vec_len, data_len),
-        99 => wire__crate__api__entities__test_regex_script_impl(port, ptr, rust_vec_len, data_len),
+        99 => wire__crate__api__chat__stream_send_message_impl(port, ptr, rust_vec_len, data_len),
         100 => {
+            wire__crate__api__chat__stream_summarize_chat_impl(port, ptr, rust_vec_len, data_len)
+        }
+        101 => {
+            wire__crate__api__entities__test_regex_script_impl(port, ptr, rust_vec_len, data_len)
+        }
+        102 => {
             wire__crate__api__logs__update_audit_log_policy_impl(port, ptr, rust_vec_len, data_len)
         }
-        101 => wire__crate__api__chat__update_author_note_impl(port, ptr, rust_vec_len, data_len),
-        102 => {
+        103 => wire__crate__api__chat__update_author_note_impl(port, ptr, rust_vec_len, data_len),
+        104 => wire__crate__api__chat__update_chat_summary_impl(port, ptr, rust_vec_len, data_len),
+        105 => {
             wire__crate__api__chat__update_group_chat_meta_impl(port, ptr, rust_vec_len, data_len)
         }
-        103 => wire__crate__api__entities__upsert_character_impl(port, ptr, rust_vec_len, data_len),
-        104 => wire__crate__api__usage__upsert_model_pricing_rule_impl(
+        106 => wire__crate__api__entities__upsert_character_impl(port, ptr, rust_vec_len, data_len),
+        107 => wire__crate__api__usage__upsert_model_pricing_rule_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        105 => wire__crate__api__entities__upsert_persona_impl(port, ptr, rust_vec_len, data_len),
-        106 => wire__crate__api__entities__upsert_preset_impl(port, ptr, rust_vec_len, data_len),
-        107 => {
+        108 => wire__crate__api__entities__upsert_persona_impl(port, ptr, rust_vec_len, data_len),
+        109 => wire__crate__api__entities__upsert_preset_impl(port, ptr, rust_vec_len, data_len),
+        110 => {
             wire__crate__api__entities__upsert_world_info_impl(port, ptr, rust_vec_len, data_len)
         }
-        108 => {
+        111 => {
             wire__crate__api__storage__vacuum_local_index_impl(port, ptr, rust_vec_len, data_len)
         }
-        109 => wire__crate__api__usage__validate_model_regex_api_impl(
+        112 => wire__crate__api__usage__validate_model_regex_api_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        110 => wire__crate__api__providers__verify_provider_connection_impl(
+        113 => wire__crate__api__providers__verify_provider_connection_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        111 => wire__crate__api__types__web_dav_auth_scheme_dto_default_impl(
+        114 => wire__crate__api__types__web_dav_auth_scheme_dto_default_impl(
             port,
             ptr,
             rust_vec_len,
@@ -8469,6 +8652,7 @@ impl flutter_rust_bridge::IntoDart for crate::api::types::ChatMetaDto {
             self.extra_world_info_ids.into_into_dart().into_dart(),
             self.active_leaf_msg_id.into_into_dart().into_dart(),
             self.author_note.into_into_dart().into_dart(),
+            self.summary.into_into_dart().into_dart(),
             self.message_count.into_into_dart().into_dart(),
             self.last_message_preview.into_into_dart().into_dart(),
             self.updated_at.into_into_dart().into_dart(),
@@ -8484,6 +8668,32 @@ impl flutter_rust_bridge::IntoIntoDart<crate::api::types::ChatMetaDto>
     for crate::api::types::ChatMetaDto
 {
     fn into_into_dart(self) -> crate::api::types::ChatMetaDto {
+        self
+    }
+}
+// Codec=Dco (DartCObject based), see doc to use other codecs
+impl flutter_rust_bridge::IntoDart for crate::api::types::ChatStorySummaryDto {
+    fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
+        [
+            self.enabled.into_into_dart().into_dart(),
+            self.content.into_into_dart().into_dart(),
+            self.covered_until_msg_id.into_into_dart().into_dart(),
+            self.inject_depth.into_into_dart().into_dart(),
+            self.auto_every_n_turns.into_into_dart().into_dart(),
+            self.aux_provider_profile_id.into_into_dart().into_dart(),
+            self.aux_model_id.into_into_dart().into_dart(),
+        ]
+        .into_dart()
+    }
+}
+impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive
+    for crate::api::types::ChatStorySummaryDto
+{
+}
+impl flutter_rust_bridge::IntoIntoDart<crate::api::types::ChatStorySummaryDto>
+    for crate::api::types::ChatStorySummaryDto
+{
+    fn into_into_dart(self) -> crate::api::types::ChatStorySummaryDto {
         self
     }
 }
@@ -9185,6 +9395,7 @@ impl flutter_rust_bridge::IntoDart for crate::api::types::GroupChatMetaDto {
             self.generation_mode.into_into_dart().into_dart(),
             self.active_leaf_msg_id.into_into_dart().into_dart(),
             self.author_note.into_into_dart().into_dart(),
+            self.summary.into_into_dart().into_dart(),
             self.message_count.into_into_dart().into_dart(),
             self.last_message_preview.into_into_dart().into_dart(),
             self.updated_at.into_into_dart().into_dart(),
@@ -10355,6 +10566,34 @@ impl flutter_rust_bridge::IntoIntoDart<crate::api::types::StorageReportDto>
     }
 }
 // Codec=Dco (DartCObject based), see doc to use other codecs
+impl flutter_rust_bridge::IntoDart for crate::api::types::SummarizeChatRequestDto {
+    fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
+        [
+            self.chat_id.into_into_dart().into_dart(),
+            self.is_group.into_into_dart().into_dart(),
+            self.incremental.into_into_dart().into_dart(),
+            self.provider.into_into_dart().into_dart(),
+            self.base_url.into_into_dart().into_dart(),
+            self.api_key.into_into_dart().into_dart(),
+            self.model_id.into_into_dart().into_dart(),
+            self.utc_offset_seconds.into_into_dart().into_dart(),
+            self.provider_profile_id.into_into_dart().into_dart(),
+        ]
+        .into_dart()
+    }
+}
+impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive
+    for crate::api::types::SummarizeChatRequestDto
+{
+}
+impl flutter_rust_bridge::IntoIntoDart<crate::api::types::SummarizeChatRequestDto>
+    for crate::api::types::SummarizeChatRequestDto
+{
+    fn into_into_dart(self) -> crate::api::types::SummarizeChatRequestDto {
+        self
+    }
+}
+// Codec=Dco (DartCObject based), see doc to use other codecs
 impl flutter_rust_bridge::IntoDart for crate::api::types::SuppressedTemporalDto {
     fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
         [
@@ -11484,9 +11723,23 @@ impl SseEncode for crate::api::types::ChatMetaDto {
         <Vec<String>>::sse_encode(self.extra_world_info_ids, serializer);
         <Option<String>>::sse_encode(self.active_leaf_msg_id, serializer);
         <crate::api::types::AuthorNoteDto>::sse_encode(self.author_note, serializer);
+        <crate::api::types::ChatStorySummaryDto>::sse_encode(self.summary, serializer);
         <u64>::sse_encode(self.message_count, serializer);
         <String>::sse_encode(self.last_message_preview, serializer);
         <String>::sse_encode(self.updated_at, serializer);
+    }
+}
+
+impl SseEncode for crate::api::types::ChatStorySummaryDto {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <bool>::sse_encode(self.enabled, serializer);
+        <String>::sse_encode(self.content, serializer);
+        <Option<String>>::sse_encode(self.covered_until_msg_id, serializer);
+        <u32>::sse_encode(self.inject_depth, serializer);
+        <u32>::sse_encode(self.auto_every_n_turns, serializer);
+        <Option<String>>::sse_encode(self.aux_provider_profile_id, serializer);
+        <Option<String>>::sse_encode(self.aux_model_id, serializer);
     }
 }
 
@@ -11872,6 +12125,7 @@ impl SseEncode for crate::api::types::GroupChatMetaDto {
         <crate::api::types::GroupGenerationModeDto>::sse_encode(self.generation_mode, serializer);
         <Option<String>>::sse_encode(self.active_leaf_msg_id, serializer);
         <crate::api::types::AuthorNoteDto>::sse_encode(self.author_note, serializer);
+        <crate::api::types::ChatStorySummaryDto>::sse_encode(self.summary, serializer);
         <u64>::sse_encode(self.message_count, serializer);
         <String>::sse_encode(self.last_message_preview, serializer);
         <String>::sse_encode(self.updated_at, serializer);
@@ -13126,6 +13380,21 @@ impl SseEncode for crate::api::types::StorageReportDto {
         <Vec<crate::api::types::LargestChatItemDto>>::sse_encode(self.largest_chats, serializer);
         <u64>::sse_encode(self.orphan_blob_count, serializer);
         <u64>::sse_encode(self.orphan_blob_bytes, serializer);
+    }
+}
+
+impl SseEncode for crate::api::types::SummarizeChatRequestDto {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <String>::sse_encode(self.chat_id, serializer);
+        <bool>::sse_encode(self.is_group, serializer);
+        <bool>::sse_encode(self.incremental, serializer);
+        <crate::api::types::LlmProviderKindDto>::sse_encode(self.provider, serializer);
+        <String>::sse_encode(self.base_url, serializer);
+        <String>::sse_encode(self.api_key, serializer);
+        <String>::sse_encode(self.model_id, serializer);
+        <Option<i32>>::sse_encode(self.utc_offset_seconds, serializer);
+        <Option<String>>::sse_encode(self.provider_profile_id, serializer);
     }
 }
 

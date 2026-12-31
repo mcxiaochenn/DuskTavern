@@ -809,6 +809,7 @@ fn chat_meta_hash_excludes_view_preferences_and_derived_summaries() {
             },
             message_count: 10,
             last_message_preview: "旧预览".to_string(),
+            summary: dusk_core::domain::ChatSummary::default(),
         },
     };
 
@@ -980,6 +981,7 @@ fn group_chat_meta_reserved_schema_roundtrip_and_hash_exclusions() {
             author_note: AuthorNote::default(),
             message_count: 10,
             last_message_preview: "摘要A".to_string(),
+            summary: dusk_core::domain::ChatSummary::default(),
         },
     };
 

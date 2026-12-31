@@ -295,6 +295,7 @@ fn make_chat_meta(id: &str, char_id: &str, hlc: &str) -> ChatMeta {
             author_note: AuthorNote::default(),
             message_count: 0,
             last_message_preview: String::new(),
+            summary: dusk_core::domain::ChatSummary::default(),
         },
     };
     m.refresh_content_hash().expect("hash meta");
@@ -1049,6 +1050,7 @@ fn refresh_index_for_paths_parity_for_deletions_groups_and_conflicts() {
             author_note: AuthorNote::default(),
             message_count: 0,
             last_message_preview: String::new(),
+            summary: dusk_core::domain::ChatSummary::default(),
         },
     };
     gmeta.refresh_content_hash().unwrap();

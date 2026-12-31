@@ -46,8 +46,8 @@ pub use macro_engine::{
 };
 pub use prompt_build::{
     apply_continue_prompt, apply_impersonate_prompt, build_group_swap_prompt, build_prompt,
-    merge_continued_text, AssembledMessage, GroupSwapPromptInput, PromptAssemblyInput,
-    PromptAssemblyOutput, PromptHistoryMessage, PromptRole,
+    build_summary_prompt, merge_continued_text, AssembledMessage, GroupSwapPromptInput,
+    PromptAssemblyInput, PromptAssemblyOutput, PromptHistoryMessage, PromptRole,
 };
 pub use regex_pipe::{
     apply_regex_scripts, collect_ordered_scripts, compile_and_match_regex, RegexApplyResult,

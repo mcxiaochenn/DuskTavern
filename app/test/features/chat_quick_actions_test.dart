@@ -223,6 +223,12 @@ class _FakeQuickActionsChatRepo implements ChatRepository {
         messageCount: BigInt.from(2),
         lastMessagePreview: m2Swipes[m2ActiveSwipe].content,
         updatedAt: '2026-12-31T00:01:00.000Z',
+        summary: const ChatStorySummaryDto(
+          enabled: false,
+          content: '',
+          injectDepth: 4,
+          autoEveryNTurns: 0,
+        ),
       ),
       messages: <ChatMessageDto>[m1, m2],
       activeLeafMsgId: 'm2',
@@ -390,6 +396,17 @@ class _FakeQuickActionsChatRepo implements ChatRepository {
     required String chatId,
     required AuthorNoteDto note,
   }) => throw UnimplementedError();
+
+  @override
+  Future<ChatStorySummaryDto> updateChatSummary({
+    required String chatId,
+    required bool isGroup,
+    required ChatStorySummaryDto summary,
+  }) async => summary;
+
+  @override
+  Stream<ChatStreamEventDto> streamSummarizeChat(SummarizeChatRequestDto req) =>
+      const Stream<ChatStreamEventDto>.empty();
 }
 
 void main() {

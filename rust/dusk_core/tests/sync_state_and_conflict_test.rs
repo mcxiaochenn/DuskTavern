@@ -105,6 +105,7 @@ fn make_chat_meta(id: &str, title: &str, hlc: &str, active_leaf: Option<&str>) -
             author_note: AuthorNote::default(),
             message_count: 999,
             last_message_preview: "stale-preview".to_string(),
+            summary: dusk_core::domain::ChatSummary::default(),
         },
     };
     meta.refresh_content_hash().expect("hash meta");
@@ -143,6 +144,7 @@ fn make_group_meta(id: &str, title: &str, hlc: &str) -> GroupChatMeta {
             author_note: AuthorNote::default(),
             message_count: 777,
             last_message_preview: "old".to_string(),
+            summary: dusk_core::domain::ChatSummary::default(),
         },
     };
     meta.refresh_content_hash().expect("hash group meta");

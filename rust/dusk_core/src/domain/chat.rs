@@ -54,6 +54,57 @@ impl Default for AuthorNote {
     }
 }
 
+/// Per-chat rolling story summary (short-term memory) injected at a configured depth.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ChatSummary {
+    #[serde(default)]
+    pub enabled: bool,
+    #[serde(default)]
+    pub content: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub covered_until_msg_id: Option<String>,
+    #[serde(default = "default_author_note_depth")]
+    pub inject_depth: u32,
+    /// `0` means manual-only; otherwise triggers background incremental summarization every N turns.
+    #[serde(default)]
+    pub auto_every_n_turns: u32,
+    /// Optional auxiliary LLM provider profile ID (stored in client secure storage) to avoid
+    /// spending main model budget on summaries.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub aux_provider_profile_id: Option<String>,
+    /// Optional model ID override when using an auxiliary provider profile.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub aux_model_id: Option<String>,
+}
+
+impl Default for ChatSummary {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            content: String::new(),
+            covered_until_msg_id: None,
+            inject_depth: default_author_note_depth(),
+            auto_every_n_turns: 0,
+            aux_provider_profile_id: None,
+            aux_model_id: None,
+        }
+    }
+}
+
+impl ChatSummary {
+    /// Returns `true` when this summary is untouched default (disabled and empty), allowing
+    /// backward-compatible omission from canonical `content_hash` and serialized JSON.
+    pub fn is_default_empty(&self) -> bool {
+        !self.enabled
+            && self.content.is_empty()
+            && self.covered_until_msg_id.is_none()
+            && self.inject_depth == default_author_note_depth()
+            && self.auto_every_n_turns == 0
+            && self.aux_provider_profile_id.is_none()
+            && self.aux_model_id.is_none()
+    }
+}
+
 /// Business payload of a single-character chat (`vault/chats/<chat_id>/meta.json`).
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub struct ChatMetaData {
@@ -71,6 +122,8 @@ pub struct ChatMetaData {
     pub active_leaf_msg_id: Option<String>,
     #[serde(default)]
     pub author_note: AuthorNote,
+    #[serde(default, skip_serializing_if = "ChatSummary::is_default_empty")]
+    pub summary: ChatSummary,
     /// Derived summary field — excluded from `content_hash`.
     #[serde(default)]
     pub message_count: u64,
@@ -88,6 +141,8 @@ struct CanonicalChatMetaData<'a> {
     preset_id: &'a Option<String>,
     extra_world_info_ids: &'a [String],
     author_note: &'a AuthorNote,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    summary: Option<&'a ChatSummary>,
 }
 
 /// Single-character Chat metadata entity persisted at `vault/chats/<chat_id>/meta.json`.
@@ -110,6 +165,7 @@ impl ChatMeta {
             preset_id: &self.data.preset_id,
             extra_world_info_ids: &self.data.extra_world_info_ids,
             author_note: &self.data.author_note,
+            summary: (!self.data.summary.is_default_empty()).then_some(&self.data.summary),
         };
         compute_entity_content_hash(
             self.meta.schema_version,
@@ -355,6 +411,8 @@ pub struct GroupChatMetaData {
     pub active_leaf_msg_id: Option<String>,
     #[serde(default)]
     pub author_note: AuthorNote,
+    #[serde(default, skip_serializing_if = "ChatSummary::is_default_empty")]
+    pub summary: ChatSummary,
     /// Derived summary field — excluded from `content_hash`.
     #[serde(default)]
     pub message_count: u64,
@@ -374,6 +432,8 @@ struct CanonicalGroupChatMetaData<'a> {
     allow_self_response: bool,
     generation_mode: GroupGenerationMode,
     author_note: &'a AuthorNote,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    summary: Option<&'a ChatSummary>,
 }
 
 /// Reserved GroupChat metadata entity persisted at `vault/group_chats/<group_id>/meta.json`.
@@ -399,6 +459,7 @@ impl GroupChatMeta {
             allow_self_response: self.data.allow_self_response,
             generation_mode: self.data.generation_mode,
             author_note: &self.data.author_note,
+            summary: (!self.data.summary.is_default_empty()).then_some(&self.data.summary),
         };
         compute_entity_content_hash(
             self.meta.schema_version,

@@ -14,27 +14,28 @@ use tracing::warn;
 use crate::api::lifecycle::{global_state, CoreRuntime, CoreState};
 use crate::api::types::{
     ActivatedWorldInfoDto, AssembledMessageDto, AuthorNoteDto, ChatMessageDto, ChatMetaDto,
-    ChatStreamEventDto, ChatSummaryDto, ChatTreeDto, ContinueMessageRequestDto,
-    CreateGroupChatRequestDto, GroupChatMetaDto, GroupChatSummaryDto, GroupChatTreeDto,
-    GroupGenerateRequestDto, ImpersonateRequestDto, MessageSwipeDto, PromptInspectionDto,
-    PromptPreviewRequestDto, PromptTokenBreakdownDto, ReasoningOverrideDto, RegenerateRequestDto,
-    SendMessageRequestDto, SuppressedTemporalDto, UpdateGroupChatMetaRequestDto,
+    ChatStorySummaryDto, ChatStreamEventDto, ChatSummaryDto, ChatTreeDto,
+    ContinueMessageRequestDto, CreateGroupChatRequestDto, GroupChatMetaDto, GroupChatSummaryDto,
+    GroupChatTreeDto, GroupGenerateRequestDto, ImpersonateRequestDto, MessageSwipeDto,
+    PromptInspectionDto, PromptPreviewRequestDto, PromptTokenBreakdownDto, ReasoningOverrideDto,
+    RegenerateRequestDto, SendMessageRequestDto, SummarizeChatRequestDto, SuppressedTemporalDto,
+    UpdateGroupChatMetaRequestDto,
 };
 use crate::domain::{
     new_uuid_v7, rfc3339_ms, AuthorNote, Character, CharacterData, ChatMessage, ChatMeta,
-    ChatMetaData, DuskError, DuskErrorCode, EntityMeta, GroupChatMeta, GroupChatMetaData,
-    GroupMember, MessageRole, MessageSwipe, Persona, PersonaData, PresetData, WorldInfoData,
-    CURRENT_SCHEMA_VERSION,
+    ChatMetaData, ChatSummary, DuskError, DuskErrorCode, EntityMeta, GroupChatMeta,
+    GroupChatMetaData, GroupMember, MessageRole, MessageSwipe, Persona, PersonaData, PresetData,
+    SamplingParams, WorldInfoData, CURRENT_SCHEMA_VERSION,
 };
 use crate::engine::model_catalog::{
     load_user_catalog_overrides, match_model_profile, merged_model_catalog,
 };
 use crate::engine::{
     apply_continue_prompt, apply_impersonate_prompt, build_group_swap_prompt, build_prompt,
-    estimate_chat_message_tokens, estimate_tokens, expand_macros, merge_continued_text,
-    schedule_next_speaker, ActivationReason, GroupScheduleInput, GroupScheduleOutcome,
-    GroupSwapPromptInput, MacroContext, PromptAssemblyInput, PromptHistoryMessage, PromptRole,
-    TemporalSuppressionReason, WorldInfoScanConfig,
+    build_summary_prompt, estimate_chat_message_tokens, estimate_tokens, expand_macros,
+    merge_continued_text, schedule_next_speaker, ActivationReason, GroupScheduleInput,
+    GroupScheduleOutcome, GroupSwapPromptInput, MacroContext, PromptAssemblyInput,
+    PromptHistoryMessage, PromptRole, TemporalSuppressionReason, WorldInfoScanConfig,
 };
 use crate::frb_generated::StreamSink;
 use crate::llm::{
@@ -174,6 +175,27 @@ pub async fn update_author_note(
     update_author_note_in(global_state(), &chat_id, note)
 }
 
+/// Updates the per-chat rolling story summary configuration and text (single or group chat).
+pub async fn update_chat_summary(
+    chat_id: String,
+    is_group: bool,
+    summary: ChatStorySummaryDto,
+) -> Result<ChatStorySummaryDto, DuskError> {
+    update_chat_summary_in(global_state(), &chat_id, is_group, summary)
+}
+
+/// Streams an incremental or full story summary using either the active or auxiliary LLM model
+/// and persists the updated summary + branch anchor upon successful completion.
+///
+/// Errors are delivered exclusively via [`ChatStreamEventDto`] (`kind == Error`) on `sink`.
+pub async fn stream_summarize_chat(
+    req: SummarizeChatRequestDto,
+    sink: StreamSink<ChatStreamEventDto>,
+) -> Result<(), DuskError> {
+    let _ = run_summarize_chat_in(global_state(), req, |ev| sink.add(ev).is_ok()).await;
+    Ok(())
+}
+
 /// Reads the local per-chat reasoning override from `local/view_state.json`.
 pub async fn get_chat_generation_override(
     chat_id: String,
@@ -227,6 +249,15 @@ pub async fn stream_impersonate_to_channel(
     tx: mpsc::UnboundedSender<ChatStreamEventDto>,
 ) -> Result<(), DuskError> {
     run_impersonate_in(global_state(), req, |ev| tx.send(ev).is_ok()).await
+}
+
+/// Rust-only summarization streaming entry point for integration tests (ignored by FRB v2 codegen).
+#[flutter_rust_bridge::frb(ignore)]
+pub async fn stream_summarize_chat_to_channel(
+    req: SummarizeChatRequestDto,
+    tx: mpsc::UnboundedSender<ChatStreamEventDto>,
+) -> Result<(), DuskError> {
+    run_summarize_chat_in(global_state(), req, |ev| tx.send(ev).is_ok()).await
 }
 
 // ============================================================================
@@ -407,6 +438,7 @@ pub(crate) fn create_chat_in(
             extra_world_info_ids: Vec::new(),
             active_leaf_msg_id: active_leaf_msg_id.clone(),
             author_note: AuthorNote::default(),
+            summary: ChatSummary::default(),
             message_count: initial_count,
             last_message_preview: initial_preview,
         },
@@ -945,6 +977,8 @@ fn prepare_prompt_context(
         persona,
         world_infos,
         author_note: Some(meta.data.author_note.clone()),
+        summary: Some(meta.data.summary.clone()),
+        active_branch_msg_ids: path_ids,
         history,
         world_info_config: WorldInfoScanConfig::default(),
         now,
@@ -2197,6 +2231,7 @@ fn chat_meta_to_dto(meta: &ChatMeta, effective_leaf: Option<String>) -> ChatMeta
         extra_world_info_ids: meta.data.extra_world_info_ids.clone(),
         active_leaf_msg_id: effective_leaf,
         author_note: meta.data.author_note.clone().into(),
+        summary: meta.data.summary.clone().into(),
         message_count: meta.data.message_count,
         last_message_preview: meta.data.last_message_preview.clone(),
         updated_at: rfc3339_ms::format_rfc3339_ms(meta.meta.updated_at),
@@ -2309,6 +2344,7 @@ fn group_meta_to_dto(meta: &GroupChatMeta, effective_leaf: Option<String>) -> Gr
         generation_mode: meta.data.generation_mode.into(),
         active_leaf_msg_id: effective_leaf,
         author_note: meta.data.author_note.clone().into(),
+        summary: meta.data.summary.clone().into(),
         message_count: meta.data.message_count,
         last_message_preview: meta.data.last_message_preview.clone(),
         updated_at: rfc3339_ms::format_rfc3339_ms(meta.meta.updated_at),
@@ -2419,6 +2455,7 @@ pub(crate) fn create_group_chat_in(
             generation_mode: req.generation_mode.into(),
             active_leaf_msg_id: None,
             author_note: AuthorNote::default(),
+            summary: ChatSummary::default(),
             message_count: 0,
             last_message_preview: String::new(),
         },
@@ -2838,6 +2875,7 @@ where
             persona,
             world_infos,
             author_note: Some(meta.data.author_note.clone()),
+            summary: Some(meta.data.summary.clone()),
             history: branch_msgs,
             world_info_config: WorldInfoScanConfig::default(),
             now,
@@ -3273,6 +3311,7 @@ pub(crate) fn preview_chat_prompt_in(
                 persona,
                 world_infos,
                 author_note: Some(meta.data.author_note),
+                summary: Some(meta.data.summary),
                 history: branch_msgs,
                 world_info_config: WorldInfoScanConfig::default(),
                 now,
@@ -3333,6 +3372,8 @@ pub(crate) fn preview_chat_prompt_in(
                 persona,
                 world_infos,
                 author_note: Some(meta.data.author_note),
+                summary: Some(meta.data.summary),
+                active_branch_msg_ids: branch_msgs.iter().map(|m| m.id.clone()).collect(),
                 history,
                 world_info_config: WorldInfoScanConfig::default(),
                 now,
@@ -3885,6 +3926,7 @@ where
             persona,
             world_infos,
             author_note: Some(meta.data.author_note.clone()),
+            summary: Some(meta.data.summary.clone()),
             history: branch_msgs,
             world_info_config: WorldInfoScanConfig::default(),
             now,
@@ -4444,6 +4486,7 @@ where
             persona: persona.map(|p| p.data),
             world_infos,
             author_note: Some(meta.data.author_note.clone()),
+            summary: Some(meta.data.summary.clone()),
             history: branch_msgs,
             world_info_config: WorldInfoScanConfig::default(),
             now,
@@ -4737,6 +4780,509 @@ where
                 job_id,
                 req.chat_id,
                 Some(draft_id),
+                err.clone(),
+            ));
+            Err(err)
+        }
+    }
+}
+
+// ============================================================================
+// Short-Term Memory: Per-Chat Rolling Story Summary (Single & Group)
+// ============================================================================
+
+pub(crate) fn update_chat_summary_in(
+    state: &CoreState,
+    chat_id: &str,
+    is_group: bool,
+    summary_dto: ChatStorySummaryDto,
+) -> Result<ChatStorySummaryDto, DuskError> {
+    let runtime = state.runtime()?;
+    let next_summary: ChatSummary = summary_dto.into();
+    let enabled = next_summary.enabled;
+    let inject_depth = next_summary.inject_depth;
+    let auto_turns = next_summary.auto_every_n_turns;
+
+    let (hlc, now) = runtime.next_hlc_and_now()?;
+    if is_group {
+        let mut meta = load_active_group_meta(&runtime, chat_id)?;
+        meta.data.summary = next_summary.clone();
+        let hash = meta.compute_content_hash()?;
+        meta.meta.bump_revision(hlc, now, hash);
+        runtime.storage.save_group_chat_meta(&meta)?;
+    } else {
+        let mut meta = load_active_chat_meta(&runtime, chat_id)?;
+        meta.data.summary = next_summary.clone();
+        let hash = meta.compute_content_hash()?;
+        meta.meta.bump_revision(hlc, now, hash);
+        runtime.storage.save_chat_meta(&meta)?;
+    }
+
+    // Sanitized audit log: never logs summary text content.
+    runtime.record_audit(AuditRecordInput {
+        category: if is_group { "group_chat" } else { "chat" }.to_owned(),
+        action: "update_summary".to_owned(),
+        target_id: Some(chat_id.to_owned()),
+        summary: format!(
+            "更新剧情摘要配置（{}，注入深度 {}，自动轮次 {}）",
+            if enabled { "已启用" } else { "已关闭" },
+            inject_depth,
+            auto_turns
+        ),
+        changed_fields: vec!["summary".to_owned()],
+        outcome: "success".to_owned(),
+        error_code: None,
+    });
+
+    Ok(next_summary.into())
+}
+
+pub(crate) async fn run_summarize_chat_in<F>(
+    state: &CoreState,
+    mut req: SummarizeChatRequestDto,
+    mut emit: F,
+) -> Result<(), DuskError>
+where
+    F: FnMut(ChatStreamEventDto) -> bool,
+{
+    let secret_key = SecretApiKey::new(std::mem::take(&mut req.api_key));
+    let chat_id = req.chat_id.clone();
+    let mut error_emitted = false;
+
+    let res = run_summarize_chat_inner(state, req, secret_key, &mut emit, &mut error_emitted).await;
+    if let Err(err) = res {
+        if !error_emitted {
+            let _ = emit(ChatStreamEventDto::error(
+                String::new(),
+                chat_id,
+                None,
+                err.clone(),
+            ));
+        }
+        return Err(err);
+    }
+    Ok(())
+}
+
+async fn run_summarize_chat_inner<F>(
+    state: &CoreState,
+    req: SummarizeChatRequestDto,
+    secret_key: SecretApiKey,
+    emit: &mut F,
+    error_emitted: &mut bool,
+) -> Result<(), DuskError>
+where
+    F: FnMut(ChatStreamEventDto) -> bool,
+{
+    let utc_offset = req.utc_offset_seconds.unwrap_or(0);
+    validate_stream_inputs(&req.base_url, &req.model_id, utc_offset)?;
+
+    let runtime = state.runtime()?;
+    let view_state = runtime.storage.get_chat_view_state(&req.chat_id)?;
+
+    let (chat_title, character_id_for_usage, current_summary, branch_msgs) = if req.is_group {
+        let meta = load_active_group_meta(&runtime, &req.chat_id)?;
+        let all_messages = runtime.storage.load_group_chat_messages(&req.chat_id)?;
+        let eff_leaf = resolve_effective_group_leaf(&meta, &all_messages, view_state.as_ref());
+        let (_, branch_msgs) =
+            resolve_active_branch_messages_for_leaf(&all_messages, view_state.as_ref(), eff_leaf);
+        let char_id = meta
+            .data
+            .members
+            .first()
+            .map(|m| m.character_id.clone())
+            .unwrap_or_default();
+        (meta.data.title, char_id, meta.data.summary, branch_msgs)
+    } else {
+        let meta = load_active_chat_meta(&runtime, &req.chat_id)?;
+        let all_messages = runtime.storage.load_chat_messages(&req.chat_id)?;
+        let eff_leaf = resolve_effective_leaf(&meta, &all_messages, view_state.as_ref());
+        let (_, branch_msgs) =
+            resolve_active_branch_messages_for_leaf(&all_messages, view_state.as_ref(), eff_leaf);
+        (
+            meta.data.title,
+            meta.data.character_id,
+            meta.data.summary,
+            branch_msgs,
+        )
+    };
+
+    // Determine incremental slice vs full branch slice (skipping deleted & hidden messages).
+    let anchor_pos = if req.incremental && !current_summary.content.trim().is_empty() {
+        current_summary
+            .covered_until_msg_id
+            .as_deref()
+            .and_then(|aid| branch_msgs.iter().position(|m| m.id == aid))
+    } else {
+        None
+    };
+
+    let (existing_summary, slice_msgs): (Option<&str>, &[ChatMessage]) = match anchor_pos {
+        Some(pos) => (
+            Some(current_summary.content.as_str()),
+            &branch_msgs[pos + 1..],
+        ),
+        None => (None, &branch_msgs[..]),
+    };
+
+    let visible_all_newest_id = branch_msgs
+        .iter()
+        .rev()
+        .find(|m| !m.deleted && !m.is_hidden())
+        .map(|m| m.id.clone());
+
+    let Some(newest_visible_msg_id) = visible_all_newest_id else {
+        return Err(DuskError::new(
+            DuskErrorCode::InvalidInput,
+            "error.chat.summary_empty_history",
+            "chat has no visible messages to summarize",
+            false,
+        ));
+    };
+
+    let mut turns: Vec<(String, String)> = Vec::new();
+    for msg in slice_msgs {
+        if msg.deleted || msg.is_hidden() {
+            continue;
+        }
+        if let Some(swipe) = msg.active_swipe_ref() {
+            if !swipe.content.trim().is_empty() {
+                let speaker = if !msg.speaker_name.trim().is_empty() {
+                    msg.speaker_name.clone()
+                } else {
+                    match msg.role {
+                        MessageRole::User => "用户".to_owned(),
+                        MessageRole::Assistant => "角色".to_owned(),
+                        MessageRole::System => "系统".to_owned(),
+                    }
+                };
+                turns.push((speaker, swipe.content.clone()));
+            }
+        }
+    }
+
+    let (job_id, cancel_token, _job_guard) = state.register_job()?;
+    let summary_job_msg_id = new_uuid_v7();
+    let trimmed_model = req.model_id.trim().to_owned();
+
+    // Incremental fast-path: if anchor already covers the latest visible message, ensure
+    // `enabled = true` is persisted (matching UI expectations) and emit existing summary
+    // directly without spending tokens.
+    if turns.is_empty() {
+        if let Some(existing) = existing_summary {
+            if !current_summary.enabled {
+                let (hlc, now) = runtime.next_hlc_and_now()?;
+                let persist_res: Result<(), DuskError> = if req.is_group {
+                    load_active_group_meta(&runtime, &req.chat_id).and_then(|mut latest_meta| {
+                        latest_meta.data.summary.enabled = true;
+                        let hash = latest_meta.compute_content_hash()?;
+                        latest_meta.meta.bump_revision(hlc, now, hash);
+                        runtime.storage.save_group_chat_meta(&latest_meta)
+                    })
+                } else {
+                    load_active_chat_meta(&runtime, &req.chat_id).and_then(|mut latest_meta| {
+                        latest_meta.data.summary.enabled = true;
+                        let hash = latest_meta.compute_content_hash()?;
+                        latest_meta.meta.bump_revision(hlc, now, hash);
+                        runtime.storage.save_chat_meta(&latest_meta)
+                    })
+                };
+                if let Err(err) = persist_res {
+                    *error_emitted = true;
+                    let _ = emit(ChatStreamEventDto::error(
+                        job_id,
+                        req.chat_id,
+                        Some(summary_job_msg_id),
+                        err.clone(),
+                    ));
+                    return Err(err);
+                }
+            }
+            let started = ChatStreamEventDto::started(
+                job_id.clone(),
+                req.chat_id.clone(),
+                None,
+                summary_job_msg_id.clone(),
+                0,
+                0,
+                Vec::new(),
+                0,
+            );
+            let _ = emit(started);
+            let _ = emit(ChatStreamEventDto::content_delta(
+                job_id.clone(),
+                req.chat_id.clone(),
+                summary_job_msg_id.clone(),
+                0,
+                existing.to_owned(),
+            ));
+            let _ = emit(ChatStreamEventDto::done(
+                job_id,
+                req.chat_id,
+                None,
+                summary_job_msg_id,
+                0,
+            ));
+            return Ok(());
+        }
+        return Err(DuskError::new(
+            DuskErrorCode::InvalidInput,
+            "error.chat.summary_empty_history",
+            "no visible non-empty messages available to summarize",
+            false,
+        ));
+    }
+
+    let summary_messages = build_summary_prompt(&chat_title, existing_summary, &turns);
+    let estimated_prompt: u32 = summary_messages
+        .iter()
+        .map(|m| estimate_chat_message_tokens(&m.content))
+        .fold(0u32, u32::saturating_add);
+
+    let started = ChatStreamEventDto::started(
+        job_id.clone(),
+        req.chat_id.clone(),
+        None,
+        summary_job_msg_id.clone(),
+        0,
+        estimated_prompt,
+        Vec::new(),
+        0,
+    );
+    if !emit(started) {
+        cancel_token.cancel();
+        return Err(crate::llm::cancelled_error());
+    }
+
+    let started_at = std::time::Instant::now();
+    let catalog_overrides =
+        load_user_catalog_overrides(runtime.storage.local_root()).unwrap_or_default();
+    let catalog = merged_model_catalog(&catalog_overrides);
+    let provider_profile_id = req.provider_profile_id.unwrap_or_default();
+    let base_url_for_usage = req.base_url.clone();
+    let provider_label = format!("{:?}", req.provider);
+
+    let llm_req = LlmRequest {
+        provider: req.provider.into(),
+        base_url: req.base_url,
+        api_key: secret_key,
+        model_id: trimmed_model.clone(),
+        messages: summary_messages,
+        sampling: SamplingParams {
+            temperature: Some(0.3),
+            ..SamplingParams::default()
+        },
+        max_response_tokens: 1024,
+        reasoning: None,
+    };
+
+    let (chunk_tx, mut chunk_rx) = mpsc::channel::<LlmStreamChunk>(64);
+    let cancel_for_llm = cancel_token.clone();
+    let llm_handle =
+        tokio::spawn(async move { stream_llm(llm_req, cancel_for_llm, chunk_tx).await });
+
+    let mut content_buf = String::new();
+    let mut prompt_tokens_seen: Option<u32> = None;
+    let mut completion_tokens: Option<u32> = None;
+    let mut cached_tokens_seen: Option<u32> = None;
+    let mut reasoning_tokens_seen: Option<u32> = None;
+    let mut sink_disconnected = false;
+
+    while let Some(chunk) = chunk_rx.recv().await {
+        let keep_going = match chunk {
+            LlmStreamChunk::ReasoningDelta(_) => true,
+            LlmStreamChunk::ContentDelta(c) => {
+                content_buf.push_str(&c);
+                emit(ChatStreamEventDto::content_delta(
+                    job_id.clone(),
+                    req.chat_id.clone(),
+                    summary_job_msg_id.clone(),
+                    0,
+                    c,
+                ))
+            }
+            LlmStreamChunk::Usage {
+                prompt_tokens,
+                completion_tokens: out_tokens,
+                cached_prompt_tokens,
+                reasoning_tokens,
+            } => {
+                prompt_tokens_seen = Some(prompt_tokens);
+                completion_tokens = Some(out_tokens);
+                if let Some(cached) = cached_prompt_tokens {
+                    cached_tokens_seen = Some(cached);
+                }
+                if let Some(reasoning) = reasoning_tokens {
+                    reasoning_tokens_seen = Some(reasoning);
+                }
+                emit(ChatStreamEventDto::usage(
+                    job_id.clone(),
+                    req.chat_id.clone(),
+                    summary_job_msg_id.clone(),
+                    0,
+                    prompt_tokens,
+                    out_tokens,
+                    cached_tokens_seen,
+                    reasoning_tokens_seen,
+                ))
+            }
+            LlmStreamChunk::Done => true,
+        };
+        if !keep_going {
+            sink_disconnected = true;
+            cancel_token.cancel();
+            break;
+        }
+    }
+
+    let llm_res = match llm_handle.await {
+        Ok(res) => res,
+        Err(join_err) => Err(DuskError::new(
+            DuskErrorCode::InternalError,
+            "error.llm.task_join_failed",
+            format!("LLM summary task failed unexpectedly: {join_err}"),
+            false,
+        )),
+    };
+
+    let final_res = if sink_disconnected && llm_res.is_ok() {
+        Err(crate::llm::cancelled_error())
+    } else {
+        llm_res
+    };
+
+    match final_res {
+        Ok(()) => {
+            let trimmed_summary = content_buf.trim().to_owned();
+            if trimmed_summary.is_empty() {
+                let err = DuskError::new(
+                    DuskErrorCode::InvalidInput,
+                    "error.chat.summary_empty_output",
+                    "model returned an empty story summary",
+                    true,
+                );
+                *error_emitted = true;
+                let _ = emit(ChatStreamEventDto::error(
+                    job_id,
+                    req.chat_id,
+                    Some(summary_job_msg_id),
+                    err.clone(),
+                ));
+                return Err(err);
+            }
+
+            let latency_ms = started_at.elapsed().as_millis() as u64;
+            let est_out = estimate_tokens(&trimmed_summary);
+            let is_estimated = prompt_tokens_seen.is_none() && completion_tokens.is_none();
+            let _ = record_usage(
+                runtime.storage.local_root(),
+                UsageRecordInput {
+                    chat_id: req.chat_id.clone(),
+                    character_id: character_id_for_usage,
+                    message_id: summary_job_msg_id.clone(),
+                    swipe_id: "0".to_owned(),
+                    kind: "summary".to_owned(),
+                    provider: provider_label,
+                    provider_profile_id,
+                    base_url: base_url_for_usage,
+                    model_id: trimmed_model.clone(),
+                    prompt_tokens: prompt_tokens_seen.unwrap_or(estimated_prompt),
+                    completion_tokens: completion_tokens.unwrap_or(est_out),
+                    cached_prompt_tokens: cached_tokens_seen.unwrap_or(0),
+                    reasoning_tokens: reasoning_tokens_seen.unwrap_or(0),
+                    estimated: is_estimated,
+                    outcome: "success".to_owned(),
+                    latency_ms,
+                },
+            );
+            let budget_alert =
+                compute_current_month_budget_status(runtime.storage.local_root(), &catalog)
+                    .ok()
+                    .filter(|b| b.alert_level != "none")
+                    .map(|b| b.alert_level);
+
+            // Reload latest metadata before persisting summary so concurrent edits are never lost.
+            let (hlc, now) = runtime.next_hlc_and_now()?;
+            let persist_res: Result<(), DuskError> = if req.is_group {
+                load_active_group_meta(&runtime, &req.chat_id).and_then(|mut latest_meta| {
+                    latest_meta.data.summary.enabled = true;
+                    latest_meta.data.summary.content = trimmed_summary;
+                    latest_meta.data.summary.covered_until_msg_id = Some(newest_visible_msg_id);
+                    let hash = latest_meta.compute_content_hash()?;
+                    latest_meta.meta.bump_revision(hlc, now, hash);
+                    runtime.storage.save_group_chat_meta(&latest_meta)
+                })
+            } else {
+                load_active_chat_meta(&runtime, &req.chat_id).and_then(|mut latest_meta| {
+                    latest_meta.data.summary.enabled = true;
+                    latest_meta.data.summary.content = trimmed_summary;
+                    latest_meta.data.summary.covered_until_msg_id = Some(newest_visible_msg_id);
+                    let hash = latest_meta.compute_content_hash()?;
+                    latest_meta.meta.bump_revision(hlc, now, hash);
+                    runtime.storage.save_chat_meta(&latest_meta)
+                })
+            };
+
+            if let Err(err) = persist_res {
+                *error_emitted = true;
+                let _ = emit(ChatStreamEventDto::error(
+                    job_id,
+                    req.chat_id,
+                    Some(summary_job_msg_id),
+                    err.clone(),
+                ));
+                return Err(err);
+            }
+
+            runtime.record_audit(AuditRecordInput {
+                category: if req.is_group { "group_chat" } else { "chat" }.to_owned(),
+                action: "summarize_chat".to_owned(),
+                target_id: Some(req.chat_id.clone()),
+                summary: format!(
+                    "完成{}剧情摘要更新（模型：{trimmed_model}）",
+                    if existing_summary.is_some() {
+                        "增量"
+                    } else {
+                        "全量"
+                    }
+                ),
+                changed_fields: vec!["summary".to_owned()],
+                outcome: "success".to_owned(),
+                error_code: None,
+            });
+            let mut done_ev =
+                ChatStreamEventDto::done(job_id, req.chat_id, None, summary_job_msg_id, 0);
+            done_ev.budget_alert_level = budget_alert;
+            let _ = emit(done_ev);
+            Ok(())
+        }
+        Err(err) => {
+            runtime.record_audit(AuditRecordInput {
+                category: if req.is_group { "group_chat" } else { "chat" }.to_owned(),
+                action: "summarize_chat".to_owned(),
+                target_id: Some(req.chat_id.clone()),
+                summary: format!(
+                    "{}（模型：{trimmed_model}）",
+                    if err.code == DuskErrorCode::Cancelled {
+                        "用户中止剧情摘要生成"
+                    } else {
+                        "剧情摘要生成失败"
+                    }
+                ),
+                changed_fields: vec!["summary".to_owned()],
+                outcome: if err.code == DuskErrorCode::Cancelled {
+                    "cancelled"
+                } else {
+                    "error"
+                }
+                .to_owned(),
+                error_code: Some(format!("{:?}", err.code)),
+            });
+            *error_emitted = true;
+            let _ = emit(ChatStreamEventDto::error(
+                job_id,
+                req.chat_id,
+                Some(summary_job_msg_id),
                 err.clone(),
             ));
             Err(err)

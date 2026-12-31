@@ -72,6 +72,14 @@ abstract class ChatRepository {
     required AuthorNoteDto note,
   });
 
+  Future<ChatStorySummaryDto> updateChatSummary({
+    required String chatId,
+    required bool isGroup,
+    required ChatStorySummaryDto summary,
+  });
+
+  Stream<ChatStreamEventDto> streamSummarizeChat(SummarizeChatRequestDto req);
+
   Future<ReasoningOverrideDto?> getChatGenerationOverride(String chatId);
 
   Future<void> setChatGenerationOverride(
@@ -180,6 +188,21 @@ class RustChatRepository implements ChatRepository {
     required String chatId,
     required AuthorNoteDto note,
   }) => rust_chat.updateAuthorNote(chatId: chatId, note: note);
+
+  @override
+  Future<ChatStorySummaryDto> updateChatSummary({
+    required String chatId,
+    required bool isGroup,
+    required ChatStorySummaryDto summary,
+  }) => rust_chat.updateChatSummary(
+    chatId: chatId,
+    isGroup: isGroup,
+    summary: summary,
+  );
+
+  @override
+  Stream<ChatStreamEventDto> streamSummarizeChat(SummarizeChatRequestDto req) =>
+      rust_chat.streamSummarizeChat(req: req);
 
   @override
   Future<ReasoningOverrideDto?> getChatGenerationOverride(String chatId) =>
@@ -760,6 +783,10 @@ class ChatSessionNotifier extends AsyncNotifier<ChatSessionState> {
         jobIdToCancel != null &&
         jobIdToCancel.isNotEmpty) {
       unawaited(repoToCancel.cancelJob(jobIdToCancel).catchError((_) => false));
+    }
+
+    if (cancelActiveJob) {
+      _cancelActiveSummaryInternal();
     }
 
     final pendingCompleter = _activeCompleter;
@@ -1576,6 +1603,247 @@ class ChatSessionNotifier extends AsyncNotifier<ChatSessionState> {
     return updatedMeta;
   }
 
+  bool _isAutoSummarizing = false;
+  int _summaryGenerationToken = 0;
+  String? _activeSummaryJobId;
+  ChatRepository? _summaryRepoForDispose;
+
+  void _cancelActiveSummaryInternal() {
+    _summaryGenerationToken++;
+    final repo = _summaryRepoForDispose;
+    final jobId = _activeSummaryJobId;
+    _summaryRepoForDispose = null;
+    _activeSummaryJobId = null;
+    if (repo != null && jobId != null && jobId.isNotEmpty) {
+      unawaited(repo.cancelJob(jobId).catchError((_) => false));
+    }
+  }
+
+  /// Persists the chat's rolling story summary configuration and text.
+  Future<ChatStorySummaryDto> saveStorySummary(
+    ChatStorySummaryDto summary,
+  ) async {
+    // Cancel any in-flight background auto-summary so it cannot overwrite the
+    // user's explicit manual save.
+    _cancelActiveSummaryInternal();
+    final repo = ref.read(chatRepositoryProvider);
+    final saved = await repo.updateChatSummary(
+      chatId: chatId,
+      isGroup: false,
+      summary: summary,
+    );
+    if (ref.mounted) {
+      await _reloadTreeKeepingDiagnostics();
+      ref.read(syncControllerProvider.notifier).schedulePostReplySync();
+    }
+    return saved;
+  }
+
+  /// Resolves credentials for an optional auxiliary provider profile, falling
+  /// back to the active default provider profile. Only applies [auxModelId]
+  /// when [auxProviderProfileId] matched an existing auxiliary profile.
+  Future<(ProviderProfile, String, String)?> resolveSummaryCredentials({
+    String? auxProviderProfileId,
+    String? auxModelId,
+  }) async {
+    final store = ref.read(credentialStoreProvider);
+    ProviderProfile? chosen;
+    var matchedAuxProfile = false;
+    final trimmedProfileId = auxProviderProfileId?.trim();
+    if (trimmedProfileId != null && trimmedProfileId.isNotEmpty) {
+      final profiles = await store.listProfiles();
+      for (final p in profiles) {
+        if (p.id == trimmedProfileId) {
+          chosen = p;
+          matchedAuxProfile = true;
+          break;
+        }
+      }
+    }
+    chosen ??= await store.getDefaultProfile();
+    if (chosen == null) {
+      return null;
+    }
+    final secret = await store.readApiKey(chosen.id) ?? '';
+    final trimmedModel = auxModelId?.trim();
+    final effectiveModel =
+        (matchedAuxProfile && trimmedModel != null && trimmedModel.isNotEmpty)
+            ? trimmedModel
+            : chosen.defaultModelId;
+    return (chosen, secret, effectiveModel);
+  }
+
+  /// Streams an incremental or full story summary and reloads the updated tree,
+  /// returning the authoritative persisted [ChatStorySummaryDto] on success or
+  /// `null` when failed/cancelled.
+  Future<ChatStorySummaryDto?> runSummarizeChat({
+    required bool incremental,
+    String? auxProviderProfileId,
+    String? auxModelId,
+    required ValueChanged<String> onPartialText,
+    ValueChanged<String>? onJobStarted,
+    ValueChanged<String>? onErrorMessage,
+  }) async {
+    _cancelActiveSummaryInternal();
+    final myToken = _summaryGenerationToken;
+
+    final (ProviderProfile, String, String)? resolved;
+    try {
+      resolved = await resolveSummaryCredentials(
+        auxProviderProfileId: auxProviderProfileId,
+        auxModelId: auxModelId,
+      );
+    } catch (error) {
+      onErrorMessage?.call(
+        formatUserFriendlyError(error, fallback: '无法读取已保存的模型密钥，请检查模型配置后重试。'),
+      );
+      return null;
+    }
+
+    if (!ref.mounted || myToken != _summaryGenerationToken) {
+      return null;
+    }
+    if (resolved == null) {
+      onErrorMessage?.call('请先前往「设置 → 模型与 API 配置」添加默认模型服务。');
+      return null;
+    }
+
+    final (profile, transientApiKey, modelId) = resolved;
+    final req = SummarizeChatRequestDto(
+      chatId: chatId,
+      isGroup: false,
+      incremental: incremental,
+      provider: profile.providerKind,
+      baseUrl: profile.baseUrl,
+      apiKey: transientApiKey,
+      modelId: modelId,
+      utcOffsetSeconds: DateTime.now().timeZoneOffset.inSeconds,
+      providerProfileId: profile.id,
+    );
+    final repo = ref.read(chatRepositoryProvider);
+    _summaryRepoForDispose = repo;
+    final buf = StringBuffer();
+    DuskError? streamErr;
+    try {
+      await for (final event in repo.streamSummarizeChat(req)) {
+        if (!ref.mounted || myToken != _summaryGenerationToken) {
+          if (event.jobId.isNotEmpty) {
+            unawaited(repo.cancelJob(event.jobId).catchError((_) => false));
+          }
+          return null;
+        }
+        switch (event.kind) {
+          case ChatStreamEventKindDto.started:
+            if (event.jobId.isNotEmpty) {
+              _activeSummaryJobId = event.jobId;
+              onJobStarted?.call(event.jobId);
+            }
+          case ChatStreamEventKindDto.contentDelta:
+            final delta = event.delta;
+            if (delta != null && delta.isNotEmpty) {
+              buf.write(delta);
+              onPartialText(buf.toString());
+            }
+          case ChatStreamEventKindDto.reasoningDelta:
+          case ChatStreamEventKindDto.usage:
+          case ChatStreamEventKindDto.done:
+            break;
+          case ChatStreamEventKindDto.error:
+            streamErr = event.error;
+        }
+      }
+    } catch (error) {
+      if (ref.mounted && myToken == _summaryGenerationToken) {
+        onErrorMessage?.call(
+          formatUserFriendlyError(error, fallback: '生成剧情摘要时遇到问题，请稍后重试。'),
+        );
+      }
+      return null;
+    } finally {
+      if (myToken == _summaryGenerationToken) {
+        _activeSummaryJobId = null;
+        _summaryRepoForDispose = null;
+      }
+    }
+
+    if (!ref.mounted || myToken != _summaryGenerationToken) {
+      return null;
+    }
+    if (streamErr != null) {
+      onErrorMessage?.call(formatChatError(streamErr));
+      return null;
+    }
+    await _reloadTreeKeepingDiagnostics();
+    if (!ref.mounted) {
+      return null;
+    }
+    ref.invalidate(usageSummaryProvider);
+    ref.invalidate(chatUsageProvider(chatId));
+    ref.read(syncControllerProvider.notifier).schedulePostReplySync();
+    return _currentData?.meta.summary;
+  }
+
+  /// Cancels an in-flight summary job by its Rust job ID.
+  Future<void> cancelSummaryJob(String jobId) async {
+    if (jobId.isEmpty) {
+      return;
+    }
+    if (_activeSummaryJobId == jobId) {
+      _activeSummaryJobId = null;
+    }
+    try {
+      await ref.read(chatRepositoryProvider).cancelJob(jobId);
+    } catch (_) {}
+  }
+
+  void _maybeTriggerAutoSummary(ChatSessionState session) {
+    final summary = session.meta.summary;
+    if (!summary.enabled ||
+        summary.autoEveryNTurns <= 0 ||
+        _isAutoSummarizing ||
+        _activeSummaryJobId != null) {
+      return;
+    }
+    final activePath = session.activePathMessages;
+    final anchorId = summary.coveredUntilMsgId?.trim();
+    int uncoveredVisible = 0;
+    if (anchorId == null || anchorId.isEmpty) {
+      uncoveredVisible = activePath.where((m) => !m.isHidden).length;
+    } else {
+      final anchorIdx = activePath.indexWhere((m) => m.id == anchorId);
+      if (anchorIdx < 0) {
+        // Anchor lies on another branch; do not auto-overwrite without user action.
+        return;
+      }
+      uncoveredVisible =
+          activePath.sublist(anchorIdx + 1).where((m) => !m.isHidden).length;
+    }
+    if (uncoveredVisible < summary.autoEveryNTurns) {
+      return;
+    }
+    _isAutoSummarizing = true;
+    unawaited(
+      runSummarizeChat(
+        incremental: true,
+        auxProviderProfileId: summary.auxProviderProfileId,
+        auxModelId: summary.auxModelId,
+        onPartialText: (_) {},
+        onErrorMessage: (err) {
+          if (ref.mounted) {
+            logSilentDiagnostic(
+              ref,
+              category: 'chat',
+              action: 'auto_summary_failed',
+              detail: err,
+            );
+          }
+        },
+      ).whenComplete(() {
+        _isAutoSummarizing = false;
+      }),
+    );
+  }
+
   Future<(ProviderProfile, String)?> _resolveActiveProviderCredentials() async {
     final store = ref.read(credentialStoreProvider);
     final profile = await store.getDefaultProfile();
@@ -1686,6 +1954,10 @@ class ChatSessionNotifier extends AsyncNotifier<ChatSessionState> {
           ref.invalidate(chatUsageProvider(chatId));
           if (streamError == null) {
             ref.read(syncControllerProvider.notifier).schedulePostReplySync();
+            final updatedState = _currentData;
+            if (updatedState != null) {
+              _maybeTriggerAutoSummary(updatedState);
+            }
           }
         }
       } catch (error) {
@@ -1860,6 +2132,12 @@ final chatSessionProvider =
 String formatChatError(DuskError error) {
   if (error.code == DuskErrorCode.cancelled) {
     return '已中止当前回复生成。';
+  }
+  if (error.messageKey == 'error.chat.summary_empty_history') {
+    return '当前对话还没有可供总结的可见消息。';
+  }
+  if (error.messageKey == 'error.chat.summary_empty_output') {
+    return '模型未返回有效的剧情摘要内容，请稍后重试。';
   }
   const vettedMessageKeys = <String>{
     'error.provider.not_configured',

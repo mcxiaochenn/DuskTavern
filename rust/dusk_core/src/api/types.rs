@@ -531,6 +531,84 @@ impl From<AuthorNoteDto> for AuthorNote {
     }
 }
 
+/// Per-chat rolling story summary (short-term memory) configuration DTO.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ChatStorySummaryDto {
+    pub enabled: bool,
+    pub content: String,
+    pub covered_until_msg_id: Option<String>,
+    pub inject_depth: u32,
+    pub auto_every_n_turns: u32,
+    pub aux_provider_profile_id: Option<String>,
+    pub aux_model_id: Option<String>,
+}
+
+impl Default for ChatStorySummaryDto {
+    fn default() -> Self {
+        Self::from(crate::domain::ChatSummary::default())
+    }
+}
+
+impl From<crate::domain::ChatSummary> for ChatStorySummaryDto {
+    fn from(value: crate::domain::ChatSummary) -> Self {
+        Self {
+            enabled: value.enabled,
+            content: value.content,
+            covered_until_msg_id: value.covered_until_msg_id,
+            inject_depth: value.inject_depth,
+            auto_every_n_turns: value.auto_every_n_turns,
+            aux_provider_profile_id: value.aux_provider_profile_id,
+            aux_model_id: value.aux_model_id,
+        }
+    }
+}
+
+impl From<ChatStorySummaryDto> for crate::domain::ChatSummary {
+    fn from(value: ChatStorySummaryDto) -> Self {
+        Self {
+            enabled: value.enabled,
+            content: value.content,
+            covered_until_msg_id: value.covered_until_msg_id,
+            inject_depth: value.inject_depth,
+            auto_every_n_turns: value.auto_every_n_turns,
+            aux_provider_profile_id: value.aux_provider_profile_id,
+            aux_model_id: value.aux_model_id,
+        }
+    }
+}
+
+/// Request payload for `stream_summarize_chat` (incremental or full rolling story summary).
+#[derive(Clone, PartialEq, Eq)]
+pub struct SummarizeChatRequestDto {
+    pub chat_id: String,
+    pub is_group: bool,
+    /// When `true` and `covered_until_msg_id` lies on the active branch, only summarizes newer turns
+    /// into the existing summary; when `false`, regenerates from all visible turns on the branch.
+    pub incremental: bool,
+    pub provider: LlmProviderKindDto,
+    pub base_url: String,
+    pub api_key: String,
+    pub model_id: String,
+    pub utc_offset_seconds: Option<i32>,
+    pub provider_profile_id: Option<String>,
+}
+
+impl fmt::Debug for SummarizeChatRequestDto {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("SummarizeChatRequestDto")
+            .field("chat_id", &self.chat_id)
+            .field("is_group", &self.is_group)
+            .field("incremental", &self.incremental)
+            .field("provider", &self.provider)
+            .field("base_url", &self.base_url)
+            .field("api_key", &"[REDACTED]")
+            .field("model_id", &self.model_id)
+            .field("utc_offset_seconds", &self.utc_offset_seconds)
+            .field("provider_profile_id", &self.provider_profile_id)
+            .finish()
+    }
+}
+
 /// Lightweight chat summary for the chat list screen.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ChatSummaryDto {
@@ -553,6 +631,7 @@ pub struct ChatMetaDto {
     pub extra_world_info_ids: Vec<String>,
     pub active_leaf_msg_id: Option<String>,
     pub author_note: AuthorNoteDto,
+    pub summary: ChatStorySummaryDto,
     pub message_count: u64,
     pub last_message_preview: String,
     pub updated_at: String,
@@ -2485,6 +2564,7 @@ pub struct GroupChatMetaDto {
     pub generation_mode: GroupGenerationModeDto,
     pub active_leaf_msg_id: Option<String>,
     pub author_note: AuthorNoteDto,
+    pub summary: ChatStorySummaryDto,
     pub message_count: u64,
     pub last_message_preview: String,
     pub updated_at: String,

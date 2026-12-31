@@ -250,6 +250,17 @@ class _StubChatRepository implements ChatRepository {
   @override
   Stream<ChatStreamEventDto> streamImpersonate(ImpersonateRequestDto req) =>
       const Stream<ChatStreamEventDto>.empty();
+
+  @override
+  Future<ChatStorySummaryDto> updateChatSummary({
+    required String chatId,
+    required bool isGroup,
+    required ChatStorySummaryDto summary,
+  }) async => summary;
+
+  @override
+  Stream<ChatStreamEventDto> streamSummarizeChat(SummarizeChatRequestDto req) =>
+      const Stream<ChatStreamEventDto>.empty();
 }
 
 class _RecordingFileTransfer implements CharacterFileTransfer {

@@ -316,6 +316,17 @@ class _StubChatRepository implements ChatRepository {
   @override
   Stream<ChatStreamEventDto> streamImpersonate(ImpersonateRequestDto req) =>
       const Stream<ChatStreamEventDto>.empty();
+
+  @override
+  Future<ChatStorySummaryDto> updateChatSummary({
+    required String chatId,
+    required bool isGroup,
+    required ChatStorySummaryDto summary,
+  }) async => summary;
+
+  @override
+  Stream<ChatStreamEventDto> streamSummarizeChat(SummarizeChatRequestDto req) =>
+      const Stream<ChatStreamEventDto>.empty();
 }
 
 class _StoredGroup {
@@ -428,6 +439,12 @@ class _FakeGroupChatRepository implements GroupChatRepository {
       messageCount: BigInt.zero,
       lastMessagePreview: '',
       updatedAt: '2026-12-31T00:00:00.000Z',
+      summary: const ChatStorySummaryDto(
+        enabled: false,
+        content: '',
+        injectDepth: 4,
+        autoEveryNTurns: 0,
+      ),
     );
     _groups[meta.id] = _StoredGroup(
       meta: meta,
@@ -472,6 +489,12 @@ class _FakeGroupChatRepository implements GroupChatRepository {
       messageCount: BigInt.from(stored.messages.length),
       lastMessagePreview: stored.meta.lastMessagePreview,
       updatedAt: '2026-12-31T00:10:00.000Z',
+      summary: const ChatStorySummaryDto(
+        enabled: false,
+        content: '',
+        injectDepth: 4,
+        autoEveryNTurns: 0,
+      ),
     );
     return stored.meta;
   }
@@ -557,6 +580,16 @@ class _FakeGroupChatRepository implements GroupChatRepository {
   @override
   Stream<ChatStreamEventDto> streamImpersonate(ImpersonateRequestDto req) =>
       const Stream<ChatStreamEventDto>.empty();
+
+  @override
+  Future<ChatStorySummaryDto> updateChatSummary({
+    required String groupId,
+    required ChatStorySummaryDto summary,
+  }) async => summary;
+
+  @override
+  Stream<ChatStreamEventDto> streamSummarizeChat(SummarizeChatRequestDto req) =>
+      const Stream<ChatStreamEventDto>.empty();
 }
 
 _StoredGroup _buildSeededGroup() {
@@ -594,6 +627,12 @@ _StoredGroup _buildSeededGroup() {
       messageCount: BigInt.from(3),
       lastMessagePreview: 'Mira 的原始回复',
       updatedAt: '2026-12-31T00:00:00.000Z',
+      summary: const ChatStorySummaryDto(
+        enabled: false,
+        content: '',
+        injectDepth: 4,
+        autoEveryNTurns: 0,
+      ),
     ),
     messages: <ChatMessageDto>[
       ChatMessageDto(
