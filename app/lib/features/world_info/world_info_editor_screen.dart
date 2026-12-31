@@ -42,6 +42,12 @@ class _WorldInfoEditorScreenState extends ConsumerState<WorldInfoEditorScreen> {
   bool _dirty = false;
   bool _isSaving = false;
 
+  /// Steps shown by the slider and its label.
+  ///
+  /// A stored `0` disables recursion in the engine, so the value is only
+  /// clamped for display; saving an untouched book keeps the original number.
+  int get _displayRecursionSteps => _maxRecursionSteps.clamp(1, 10);
+
   @override
   void initState() {
     super.initState();
@@ -86,7 +92,7 @@ class _WorldInfoEditorScreenState extends ConsumerState<WorldInfoEditorScreen> {
     _scanDepthController.text = book.scanDepth.toString();
     _tokenBudgetController.text = book.tokenBudget.toString();
     _recursiveScanning = book.recursiveScanning;
-    _maxRecursionSteps = book.maxRecursionSteps.clamp(1, 10);
+    _maxRecursionSteps = book.maxRecursionSteps;
     _entries = List<WorldInfoEntryDto>.from(book.entries);
     _dirty = false;
   }
@@ -158,13 +164,13 @@ class _WorldInfoEditorScreenState extends ConsumerState<WorldInfoEditorScreen> {
     final tokenBudget = int.tryParse(_tokenBudgetController.text.trim());
     if (scanDepth == null || scanDepth < 0 || scanDepth > _kMaxU32) {
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('扫描深度必须为 0 ~ 4294967295 的整数')),
+        const SnackBar(content: Text('扫描深度请填写 0 或正整数，数值过大时请调小。')),
       );
       return;
     }
     if (tokenBudget == null || tokenBudget < 0 || tokenBudget > _kMaxU32) {
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Token 预算必须为 0 ~ 4294967295 的整数')),
+        const SnackBar(content: Text('Token 预算请填写 0 或正整数，数值过大时请调小。')),
       );
       return;
     }
@@ -466,17 +472,17 @@ class _WorldInfoEditorScreenState extends ConsumerState<WorldInfoEditorScreen> {
                         ),
                         const SizedBox(height: DuskSpacing.space2),
                         Text(
-                          '最多继续查找 $_maxRecursionSteps 步',
+                          '最多继续查找 $_displayRecursionSteps 步',
                           key: const Key('world_info_max_recursion_label'),
                           style: DuskTypography.subtitle(colors.textPrimary),
                         ),
                         Slider(
                           key: const Key('world_info_max_recursion_slider'),
-                          value: _maxRecursionSteps.toDouble(),
+                          value: _displayRecursionSteps.toDouble(),
                           min: 1,
                           max: 10,
                           divisions: 9,
-                          label: '$_maxRecursionSteps 步',
+                          label: '$_displayRecursionSteps 步',
                           onChanged:
                               (value) => setState(() {
                                 _maxRecursionSteps = value.round();
@@ -854,7 +860,7 @@ class _WorldInfoEntryDialogState extends State<_WorldInfoEntryDialog> {
     final prev = widget.initial;
     final depth = int.tryParse(_depthController.text.trim());
     if (depth == null || depth < 0 || depth > _kMaxU32) {
-      setState(() => _validationError = '插入深度必须为 0 ~ 4294967295 的整数');
+      setState(() => _validationError = '插入深度请填写 0 或正整数，数值过大时请调小。');
       return;
     }
     final order = int.tryParse(_orderController.text.trim());
@@ -873,7 +879,7 @@ class _WorldInfoEntryDialogState extends State<_WorldInfoEntryDialog> {
     final cooldown = _parseTemporal(_cooldownController.text);
     final delay = _parseTemporal(_delayController.text);
     if (sticky == null || cooldown == null || delay == null) {
-      setState(() => _validationError = '时效轮数必须为 0 ~ 4294967295 的整数');
+      setState(() => _validationError = '时效轮数请填写 0 或正整数，数值过大时请调小。');
       return;
     }
     final result = WorldInfoEntryDto(
