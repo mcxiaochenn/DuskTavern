@@ -448,7 +448,18 @@ impl WebDavBackend {
                 .host_str()
                 .zip(self.base_url.host_str())
                 .is_some_and(|(a, b)| a.eq_ignore_ascii_case(b));
-            let same_port = parsed.port_or_known_default() == self.base_url.port_or_known_default();
+            let same_port = if parsed.scheme() == self.base_url.scheme() {
+                parsed.port_or_known_default() == self.base_url.port_or_known_default()
+            } else {
+                // Behind a TLS-terminating proxy the href scheme can differ from the configured
+                // base URL, so two implicit ports (http/80 vs https/443) must not be read as a
+                // mismatch — otherwise every such entry would be silently skipped.
+                match (parsed.port(), self.base_url.port()) {
+                    (Some(a), Some(b)) => a == b,
+                    (None, None) => true,
+                    _ => false,
+                }
+            };
             if !same_host || !same_port {
                 return Ok(None);
             }
