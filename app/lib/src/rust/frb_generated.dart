@@ -4854,20 +4854,21 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   ) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 10)
-      throw Exception('unexpected arr length: expect 10 but see ${arr.length}');
+    if (arr.length != 11)
+      throw Exception('unexpected arr length: expect 11 but see ${arr.length}');
     return ContinueMessageRequestDto(
       chatId: dco_decode_String(arr[0]),
       isGroup: dco_decode_bool(arr[1]),
       targetMsgId: dco_decode_opt_String(arr[2]),
-      provider: dco_decode_llm_provider_kind_dto(arr[3]),
-      baseUrl: dco_decode_String(arr[4]),
-      apiKey: dco_decode_String(arr[5]),
-      modelId: dco_decode_String(arr[6]),
-      utcOffsetSeconds: dco_decode_opt_box_autoadd_i_32(arr[7]),
-      providerProfileId: dco_decode_opt_String(arr[8]),
+      baseSwipeIndex: dco_decode_opt_box_autoadd_u_32(arr[3]),
+      provider: dco_decode_llm_provider_kind_dto(arr[4]),
+      baseUrl: dco_decode_String(arr[5]),
+      apiKey: dco_decode_String(arr[6]),
+      modelId: dco_decode_String(arr[7]),
+      utcOffsetSeconds: dco_decode_opt_box_autoadd_i_32(arr[8]),
+      providerProfileId: dco_decode_opt_String(arr[9]),
       reasoningOverride: dco_decode_opt_box_autoadd_reasoning_override_dto(
-        arr[9],
+        arr[10],
       ),
     );
   }
@@ -7748,6 +7749,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var var_chatId = sse_decode_String(deserializer);
     var var_isGroup = sse_decode_bool(deserializer);
     var var_targetMsgId = sse_decode_opt_String(deserializer);
+    var var_baseSwipeIndex = sse_decode_opt_box_autoadd_u_32(deserializer);
     var var_provider = sse_decode_llm_provider_kind_dto(deserializer);
     var var_baseUrl = sse_decode_String(deserializer);
     var var_apiKey = sse_decode_String(deserializer);
@@ -7760,6 +7762,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       chatId: var_chatId,
       isGroup: var_isGroup,
       targetMsgId: var_targetMsgId,
+      baseSwipeIndex: var_baseSwipeIndex,
       provider: var_provider,
       baseUrl: var_baseUrl,
       apiKey: var_apiKey,
@@ -11245,6 +11248,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_String(self.chatId, serializer);
     sse_encode_bool(self.isGroup, serializer);
     sse_encode_opt_String(self.targetMsgId, serializer);
+    sse_encode_opt_box_autoadd_u_32(self.baseSwipeIndex, serializer);
     sse_encode_llm_provider_kind_dto(self.provider, serializer);
     sse_encode_String(self.baseUrl, serializer);
     sse_encode_String(self.apiKey, serializer);

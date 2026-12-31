@@ -1216,6 +1216,9 @@ class ContinueMessageRequestDto {
   final String chatId;
   final bool isGroup;
   final String? targetMsgId;
+
+  /// Optional explicit swipe index to continue from (falls back to persisted view state).
+  final int? baseSwipeIndex;
   final LlmProviderKindDto provider;
   final String baseUrl;
   final String apiKey;
@@ -1228,6 +1231,7 @@ class ContinueMessageRequestDto {
     required this.chatId,
     required this.isGroup,
     this.targetMsgId,
+    this.baseSwipeIndex,
     required this.provider,
     required this.baseUrl,
     required this.apiKey,
@@ -1242,6 +1246,7 @@ class ContinueMessageRequestDto {
       chatId.hashCode ^
       isGroup.hashCode ^
       targetMsgId.hashCode ^
+      baseSwipeIndex.hashCode ^
       provider.hashCode ^
       baseUrl.hashCode ^
       apiKey.hashCode ^
@@ -1258,6 +1263,7 @@ class ContinueMessageRequestDto {
           chatId == other.chatId &&
           isGroup == other.isGroup &&
           targetMsgId == other.targetMsgId &&
+          baseSwipeIndex == other.baseSwipeIndex &&
           provider == other.provider &&
           baseUrl == other.baseUrl &&
           apiKey == other.apiKey &&

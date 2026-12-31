@@ -4967,6 +4967,7 @@ impl SseDecode for crate::api::types::ContinueMessageRequestDto {
         let mut var_chatId = <String>::sse_decode(deserializer);
         let mut var_isGroup = <bool>::sse_decode(deserializer);
         let mut var_targetMsgId = <Option<String>>::sse_decode(deserializer);
+        let mut var_baseSwipeIndex = <Option<u32>>::sse_decode(deserializer);
         let mut var_provider = <crate::api::types::LlmProviderKindDto>::sse_decode(deserializer);
         let mut var_baseUrl = <String>::sse_decode(deserializer);
         let mut var_apiKey = <String>::sse_decode(deserializer);
@@ -4979,6 +4980,7 @@ impl SseDecode for crate::api::types::ContinueMessageRequestDto {
             chat_id: var_chatId,
             is_group: var_isGroup,
             target_msg_id: var_targetMsgId,
+            base_swipe_index: var_baseSwipeIndex,
             provider: var_provider,
             base_url: var_baseUrl,
             api_key: var_apiKey,
@@ -8750,6 +8752,7 @@ impl flutter_rust_bridge::IntoDart for crate::api::types::ContinueMessageRequest
             self.chat_id.into_into_dart().into_dart(),
             self.is_group.into_into_dart().into_dart(),
             self.target_msg_id.into_into_dart().into_dart(),
+            self.base_swipe_index.into_into_dart().into_dart(),
             self.provider.into_into_dart().into_dart(),
             self.base_url.into_into_dart().into_dart(),
             self.api_key.into_into_dart().into_dart(),
@@ -11635,6 +11638,7 @@ impl SseEncode for crate::api::types::ContinueMessageRequestDto {
         <String>::sse_encode(self.chat_id, serializer);
         <bool>::sse_encode(self.is_group, serializer);
         <Option<String>>::sse_encode(self.target_msg_id, serializer);
+        <Option<u32>>::sse_encode(self.base_swipe_index, serializer);
         <crate::api::types::LlmProviderKindDto>::sse_encode(self.provider, serializer);
         <String>::sse_encode(self.base_url, serializer);
         <String>::sse_encode(self.api_key, serializer);
