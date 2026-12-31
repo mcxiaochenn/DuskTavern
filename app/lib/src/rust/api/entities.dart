@@ -8,7 +8,7 @@ import '../frb_generated.dart';
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 import 'types.dart';
 
-// These functions are ignored because they are not marked as `pub`: `build_placeholder_png`, `character_to_dto`, `delete_character_in`, `delete_persona_in`, `delete_preset_in`, `delete_world_info_in`, `diff_character_fields`, `export_character_png_in`, `get_character_in`, `get_world_info_in`, `import_character_bytes_in`, `list_characters_in`, `list_personas_in`, `list_presets_in`, `list_world_infos_in`, `normalize_and_validate_blob_path`, `parse_extensions_json`, `persona_to_dto`, `preset_to_dto`, `put_blob_bytes_in`, `rebuild_local_index_in`, `serialize_extensions_json`, `upsert_character_in`, `upsert_persona_in`, `upsert_preset_in`, `upsert_world_info_in`, `validate_sampling_params`, `world_info_to_dto`
+// These functions are ignored because they are not marked as `pub`: `apply_display_regex_batch_in`, `build_placeholder_png`, `character_to_dto`, `delete_character_in`, `delete_persona_in`, `delete_preset_in`, `delete_world_info_in`, `diff_character_fields`, `dto_to_regex_script`, `dto_to_regex_scripts`, `export_character_charx_in`, `export_character_png_in`, `export_external_preset_json_in`, `get_character_in`, `get_world_info_in`, `import_character_bytes_in`, `import_external_preset_json_in`, `list_characters_in`, `list_personas_in`, `list_presets_in`, `list_world_infos_in`, `normalize_and_validate_blob_path`, `parse_extensions_json`, `persona_to_dto`, `preset_to_dto`, `put_blob_bytes_in`, `rebuild_local_index_in`, `regex_scripts_to_dto`, `serialize_extensions_json`, `test_regex_script_impl`, `upsert_character_in`, `upsert_persona_in`, `upsert_preset_in`, `upsert_world_info_in`, `validate_sampling_params`, `world_info_to_dto`
 
 /// Lists active character summaries from `local/index.db`, with optional search query and tag filter.
 Future<List<CharacterSummaryDto>> listCharacters({
@@ -43,6 +43,43 @@ Future<ExportPngResultDto> exportCharacterPng({
   id: id,
   writeV2Backfill: writeV2Backfill,
 );
+
+/// Exports a character card (with all stored multi-assets and bound lorebook) as a `.charx` archive.
+Future<ExportCharxResultDto> exportCharacterCharx({required String id}) =>
+    RustLib.instance.api.crateApiEntitiesExportCharacterCharx(id: id);
+
+/// Imports an external OpenAI-style community preset JSON document (scrubbing any secret keys).
+Future<ImportPresetResultDto> importExternalPresetJson({
+  required String jsonStr,
+  String? fallbackName,
+}) => RustLib.instance.api.crateApiEntitiesImportExternalPresetJson(
+  jsonStr: jsonStr,
+  fallbackName: fallbackName,
+);
+
+/// Exports a stored preset as an external OpenAI-style community preset JSON string.
+Future<String> exportExternalPresetJson({required String presetId}) => RustLib
+    .instance
+    .api
+    .crateApiEntitiesExportExternalPresetJson(presetId: presetId);
+
+/// Executes a single regex script inside the sandbox with hard safety limits.
+Future<RegexTestResultDto> testRegexScript({
+  required RegexScriptDto script,
+  required String sampleText,
+  required RegexPlacementDto placement,
+  required int depth,
+}) => RustLib.instance.api.crateApiEntitiesTestRegexScript(
+  script: script,
+  sampleText: sampleText,
+  placement: placement,
+  depth: depth,
+);
+
+/// Applies `display_only` regex projection in batch for UI rendering without persisting changes.
+Future<DisplayRegexBatchResultDto> applyDisplayRegexBatch({
+  required DisplayRegexBatchRequestDto req,
+}) => RustLib.instance.api.crateApiEntitiesApplyDisplayRegexBatch(req: req);
 
 /// Soft-deletes a character entity (idempotent tombstone with canonical `content_hash`).
 Future<void> deleteCharacter({required String id}) =>

@@ -296,6 +296,7 @@ class _InMemoryGalleryRepo implements GalleryRepository {
       sourceSpec: dto.sourceSpec,
       boundWorldInfoIds: dto.boundWorldInfoIds,
       assets: dto.assets,
+      regexScripts: dto.regexScripts,
       extensionsJson: dto.extensionsJson,
     );
     items[id] = saved;
@@ -813,6 +814,7 @@ void main() {
           sourceSpec: created.sourceSpec,
           boundWorldInfoIds: const <String>['wi-bound-1'],
           assets: created.assets,
+          regexScripts: created.regexScripts,
           extensionsJson: '{"st_custom_field":true}',
         );
         container.invalidate(characterDetailProvider(created.id));

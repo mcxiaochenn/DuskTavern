@@ -8,7 +8,7 @@ import '../frb_generated.dart';
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 import 'types.dart';
 
-// These functions are ignored because they are not marked as `pub`: `append_regenerated_swipe`, `build_active_path_ids`, `chat_message_to_dto`, `chat_meta_to_dto`, `create_chat_in`, `delete_chat_in`, `delete_message_soft_in`, `edit_message_content_in`, `find_default_persona`, `find_latest_active_message_id`, `find_nearest_active_ancestor`, `get_chat_tree_in`, `list_chats_in`, `load_active_character`, `load_active_chat_meta`, `load_active_persona`, `persist_new_assistant_message`, `prepare_prompt_context`, `preview_for_assistant_output`, `preview_snippet`, `resolve_effective_leaf`, `resolve_effective_swipe`, `resolve_nearest_active_ancestor`, `resolve_user_display_name`, `run_regenerate_swipe_in`, `run_regenerate_swipe_inner`, `run_send_message_in`, `run_send_message_inner`, `set_active_branch_in`, `set_active_swipe_in`, `update_author_note_in`, `validate_stream_inputs`
+// These functions are ignored because they are not marked as `pub`: `append_group_user_message_in`, `append_regenerated_swipe`, `build_active_path_ids`, `chat_message_to_dto`, `chat_meta_to_dto`, `create_chat_in`, `create_group_chat_in`, `delete_chat_in`, `delete_group_chat_in`, `delete_message_soft_in`, `edit_message_content_in`, `find_default_persona`, `find_latest_active_message_id`, `find_nearest_active_ancestor`, `get_chat_tree_in`, `get_group_chat_in`, `group_meta_to_dto`, `list_chats_in`, `list_group_chats_in`, `load_active_character`, `load_active_chat_meta`, `load_active_group_meta`, `load_active_persona`, `load_group_members_map`, `load_preset_data_or_default`, `load_world_infos_for_ids`, `persist_new_assistant_message`, `prepare_prompt_context`, `preview_chat_prompt_in`, `preview_for_assistant_output`, `preview_snippet`, `resolve_active_branch_messages_for_leaf`, `resolve_effective_group_leaf`, `resolve_effective_leaf`, `resolve_effective_swipe`, `resolve_nearest_active_ancestor`, `resolve_user_display_name`, `run_group_chat_turn_in`, `run_regenerate_swipe_in`, `run_regenerate_swipe_inner`, `run_send_message_in`, `run_send_message_inner`, `set_active_branch_in`, `set_active_swipe_in`, `update_author_note_in`, `update_group_chat_meta_in`, `validate_stream_inputs`
 // These types are ignored because they are neither used by any `pub` functions nor (for structs and enums) marked `#[frb(unignore)]`: `PreparedPromptContext`
 // These functions are ignored (category: IgnoreBecauseExplicitAttribute): `stream_regenerate_swipe_to_channel`, `stream_send_message_to_channel`
 
@@ -124,3 +124,49 @@ Future<void> setChatGenerationOverride({
   chatId: chatId,
   overrideDto: overrideDto,
 );
+
+/// Lists active group chats (`kind = 'group'`) ordered by most recent activity.
+Future<List<GroupChatSummaryDto>> listGroupChats() =>
+    RustLib.instance.api.crateApiChatListGroupChats();
+
+/// Creates a new group chat requiring at least two distinct valid characters.
+Future<GroupChatMetaDto> createGroupChat({
+  required CreateGroupChatRequestDto req,
+}) => RustLib.instance.api.crateApiChatCreateGroupChat(req: req);
+
+/// Loads full group chat metadata, non-deleted message tree, and resolved active path.
+Future<GroupChatTreeDto> getGroupChat({required String groupId}) =>
+    RustLib.instance.api.crateApiChatGetGroupChat(groupId: groupId);
+
+/// Updates group chat settings (title, members, scheduling strategy, author note, etc.).
+Future<GroupChatMetaDto> updateGroupChatMeta({
+  required UpdateGroupChatMetaRequestDto req,
+}) => RustLib.instance.api.crateApiChatUpdateGroupChatMeta(req: req);
+
+/// Soft-deletes a group chat (idempotent tombstone with canonical `content_hash`).
+Future<void> deleteGroupChat({required String groupId}) =>
+    RustLib.instance.api.crateApiChatDeleteGroupChat(groupId: groupId);
+
+/// Appends a user message node to a group chat and updates local active leaf view state.
+Future<ChatMessageDto> appendGroupUserMessage({
+  required String groupId,
+  required String content,
+  String? parentMsgId,
+}) => RustLib.instance.api.crateApiChatAppendGroupUserMessage(
+  groupId: groupId,
+  content: content,
+  parentMsgId: parentMsgId,
+);
+
+/// Schedules (or uses `manual_character_id`) and streams one group chat assistant turn.
+///
+/// Errors are emitted exclusively as [`ChatStreamEventDto`] (`kind == Error`) on `sink` so
+/// FRB v2.11.1's `unawaited(...)` Dart wrapper never triggers unhandled root-zone exceptions.
+Stream<ChatStreamEventDto> streamGroupChatTurn({
+  required GroupGenerateRequestDto req,
+}) => RustLib.instance.api.crateApiChatStreamGroupChatTurn(req: req);
+
+/// Pure, side-effect-free prompt preview for the desktop/mobile Prompt Inspector.
+Future<PromptInspectionDto> previewChatPrompt({
+  required PromptPreviewRequestDto req,
+}) => RustLib.instance.api.crateApiChatPreviewChatPrompt(req: req);

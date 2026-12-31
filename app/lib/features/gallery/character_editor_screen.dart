@@ -264,6 +264,7 @@ class _CharacterEditorScreenState extends ConsumerState<CharacterEditorScreen> {
       sourceSpec: src?.sourceSpec ?? 'chara_card_v3',
       boundWorldInfoIds: src?.boundWorldInfoIds ?? const <String>[],
       assets: src?.assets ?? const <CharacterAssetDto>[],
+      regexScripts: src?.regexScripts ?? const <RegexScriptDto>[],
       extensionsJson: src?.extensionsJson ?? '{}',
     );
 

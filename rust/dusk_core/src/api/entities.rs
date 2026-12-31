@@ -7,22 +7,31 @@
 //! - Zero `.unwrap()` / `.expect()` / `panic!` in non-test library code.
 
 use std::collections::HashMap;
+use std::time::Instant;
 
 use serde_json::{Map, Value};
 use tracing::warn;
 
 use crate::api::lifecycle::{global_state, CoreState};
 use crate::api::types::{
-    CharacterDetailDto, CharacterSummaryDto, ExportPngResultDto, ImportCharacterResultDto,
-    PersonaDto, PresetDto, RebuildStatsDto, SamplingParamsDto, WorldInfoDto, WorldInfoEntryDto,
-    WorldInfoSummaryDto,
+    CharacterDetailDto, CharacterSummaryDto, DisplayRegexBatchRequestDto,
+    DisplayRegexBatchResultDto, DisplayRegexOutputItemDto, ExportCharxResultDto,
+    ExportPngResultDto, ImportCharacterResultDto, ImportPresetResultDto, PersonaDto, PresetDto,
+    RebuildStatsDto, RegexPlacementDto, RegexScriptDto, RegexTestResultDto, SamplingParamsDto,
+    WorldInfoDto, WorldInfoEntryDto, WorldInfoSummaryDto,
 };
 use crate::domain::{
     new_uuid_v7, rfc3339_ms, Character, CharacterData, DuskError, DuskErrorCode, EntityMeta,
-    Persona, PersonaData, Preset, PresetData, WorldInfo, WorldInfoData, WorldInfoEntry,
+    Persona, PersonaData, Preset, PresetData, RegexScript, WorldInfo, WorldInfoData,
+    WorldInfoEntry,
+};
+use crate::engine::{
+    apply_regex_scripts, collect_ordered_scripts, RegexExecutionTrack, RegexLimits,
 };
 use crate::formats::{
-    export_character_to_png, import_character_from_bytes, png_chunk, PngExportOptions,
+    export_character_to_charx, export_character_to_png,
+    export_external_preset_json as export_external_preset_json_core, import_character_from_bytes,
+    import_external_preset_json as import_external_preset_json_core, png_chunk, PngExportOptions,
     DUSK_INTERNAL_EXT_PREFIX,
 };
 use crate::storage::blobs::validate_blob_rel_path;
@@ -85,6 +94,50 @@ pub async fn export_character_png(
             false,
         )
     })?
+}
+
+/// Exports a character card (with all stored multi-assets and bound lorebook) as a `.charx` archive.
+pub async fn export_character_charx(id: String) -> Result<ExportCharxResultDto, DuskError> {
+    tokio::task::spawn_blocking(move || export_character_charx_in(global_state(), &id))
+        .await
+        .map_err(|err| {
+            DuskError::new(
+                DuskErrorCode::InternalError,
+                "error.core.blocking_task_failed",
+                format!("export_character_charx task failed: {err}"),
+                false,
+            )
+        })?
+}
+
+/// Imports an external OpenAI-style community preset JSON document (scrubbing any secret keys).
+pub async fn import_external_preset_json(
+    json_str: String,
+    fallback_name: Option<String>,
+) -> Result<ImportPresetResultDto, DuskError> {
+    import_external_preset_json_in(global_state(), &json_str, fallback_name.as_deref())
+}
+
+/// Exports a stored preset as an external OpenAI-style community preset JSON string.
+pub async fn export_external_preset_json(preset_id: String) -> Result<String, DuskError> {
+    export_external_preset_json_in(global_state(), &preset_id)
+}
+
+/// Executes a single regex script inside the sandbox with hard safety limits.
+pub async fn test_regex_script(
+    script: RegexScriptDto,
+    sample_text: String,
+    placement: RegexPlacementDto,
+    depth: u32,
+) -> Result<RegexTestResultDto, DuskError> {
+    test_regex_script_impl(script, &sample_text, placement, depth)
+}
+
+/// Applies `display_only` regex projection in batch for UI rendering without persisting changes.
+pub async fn apply_display_regex_batch(
+    req: DisplayRegexBatchRequestDto,
+) -> Result<DisplayRegexBatchResultDto, DuskError> {
+    apply_display_regex_batch_in(global_state(), req)
 }
 
 /// Soft-deletes a character entity (idempotent tombstone with canonical `content_hash`).
@@ -301,10 +354,7 @@ pub(crate) fn upsert_character_in(
         }
     }
 
-    let regex_scripts = existing
-        .as_ref()
-        .map(|e| e.data.regex_scripts.clone())
-        .unwrap_or_default();
+    let regex_scripts = dto_to_regex_scripts(dto.regex_scripts)?;
 
     let source_spec = if dto.source_spec.trim().is_empty() {
         "chara_card_v3".to_owned()
@@ -1065,10 +1115,7 @@ pub(crate) fn upsert_preset_in(state: &CoreState, dto: PresetDto) -> Result<Pres
         dto.prompt_order.into_iter().map(Into::into).collect()
     };
 
-    let regex_scripts = existing
-        .as_ref()
-        .map(|e| e.data.regex_scripts.clone())
-        .unwrap_or_default();
+    let regex_scripts = dto_to_regex_scripts(dto.regex_scripts)?;
 
     let data = PresetData {
         name: dto.name,
@@ -1308,6 +1355,274 @@ fn parse_extensions_json(raw: &str) -> Result<Map<String, Value>, DuskError> {
     }
 }
 
+pub(crate) fn export_character_charx_in(
+    state: &CoreState,
+    id: &str,
+) -> Result<ExportCharxResultDto, DuskError> {
+    let runtime = state.runtime()?;
+    let character = runtime.storage.load_character(id)?;
+    if character.meta.deleted {
+        return Err(DuskError::new(
+            DuskErrorCode::NotFound,
+            "error.entity.not_found",
+            format!("character '{id}' has been deleted"),
+            false,
+        ));
+    }
+
+    let mut embedded_wi: Option<WorldInfoData> = None;
+    let mut warnings = Vec::new();
+    let mut active_bound_wi_count = 0usize;
+    for wi_id in &character.data.bound_world_info_ids {
+        match runtime.storage.load_world_info(wi_id) {
+            Ok(book) if !book.meta.deleted => {
+                active_bound_wi_count += 1;
+                if embedded_wi.is_none() {
+                    embedded_wi = Some(book.data);
+                }
+            }
+            Ok(_) => {}
+            Err(err) if err.code == DuskErrorCode::NotFound => {}
+            Err(err) => {
+                warn!(world_info_id = %wi_id, error = %err, "failed to load bound world info for charx export");
+            }
+        }
+    }
+    if active_bound_wi_count > 1 {
+        warnings.push(format!(
+            "Character binds {active_bound_wi_count} World Info books; CharX character_book embeds the first book."
+        ));
+    }
+
+    let res = export_character_to_charx(&character.data, embedded_wi.as_ref(), |blob_path| {
+        runtime.storage.get_blob(blob_path)
+    })?;
+    warnings.extend(res.warnings);
+
+    runtime.record_audit(AuditRecordInput {
+        category: "character".to_owned(),
+        action: "export_charx".to_owned(),
+        target_id: Some(character.meta.id.clone()),
+        summary: format!(
+            "导出角色「{}」CharX（{} 个资源）",
+            character.data.name, res.asset_count
+        ),
+        changed_fields: Vec::new(),
+        outcome: "success".to_owned(),
+        error_code: None,
+    });
+
+    Ok(ExportCharxResultDto {
+        charx_bytes: res.bytes,
+        warnings,
+        asset_count: u32::try_from(res.asset_count).unwrap_or(u32::MAX),
+    })
+}
+
+pub(crate) fn import_external_preset_json_in(
+    state: &CoreState,
+    json_str: &str,
+    fallback_name: Option<&str>,
+) -> Result<ImportPresetResultDto, DuskError> {
+    let runtime = state.runtime()?;
+    let bundle = import_external_preset_json_core(json_str, fallback_name)?;
+    let (hlc, now) = runtime.next_hlc_and_now()?;
+    let mut entity = Preset {
+        meta: EntityMeta::new(new_uuid_v7(), hlc, now, String::new()),
+        data: bundle.preset,
+    };
+    entity.refresh_content_hash()?;
+    runtime.storage.save_preset(&entity)?;
+
+    runtime.record_audit(AuditRecordInput {
+        category: "preset".to_owned(),
+        action: "import_external".to_owned(),
+        target_id: Some(entity.meta.id.clone()),
+        summary: format!(
+            "导入外部预设「{}」（清洗敏感字段 {} 项）",
+            entity.data.name,
+            bundle.scrubbed_secret_keys.len()
+        ),
+        changed_fields: vec!["preset".to_owned()],
+        outcome: "success".to_owned(),
+        error_code: None,
+    });
+
+    Ok(ImportPresetResultDto {
+        preset: preset_to_dto(&entity)?,
+        warnings: bundle.warnings,
+        scrubbed_secret_keys: bundle.scrubbed_secret_keys,
+    })
+}
+
+pub(crate) fn export_external_preset_json_in(
+    state: &CoreState,
+    preset_id: &str,
+) -> Result<String, DuskError> {
+    let runtime = state.runtime()?;
+    let entity = runtime.storage.load_preset(preset_id)?;
+    if entity.meta.deleted {
+        return Err(DuskError::new(
+            DuskErrorCode::NotFound,
+            "error.entity.not_found",
+            format!("preset '{preset_id}' has been deleted"),
+            false,
+        ));
+    }
+    let json = export_external_preset_json_core(&entity.data)?;
+    runtime.record_audit(AuditRecordInput {
+        category: "preset".to_owned(),
+        action: "export_external".to_owned(),
+        target_id: Some(entity.meta.id.clone()),
+        summary: format!("导出外部预设「{}」", entity.data.name),
+        changed_fields: Vec::new(),
+        outcome: "success".to_owned(),
+        error_code: None,
+    });
+    Ok(json)
+}
+
+pub(crate) fn test_regex_script_impl(
+    script_dto: RegexScriptDto,
+    sample_text: &str,
+    placement: RegexPlacementDto,
+    depth: u32,
+) -> Result<RegexTestResultDto, DuskError> {
+    let script = dto_to_regex_script(script_dto)?;
+    let track = if script.display_only {
+        RegexExecutionTrack::Display
+    } else if script.prompt_only {
+        RegexExecutionTrack::Prompt
+    } else {
+        RegexExecutionTrack::Persist
+    };
+    let scripts = [&script];
+    let start = Instant::now();
+    let res = apply_regex_scripts(
+        sample_text,
+        &scripts,
+        placement.into(),
+        Some(depth),
+        track,
+        RegexLimits::default(),
+    );
+    let elapsed_us = u64::try_from(start.elapsed().as_micros()).unwrap_or(u64::MAX);
+    let matched = res.text != sample_text;
+    Ok(RegexTestResultDto {
+        output_text: res.text,
+        matched,
+        elapsed_us,
+        diagnostics: res.diagnostics.into_iter().map(Into::into).collect(),
+    })
+}
+
+pub(crate) fn apply_display_regex_batch_in(
+    state: &CoreState,
+    req: DisplayRegexBatchRequestDto,
+) -> Result<DisplayRegexBatchResultDto, DuskError> {
+    let runtime = state.runtime()?;
+    let preset_scripts = match req
+        .preset_id
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        Some(id) => match runtime.storage.load_preset(id) {
+            Ok(p) if !p.meta.deleted => p.data.regex_scripts,
+            _ => Vec::new(),
+        },
+        None => Vec::new(),
+    };
+    let char_scripts = match req
+        .character_id
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        Some(id) => match runtime.storage.load_character(id) {
+            Ok(c) if !c.meta.deleted => c.data.regex_scripts,
+            _ => Vec::new(),
+        },
+        None => Vec::new(),
+    };
+    let ordered = collect_ordered_scripts(&preset_scripts, &char_scripts);
+    let limits = RegexLimits::default();
+    let mut out_items = Vec::with_capacity(req.items.len());
+    let mut diagnostics = Vec::new();
+    for item in req.items {
+        if ordered.is_empty() {
+            out_items.push(DisplayRegexOutputItemDto {
+                id: item.id,
+                text: item.text,
+            });
+            continue;
+        }
+        let res = apply_regex_scripts(
+            &item.text,
+            &ordered,
+            item.placement.into(),
+            Some(item.depth),
+            RegexExecutionTrack::Display,
+            limits,
+        );
+        diagnostics.extend(res.diagnostics.into_iter().map(Into::into));
+        out_items.push(DisplayRegexOutputItemDto {
+            id: item.id,
+            text: res.text,
+        });
+    }
+    Ok(DisplayRegexBatchResultDto {
+        items: out_items,
+        diagnostics,
+    })
+}
+
+fn regex_scripts_to_dto(scripts: &[RegexScript]) -> Result<Vec<RegexScriptDto>, DuskError> {
+    scripts
+        .iter()
+        .map(|s| {
+            Ok(RegexScriptDto {
+                id: s.id.clone(),
+                script_name: s.script_name.clone(),
+                find_regex: s.find_regex.clone(),
+                replace_string: s.replace_string.clone(),
+                placement: s.placement.iter().copied().map(Into::into).collect(),
+                disabled: s.disabled,
+                display_only: s.display_only,
+                prompt_only: s.prompt_only,
+                min_depth: s.min_depth,
+                max_depth: s.max_depth,
+                extensions_json: serialize_extensions_json(&s.extensions)?,
+            })
+        })
+        .collect()
+}
+
+fn dto_to_regex_script(dto: RegexScriptDto) -> Result<RegexScript, DuskError> {
+    let extensions = parse_extensions_json(&dto.extensions_json)?;
+    Ok(RegexScript {
+        id: if dto.id.trim().is_empty() {
+            new_uuid_v7()
+        } else {
+            dto.id
+        },
+        script_name: dto.script_name,
+        find_regex: dto.find_regex,
+        replace_string: dto.replace_string,
+        placement: dto.placement.into_iter().map(Into::into).collect(),
+        disabled: dto.disabled,
+        display_only: dto.display_only,
+        prompt_only: dto.prompt_only,
+        min_depth: dto.min_depth,
+        max_depth: dto.max_depth,
+        extensions,
+    })
+}
+
+fn dto_to_regex_scripts(dtos: Vec<RegexScriptDto>) -> Result<Vec<RegexScript>, DuskError> {
+    dtos.into_iter().map(dto_to_regex_script).collect()
+}
+
 fn character_to_dto(entity: &Character) -> Result<CharacterDetailDto, DuskError> {
     Ok(CharacterDetailDto {
         id: entity.meta.id.clone(),
@@ -1332,6 +1647,7 @@ fn character_to_dto(entity: &Character) -> Result<CharacterDetailDto, DuskError>
         source_spec: entity.data.source_spec.clone(),
         bound_world_info_ids: entity.data.bound_world_info_ids.clone(),
         assets: entity.data.assets.iter().cloned().map(Into::into).collect(),
+        regex_scripts: regex_scripts_to_dto(&entity.data.regex_scripts)?,
         extensions_json: serialize_extensions_json(&entity.data.extensions)?,
     })
 }
@@ -1411,6 +1727,7 @@ fn preset_to_dto(entity: &Preset) -> Result<PresetDto, DuskError> {
             .collect(),
         reasoning: entity.data.reasoning.clone().map(Into::into),
         context: entity.data.context.clone().map(Into::into),
+        regex_scripts: regex_scripts_to_dto(&entity.data.regex_scripts)?,
         extensions_json: serialize_extensions_json(&entity.data.extensions)?,
         updated_at: rfc3339_ms::format_rfc3339_ms(entity.meta.updated_at),
     })

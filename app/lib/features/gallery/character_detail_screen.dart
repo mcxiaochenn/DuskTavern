@@ -451,6 +451,7 @@ class _CharacterDetailScreenState extends ConsumerState<CharacterDetailScreen> {
               sourceSpec: detail.sourceSpec,
               boundWorldInfoIds: selected.toList(growable: false),
               assets: detail.assets,
+              regexScripts: detail.regexScripts,
               extensionsJson: detail.extensionsJson,
             ),
           );
